@@ -26,7 +26,12 @@ import type {
   UtilityRuntimeOverlay,
   UtilityRuntimePreparationRequest
 } from './driver.interface'
-import { InactiveQuestionTurnError, QuestionRequestGoneError } from './driver.interface'
+import {
+  InactiveQuestionTurnError,
+  PermissionRequestGoneError,
+  QuestionRequestGoneError,
+  TurnInputClosedError
+} from './driver.interface'
 import type {
   CliLineParseContext,
   CliLineParseResult,
@@ -51,11 +56,7 @@ import {
   claudeEffort,
   utilityKey
 } from './claude-code/claude-commands'
-import {
-  CLAUDE_ASYNC_AGENT_CLOSE_GRACE_MS,
-  CLAUDE_ASYNC_AGENT_MAX_HOLD_MS,
-  sameClaudeQuestions
-} from './claude-code/claude-session-state'
+import { sameClaudeQuestions } from './claude-code/claude-session-state'
 import type {
   ClaudeAuthenticationReadiness,
   ClaudePermissionRequest,
@@ -121,17 +122,12 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
   private readonly authenticatedSessions = new Set<string>()
   private readonly pendingClaudeQuestions = new Map<string, ClaudeQuestionRequest>()
   private readonly pendingClaudePermissions = new Map<string, ClaudePermissionRequest>()
-  /** Scheduled stdin closes for turn processes still running background agents. */
-  private readonly asyncAgentCloseTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  /** Absolute stdin-close deadlines, immune to stdout-driven grace resets. */
-  private readonly asyncAgentHoldDeadlines = new Map<string, ReturnType<typeof setTimeout>>()
   /**
    * Background sub-agents launched by the CURRENT turn process, keyed by
    * session and call id. The transcript keeps every sub-agent part it ever
-   * wrote, so a part left "running" by an earlier process would otherwise make
-   * every later turn wait for a notification that can never arrive   the turn
-   * process is held open for those agents, so the thread kept showing working
-   * for the full grace window (and up to the hold deadline) after it finished.
+   * wrote, so a part left "running" by an earlier process would otherwise keep
+   * the turn's input open for a notification that can never arrive, and the
+   * thread kept showing working after the turn had finished.
    */
   private readonly liveBackgroundAgents = new Map<string, Set<string>>()
   /** Held while a first-party session spawn may be refreshing the credential. */
@@ -317,14 +313,30 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     const session = await this.requireSession(projectPath, options.sessionId)
     // A steer that lands after the final result finds stdin already closed:
     // writing there drops it silently and the turn settles without it. Resume
-    // the session with the steer as its own turn instead.
+    // the session with the steer as its own turn instead, which respawns the
+    // CLI and rebuilds its whole environment.
     if (!this.activeInputOpen(session.id)) return super.steerPrompt(projectPath, options)
-    this.writeActiveInput(
+    // A steer is part of the running turn, so it either lands on the live
+    // stream or fails as a steer the engine can resend as a new turn. It never
+    // waits on a pipe the CLI stopped reading.
+    await this.writeActiveInputWithin(
       session.id,
       await claudeStreamInput(options.text, options.attachments, 'now')
     )
     this.appendUserMessage(session, options)
     await this.persistSession(session)
+  }
+
+  /**
+   * A live process is not a steerable turn.
+   *
+   * Claude keeps its process alive after a result while background agents run,
+   * but it ends stdin at the end of a turn. A steer needs the open stream, so
+   * an ended input must read as "start a new turn" instead of "steer the old
+   * one"   otherwise the message is written into a pipe nobody reads.
+   */
+  override acceptsSteer(sessionId: string): boolean {
+    return this.activeInputOpen(sessionId)
   }
 
   override async replyPermission(
@@ -350,7 +362,16 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
         }
       }
     }
-    this.writeActiveInput(targetSessionId, `${JSON.stringify(response)}\n`)
+    try {
+      await this.writeActiveInputWithin(targetSessionId, `${JSON.stringify(response)}\n`)
+    } catch (error) {
+      if (!(error instanceof TurnInputClosedError)) throw error
+      // The turn that asked is gone, so the decision can never reach it. Drop
+      // the card instead of leaving the engine waiting on a permission whose
+      // tool call is already dead.
+      this.pendingClaudePermissions.delete(requestId)
+      throw new PermissionRequestGoneError(targetSessionId, requestId, this.name)
+    }
     this.pendingClaudePermissions.delete(requestId)
   }
 
@@ -370,9 +391,9 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
         (answers[index] ?? []).join(', ')
       ])
     )
-    this.writeQuestionResponse(sessionId, requestId, () => {
+    this.writeQuestionResponse(sessionId, requestId, async () => {
       if (request.transport === 'control') {
-        this.writeActiveInput(
+        await this.writeActiveInputWithin(
           request.sessionId,
           `${JSON.stringify({
             type: 'control_response',
@@ -387,7 +408,7 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
           })}\n`
         )
       } else {
-        this.writeClaudeToolResult(
+        await this.writeClaudeToolResult(
           request.sessionId,
           request.callId,
           JSON.stringify({ answers: answersByPrompt })
@@ -406,9 +427,9 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     if (!request || request.sessionId !== sessionId) {
       throw new QuestionRequestGoneError(sessionId, requestId, this.name)
     }
-    this.writeQuestionResponse(sessionId, requestId, () => {
+    this.writeQuestionResponse(sessionId, requestId, async () => {
       if (request.transport === 'control') {
-        this.writeActiveInput(
+        await this.writeActiveInputWithin(
           request.sessionId,
           `${JSON.stringify({
             type: 'control_response',
@@ -420,7 +441,7 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
           })}\n`
         )
       } else {
-        this.writeClaudeToolResult(
+        await this.writeClaudeToolResult(
           request.sessionId,
           request.callId,
           'The user dismissed this question.',
@@ -431,26 +452,38 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     this.pendingClaudeQuestions.delete(requestId)
   }
 
-  private writeQuestionResponse(sessionId: string, requestId: string, write: () => void): void {
-    if (!this.activeSessionIds().includes(sessionId)) {
+  /**
+   * Deliver one question answer, or fail it as a turn that is already over.
+   *
+   * An answer that cannot reach the harness must not stay pending: the engine
+   * turns this error into a resume with the user's decision, so the choice is
+   * still honored instead of being lost to a closed pipe.
+   */
+  private async writeQuestionResponse(
+    sessionId: string,
+    requestId: string,
+    write: () => Promise<void>
+  ): Promise<void> {
+    if (!this.activeInputOpen(sessionId)) {
       this.pendingClaudeQuestions.delete(requestId)
       throw new InactiveQuestionTurnError(sessionId, requestId, this.name)
     }
     try {
-      write()
+      await write()
     } catch (error) {
-      if (this.activeSessionIds().includes(sessionId)) throw error
+      if (!(error instanceof TurnInputClosedError)) throw error
       this.pendingClaudeQuestions.delete(requestId)
       throw new InactiveQuestionTurnError(sessionId, requestId, this.name)
     }
   }
 
-  private writeClaudeToolResult(
+  /** Write a tool result to the live turn, failing fast when it cannot land. */
+  private async writeClaudeToolResult(
     sessionId: string,
     callId: string,
     content: string,
     isError = false
-  ): void {
+  ): Promise<void> {
     const message = {
       type: 'user',
       message: {
@@ -466,7 +499,7 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
       },
       parent_tool_use_id: null
     }
-    this.writeActiveInput(sessionId, `${JSON.stringify(message)}\n`)
+    await this.writeActiveInputWithin(sessionId, `${JSON.stringify(message)}\n`)
   }
 
   /** A result record must not close stdin while Claude still awaits host input. */
@@ -589,10 +622,9 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     session: PersistentCliSession,
     options: SendPromptOptions
   ): Promise<CliTurnCommand> {
-    // A new turn spawns a fresh CLI process; any stdin-close grace timer left
-    // by the previous turn belongs to a process this turn just replaced, and
-    // every background agent launched by that process died with it.
-    this.cancelAsyncAgentInputClose(session.id)
+    // A new turn spawns a fresh CLI process, so the previous turn is over by
+    // definition and every background agent it launched died with it. Its input
+    // closes when that process exits, not on a timer anyone has to cancel.
     this.liveBackgroundAgents.delete(session.id)
     // Pre-flight auth gate at message-send time (buildTurnCommand runs per turn,
     // never on thread open). For first-party Anthropic turns, probe the CLI's
@@ -684,41 +716,24 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
   }
 
   /**
-   * Close a background-agent turn process's stdin after a silence window so
-   * the CLI can exit if the agents never deliver further work. Any stdout
-   * record pushes both the inactivity grace and the hold deadline back out  
-   * a sub-agent that is genuinely streaming keeps its process alive
-   * indefinitely; only true silence (a wedged or dead wait) reaches the cap.
+   * Close a turn's input only when nothing can arrive on it any more.
+   *
+   * A turn is over when the provider produced its result, no permission prompt
+   * or question is still awaiting an answer, and no background agent this
+   * process launched is still running. Every one of those three still asks the
+   * host for tools, and every answer travels back on this same pipe. Closing on
+   * a silence timer instead   ten minutes without stdout while a background
+   * agent ran a long build   ended the pipe underneath a live turn, so each
+   * later tool question went unanswered and the CLI reported
+   * "AbortError: Stream closed" for every call that followed.
+   *
+   * Nothing is scheduled here: the close happens at the record that proves the
+   * turn is over, so no clock can ever cut a live turn short.
    */
-  private scheduleAsyncAgentInputClose(sessionId: string): void {
-    this.cancelAsyncAgentInputClose(sessionId)
-    const timer = setTimeout(() => {
-      this.asyncAgentCloseTimers.delete(sessionId)
-      if (!this.activeSessionIds().includes(sessionId)) return
-      this.closeActiveInput(sessionId)
-    }, CLAUDE_ASYNC_AGENT_CLOSE_GRACE_MS)
-    timer.unref?.()
-    this.asyncAgentCloseTimers.set(sessionId, timer)
-    const deadline = setTimeout(() => {
-      this.asyncAgentHoldDeadlines.delete(sessionId)
-      if (!this.activeSessionIds().includes(sessionId)) return
-      this.closeActiveInput(sessionId)
-    }, CLAUDE_ASYNC_AGENT_MAX_HOLD_MS)
-    deadline.unref?.()
-    this.asyncAgentHoldDeadlines.set(sessionId, deadline)
-  }
-
-  private cancelAsyncAgentInputClose(sessionId: string): void {
-    const timer = this.asyncAgentCloseTimers.get(sessionId)
-    if (timer) {
-      clearTimeout(timer)
-      this.asyncAgentCloseTimers.delete(sessionId)
-    }
-    const deadline = this.asyncAgentHoldDeadlines.get(sessionId)
-    if (deadline) {
-      clearTimeout(deadline)
-      this.asyncAgentHoldDeadlines.delete(sessionId)
-    }
+  private closeTurnInputIfIdle(sessionId: string): void {
+    if (this.hasPendingInteraction(sessionId)) return
+    if ((this.liveBackgroundAgents.get(sessionId)?.size ?? 0) > 0) return
+    this.closeActiveInput(sessionId)
   }
 
   private beginAuthenticationReadiness(sessionId: string): void {
@@ -1195,14 +1210,6 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
   override dispose(): void {
     this.authProbeCache.clear()
     this.authenticatedSessions.clear()
-    for (const timer of [
-      ...this.asyncAgentCloseTimers.values(),
-      ...this.asyncAgentHoldDeadlines.values()
-    ]) {
-      clearTimeout(timer)
-    }
-    this.asyncAgentCloseTimers.clear()
-    this.asyncAgentHoldDeadlines.clear()
     for (const sessionId of this.activeUsageProbes.keys()) {
       this.finishActiveUsageProbe(sessionId)
     }
@@ -1283,35 +1290,12 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
 
     const result = mapClaudeCodeRecord(value, context)
     if (result) this.trackLiveBackgroundAgents(context.sessionId, result.events)
-    // Background-agent bookkeeping: any stdout record proves the turn process
-    // is still doing work, so the scheduled stdin close (armed at result time
-    // while background agents run) must be pushed back out   both the
-    // inactivity grace and the silence cap reset on live activity. A result
-    // record re-arms them itself below when background agents remain.
-    if (type !== 'result') {
-      if (this.asyncAgentHoldDeadlines.has(context.sessionId)) {
-        this.scheduleAsyncAgentInputClose(context.sessionId)
-      } else {
-        this.cancelAsyncAgentInputClose(context.sessionId)
-      }
-    }
     if (type === 'result') {
       this.finishActiveUsageProbe(context.sessionId)
-      // Only agents this process launched still count. Parts carried over from
-      // an earlier process are stale   their notification can never arrive, so
-      // waiting for them held every later turn open until the stdin-close cap.
-      const backgroundAgents = (this.liveBackgroundAgents.get(context.sessionId)?.size ?? 0) > 0
-      if (backgroundAgents) {
-        // Background agents keep the CLI process alive after the result: it
-        // will inject their task-notifications as new prompts in this same
-        // process. Ending stdin here would break every later can_use_tool
-        // control response (AskUserQuestion, permission prompts) with
-        // "AbortError: Stream closed". Keep stdin open and arm a grace close
-        // instead; fresh stdout records keep cancelling it.
-        this.scheduleAsyncAgentInputClose(context.sessionId)
-      } else if (!this.hasPendingInteraction(context.sessionId)) {
-        this.closeActiveInput(context.sessionId)
-      }
+      // A result is where a turn can end, and it is the only place the decision
+      // is made: the input stays open for as long as a pending question or a
+      // running background agent can still ask this process for a tool.
+      this.closeTurnInputIfIdle(context.sessionId)
     }
     if (!result) return null
     const assistant = result.messages?.find((message) => message.role === 'assistant')
