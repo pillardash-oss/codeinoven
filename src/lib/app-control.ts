@@ -1,8 +1,9 @@
 /**
  * The app-control bridge's wire types.
  *
- * `@cio-hey` lets an agent work the app itself, so it needs to reach the two
- * halves of what a person can do which the plain orchestration tools cannot:
+ * The app-control tools let an agent work the app itself, so they need to reach
+ * the two halves of what a person can do which the plain orchestration tools
+ * cannot:
  * the app's own renderer-invokable IPC channels, and the renderer-local
  * navigation/panel/browser actions that have no channel at all.
  *

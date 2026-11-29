@@ -26,18 +26,9 @@ import {
   UTILITY_SUGGEST_TOOL_NAME,
   PROCESS_TOOL_NAMES
 } from '../../../lib/gateway-tools'
-import {
-  isOrchestrationTool,
-  ORCHESTRATION_DISPATCH_TOOL_NAME,
-  ORCHESTRATION_STATUS_TOOL_NAME,
-  ORCHESTRATION_TARGETS_TOOL_NAME
-} from '../../../lib/orchestration-tools'
+import { isOrchestrationTool } from '../../../lib/orchestration-tools'
 import { GROUP_CHAT_REPLY_TOOL_NAME, isDonTool } from '../../../lib/don-tools'
-import {
-  APP_CONTROL_CALL_TOOL_NAME,
-  APP_CONTROL_CATALOG_TOOL_NAME,
-  isAppControlTool
-} from '../../../lib/app-control-tools'
+import { isAppControlTool } from '../../../lib/app-control-tools'
 import { isEngineeringTool } from '../../../lib/engineering-tools'
 import { SCOPE_CAPABILITY_SEARCH_QUERY } from '../../../lib/scope-tool'
 import { PAWN_AGENT_TOOL_NAME, isPawnTool } from '../../../lib/pawn-tools'
@@ -165,8 +156,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
       // Process lifecycle belongs to whoever started the process. A shell kill
       // cannot prove it started its target, so it is refused in every form and
       // the app owns the stop instead: an agent that started a dev server or a
-      // probe instance must be able to list it and end it on every turn, not
-      // only in Full Access or an @cio-hey session.
+      // probe instance must be able to list it and end it on every turn.
       if (PROCESS_TOOL_NAMES.has(name)) return true
       // Asking for a secret is an app capability rather than a utility
       // operation, and it never needs a secret to be installed: it is offered on
@@ -178,20 +168,12 @@ export class UtilityOrchestrationServiceTurnRuntime {
       // does not have must be able to offer it instead of dead-ending on a
       // harness-native suggestion the app cannot render.
       if (name === UTILITY_SUGGEST_TOOL_NAME) return hasOnDemand || request.allowManagement === true
-      // The workstation tools start real work on a machine. A thread running in
-      // full access reaches them with no tag, exactly like the app-control tools
-      // below; every other thread reaches them only after the user opens an
-      // @cio-hey session. The gateway refuses a route the turn never received.
+      // The workstation tools start real work on a machine. They are offered on
+      // every turn that carries the gateway at all, like the pawn and process
+      // tools: starting work is the point of the gateway, and what a dispatched
+      // thread may then do is gated on that thread's own permission level.
       if (isOrchestrationTool(name)) {
-        return (
-          // The orchestrator is the one conversation that starts work by
-          // definition: its roster and the project list are what it dispatches
-          // from, so it never needs the tag or the full-access tier.
-          request.donTurn === true ||
-          request.delegationReach === true ||
-          isUnrestrictedLevel(request.permissionLevel) ||
-          (request.orchestrationSession !== undefined && request.orchestrationSession !== 'off')
-        )
+        return true
       }
       // Don's own tools are granted only on Don's thread. Delegating work and
       // recording what the user is called are the orchestrator's job, so no other
@@ -216,16 +198,11 @@ export class UtilityOrchestrationServiceTurnRuntime {
       if (isPawnTool(name)) {
         return true
       }
-      // The app-control tools let a turn drive the app itself. A thread running
-      // in full access reaches them with no tag, which is the starting block for
-      // the per-channel permission gates to come; every other thread reaches
-      // them only after the user opens an @cio-hey session. The gateway refuses
-      // a route the turn never received.
+      // The app-control tools let a turn drive the app itself, and they are
+      // offered on every turn too. What a call may change is the per-channel
+      // permission gate's business, not the tool list's.
       if (isAppControlTool(name)) {
-        return (
-          isUnrestrictedLevel(request.permissionLevel) ||
-          (request.orchestrationSession !== undefined && request.orchestrationSession !== 'off')
-        )
+        return true
       }
       return (
         hasOnDemand ||
@@ -295,15 +272,6 @@ export class UtilityOrchestrationServiceTurnRuntime {
     this.host.turnIdsByToken.set(token, id)
 
     const gateway = gatewayUtility(request, this.host.storage.resolve(scriptPath), bridgeUrl, token)
-    // A real project thread (the same turns that may create the thread's own
-    // engineering artifacts) that is neither in full access nor in an @cio-hey
-    // session does not receive the app-control or workstation tools. It is still
-    // told they exist, so it asks the user to tag it instead of working around
-    // them.
-    const sessionToolsAskRequired =
-      request.artifactTools === true &&
-      !isUnrestrictedLevel(request.permissionLevel) &&
-      (request.orchestrationSession === undefined || request.orchestrationSession === 'off')
     // One batching contract, worded for the tool surface this harness actually
     // has: naming code mode to a harness without a script runner is a rule the
     // model cannot follow, and every per-item call it then makes re-reads the
@@ -326,16 +294,6 @@ export class UtilityOrchestrationServiceTurnRuntime {
       ...(gatewayTools.some(({ name }) => isEngineeringTool(name))
         ? [
             `Brainstorm, PRD, Spec, Assignment and Achievement are artifact tools you turn on yourself: discover the matching cio_create_* schema through cio:gateway and invoke it in the same turn the user explicitly asks for that artifact by name. Brainstorm or "explore this idea" -> cio_create_brainstorm; product requirements or PRD -> cio_create_prd; spec or specification -> cio_create_spec; split this into tasks or assign workers/agents -> cio_create_assignment; "keep going until it works" or "do this until the goal is reached" -> cio_create_achievement. A plan is not a spec: when the user asks for a plan, a checklist, an approach or the steps, write that plan yourself in prose or a markdown file and do the work. Never convert a plan request into a stage, never pick a stage because the work is large or multi-step, and never ask the user to enable a stage they did not name. Ask once whether they want independently promptable Assignment workers or inline sub-agents when that preference is unknown.`
-          ]
-        : []),
-      ...(sessionToolsAskRequired
-        ? [
-            `You can read and drive the app itself (its panels, settings, git and cloud deployments) with ${APP_CONTROL_CATALOG_TOOL_NAME} and ${APP_CONTROL_CALL_TOOL_NAME}. This thread is not running in full access and no @cio-hey session is open, so those tools are not in your tool list. When the task needs them, say so and ask the user to tag their next message with @cio-hey, or to switch the thread to full access. Do not try to reach the app's channels another way.`
-          ]
-        : []),
-      ...(sessionToolsAskRequired
-        ? [
-            `You can read the workstation and dispatch real work onto a chosen machine with ${ORCHESTRATION_TARGETS_TOOL_NAME}, ${ORCHESTRATION_DISPATCH_TOOL_NAME} and ${ORCHESTRATION_STATUS_TOOL_NAME}. This thread is not running in full access and no @cio-hey session is open, so those tools are not in your tool list. When the task needs them, say so and ask the user to tag their next message with @cio-hey, or to switch the thread to full access. Do not dispatch work another way.`
           ]
         : []),
       ...(hasScopeCapability

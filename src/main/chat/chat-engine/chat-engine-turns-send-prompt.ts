@@ -1322,10 +1322,9 @@ export class ChatEngineTurnsSendPrompt {
       videoRequested,
       targetThread?.authoredWorkKind
     )
-    // An orchestration session is user-started on the same terms. It is what
-    // grants the workstation tools, so the turn that types @cio-hey
-    // gets the dispatch contract and every later turn of the thread keeps the
-    // tools reachable.
+    // An orchestration session is user-started on the same terms. It attaches
+    // the dispatch contract, so the turn that types @cio-hey
+    // gets the briefing and every later turn of the thread keeps it.
     const orchestrationRequested = origin === 'user' && isCioOrchestrateRequest(text)
     if (orchestrationRequested) this.host.state.cioOrchestrateThreads.set(threadId, true)
     const orchestrationSession = await this.host.units['turns-sessions'].orchestrationSessionFor(

@@ -24,9 +24,10 @@ import { MODEL_PROFILE_INFERENCE_MODES, MODEL_PROFILE_PERMISSION_LEVELS } from '
  *    the agent asks with the harness question tool and offers the real options
  *    from the read tool's result.
  *
- * Gating is the gateway's, not prose's: the tools are only placed on a turn
- * that carries the `@cio-hey` tag, and a turn without it cannot reach
- * a route that is not there.
+ * Gating is the dispatched thread's, not the tool list's: these tools ride every
+ * turn that carries the gateway, so an agent can start real work from any
+ * conversation, and what the new thread may then do is gated on that thread's
+ * own permission level.
  */
 
 /** Read the machines, harnesses, models, accounts and profiles a dispatch may name. */
@@ -311,7 +312,7 @@ export const ORCHESTRATION_TOOLS: GatewayToolDefinition[] = [
     inputSchema: TARGETS_INPUT_SCHEMA,
     outputSchema: ORCHESTRATION_RESULT_SCHEMA,
     route: '/orchestrate-targets',
-    sentWhen: 'An @cio-hey turn, before dispatching work to a machine or a model'
+    sentWhen: 'Any gateway turn, before dispatching work to a machine or a model'
   },
   {
     name: ORCHESTRATION_DISPATCH_TOOL_NAME,
@@ -320,7 +321,7 @@ export const ORCHESTRATION_TOOLS: GatewayToolDefinition[] = [
     inputSchema: DISPATCH_INPUT_SCHEMA,
     outputSchema: ORCHESTRATION_RESULT_SCHEMA,
     route: '/orchestrate-dispatch',
-    sentWhen: 'An @cio-hey turn once every dispatch field is resolved or confirmed'
+    sentWhen: 'Any gateway turn once every dispatch field is resolved or confirmed'
   },
   {
     name: ORCHESTRATION_ANSWER_TOOL_NAME,
@@ -349,6 +350,6 @@ export const ORCHESTRATION_TOOLS: GatewayToolDefinition[] = [
     inputSchema: STATUS_INPUT_SCHEMA,
     outputSchema: ORCHESTRATION_RESULT_SCHEMA,
     route: '/orchestrate-status',
-    sentWhen: 'An @cio-hey follow-up about work already dispatched'
+    sentWhen: 'A follow-up about work already dispatched'
   }
 ]

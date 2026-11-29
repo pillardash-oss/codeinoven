@@ -78,9 +78,10 @@ export interface UtilityTurnRequest {
   videoSession?: VideoSessionMode
   /**
    * Whether this turn belongs to an orchestration session the user opened with
-   * `@cio-hey`. It is the gate for the workstation tools: only a turn
-   * that carries this contract is offered the targets, dispatch and status
-   * operations, so an ordinary chat can never start a run on a machine.
+   * `@cio-hey`. It no longer gates a tool: the workstation and app-control
+   * routes ride every gateway turn. The session decides which orchestration
+   * contract the turn carries, so the agent knows the tools exist and resolves a
+   * request against the real catalog before acting.
    */
   /**
    * Whether this turn runs on Don's own thread. It is the gate for Don's tools:
@@ -97,7 +98,7 @@ export interface UtilityTurnRequest {
   groupChatTurn?: boolean
   orchestrationSession?: OrchestrationSessionMode
   /**
-   * Whether this turn may delegate real work whether or not the user opened a
+   * Whether this turn may delegate real work without the user having opened a
    * session with `@cio-hey`.
    *
    * A standing assistant run is the case this exists for: it belongs to no

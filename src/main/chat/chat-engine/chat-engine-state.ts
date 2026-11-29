@@ -857,9 +857,9 @@ export class ChatEngineState {
   cioVideoThreads = new Map<string, true>()
 
   /** Threads whose user has opened an orchestration session with
-   *  @cio-hey (current turn or history). The session is what grants the
-   *  workstation tools, so it stays active for every later turn of the thread
-   *  rather than for one message. */
+   *  @cio-hey (current turn or history). The session is what briefs the agent on
+   *  the workstation and app-control tools, so it stays active for every later
+   *  turn of the thread rather than for one message. */
   cioOrchestrateThreads = new Map<string, true>()
 
   /**

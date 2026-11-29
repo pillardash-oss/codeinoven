@@ -839,9 +839,8 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
   })
 
   // Workstation tools: registered without a promptSnippet so they stay out of
-  // the always-on system prompt, and callable only on a turn that carries the
-  // @cio-hey contract, which is also what places their routes on the
-  // gateway. The gateway refuses a route the turn never received.
+  // the always-on system prompt. Their routes ride the gateway like every other
+  // app-owned tool, and the gateway refuses a route the turn never received.
   registerCioGatewayTool(pi, {
     name: ${JSON.stringify(orchestrationTargetsTool.name)},
     label: 'Read the CodeInOven workstation',
@@ -980,9 +979,9 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     }
   })
 
-  // App-control tools: the same tag gates them, so an agent on an @cio-hey turn
-  // can operate the app itself   the real IPC surface and the renderer's own
-  // navigation and panel actions   instead of reaching for screen control.
+  // App-control tools: an agent can operate the app itself   the real IPC
+  // surface and the renderer's own navigation and panel actions   instead of
+  // reaching for screen control.
   registerCioGatewayTool(pi, {
     name: ${JSON.stringify(appCatalogTool.name)},
     label: 'Read the CodeInOven app surface',

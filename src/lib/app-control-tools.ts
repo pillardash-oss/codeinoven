@@ -1,7 +1,7 @@
 import type { GatewayToolDefinition } from './gateway-tools'
 
 /**
- * The app-control tools: how an `@cio-hey` agent works the app itself.
+ * The app-control tools: how an agent works the app itself.
  *
  * Where the orchestration tools place work on a machine, these reach everything
  * else a person can do in the app without touching the screen: every IPC channel
@@ -9,8 +9,9 @@ import type { GatewayToolDefinition } from './gateway-tools'
  * open the browser) that are not channels at all. Together they are the answer
  * to "if a human can do it, the agent should be able to do it".
  *
- * Gating is the gateway's, not prose's: these routes are placed on a turn only
- * when it carries the `@cio-hey` tag, so an ordinary chat cannot drive the app.
+ * These routes ride every turn that carries the gateway, like the pawn and
+ * process tools. What a call may change is the per-channel permission gate's
+ * business, not the tool list's.
  */
 
 /** Read the app surface the agent may drive: channel domains and UI actions. */
@@ -100,11 +101,11 @@ export const APP_CONTROL_TOOLS: GatewayToolDefinition[] = [
   {
     name: APP_CONTROL_CATALOG_TOOL_NAME,
     description:
-      'Read the CodeInOven app surface an @cio-hey agent may drive: the app IPC channels grouped by domain (git, deployment, cloudDeploy, browser, providers, thread, project, config and more), the declared argument order for the channels that matter most (`channelArgs`), recipes for the sequences that come up most (`recipes`), the renderer UI actions (navigate, open a panel, open the browser, open a project or thread), and the current project and thread. Call this before cio_app_call: it is the only source of the exact channel names and action ids.',
+      'Read the CodeInOven app surface an agent may drive: the app IPC channels grouped by domain (git, deployment, cloudDeploy, browser, providers, thread, project, config and more), the declared argument order for the channels that matter most (`channelArgs`), recipes for the sequences that come up most (`recipes`), the renderer UI actions (navigate, open a panel, open the browser, open a project or thread), and the current project and thread. Call this before cio_app_call: it is the only source of the exact channel names and action ids.',
     inputSchema: CATALOG_INPUT_SCHEMA,
     outputSchema: APP_CONTROL_RESULT_SCHEMA,
     route: '/app-catalog',
-    sentWhen: 'An @cio-hey turn, before driving an app rail, panel, browser or setting'
+    sentWhen: 'Before driving an app rail, panel, browser or setting'
   },
   {
     name: APP_CONTROL_CALL_TOOL_NAME,
@@ -113,6 +114,6 @@ export const APP_CONTROL_TOOLS: GatewayToolDefinition[] = [
     inputSchema: CALL_INPUT_SCHEMA,
     outputSchema: APP_CONTROL_RESULT_SCHEMA,
     route: '/app-call',
-    sentWhen: 'An @cio-hey turn once the channel or UI action to use is known'
+    sentWhen: 'Once the channel or UI action to use is known'
   }
 ]
