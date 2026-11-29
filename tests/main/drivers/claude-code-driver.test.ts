@@ -13,6 +13,10 @@ import type {
   CliLineParseResult,
   PersistentCliSession
 } from '../../../src/main/drivers/persistent-cli-driver'
+import {
+  CLAUDE_LINGER_CLOSE_GRACE_MS,
+  CLAUDE_LINGER_MAX_HOLD_MS
+} from '../../../src/main/drivers/claude-code/claude-session-state'
 
 const spawnMock = vi.hoisted(() => vi.fn())
 const execFileMock = vi.hoisted(() => vi.fn())
@@ -101,6 +105,43 @@ async function storage(): Promise<StorageEngine> {
   const instance = new StorageEngine(root)
   await instance.initialize()
   return instance
+}
+
+/** Feed one batch of stream-json records to a fake CLI process. */
+function emitRecords(child: FakeChild, records: Record<string, unknown>[]): void {
+  child.stdout.emit(
+    'data',
+    Buffer.from(
+      records
+        .map((record) => JSON.stringify(record))
+        .join('\n')
+        .concat('\n')
+    )
+  )
+}
+
+/** One assistant record carrying the given tool-use blocks. */
+function assistantToolUseRecord(
+  messageId: string,
+  ...blocks: Record<string, unknown>[]
+): Record<string, unknown> {
+  return {
+    type: 'assistant',
+    session_id: 'native-1',
+    message: { id: messageId, role: 'assistant', content: blocks }
+  }
+}
+
+/** One user record carrying a tool result for `callId`. */
+function toolResultRecord(callId: string, content: string): Record<string, unknown> {
+  return {
+    type: 'user',
+    session_id: 'native-1',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: callId, content }]
+    }
+  }
 }
 
 describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
@@ -994,6 +1035,166 @@ describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
       )
     )
     expect(child.stdin.end).toHaveBeenCalledOnce()
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A background agent that never reports back leaves the CLI waiting on a
+   * promise nothing will settle: the turn shows working forever. The guard
+   * exists to end exactly that turn, so a silent agent must not hold the pipe.
+   */
+  it('ends a finished turn whose background agent never reports back', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the build in the background',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord('msg-bg', {
+          type: 'tool_use',
+          id: 'call-bg-1',
+          name: 'Task',
+          input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+        }),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      // The result armed the guard but did not close: the agent may still talk.
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_CLOSE_GRACE_MS - 1)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(child.stdin.end).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A tool call in flight is real work, and a build can keep the CLI silent for
+   * far longer than the grace. No deadline may end such a turn: the guard reads
+   * the pending tool call and re-arms instead.
+   */
+  it('never ends a turn while a tool call is still running', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Build and test the app',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord(
+          'msg-work',
+          {
+            type: 'tool_use',
+            id: 'call-bg-1',
+            name: 'Task',
+            input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+          },
+          { type: 'tool_use', id: 'call-bash-1', name: 'Bash', input: { command: 'bun run build' } }
+        ),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      // Every deadline, plus a margin, while the tool runs.
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_MAX_HOLD_MS * 3)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      // The tool finishes, the agent reports, and the turn is over.
+      emitRecords(child, [
+        toolResultRecord('call-bash-1', 'build ok'),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      expect(child.stdin.end).not.toHaveBeenCalled()
+      emitRecords(child, [
+        toolResultRecord('call-bg-1', 'done'),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      expect(child.stdin.end).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A turn blocked on the user is waiting for a person, not wedged. The guard
+   * must not end it, however long the answer takes.
+   */
+  it('never ends a turn that is waiting on the user', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the build in the background',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord('msg-bg', {
+          type: 'tool_use',
+          id: 'call-bg-1',
+          name: 'Task',
+          input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+        }),
+        {
+          type: 'control_request',
+          request_id: 'permission-1',
+          request: {
+            subtype: 'can_use_tool',
+            tool_name: 'Bash',
+            input: { command: 'rm -rf build' }
+          }
+        },
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_MAX_HOLD_MS * 3)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await driver.replyPermission('/project', 'permission-1', 'once', undefined, sessionId)
+      expect(child.stdin.write).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
     child.emit('exit', 0, null)
   })
 
