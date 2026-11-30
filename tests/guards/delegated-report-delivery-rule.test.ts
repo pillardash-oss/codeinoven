@@ -91,18 +91,20 @@ describe('delegated report delivery', () => {
     expect(boot).toContain("this.host.units['delegation-reports'].restoreQueues()")
   })
 
-  it('refuses a pawn spawn that would saturate one account', async () => {
+  it('recommends a pawn batch size per account instead of refusing a spawn', async () => {
     const pawns = await readSource(
       'src/main/chat/chat-engine/chat-engine-assignment-workers/chat-engine-assignment-workers-pawns.ts'
     )
-    // The refusal must run before the thread is created, so a saturated account
-    // costs one tool call instead of a failed run the user has to clean up.
-    expect(pawns).toContain('await this.refuseWhenAccountSaturated(settings)')
-    expect(pawns.indexOf('await this.refuseWhenAccountSaturated(settings)')).toBeLessThan(
+    // The recommendation is read before the thread is created so its note rides
+    // along in the result, and it must never throw: four at a time is advice, and
+    // the spawn the agent asked for still starts.
+    expect(pawns).toContain('await this.pawnBatchRecommendation(settings)')
+    expect(pawns.indexOf('await this.pawnBatchRecommendation(settings)')).toBeLessThan(
       pawns.lastIndexOf('this.host.threadManager.createThread({')
     )
-    expect(pawns).toContain('pawnAdmissionRefusal')
+    expect(pawns).toContain('pawnBatchAdvisory')
     expect(pawns).toContain('assignment_id IS NULL')
+    expect(pawns).not.toContain('refuseWhenAccountSaturated')
   })
 
   it('reports a retry that is days away instead of waiting for it', async () => {

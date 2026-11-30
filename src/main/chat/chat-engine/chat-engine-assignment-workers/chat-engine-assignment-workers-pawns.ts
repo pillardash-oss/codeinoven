@@ -28,7 +28,7 @@ import {
   resolveDelegationTarget
 } from '../../delegation/delegation-target'
 import { awaitDelegationOutcome } from '../../delegation/delegation-report-grace'
-import { pawnAdmissionRefusal } from '../../delegation/pawn-admission'
+import { pawnBatchAdvisory } from '../../delegation/pawn-admission'
 
 /**
  * Where one pawn run happens, so a spawn and a user-requested retry settle the
@@ -238,8 +238,8 @@ export class ChatEnginePawnAgents {
     const pawnId = typeof rawPawnId === 'string' ? rawPawnId.trim() : ''
     const background = input['background'] === true
 
-    const pawn = pawnId
-      ? await this.requirePawnThread(projectId, threadId, pawnId)
+    const spawned = pawnId
+      ? null
       : await this.spawnPawnThread(
           projectId,
           spawner,
@@ -248,6 +248,11 @@ export class ChatEnginePawnAgents {
           purpose,
           instructions
         )
+    const pawn = spawned ? spawned.pawn : await this.requirePawnThread(projectId, threadId, pawnId)
+    // A spawn past the recommended batch of four still starts. The advisory rides
+    // along in every result of this call, including the ones that report hours
+    // later, so the agent batches the next spawn instead of guessing.
+    const batch = spawned?.recommendation ? { recommendation: spawned.recommendation } : {}
     const settings = pawn.settings
     if (!settings) throw new Error('The pawn agent has no model settings.')
 
@@ -376,7 +381,8 @@ export class ChatEnginePawnAgents {
           status: 'completed',
           model: { providerId: settings.providerId, modelId: settings.modelId },
           thinkingLevel: settings.thinkingLevel,
-          output: report
+          output: report,
+          ...batch
         }
       }
       if (verdict !== 'running') {
@@ -404,7 +410,8 @@ export class ChatEnginePawnAgents {
             status: 'running',
             model: { providerId: settings.providerId, modelId: settings.modelId },
             thinkingLevel: settings.thinkingLevel,
-            note: 'The pawn hit a provider error and the app is retrying it, so this is not a failure yet. Its report will steer you when the retry settles; do not re-spawn it.'
+            note: 'The pawn hit a provider error and the app is retrying it, so this is not a failure yet. Its report will steer you when the retry settles; do not re-spawn it.',
+            ...batch
           }
         }
         if (settlement.status === 'completed') {
@@ -416,7 +423,8 @@ export class ChatEnginePawnAgents {
             status: 'completed',
             model: { providerId: settings.providerId, modelId: settings.modelId },
             thinkingLevel: settings.thinkingLevel,
-            output: report
+            output: report,
+            ...batch
           }
         }
         const reason = failure ?? 'The pawn agent session failed.'
@@ -436,7 +444,8 @@ export class ChatEnginePawnAgents {
       status: 'running',
       model: { providerId: settings.providerId, modelId: settings.modelId },
       thinkingLevel: settings.thinkingLevel,
-      note: 'The pawn is still working. Its final report will steer you when it finishes; continue with other work and do not end the turn with nothing to do while it runs.'
+      note: 'The pawn is still working. Its final report will steer you when it finishes; continue with other work and do not end the turn with nothing to do while it runs.',
+      ...batch
     }
   }
 
@@ -1046,7 +1055,7 @@ export class ChatEnginePawnAgents {
     input: Record<string, unknown>,
     purpose: string,
     instructions: string
-  ): Promise<Thread> {
+  ): Promise<{ pawn: Thread; recommendation: string | null }> {
     const target = await this.resolvePawnTarget(projectId, spawnerSettings, input)
     const settings: ThreadSettings = {
       ...target.settings,
@@ -1057,14 +1066,15 @@ export class ChatEnginePawnAgents {
       loopAuditor: undefined,
       reportToCoordinator: undefined
     }
-    // Refuse before a thread exists. The rate limit that stopped eleven pawns in
-    // six seconds belongs to the account, so a twelfth parallel spawn is a run
-    // that fails before its first step; the agent hears why and spreads the work.
-    await this.refuseWhenAccountSaturated(settings)
+    // The batch size is a recommendation, so this never blocks the spawn: a plan
+    // larger than four starts its first four, reads their reports, then starts the
+    // next four. The rate limit that stopped eleven pawns in six seconds belongs
+    // to the account, so the agent is told when it goes past the batch.
+    const recommendation = await this.pawnBatchRecommendation(settings)
     const names = await this.host.storage.getWorkerNames()
     const name = names[randomInt(names.length)] ?? 'agent'
     const label = purpose || instructions.split('\n')[0].slice(0, 60)
-    return this.host.threadManager.createThread({
+    const pawn = await this.host.threadManager.createThread({
       projectId,
       providerId: settings.providerId,
       title: `pawn-${name}: ${label}`.slice(0, 120),
@@ -1081,17 +1091,18 @@ export class ChatEnginePawnAgents {
       coordinatorThreadId: spawner.id,
       userInputLocked: true
     })
+    return { pawn, recommendation }
   }
 
   /**
-   * Refuse a spawn that would put another parallel run on a saturated account.
+   * What to tell the agent when this spawn goes past the recommended batch.
    *
    * The count is read from the threads the app already tracks: a pawn carries its
    * coordinator, and a busy status means its turn is in flight. A read that fails
-   * never refuses a spawn, because a broken count must not block work; only a real
-   * count over the limit does.
+   * never adds a note, because a broken count must not change what the agent
+   * hears; only a real count past the recommendation does. Nothing is refused.
    */
-  async refuseWhenAccountSaturated(settings: ThreadSettings): Promise<void> {
+  async pawnBatchRecommendation(settings: ThreadSettings): Promise<string | null> {
     const result = await this.host.database
       .queryViaWorker(
         `SELECT COUNT(*) AS running FROM threads
@@ -1104,15 +1115,14 @@ export class ChatEnginePawnAgents {
         1
       )
       .catch(() => null)
-    if (!result?.ok) return
+    if (!result?.ok) return null
     const row = (result.rows ?? [])[0] as { running?: number | string } | undefined
     const running = Number(row?.running ?? 0)
-    const refusal = pawnAdmissionRefusal({
+    return pawnBatchAdvisory({
       running: Number.isFinite(running) ? running : 0,
       harnessId: settings.harnessId,
       ...(settings.accountId ? { accountId: settings.accountId } : {})
     })
-    if (refusal) throw new Error(refusal)
   }
 
   /**
