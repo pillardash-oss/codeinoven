@@ -1,21 +1,20 @@
 <script lang="ts">
   import ScopeJobPanel from './ScopeJobPanel.svelte'
   import JobDockRow from '$lib/components/ui/JobDockRow.svelte'
+  import { showsJobChip } from '$lib/components/ui/job-view'
   import { scopeState } from '$lib/stores/scope.svelte'
   import { scopeJobStatusLabel, scopeJobs } from '$lib/stores/scope-jobs.svelte'
   import { APP_SLUG } from '$shared/brand'
 
   const minimized = $derived(
-    scopeJobs.jobs
-      .filter((job) => job.minimized)
-      .map((job) => ({
-        id: job.id,
-        project:
-          scopeState.projectRecords.find((project) => project.id === job.projectId)?.name ?? '',
-        title: job.title,
-        statusLabel: scopeJobStatusLabel(job),
-        status: job.status
-      }))
+    scopeJobs.jobs.filter(showsJobChip).map((job) => ({
+      id: job.id,
+      project:
+        scopeState.projectRecords.find((project) => project.id === job.projectId)?.name ?? '',
+      title: job.title,
+      statusLabel: scopeJobStatusLabel(job),
+      status: job.status
+    }))
   )
 </script>
 
@@ -30,6 +29,7 @@
     {job}
     storageKey={scopeJobs.storageKeyFor(job.id)}
     onMinimize={() => scopeJobs.minimize(job.id)}
+    onBackground={() => scopeJobs.background(job.id)}
     onClose={() => scopeJobs.close(job.id)}
   />
 {/each}

@@ -23,6 +23,25 @@ export class ScopeSwapRefusal extends Error {
   }
 }
 
+/**
+ * Who is changing the thread's scope.
+ *
+ * `user` is a person acting on the board: the composer, a drag, or the Change
+ * Scope dialog. Such a move can be asked for at any moment, and nothing in the
+ * request says the next turn is the one that should start in the new checkout,
+ * so a live thread is refused.
+ *
+ * `agent` is the `cio:scope` tool handing the thread it is running in the
+ * checkout it just built, which is the request that created the isolation in the
+ * first place. It cannot arrive at an arbitrary moment   an agent only acts
+ * inside a turn   and it names the scope the thread is meant to continue in, so
+ * the user-facing refusal would leave every agent-created scope without its
+ * thread while the very turn that asked for isolation kept writing into the
+ * project directory. The running turn keeps the harness root it started with
+ * either way, so the switch lands where the tool says it does: the next turn.
+ */
+export type ScopeSwapInitiator = 'user' | 'agent'
+
 export interface ScopeSwapRuleInput {
   /** The thread as it is stored now, before the move. */
   thread: Pick<Thread, 'scopeBucketId' | 'status'>
@@ -30,6 +49,8 @@ export interface ScopeSwapRuleInput {
   targetBucketId: string
   /** The project's scope board buckets, or an empty list while it is unknown. */
   buckets: readonly ScopeBucket[]
+  /** Who asks for the move. Missing means a person acting on the board. */
+  initiator?: ScopeSwapInitiator
 }
 
 /**
@@ -56,6 +77,12 @@ export interface ScopeSwapRuleInput {
 export function scopeSwapRefusal(input: ScopeSwapRuleInput): string | null {
   const currentBucketId = input.thread.scopeBucketId ?? DEFAULT_SCOPE_BUCKET_ID
   if (input.targetBucketId === currentBucketId) return null
+  // The agent path is not a person acting on the board mid-run: see
+  // {@link ScopeSwapInitiator}. On the board a busy thread is refused because the
+  // move would strand the run in the root it already opened; an agent asking for
+  // its own scope is the request that opened the checkout, and it is told the
+  // switch takes effect from the next turn.
+  if ((input.initiator ?? 'user') === 'agent') return null
   if (!isThreadBusyStatus(input.thread.status)) return null
 
   const current = input.buckets.find((bucket) => bucket.id === currentBucketId)

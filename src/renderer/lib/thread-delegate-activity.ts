@@ -1,6 +1,7 @@
 import {
   isOrchestrationChildThread,
   isPawnWorkerThread,
+  isThreadAwaitingUser,
   isThreadWorking,
   isWorkflowCoordinatorThread,
   type Thread
@@ -33,6 +34,16 @@ interface DelegateActivity {
   childOwners: Set<string>
   /** Assignment ids with at least one working child. */
   workingAssignmentIds: Set<string>
+  /**
+   * Owners holding a child parked on the user.
+   *
+   * A gate inside a hidden worker, auditor or pawn is the user's to answer, and
+   * the child's own row is never drawn: the owner's row is the one that has to
+   * say so, and its own turn may well still be running while its delegate
+   * waits. Collected apart from `workingIds` because the two states are
+   * mutually exclusive in the row's mark   a blocked delegate is not work.
+   */
+  parkedOwners: Set<string>
 }
 
 function buildDelegateActivity(threads: readonly Thread[]): DelegateActivity {
@@ -40,16 +51,19 @@ function buildDelegateActivity(threads: readonly Thread[]): DelegateActivity {
     workingIds: new Set<string>(),
     pawnOwners: new Set<string>(),
     childOwners: new Set<string>(),
-    workingAssignmentIds: new Set<string>()
+    workingAssignmentIds: new Set<string>(),
+    parkedOwners: new Set<string>()
   }
   for (const thread of threads) {
-    if (!isThreadWorking(thread)) continue
-    activity.workingIds.add(thread.id)
     const owner = thread.coordinatorThreadId
     // A thread is never its own delegate: the reference rule excludes the
     // coordinator from its own scan, and a self-parented row would otherwise
     // read as permanently working.
-    if (owner !== undefined && owner !== thread.id) {
+    const hasOwner = owner !== undefined && owner !== thread.id
+    if (isThreadAwaitingUser(thread) && hasOwner) activity.parkedOwners.add(owner)
+    if (!isThreadWorking(thread)) continue
+    activity.workingIds.add(thread.id)
+    if (hasOwner) {
       activity.childOwners.add(owner)
       if (isPawnWorkerThread(thread, owner)) activity.pawnOwners.add(owner)
     }
@@ -105,4 +119,16 @@ export function delegatesWorking(coordinator: Thread, threads: readonly Thread[]
   }
   const assignmentId = coordinator.assignmentId
   return assignmentId !== undefined && activity.workingAssignmentIds.has(assignmentId)
+}
+
+/**
+ * `coordinatorHasParkedDelegates`, answered from the shared index.
+ *
+ * Same answer as the scan, one pass instead of one scan per row: a worker,
+ * auditor or pawn parked on a permission, question or secret is a gate only the
+ * user can open, so the row that owns it must read as needing attention even
+ * while its own turn is still running.
+ */
+export function delegatesAwaitingUser(coordinator: Thread, threads: readonly Thread[]): boolean {
+  return delegateActivityFor(threads).parkedOwners.has(coordinator.id)
 }

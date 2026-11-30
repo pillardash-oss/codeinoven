@@ -123,6 +123,8 @@ Where a pawn runs. With no target named, the pawn inherits everything you are: t
 
 Choosing the shape. Same harness, same account and no larger job than the harness's own sub-agent can carry: use cio_spawn_agent, whose workers stay nested in this harness and cost it nothing outside its own turn. Anything else   another harness, another account, another Oven, or more runs in flight than the four-worker cap   is a pawn. cio_create_assignment stays the tool for work the user wants to monitor and prompt personally.
 
+How many to run at once. Four pawns working at a time on one account is the recommended batch, and it is a recommendation rather than a cap: a larger plan runs in batches, spawning four, reading their reports, then starting the next four. Spawning past four works, but the account's rate limit is shared, so a spawn past the batch comes back with a note saying so and the batch is still the faster shape.
+
 You direct a pawn for as long as it lives: when the user answers, corrects or redirects work a pawn is doing, call this tool again with that pawn's pawn_id and their instruction, and the pawn takes it into the work in progress   never spawn a second pawn because you want to change direction. A pawn inherits the project rules: it must verify its own changes, it must list every file it touched, and it must not commit   committing stays with you, because you review its work before it lands.`,
     inputSchema: PAWN_INPUT_SCHEMA,
     outputSchema: { type: 'object', additionalProperties: true },

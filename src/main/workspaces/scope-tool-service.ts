@@ -6,6 +6,7 @@ import type {
   GitSyncDirection,
   GitSyncPeerTarget,
   GitSyncResult,
+  ManagedWorktreeDescriptor,
   PermissionLevel,
   ScopeAgentConfirmationRequest,
   ScopeBoard,
@@ -21,6 +22,7 @@ import { APP_SCOPE_UTILITY_ID } from '../../lib/utility-ids'
 import { getScopeRootPath } from '../../lib/utils'
 import { ScopeManager } from '../../lib/engines/scope-manager'
 import { ProjectManager } from '../../lib/engines/project-manager'
+import { Logger } from '../system/logger'
 import type { ScopeThreadLifecycle, ScopeWorktreeService } from '../git/scope-worktree-service'
 import { parseScopeToolInput } from './scope-tool/scope-tool-input'
 import type { ScopeSummary, ScopeToolCall } from './scope-tool/scope-tool-types'
@@ -323,6 +325,9 @@ export class ScopeToolService {
     const bucket = this.scopes.createBucket(context.projectId, { name: call.title }).bucket
     const target: ScopeTarget = { projectId: context.projectId, scopeBucketId: bucket.id }
     const runSetup = call.runSetup ?? defaults.runSetupByDefault
+    // Held outside the try so the rollback can take back the checkout this very
+    // call created, however far past it the failure happened.
+    let created: ManagedWorktreeDescriptor | undefined
     try {
       const descriptor = await this.worktrees.createManagedWorktree(
         target,
@@ -335,12 +340,22 @@ export class ScopeToolService {
         },
         this.progressFor(target, call.title)
       )
+      created = descriptor
       // The thread that asked for the scope is the one that should work in it.
+      // The move names the agent as its initiator: the scope-swap rule refuses a
+      // busy thread only when a person moves it on the board, and refusing here
+      // left every agent-created scope without its thread while the turn that
+      // asked for isolation kept writing into the project directory.
       let threadMoved = false
       if (call.attachThread ?? true) {
         const lifecycle = this.options.scopeThreads
         if (lifecycle) {
-          await lifecycle.moveThreadIntoScope(context.projectId, context.threadId, bucket.id)
+          await lifecycle.moveThreadIntoScope(
+            context.projectId,
+            context.threadId,
+            bucket.id,
+            'agent'
+          )
           threadMoved = true
         }
       }
@@ -360,19 +375,49 @@ export class ScopeToolService {
         setupRan: runSetup,
         threadMoved,
         guidance: threadMoved
-          ? 'This thread now works in the new checkout from its next turn. Commit your work there, then bring it back with action "sync_to_main".'
+          ? `This thread's scope is now “${bucket.name}”, and every later turn starts in ${getScopeRootPath(context.projectId, descriptor.directoryName)}. The harness process serving this turn keeps the directory it was started in, so read and write through absolute paths inside that checkout until this turn ends. Commit your work there, then bring it back with action "sync_to_main".`
           : 'The scope is ready. Its branch and threads are on the scope board; move a thread into it there.'
       }
     } catch (cause) {
-      // A worktree that never landed must not leave an empty project-rooted
-      // bucket behind pretending to be a scope.
-      const current = this.scopes
-        .getBoard(context.projectId)
-        .buckets.find((candidate) => candidate.id === bucket.id)
-      if (current && current.root.kind === 'project') {
-        this.scopes.deleteBucket(context.projectId, bucket.id)
-      }
+      // A create that failed after its checkout landed must take that checkout
+      // with it. Leaving a worktree-backed bucket behind put a scope on the board
+      // that no thread works in, and the agent's retry then forked a second
+      // worktree beside it instead of reusing the first.
+      await this.rollBackCreatedScope(target, created, cause)
       throw cause
+    }
+  }
+
+  /**
+   * Undo a scope `create` made, without hiding the failure that asked for it.
+   *
+   * The rollback never replaces the original error: a cleanup that could not
+   * finish is worth a log line, not a second failure the agent has to guess at.
+   */
+  private async rollBackCreatedScope(
+    target: ScopeTarget,
+    created: ManagedWorktreeDescriptor | undefined,
+    cause: unknown
+  ): Promise<void> {
+    try {
+      if (created) {
+        await this.worktrees.discardManagedWorktree(target, created)
+        return
+      }
+      // No checkout landed, so only the bucket this call created can be left
+      // pretending to be a scope.
+      const current = this.scopes
+        .getBoard(target.projectId)
+        .buckets.find((candidate) => candidate.id === target.scopeBucketId)
+      if (current && current.root.kind === 'project') {
+        this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+      }
+    } catch (cleanupError) {
+      Logger.error('Rolling back a failed scope create left state behind', {
+        scopeBucketId: target.scopeBucketId,
+        failure: cause instanceof Error ? cause.message : String(cause),
+        cleanup: cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+      })
     }
   }
 
@@ -426,7 +471,8 @@ export class ScopeToolService {
       await this.options.scopeThreads?.moveThreadIntoScope(
         context.projectId,
         context.threadId,
-        bucket.id
+        bucket.id,
+        'agent'
       )
       threadMoved = this.options.scopeThreads !== undefined
     }
@@ -447,7 +493,7 @@ export class ScopeToolService {
       setupRan: runSetup,
       threadMoved,
       guidance: threadMoved
-        ? 'This thread now works in the scope’s checkout from its next turn. Commit your work there, then bring it back with action "sync_to_main".'
+        ? 'This thread’s scope is now the one with that checkout, and every later turn starts in it. The harness process serving this turn keeps the directory it was started in, so read and write through absolute paths inside the checkout until this turn ends. Commit your work there, then bring it back with action "sync_to_main".'
         : 'The scope works in its new checkout from the next turn of its threads. Commit your work there, then bring it back with action "sync_to_main".'
     }
   }
@@ -676,6 +722,15 @@ export class ScopeToolService {
       throw new TypeError(`Unsupported ${APP_SCOPE_UTILITY_ID} action: ${String(call.action)}`)
     }
     const bucket = this.resolveScope(call.scope, context)
+    // The Default scope is the project-rooted fallback the board cannot exist
+    // without, so it is refused before the challenge is composed: an
+    // `auto_review` user must never be asked to approve an action the engine
+    // answers with "The Default scope cannot be deleted".
+    if (call.action === 'delete_scope' && bucket.id === DEFAULT_SCOPE_BUCKET_ID) {
+      throw new Error(
+        'The Default scope cannot be deleted: it is the project directory and the fallback scope of the board. Rename it, or move its threads to another scope, instead.'
+      )
+    }
     const project = await this.projects.getProject(context.projectId)
     const managed = bucket.root.kind === 'worktree'
     const target: ScopeTarget = { projectId: context.projectId, scopeBucketId: bucket.id }

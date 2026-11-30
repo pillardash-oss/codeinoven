@@ -1,14 +1,53 @@
-import type { PendingAgentQuestionRequest, PermissionRequest } from './types'
+import type { PendingAgentQuestionRequest, PermissionRequest, Thread } from './types'
+
+/** The links that make one thread answerable to another: its owner, or the
+ *  conversation that dispatched it. */
+export type DelegationChainLink = Pick<Thread, 'id' | 'coordinatorThreadId' | 'dispatchOrigin'>
+
+/** How far a delegation chain is walked, so a loop can never hang a read. */
+const MAX_DELEGATION_CHAIN_HOPS = 5
 
 /**
- * The attention a dispatched thread is asking for, as the conversation that
- * dispatched it sees it.
+ * The conversation a delegation chain hangs from: the one a person opened.
  *
- * A dispatched thread never notifies the user and never waits to be found: its
- * question, secret or permission is drawn in the conversation that started the
- * work, as the same card the child thread shows. The card is the app's own, so an
- * answer given in either place settles the one request, and no agent has to relay
- * a decision on the user's behalf.
+ * Two shapes hang work off a thread. A dispatched run records the thread that
+ * asked for it in `dispatchOrigin`, usually in another project. A worker, an
+ * auditor or a pawn carries its owner in `coordinatorThreadId` and lives in that
+ * owner's own project. Either can itself hang from another thread, so the walk
+ * follows whichever link each step has and stops at a thread that has neither.
+ *
+ * That root is where a pending card is drawn and where a notice must land, no
+ * matter how deep the chain goes. The walk is bounded, and a repeated id ends it,
+ * so a chain that loops can never spin.
+ */
+export async function delegationChainRoot<T extends DelegationChainLink>(
+  thread: T,
+  lookup: (threadId: string) => T | null | undefined | Promise<T | null | undefined>
+): Promise<T> {
+  let current = thread
+  const seen = new Set<string>([thread.id])
+  for (let hop = 0; hop < MAX_DELEGATION_CHAIN_HOPS; hop++) {
+    const parentId = current.coordinatorThreadId ?? current.dispatchOrigin?.initiatorThreadId
+    if (parentId === undefined || seen.has(parentId)) return current
+    seen.add(parentId)
+    const parent = await lookup(parentId)
+    if (!parent) return current
+    current = parent
+  }
+  return current
+}
+
+/**
+ * The attention work started from a conversation is asking for, as that
+ * conversation sees it.
+ *
+ * A worker, an auditor, a pawn and a dispatched run have no row the user is
+ * expected to find: an orchestration child never appears in a list at all, and a
+ * dispatched run is not the user's own work. Their question, secret or permission
+ * is drawn in the conversation at the head of their delegation chain, as the same
+ * card the child thread shows. The card is the app's own, so an answer given in
+ * either place settles the one request, and no agent has to relay a decision on
+ * the user's behalf.
  *
  * The mirror is a read, never a copy: `projectId` and `threadId` are the blocked
  * thread's, and every card submits against them, which is what makes the two

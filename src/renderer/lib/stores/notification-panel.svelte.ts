@@ -16,6 +16,7 @@ import {
   type Project,
   type Thread
 } from '$shared/types'
+import { delegationChainRoot } from '$shared/delegated-attention'
 import { assistants } from './assistants.svelte'
 import {
   threadAwaitsIndependentAuditReview,
@@ -778,15 +779,48 @@ class NotificationPanelState {
   }
 
   /** Populate attention notifications from persisted threads on startup. */
-  hydrateFromThreads(threads: Thread[], projects: Project[] = []): void {
+  async hydrateFromThreads(threads: Thread[], projects: Project[] = []): Promise<void> {
     const projectById = new Map(projects.map((project) => [project.id, project]))
+    const threadById = new Map(threads.map((thread) => [thread.id, thread]))
     for (const thread of threads) {
       // Only an unread thread is rebuilt. Reading a thread acknowledges every
       // notice it carried, including a needs-attention one: the parked state is
       // still visible on the thread's own row, and re-raising it here would put
       // a notification the user already read back in front of them on the next
       // scope load or launch.
-      if (isOrchestrationChildThread(thread)) continue
+      if (isOrchestrationChildThread(thread)) {
+        // A hidden worker, auditor or pawn parked on the user is rebuilt against
+        // the conversation that draws its card, exactly as the live notice was
+        // keyed there: its own row is never drawn, so this is the only place its
+        // gate can be announced after a restart.
+        if (thread.read || thread.status !== 'awaiting_approval') continue
+        if (thread.coordinatorThreadId === undefined) continue
+        const owner = await delegationChainRoot(thread, (id) => threadById.get(id))
+        if (owner.id === thread.id) continue
+        const ownerProject = projectById.get(owner.projectId)
+        const ownerIsChat = owner.projectId === INBOX_PROJECT_ID
+        const ownerIsAssistant = owner.projectId === ASSISTANT_SPACE_ID
+        const ownerName = ownerIsChat
+          ? 'Chat'
+          : ownerIsAssistant
+            ? this.assistantThreadSubject(owner, threads) || 'Assistant'
+            : (ownerProject?.name ?? owner.title)
+        this.add({
+          id: `${APP_SLUG}-${owner.projectId}-${owner.id}-delegate-${thread.id}-${thread.status}-${thread.updatedAt}`,
+          kind: 'attention',
+          title: `${ownerName} needs attention`,
+          body: ownerIsAssistant
+            ? `${thread.title} is waiting for your input.`
+            : `${thread.title} is waiting for your input in ${ownerProject?.name ?? ''}.`,
+          projectId: owner.projectId,
+          threadId: owner.id,
+          ...(owner.assistantId ? { assistantId: owner.assistantId } : {}),
+          source: ownerIsChat ? 'chat' : ownerIsAssistant ? 'assistant' : 'project',
+          projectName: ownerProject?.name ?? '',
+          projectColor: ownerProject?.color
+        })
+        continue
+      }
       if (thread.read) continue
 
       const project = projectById.get(thread.projectId)

@@ -185,15 +185,18 @@
         const event = args[0] as AgentEvent | undefined
         if (event && isThreadRequestEvent(event)) void refresh()
       }),
-      // A dispatched thread's own row changes when it parks on a provider wait or
+      // A dispatched run's own row changes when it parks on a provider wait or
       // resumes, and that is the only signal a retry notice has: the row says who
-      // dispatched it, so the update is enough to know whether this is our row.
+      // dispatched it, so the update is enough to know whether this is our row. A
+      // worker, auditor or pawn says who owns it the same way, and its row is the
+      // only place its park is announced.
       subscribe('thread:updated', (...args: unknown[]) => {
         const thread = args[0] as Thread | undefined
         if (!thread) return
         const dispatchedHere = thread.dispatchOrigin?.initiatorThreadId === threadId
+        const ownedHere = thread.coordinatorThreadId === threadId
         const alreadyShown = entries.some((entry) => entry.threadId === thread.id)
-        if (dispatchedHere || alreadyShown) void refresh()
+        if (dispatchedHere || ownedHere || alreadyShown) void refresh()
       })
     ]
     return () => {

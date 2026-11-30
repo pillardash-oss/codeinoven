@@ -13,6 +13,10 @@ import type {
   CliLineParseResult,
   PersistentCliSession
 } from '../../../src/main/drivers/persistent-cli-driver'
+import {
+  CLAUDE_LINGER_CLOSE_GRACE_MS,
+  CLAUDE_LINGER_MAX_HOLD_MS
+} from '../../../src/main/drivers/claude-code/claude-session-state'
 
 const spawnMock = vi.hoisted(() => vi.fn())
 const execFileMock = vi.hoisted(() => vi.fn())
@@ -26,25 +30,51 @@ execFileMock.mockImplementation((_cmd: string, _args: string[], _opts: unknown, 
   callback(null, JSON.stringify({ loggedIn: true }))
 )
 
+/**
+ * One turn's input pipe.
+ *
+ * The write reports through its callback, exactly like the real stream, so a
+ * test can model a payload the harness accepts and one it never takes. `mock`
+ * stays visible on both members because they are stored as spies.
+ */
+class FakeStdin {
+  destroyed = false
+  writableEnded = false
+
+  constructor(private readonly onAccepted: () => void) {}
+
+  write = vi.fn((_input: unknown, callback?: (error?: Error | null) => void) => {
+    // A payload written to an ended stream never arrives, and the real stream
+    // reports that through this callback instead of throwing.
+    if (this.writableEnded || this.destroyed) {
+      callback?.(new Error('write after end'))
+      return
+    }
+    this.onAccepted()
+    callback?.()
+  })
+
+  end = vi.fn(() => {
+    this.writableEnded = true
+  })
+}
+
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter()
   stderr = new EventEmitter()
   authConfirmed = false
-  stdin = {
-    write: vi.fn((_input: unknown) => {
-      // Model the real CLI: the first stream record (message_start) proves
-      // authentication, releasing the credential-refresh gate immediately.
-      if (!this.authConfirmed) {
-        this.authConfirmed = true
-        this.stdout.emit(
-          'data',
-          Buffer.from('{"type":"stream_event","event":{"type":"message_start"}}\n')
-        )
-      }
-    }),
-    end: vi.fn()
-  }
+  stdin = new FakeStdin(() => this.confirmAuthentication())
   killed = false
+
+  /** Model the real CLI: the first stream record proves authentication. */
+  private confirmAuthentication(): void {
+    if (this.authConfirmed) return
+    this.authConfirmed = true
+    this.stdout.emit(
+      'data',
+      Buffer.from('{"type":"stream_event","event":{"type":"message_start"}}\n')
+    )
+  }
 
   kill(): boolean {
     this.killed = true
@@ -75,6 +105,43 @@ async function storage(): Promise<StorageEngine> {
   const instance = new StorageEngine(root)
   await instance.initialize()
   return instance
+}
+
+/** Feed one batch of stream-json records to a fake CLI process. */
+function emitRecords(child: FakeChild, records: Record<string, unknown>[]): void {
+  child.stdout.emit(
+    'data',
+    Buffer.from(
+      records
+        .map((record) => JSON.stringify(record))
+        .join('\n')
+        .concat('\n')
+    )
+  )
+}
+
+/** One assistant record carrying the given tool-use blocks. */
+function assistantToolUseRecord(
+  messageId: string,
+  ...blocks: Record<string, unknown>[]
+): Record<string, unknown> {
+  return {
+    type: 'assistant',
+    session_id: 'native-1',
+    message: { id: messageId, role: 'assistant', content: blocks }
+  }
+}
+
+/** One user record carrying a tool result for `callId`. */
+function toolResultRecord(callId: string, content: string): Record<string, unknown> {
+  return {
+    type: 'user',
+    session_id: 'native-1',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: callId, content }]
+    }
+  }
 }
 
 describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
@@ -139,7 +206,7 @@ describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
       attachments: [],
       userMessageId: 'steer-1'
     })
-    expect(child.stdin.write).toHaveBeenLastCalledWith(
+    expect(child.stdin.write.mock.calls.at(-1)?.[0]).toBe(
       `${JSON.stringify({
         type: 'user',
         message: { role: 'user', content: 'Focus on the renderer' },
@@ -890,6 +957,351 @@ describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
       updatedInput: { answers: { 'Which approach?': 'A' } }
     })
 
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A background agent keeps asking this process for tools long after the
+   * parent turn's result, and every answer travels back on stdin. Closing it
+   * on a silence timer ended that pipe under a live turn, which is what made
+   * each later tool call fail with "AbortError: Stream closed".
+   */
+  it('keeps the turn input open while a background agent can still ask for tools', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the build in the background',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    child.stdout.emit(
+      'data',
+      Buffer.from(
+        [
+          { type: 'system', subtype: 'init', session_id: 'native-1' },
+          {
+            type: 'assistant',
+            session_id: 'native-1',
+            message: {
+              id: 'msg-bg',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'tool_use',
+                  id: 'call-bg-1',
+                  name: 'Task',
+                  input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+                }
+              ]
+            }
+          },
+          { type: 'result', subtype: 'success', session_id: 'native-1' }
+        ]
+          .map((record) => JSON.stringify(record))
+          .join('\n')
+          .concat('\n')
+      )
+    )
+    expect(child.stdin.end).not.toHaveBeenCalled()
+
+    // The agent finishes: its notification ends a turn of its own, and that
+    // result is the first record that proves nothing is left to ask.
+    child.stdout.emit(
+      'data',
+      Buffer.from(
+        [
+          {
+            type: 'user',
+            session_id: 'native-1',
+            message: {
+              role: 'user',
+              content: [{ type: 'tool_result', tool_use_id: 'call-bg-1', content: 'done' }]
+            }
+          },
+          { type: 'result', subtype: 'success', session_id: 'native-1' }
+        ]
+          .map((record) => JSON.stringify(record))
+          .join('\n')
+          .concat('\n')
+      )
+    )
+    expect(child.stdin.end).toHaveBeenCalledOnce()
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A background agent that never reports back leaves the CLI waiting on a
+   * promise nothing will settle: the turn shows working forever. The guard
+   * exists to end exactly that turn, so a silent agent must not hold the pipe.
+   */
+  it('ends a finished turn whose background agent never reports back', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the build in the background',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord('msg-bg', {
+          type: 'tool_use',
+          id: 'call-bg-1',
+          name: 'Task',
+          input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+        }),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      // The result armed the guard but did not close: the agent may still talk.
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_CLOSE_GRACE_MS - 1)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(child.stdin.end).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A tool call in flight is real work, and a build can keep the CLI silent for
+   * far longer than the grace. No deadline may end such a turn: the guard reads
+   * the pending tool call and re-arms instead.
+   */
+  it('never ends a turn while a tool call is still running', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Build and test the app',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord(
+          'msg-work',
+          {
+            type: 'tool_use',
+            id: 'call-bg-1',
+            name: 'Task',
+            input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+          },
+          { type: 'tool_use', id: 'call-bash-1', name: 'Bash', input: { command: 'bun run build' } }
+        ),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      // Every deadline, plus a margin, while the tool runs.
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_MAX_HOLD_MS * 3)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      // The tool finishes, the agent reports, and the turn is over.
+      emitRecords(child, [
+        toolResultRecord('call-bash-1', 'build ok'),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      expect(child.stdin.end).not.toHaveBeenCalled()
+      emitRecords(child, [
+        toolResultRecord('call-bg-1', 'done'),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      expect(child.stdin.end).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A turn blocked on the user is waiting for a person, not wedged. The guard
+   * must not end it, however long the answer takes.
+   */
+  it('never ends a turn that is waiting on the user', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the build in the background',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord('msg-bg', {
+          type: 'tool_use',
+          id: 'call-bg-1',
+          name: 'Task',
+          input: { run_in_background: true, description: 'Long build', prompt: 'build' }
+        }),
+        {
+          type: 'control_request',
+          request_id: 'permission-1',
+          request: {
+            subtype: 'can_use_tool',
+            tool_name: 'Bash',
+            input: { command: 'rm -rf build' }
+          }
+        },
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_MAX_HOLD_MS * 3)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await driver.replyPermission('/project', 'permission-1', 'once', undefined, sessionId)
+      expect(child.stdin.write).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A steer is part of the running turn, so it belongs on that turn's input.
+   * Once the input is closed the words cannot land there any more, and the
+   * message must become a new turn   which respawns the CLI and rebuilds its
+   * whole environment   instead of being written into a pipe nobody reads.
+   */
+  it('starts a fresh turn when a steer lands after the input closed', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Read the project',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: 'sonnet',
+        thinkingLevel: 'medium',
+        permissionLevel: 'auto_review'
+      }
+    })
+    child.stdout.emit(
+      'data',
+      Buffer.from(
+        '{"type":"system","subtype":"init","session_id":"native-1"}\n{"type":"result","subtype":"success","session_id":"native-1"}\n'
+      )
+    )
+    expect(child.stdin.end).toHaveBeenCalledOnce()
+    expect(driver.acceptsSteer(sessionId)).toBe(false)
+    const writesBeforeSteer = child.stdin.write.mock.calls.length
+
+    const next = new FakeChild()
+    spawnMock.mockReturnValue(next as unknown as ChildProcess)
+    await driver.steerPrompt('/project', {
+      sessionId,
+      text: 'Focus on the renderer',
+      attachments: [],
+      userMessageId: 'steer-2'
+    })
+
+    // Nothing went into the dead pipe, and the new turn is a full CLI spawn
+    // that resumes the same native session.
+    expect(child.stdin.write.mock.calls).toHaveLength(writesBeforeSteer)
+    expect(spawnMock).toHaveBeenCalledTimes(2)
+    expect(spawnMock.mock.calls[1]?.[1]).toEqual(
+      expect.arrayContaining(['--input-format', 'stream-json', '--resume', 'native-1'])
+    )
+    expect(next.stdin.write.mock.calls[0]?.[0]).toContain('Focus on the renderer')
+    next.emit('exit', 0, null)
+  })
+
+  /**
+   * A tool the turn can no longer answer must fail as that, within the write
+   * deadline, instead of waiting on a pipe that is gone. The permission card
+   * is reconciled rather than left spinning behind a dead call.
+   */
+  it('fails a permission reply whose turn input is gone', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const events: AgentEvent[] = []
+    driver.onEvent((event) => events.push(event))
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Delete a file',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    child.stdout.emit(
+      'data',
+      Buffer.from(
+        `${JSON.stringify({
+          type: 'control_request',
+          request_id: 'perm-9',
+          session_id: 'native-1',
+          request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm a.txt' } }
+        })}\n`
+      )
+    )
+    const permissionEvent = events.find((event) => event.type === 'permission.asked')
+    if (!permissionEvent || permissionEvent.type !== 'permission.asked')
+      throw new Error('unreachable')
+
+    // The CLI ends its input under the pending prompt: nothing can reach it now.
+    child.stdin.writableEnded = true
+
+    await expect(
+      driver.replyPermission(
+        '/project',
+        permissionEvent.permission.id,
+        'once',
+        undefined,
+        sessionId
+      )
+    ).rejects.toThrow(/no longer pending/i)
     child.emit('exit', 0, null)
   })
 })

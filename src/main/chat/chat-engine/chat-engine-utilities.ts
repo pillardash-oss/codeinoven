@@ -244,16 +244,16 @@ export class ChatEngineUtilities {
     /**
      * Whether this turn belongs to an orchestration session the user opened
      * with `@cio-hey`. `start` is the turn that typed the tag,
-     * `continue` is every later turn of the same thread. Both grant the
-     * workstation tools and add the matching dispatch contract.
+     * `continue` is every later turn of the same thread. Both add the matching
+     * dispatch contract.
      */
     orchestrationSession: 'off' | 'start' | 'continue' = 'off',
     /**
      * Whether this turn may dispatch real work without the orchestration tag.
      * A standing assistant run is the case this exists for: nobody is ever in its
      * thread to type `${CIO_ORCHESTRATE_TAG}`, so its only route to the project the
-     * work belongs to is a dispatch it makes itself. The grant opens the
-     * workstation tools; it never raises the turn's permission level.
+     * work belongs to is a dispatch it makes itself. The grant adds the
+     * delegation contract; it never raises the turn's permission level.
      */
     delegationReach = false,
     /**
@@ -489,12 +489,11 @@ export class ChatEngineUtilities {
           : videoSession === 'continue'
             ? videoSessionContinuation(currentWorkRoot('video', projectId))
             : ''
-      // The orchestration contract is the gate for the workstation tools: it is
-      // what tells the agent the tools exist and how to resolve a request to a
-      // machine, a model and an account before dispatching real work. A thread
-      // running in full access (or Oven Mode, which is above it) reaches the
-      // tools with no tag, so it carries the full-access contract on every turn
-      // the tag did not open.
+      // The orchestration contract is what tells the agent the workstation tools
+      // exist and how to resolve a request to a machine, a model and an account
+      // before dispatching real work. The tools themselves ride every gateway
+      // turn, so the contract is a briefing, not a grant: a full-access thread
+      // carries the matching one on every turn the tag did not open.
       const orchestrationContract =
         orchestrationSession === 'start'
           ? CIO_ORCHESTRATE_START_PROMPT

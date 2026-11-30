@@ -422,7 +422,11 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
   composerStackSlots = $derived.by((): ComposerStackSlot[] => {
     const slots: ComposerStackSlot[] = []
     if (this.assignmentWorkerAttentionItems.length > 0) slots.push('worker')
-    if (this.visibleProviderStatus !== null && !this.coordinatorErrorMatchesAssignmentWorker) {
+    if (
+      this.visibleProviderStatus !== null &&
+      !this.coordinatorErrorMatchesAssignmentWorker &&
+      !this.root.currentWorkingTraceAttribution.pawnCardReportsFailure
+    ) {
       slots.push('provider')
     }
     if (this.root.unmirroredTraceStartTime.compactionInterruptedNotice !== '')

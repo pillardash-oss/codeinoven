@@ -82,7 +82,7 @@
     DEFAULT_SCOPE_BUCKET_ID,
     isOrchestrationChildThread
   } from '$shared/types'
-  import { delegatesWorking } from '$lib/thread-delegate-activity'
+  import { delegatesAwaitingUser, delegatesWorking } from '$lib/thread-delegate-activity'
   import { LOCAL_OVEN_ID } from '$shared/ovens'
   import { dispatchBadgeFor } from './thread-dispatch-badge'
 
@@ -493,6 +493,12 @@
   /** Aggregate child activity onto the Sr. Engineer row   the public source of truth. */
   let delegatedWorkActive = $derived(delegatesWorking(thread, scopeState.allScopeThreads))
 
+  /** Whether a worker, auditor or pawn this thread owns is parked on the user.
+   *  The child has no row of its own, so the gate is reported here, and it
+   *  outranks the thread's own working state: the run it started is standing
+   *  still until the user answers. */
+  let delegatedAwaitingUser = $derived(delegatesAwaitingUser(thread, scopeState.allScopeThreads))
+
   /** Whether this thread's own turn is producing work right now. The one
    *  live-working rule (`isThreadLiveWorking`) keeps a thread parked on the user
    *  out of this, so a permission, question, or secret card never reads as work in
@@ -652,6 +658,12 @@
     if (thread.status === 'failed') return 'error'
     if (thread.status === 'working-paused') return 'working-paused'
     if (thread.status === 'awaiting_approval') return 'approval'
+    // A gate inside a hidden worker, auditor or pawn is the user's to answer,
+    // and this row is the only one that can say so. It comes before the busy
+    // marks on purpose: the thread's own turn is usually still running while it
+    // waits on the blocked delegate, and a spinner there would hide the one
+    // thing the run is standing still for.
+    if (delegatedAwaitingUser) return 'approval'
     if (thread.status === 'spec') return 'spec'
     // An unread side chat must surface even while the parent thread itself is
     // still working: the row keeps pulsing (the busy indicator is independent

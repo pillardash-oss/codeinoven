@@ -333,14 +333,11 @@ export class ChatEngineTurnsSteer {
     const resolved =
       activeBrainstorm ?? (await this.host.resolve(projectId, driverId, threadId, activeAccountId))
     const { driver, projectPath } = resolved
-    // `waiting` is only steerable while the native turn is actually live: a
-    // usage-limit reset wait parks the session in `waiting` with the turn
+    // `waiting` is only steerable while the native turn can still take input:
+    // a usage-limit reset wait parks the session in `waiting` with the turn
     // already torn down, and steering that would lose the message.
-    if (
-      steerSessionState === 'waiting' &&
-      driver.hasActiveTurn !== undefined &&
-      !driver.hasActiveTurn(activeSessionId)
-    ) {
+    const steerableTurn = driver.acceptsSteer ?? driver.hasActiveTurn?.bind(driver)
+    if (steerSessionState === 'waiting' && steerableTurn && !steerableTurn(activeSessionId)) {
       // The native turn is already torn down   deliver as a regular send
       // instead of telling the user the turn "finished".
       return deliverAsRegularSend()
@@ -525,8 +522,14 @@ export class ChatEngineTurnsSteer {
         // driver's own registered-turn probe is authoritative over the cached
         // status, which can lag a compaction or process exit by seconds.
         const state = this.host.sessionStatuses.get(activeSessionId)?.state
-        const turnStillLive = driver.hasActiveTurn
-          ? driver.hasActiveTurn(activeSessionId)
+        // `acceptsSteer` is the authoritative probe here: a harness whose input
+        // pipe is closed can still own a live process, but it can no longer
+        // take the words, so treating it as a live turn rethrew the delivery
+        // error and the message never arrived. A closed pipe means the steer
+        // becomes the next regular turn, which rebuilds the harness first.
+        const steerableTurn = driver.acceptsSteer ?? driver.hasActiveTurn?.bind(driver)
+        const turnStillLive = steerableTurn
+          ? steerableTurn(activeSessionId)
           : state === 'working' || state === 'waiting'
         if (turnStillLive) throw error
         Logger.info('Steer landed on a settled turn   delivering as a regular send:', {

@@ -18,6 +18,7 @@ import type {
   ScopeWorktreeSourceInfo
 } from '../../lib/types'
 import { getScopeRootPath } from '../../lib/utils'
+import type { ScopeSwapInitiator } from '../../lib/thread-scope-swap'
 import { ScopeManager } from '../../lib/engines/scope-manager'
 import { ProjectManager } from '../../lib/engines/project-manager'
 import { runGit, runGitChecked } from './scope-worktree-process'
@@ -85,9 +86,19 @@ export interface ScopeThreadLifecycle {
   ): Promise<{ moved: number; evicted: number }>
   /**
    * Move one thread into a scope bucket. Used when an agent creates a scope for
-   * the work it is already doing, so the next turn runs in the new root.
+   * the work it is already doing, so the next turn runs in the new root, and by
+   * the merge cleanup that hands a merged scope's threads back to Default.
+   *
+   * The initiator travels with the call because the scope-swap rule refuses a
+   * busy thread only when a person moves it on the board; an agent handing its
+   * own thread the checkout it just created names itself and is allowed.
    */
-  moveThreadIntoScope(projectId: string, threadId: string, bucketId: string): Promise<void>
+  moveThreadIntoScope(
+    projectId: string,
+    threadId: string,
+    bucketId: string,
+    initiator: ScopeSwapInitiator
+  ): Promise<void>
 }
 
 export interface ScopeWorktreeServiceOptions {
@@ -903,6 +914,37 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           Logger.error(`Branch removal during scope deletion failed: ${detail}`)
         })
       }
+      this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+    })
+  }
+
+  /**
+   * Take back a managed worktree the same call created and nothing has used yet.
+   *
+   * A scope the agent-facing constraint builds is created for its thread and
+   * then handed that thread. When the second step fails, the checkout has to go
+   * with it: leaving it behind puts a worktree on the board that no thread works
+   * in, and the agent's retry forked a second one beside it, `bun install`
+   * included. So the removal is forceful   nothing of the user's can be inside a
+   * checkout this call has just made   and it takes the `cio/` branch and the
+   * bucket with it.
+   */
+  async discardManagedWorktree(
+    target: ScopeTarget,
+    descriptor: ManagedWorktreeDescriptor
+  ): Promise<void> {
+    await this.enqueue(target.projectId, async () => {
+      const project = await this.requireLocalProject(target.projectId)
+      // The checkout goes first: dropping the bucket while the directory is still
+      // on disk is exactly the orphan this rollback exists to prevent.
+      await removeManagedWorktree(target, descriptor, project.path)
+      await runGit(['branch', '-D', descriptor.branch], {
+        cwd: project.path,
+        timeoutMs: 60_000
+      }).catch((cause) => {
+        const detail = cause instanceof Error ? cause.message : String(cause)
+        Logger.error(`Branch removal during scope rollback failed: ${detail}`)
+      })
       this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
     })
   }

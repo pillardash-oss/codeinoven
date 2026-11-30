@@ -302,8 +302,10 @@
     {/each}
 
     <!-- Provider status   between messages and composer, always visible. A
-         matching bubbled worker error is replaced by the attributed card above. -->
-    {#if board.submitBrainstormDecision.visibleProviderStatus && !board.submitBrainstormDecision.coordinatorErrorMatchesAssignmentWorker && !board.currentWorkingTraceAttribution.independentAuditorChild}
+         matching bubbled worker error is replaced by the attributed card above,
+         and a pawn's failure is read by the coordinated-thread card that takes
+         its composer's place, so its own event must not raise a second one. -->
+    {#if board.submitBrainstormDecision.visibleProviderStatus && !board.submitBrainstormDecision.coordinatorErrorMatchesAssignmentWorker && !board.currentWorkingTraceAttribution.independentAuditorChild && !board.currentWorkingTraceAttribution.pawnCardReportsFailure}
       {@const brokenScopeId = isScopeRootFailure(
         board.submitBrainstormDecision.visibleProviderStatus.issue.message
       )

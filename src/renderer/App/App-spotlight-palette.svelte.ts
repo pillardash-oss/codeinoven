@@ -723,7 +723,7 @@ export class AppSpotlightPalette extends BoardUnit<App> {
       const threadList = await invoke('thread:listRecentPerProject')
       const visibleThreads = threadList.filter((thread) => !thread.archived)
       scopeState.setThreads(visibleThreads)
-      notificationPanelState.hydrateFromThreads(visibleThreads, projectList)
+      void notificationPanelState.hydrateFromThreads(visibleThreads, projectList)
 
       // 3. The selected project's scope board is the visible surface   load it
       //    before warming any provider data.
@@ -757,7 +757,7 @@ export class AppSpotlightPalette extends BoardUnit<App> {
     } catch {
       scopeState.setScopesFromProjects([], new SvelteMap())
       scopeState.clearThreads()
-      notificationPanelState.hydrateFromThreads([])
+      void notificationPanelState.hydrateFromThreads([])
     }
   }
 

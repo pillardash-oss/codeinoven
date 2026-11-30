@@ -245,7 +245,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       // already refills the statuses it can see on its own, and the restored
       // entries merge in whenever the read lands (both paths dedupe on id).
       void notificationPanelState.restoreFromStore()
-      notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
+      void notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
       scopeState.setThreads(uniqueThreads)
       void this.rescueDraftThreads()
       this.root.switcherPanelTabs.sidebar.initExpandedFolders(projectList.filter((p) => !p.hidden))
@@ -387,7 +387,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       this.projects = projectList
       const uniqueThreads = this.uniqueThreadList(threadList)
       this.root.mergeThreadsInList.mergeThreadsInList(uniqueThreads)
-      notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
+      void notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
       this.projectIcons.clear()
       for (const [projectId, iconUrl] of await loadProjectIcons(projectList)) {
         this.projectIcons.set(projectId, iconUrl)

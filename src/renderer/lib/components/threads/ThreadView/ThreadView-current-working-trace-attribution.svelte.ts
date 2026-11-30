@@ -284,6 +284,18 @@ export class ThreadViewCurrentWorkingTraceAttribution extends BoardUnit<ThreadVi
         : 'pawn'
   )
 
+  /**
+   * Whether the pawn's coordinated-thread card is already reporting its failure.
+   *
+   * A pawn answers only to its spawner, and the card that replaces its composer
+   * reads the run's own records and shows the failure with the retry. The
+   * thread's provider card reports the same failure from the live event, so
+   * rendering both put two stacked cards with two retries on one verdict.
+   */
+  pawnCardReportsFailure = $derived(
+    this.inputLockedForComposer && this.coordinatedThreadKind === 'pawn'
+  )
+
   /** The Independent Audit coordinator is the board for a thread that audits
    *  itself, and for the auditor child that thread owns. */
   independentAuditPanelActive = $derived.by(() => {

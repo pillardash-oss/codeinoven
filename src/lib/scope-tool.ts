@@ -48,7 +48,7 @@ Read actions:
 - list, status, conflicts, source_info, detect_adoptable (sourcePath).
 
 Write actions:
-- create: title, baseBranch?, runSetup?, environmentMode? (copy|symlink), setupCommands? ([{executable, args}]), attachThread?, scope?. Without scope it creates a new scope named title, forks the project checkout's current branch unless baseBranch names another, follows the project's worktree defaults, and moves this thread into the new scope unless attachThread is false. With scope it gives that existing project-rooted scope its managed worktree and creates no new scope, so a thread that already works in a scope can continue in a worktree without leaving the board row it belongs to; title is then optional and defaults to the scope name. The Default scope cannot become a worktree, and a scope that already has one must be repaired, synced or detached first.
+- create: title, baseBranch?, runSetup?, environmentMode? (copy|symlink), setupCommands? ([{executable, args}]), attachThread?, scope?. Without scope it creates a new scope named title, forks the project checkout's current branch unless baseBranch names another, follows the project's worktree defaults, and moves this thread into the new scope unless attachThread is false. That move happens immediately even though this turn is still running, so this thread's scope, badges and every later turn start in the checkout; the harness process serving this turn keeps the directory it was started in, so reach the checkout through its absolute path (returned as \`path\`) for the rest of the turn. With scope it gives that existing project-rooted scope its managed worktree and creates no new scope, so a thread that already works in a scope can continue in a worktree without leaving the board row it belongs to; title is then optional and defaults to the scope name. The Default scope cannot become a worktree, and a scope that already has one must be repaired, synced or detached first. A create that fails after its checkout landed removes that checkout, its branch and its scope, so a retry starts clean instead of forking a second worktree.
 - rename (name), pin, unpin, archive, restore.
 - adopt (sourcePath, runSetup?): adopt an existing Git worktree checkout as a managed scope.
 - repair, retry_setup: fix an unhealthy checkout, or re-run its setup commands.
@@ -61,7 +61,7 @@ Use these for the flow the app handed you, and give the user the pull request li
 
 Destructive actions, which challenge before they act:
 - detach_worktree: unregister the checkout and keep the scope.
-- delete_scope (deleteBranch?, threads: move-to-default|delete).
+- delete_scope (deleteBranch?, threads: move-to-default|delete). The Default scope cannot be deleted: it is the project directory and the board's fallback scope, so resolve a different scope first.
 - merge_into_project (target?, mode: merge-keep|merge-delete|merge-move-to-default).
 
 Without confirm true nothing is destroyed: the call returns the preflight plus an explicit challenge. Call again with confirm true only when the user really asked for that exact action. On an auto-review thread the app also asks the user to approve, and live processes in the target scope refuse outright.`

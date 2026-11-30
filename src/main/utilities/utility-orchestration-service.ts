@@ -78,9 +78,10 @@ export interface UtilityTurnRequest {
   videoSession?: VideoSessionMode
   /**
    * Whether this turn belongs to an orchestration session the user opened with
-   * `@cio-hey`. It is the gate for the workstation tools: only a turn
-   * that carries this contract is offered the targets, dispatch and status
-   * operations, so an ordinary chat can never start a run on a machine.
+   * `@cio-hey`. It no longer gates a tool: the workstation and app-control
+   * routes ride every gateway turn. The session decides which orchestration
+   * contract the turn carries, so the agent knows the tools exist and resolves a
+   * request against the real catalog before acting.
    */
   /**
    * Whether this turn runs on Don's own thread. It is the gate for Don's tools:
@@ -97,7 +98,7 @@ export interface UtilityTurnRequest {
   groupChatTurn?: boolean
   orchestrationSession?: OrchestrationSessionMode
   /**
-   * Whether this turn may delegate real work whether or not the user opened a
+   * Whether this turn may delegate real work without the user having opened a
    * session with `@cio-hey`.
    *
    * A standing assistant run is the case this exists for: it belongs to no
@@ -349,13 +350,24 @@ export type SecretRequestExecutor = (
 
 /**
  * Resolves the environment an in-process gateway transport (Pi) applies to its
- * own session at the start of every agent run: the project's ENV files and the
- * thread's collected secrets, which a harness the app spawns per turn receives
- * through its launch environment instead.
+ * own session: the project's ENV files and the thread's collected secrets, which
+ * a harness the app spawns per turn receives through its launch environment.
+ *
+ * A turn-start refresh names no command; a per-command refresh names the command
+ * and the directory it runs in, so an inject rule and a package group can narrow
+ * the values the way they do for a terminal line.
  */
 export type SessionEnvironmentExecutor = (
-  context: SecretRequestContext
+  context: SessionEnvironmentContext
 ) => Promise<Record<string, string>>
+
+/** Which turn is asking, and the command when one is already known. */
+export interface SessionEnvironmentContext extends SecretRequestContext {
+  /** Working directory the command will run in. */
+  cwd?: string
+  /** The command about to run, when the transport announces it first. */
+  command?: string
+}
 
 /** Which turn is asking, so the card is bound to the right thread and session. */
 export interface SecretRequestContext {

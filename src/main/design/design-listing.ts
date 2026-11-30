@@ -6,8 +6,17 @@ import { SERVED_FOLDER_ENTRY_FILE } from '../preview/served-folder'
 
 /** Folder metadata shared by canonical-root discovery and exact registry checks. */
 
-/** Most files scanned for a folder's latest modification time. */
-const MAX_SCANNED_FILES = 50
+/** Most entries inspected for a folder's latest modification time. */
+const MAX_SCANNED_ENTRIES = 400
+
+/**
+ * Deepest subfolder walked for a folder's latest modification time.
+ *
+ * A design writes screens and assets into folders of its own, and a composition
+ * writes exports and renders, so the newest write is often one level or two below
+ * the folder. The walk follows those, and stops rather than reading a whole tree.
+ */
+const MAX_SCANNED_DEPTH = 4
 
 /**
  * Whether a folder holds authored work of this kind at all.
@@ -43,11 +52,32 @@ async function folderStamps(directory: string): Promise<{ createdAt: number; upd
   const info = await stat(directory).catch(() => null)
   let newest = info?.mtimeMs ?? 0
   const createdAt = info && info.birthtimeMs > 0 ? info.birthtimeMs : (info?.ctimeMs ?? 0)
-  const files = await readdir(directory, { withFileTypes: true }).catch(() => [])
-  for (const file of files.slice(0, MAX_SCANNED_FILES)) {
-    if (!file.isFile()) continue
-    const fileInfo = await stat(resolve(directory, file.name)).catch(() => null)
-    if (fileInfo && fileInfo.mtimeMs > newest) newest = fileInfo.mtimeMs
+  // The folder's own stamp does not move when a file inside it is rewritten, and a
+  // design keeps most of its work in subfolders, so the newest write anywhere in the
+  // folder is what "last updated" means. The walk is bounded in both depth and entry
+  // count, because this runs once per folder on every listing and a board sorts them
+  // by the answer: an unbounded walk of a folder full of node_modules would make the
+  // dropdown slow, and the cap is spent on whichever entries it reaches rather than
+  // on an arbitrary first fifty.
+  const pending: Array<{ path: string; depth: number }> = [{ path: directory, depth: 0 }]
+  let scanned = 0
+  while (pending.length > 0 && scanned < MAX_SCANNED_ENTRIES) {
+    const current = pending.pop()!
+    const entries = await readdir(current.path, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (scanned >= MAX_SCANNED_ENTRIES) break
+      scanned += 1
+      const absolute = resolve(current.path, entry.name)
+      if (entry.isDirectory()) {
+        // Dot folders hold tool state, never the work a user just changed.
+        if (entry.name.startsWith('.') || current.depth >= MAX_SCANNED_DEPTH) continue
+        pending.push({ path: absolute, depth: current.depth + 1 })
+        continue
+      }
+      if (!entry.isFile()) continue
+      const fileInfo = await stat(absolute).catch(() => null)
+      if (fileInfo && fileInfo.mtimeMs > newest) newest = fileInfo.mtimeMs
+    }
   }
   return { createdAt: Math.round(createdAt), updatedAt: Math.round(newest) }
 }
