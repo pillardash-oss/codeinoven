@@ -14,9 +14,15 @@
  *   and commits that work. The primary agent commits its own work every     *
  *   time it changes something, with a hash read back from git log.          *
  *                                                                           *
+ *   The user also fixed WHERE that rule lives: the individual tools that     *
+ *   create a delegated agent carry it (spawn_agent, pawn, create_           *
+ *   assignment), and the general behavior prompt never does. The behavior   *
+ *   prompt only talks about committing and validating the agent's own work.  *
+ *                                                                           *
  *   DO NOT: let a delegated agent commit, let a primary agent stop          *
- *   committing its own work, or drop the clarification that keeps the two   *
- *   halves from being read as one.                                          *
+ *   committing its own work, move the delegation rule back into the         *
+ *   behavior prompt, or drop the clarification that keeps the two halves     *
+ *   from being read as one.                                                 *
  *                                                                           *
  ******************************************************************************/
 import { readFile } from 'node:fs/promises'
@@ -44,9 +50,11 @@ const DELEGATION_CLAUSE =
 const PRIMARY_COMMITS_CLAUSE =
   'you are to commit your work every time you make a change, unless otherwise asked not to'
 
-/** Every source that describes creating a sub-agent, worker or pawn. */
+/**
+ * Every source that describes creating a sub-agent, worker or pawn: the
+ * individual tools, never the general behavior prompt.
+ */
 const DELEGATION_SOURCES = [
-  'src/lib/agent-behavior.ts',
   'src/lib/pawn-tools.ts',
   'src/main/drivers/pi/tools/core-tools-events.ts',
   'src/main/drivers/pi/tools/core-tools-subagents.ts',
@@ -68,9 +76,17 @@ describe('commit ownership', () => {
     const prompt = DEFAULT_AGENT_BEHAVIOR_PROMPT
     expect(prompt).toContain('git log -1 --stat')
     expect(prompt).toContain('Never claim a commit you did not make or did not verify')
+    expect(prompt).toContain('Work is not finished until it is committed')
     expect(prompt).toContain('unfinished task, not a delivered one')
     expect(prompt).toContain('the commit is still ahead of you and the turn is not over')
-    expect(prompt.toLowerCase()).toContain(PRIMARY_COMMITS_CLAUSE)
+  })
+
+  it('keeps delegation commit rules out of the general behavior prompt', () => {
+    const prompt = DEFAULT_AGENT_BEHAVIOR_PROMPT.toLowerCase()
+    expect(prompt).not.toContain(DELEGATION_CLAUSE)
+    expect(prompt).not.toContain('not to commit')
+    expect(prompt).not.toContain(PRIMARY_COMMITS_CLAUSE)
+    expect(prompt).not.toContain('delegated agent')
   })
 
   it('state the delegation rule in every place delegation is described', async () => {
