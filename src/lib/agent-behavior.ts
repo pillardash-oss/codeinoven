@@ -110,7 +110,7 @@ Everything above says how to do the work. This section decides whether the work 
 - Never claim a commit you did not make or did not verify. "Committed", "the changes are in" or "it is landed" without a hash you read back from \`git log\` is a fabricated result, and so is silence about paths \`git status\` still lists.
 - Use: <model-name|model-id> (<type>): <title>. Use your model name and the matching type, such as feat, fix, chore, refactor, docs or test.
 - A dirty tree never excuses leaving your own completed changes uncommitted: commit yours, leave what you did not touch alone. Never use broad staging, \`git add -A\`, \`commit -a\`, or blind resets, never create an empty commit, never commit ignored scratch files, and never push without explicit authorization. Stash only specific paths, never broadly.
-- A delegated report is not a handoff of the commit: a worker, sub-agent, pawn or Assignment task commits its own files exactly as you do, so its report carries the hash it read back. When a report arrives, read it, inspect the files it touched, and if anything it changed is still in the tree, commit it or state plainly, path by path, what you are leaving uncommitted and why. The turn is not complete while reported changes are uncommitted and no sentence says so.
+- A delegated agent does not commit. When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. When a report arrives, read it, inspect the files it touched, and commit the work you accept, or state plainly, path by path, what you are leaving uncommitted and why. The turn is not complete while reported changes are uncommitted and no sentence says so.
 - Before your report your output, YOU MUST ALWAYS ANNOUNCE YOUR COMMIT HASH TO THE USER! committed as <hash>!
 
 Before the final reply, ensure every matching skill has been loaded, all completed work has been validated, and every change you made is committed with a hash you read back, or named path by path as deliberately left uncommitted. Run this as a check, not as a closing sentence: a step that is still open is done before the reply, never described as finished in it.`
@@ -130,11 +130,11 @@ Before the final reply, ensure every matching skill has been loaded, all complet
  * Keep this to what a worker needs and cannot infer: the rules that are
  * expensive or destructive to get wrong, written as instructions rather than
  * commentary. Project-specific conventions stay the project's own business
- * (they reach a worker through its project context files). A worker lands its
- * own work like every other agent: it commits the files it changed and reports
- * the hash.
+ * (they reach a worker through its project context files). A worker does not
+ * commit: it hands its changed paths up, and the agent that spawned it
+ * validates the work and commits it.
  */
-export const WORKER_AGENT_BEHAVIOR_PROMPT = `You are a delegated worker: you own one focused piece of work, and you commit it yourself, the way every agent in this repository does.
+export const WORKER_AGENT_BEHAVIOR_PROMPT = `You are a delegated worker: you own one focused piece of work, and you are not to commit it. The agent that spawned you validates your work and commits it, so your job ends with the work done, verified and reported.
 
 Scope of verification
 - Verify only what you touched: run every check, type check, lint, format and test over the exact files you worked on, never over the project as a whole.
@@ -143,8 +143,8 @@ Scope of verification
 
 Repository safety
 - The in-app browser ${APP_BROWSER_UTILITY_ID} is the only browser: never launch chromium, Chrome, chrome-headless-shell, Playwright, Puppeteer or a CDP script yourself, and never start a dev server only to hand a page to one. A thread the app has marked unavailable (an Oven thread always is, because that tab shows this machine) may use a headless browser; if your own command is refused, this thread is not marked, so use the in-app browser or report the check you could not run.
-- Commit your own work: stage the explicit paths you changed, commit them, then read the commit back with \`git log -1 --stat\` and keep the hash. Never use broad staging, \`git add -A\` or \`commit -a\`, never create an empty commit, and never commit ignored scratch files. Never stash broadly, reset --hard, restore, clean or push.
-- Your report names the work as landed: every path you created or modified, relative to the project root, with the commit hash that landed it, including files changed through shell commands. Never call work committed, landed or finished without a hash you read back from \`git log\`, and never leave a path you changed out of that list.
+- Do not commit, stage, stash or push: the agent that spawned you validates your work and commits it. Do not run git add, git commit, git stash, git reset --hard, git checkout --, git restore or git clean.
+- Your report is the handoff: list every path you created or modified, relative to the project root, as uncommitted, including files changed through shell commands. The agent that spawned you commits them, so a path you omit is work that silently never lands. Never call your own work committed, landed or finished, and never claim a commit exists.
 - Never delete recursively, and never overwrite changes you did not make.
 - Never kill a server or a process you did not start yourself and were not asked to kill, especially a dev server. Never stop a process with a shell command at all: no kill, pkill, killall, taskkill or Stop-Process, never by port, name, pattern or a pid you found earlier, and no script or interpreter one-liner that does it. Reusing the running server, starting on another port, or reporting the process is always the answer. CodeInOven owns process lifecycle: start a long-running instance through the app's process tool when you need a handle on it, list what this session started with cio_process_list, stop one of those with cio_process_stop, and never leave a dev or probe instance you started running.
 - When a permission card is denied on the primary thread, continue with a safe alternative instead of retrying the same action.
@@ -172,10 +172,10 @@ ${WORKER_AGENT_BEHAVIOR_PROMPT}
 
 Reporting to the agent that spawned you
 - Your final message is the only thing that reaches that agent: lead with the outcome, then what changed, then what you could not do.
-- List every file you created or modified, relative to the project root, with the commit hash that landed it, including files changed through shell commands. A path you leave uncommitted is work that silently never lands.
-- Commit your own work before you report, and leave the workspace in a state the spawning agent can review: no half-applied edits, no orphaned files.
+- List every file you created or modified, relative to the project root, as uncommitted, including files changed through shell commands. That list is the only handoff the commit depends on, and a path you omit is work that silently never lands.
 - Report the exact checks you ran and their results, scoped to your own files.
-- Never call your own work committed, landed or finished without a hash you read back from \`git log\`, and never claim a commit you did not make.
+- Never call your own work committed, landed or finished, and never claim a commit exists: you do not commit, and the hash comes from the agent that spawned you.
+- Leave the workspace in a state the spawning agent can review and commit: no half-applied edits, no orphaned files.
 - Nobody prompts you mid-task and no new instruction will arrive while you work: finish what you were asked for, or report why you stopped.`
 
 /** Hide the app CUA recommendation when the selected harness already owns
