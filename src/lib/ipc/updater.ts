@@ -28,6 +28,20 @@ export interface UpdaterStatus {
    * into a retry instead of a dead end that only opens About.
    */
   installRetryable?: boolean
+  /**
+   * Epoch ms of the last update check attempt, persisted so About can show when
+   * the app last looked for a release. Absent until the first check of a build
+   * that records it.
+   */
+  lastCheckedAt?: number
+  /**
+   * Epoch ms of the launch that first ran the version now installed. It is
+   * stamped on startup, not at install time, because the version that actually
+   * runs is the only proof the update was applied.
+   */
+  lastUpdatedAt?: number
+  /** The version that release replaced, when the app observed the change. */
+  lastUpdatedFromVersion?: string
 }
 
 /** Release notes of the newest published release for the configured channel. */

@@ -28,6 +28,7 @@ import {
   isRunningNewestBuild,
   selectNightlyChannelRelease
 } from '../../src/main/notifications/updater-install-recovery'
+import { UPDATE_TIMELINE_FILE } from '../../src/main/notifications/updater-timeline'
 
 interface MockAutoUpdater {
   isUpdaterActive: () => boolean
@@ -44,8 +45,11 @@ interface MockAutoUpdater {
   emit: (event: string, ...args: unknown[]) => void
 }
 
-const { autoUpdater, autoUpdaterHandlers, nativeAutoUpdater } = vi.hoisted(() => {
+const { autoUpdater, autoUpdaterHandlers, nativeAutoUpdater, runningVersion } = vi.hoisted(() => {
   const handlers = new Map<string, (...args: unknown[]) => void>()
+  // The version the app reports, mutable so a launch after an update can be
+  // simulated on the update timeline without restarting a process.
+  const runningVersion = { current: '0.1.0' }
   let channel: string | null = null
   const updater = {
     isUpdaterActive: () => true,
@@ -80,7 +84,12 @@ const { autoUpdater, autoUpdaterHandlers, nativeAutoUpdater } = vi.hoisted(() =>
   // Electron's native updater is what Squirrel.Mac itself calls during a
   // dispatched install; the service re-issues a cancelled local transfer there.
   const native = { checkForUpdates: vi.fn(() => Promise.resolve()) }
-  return { autoUpdater: updater, autoUpdaterHandlers: handlers, nativeAutoUpdater: native }
+  return {
+    autoUpdater: updater,
+    autoUpdaterHandlers: handlers,
+    nativeAutoUpdater: native,
+    runningVersion
+  }
 })
 
 vi.mock('electron-updater', () => ({ default: { autoUpdater } }))
@@ -89,7 +98,7 @@ vi.mock('electron', () => ({
   // The updater only runs in a shipped build, so the fixture is one: a
   // development launch (isPackaged without a handed app path) has nothing to
   // update and never reaches these flows.
-  app: { getVersion: () => '0.1.0', isPackaged: true },
+  app: { getVersion: () => runningVersion.current, isPackaged: true },
   autoUpdater: nativeAutoUpdater
 }))
 
@@ -183,6 +192,7 @@ async function flush(): Promise<void> {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  runningVersion.current = '0.1.0'
   autoUpdaterHandlers.clear()
   autoUpdater.quitAndInstall.mockClear()
   autoUpdater.checkForUpdates.mockClear()
@@ -927,5 +937,57 @@ describe('Nightly channel stable crossover', () => {
     expect(isRunningNewestBuild('0.5.65-nightly.2', '0.5.66')).toBe(false)
     expect(isRunningNewestBuild('0.5.66-nightly.5', '0.5.66-nightly.4')).toBe(true)
     expect(isRunningNewestBuild('0.5.66', '0.5.66-nightly.5')).toBe(true)
+  })
+})
+
+describe('UpdaterService update timeline', () => {
+  it('records and persists when a check ran', async () => {
+    const storage = makeStorage()
+    const service = new UpdaterService(storage)
+
+    await service.checkForUpdates(true)
+
+    expect(service.status.lastCheckedAt).toBeTypeOf('number')
+    const stored = storage.files.get(UPDATE_TIMELINE_FILE) as { checkedAt: number } | undefined
+    expect(stored?.checkedAt).toBe(service.status.lastCheckedAt)
+  })
+
+  it('stamps the launch that first runs a new version', async () => {
+    const storage = makeStorage()
+    storage.files.set(UPDATE_TIMELINE_FILE, {
+      version: '0.0.9',
+      checkedAt: null,
+      updatedAt: null,
+      updatedFromVersion: null
+    })
+    const service = new UpdaterService(storage)
+
+    service.start()
+    await flush()
+
+    expect(service.status.lastUpdatedAt).toBeTypeOf('number')
+    expect(service.status.lastUpdatedFromVersion).toBe('0.0.9')
+    const stored = storage.files.get(UPDATE_TIMELINE_FILE) as { version: string }
+    expect(stored.version).toBe('0.1.0')
+    service.stop()
+  })
+
+  it('does not claim an update when the version is unchanged', async () => {
+    const storage = makeStorage()
+    storage.files.set(UPDATE_TIMELINE_FILE, {
+      version: '0.1.0',
+      checkedAt: 1_000,
+      updatedAt: 2_000,
+      updatedFromVersion: '0.0.9'
+    })
+    const service = new UpdaterService(storage)
+
+    service.start()
+    await flush()
+
+    // The earlier stamp is kept, not replaced by this launch.
+    expect(service.status.lastUpdatedAt).toBe(2_000)
+    expect(service.status.lastUpdatedFromVersion).toBe('0.0.9')
+    service.stop()
   })
 })
