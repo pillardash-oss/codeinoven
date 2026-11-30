@@ -622,7 +622,7 @@ export function piCoreToolsSubagentSource(): string {
     const text =
       'Sub-agent done for task ' + record.purpose + ' (' + record.agentId + ', status: ' + record.status + ').' +
       (record.error ? ' Error: ' + record.error : '') +
-      (files.length > 0 ? '\\n\\nFiles it worked on (you are responsible for committing approved work): ' + files.join(', ') : '') +
+      (files.length > 0 ? '\\n\\nFiles it worked on: ' + files.join(', ') : '') +
       '\\n\\nThis is the final output of the sub-agent   use it as you continue your work:\\n\\n' +
       (record.finalOutput || record.output || '(the sub-agent produced no text output)')
     try {
@@ -811,7 +811,7 @@ export function piCoreToolsSubagentSource(): string {
       promptGuidelines: [
         'Scope each worker to the files or area it owns and tell it to verify only those; a project-wide check belongs to the agent that owns the thread.',
         'A piece you delegate must be separable from the work you keep, or you will duplicate each other.',
-        'You do not commit: list every file you and your workers touched in your final message, relative to the project root and marked uncommitted, and the agent that spawned you commits it. Never report work as committed, landed or finished without a hash read back from git log, and never leave a reported path uncommitted without saying so.'
+        'Commit your own work: stage the explicit paths you and your workers changed, commit them, read the hash back from git log, and name both the commit and every path in your final message. Never report work as committed, landed or finished without a hash you read back from git log, and never leave a reported path uncommitted without saying so.'
       ],
       parameters: Type.Object({
         purpose: Type.String({
@@ -1389,7 +1389,8 @@ export function piCoreToolsSubagentSource(): string {
       'You are reachable while you work: ${CIO_AGENT_MESSAGE_TOOL_NAME} sends to "primary" or to a sibling worker id, and a message that arrives mid-run is part of the job you already have, not a new one.',
       'You may delegate one separable piece of your own work with ${CIO_SPAWN_AGENT_TOOL_NAME}; it runs inline and hands its report back to you. Never delegate the whole job, and never to dodge the four-worker ceiling.',
       'Work autonomously and do not ask the user questions. Permission requests for destructive actions are surfaced to the user on the primary thread.',
-      'Your final message MUST list every file you created or modified (relative to the project root), including files changed through shell commands   the primary agent is responsible for committing the work and needs this list.',
+      'Commit the files you changed before you finish: stage their explicit paths, commit them, and read the hash back from git log.',
+      'Your final message MUST list every file you created or modified (relative to the project root), including files changed through shell commands, with the commit hash that landed it.',
       '',
       // The app-owned contract reaches a worker here and nowhere else: a worker
       // is a nested session built from its own resource loader, so the
@@ -1422,7 +1423,8 @@ export function piCoreToolsSubagentSource(): string {
       'The user does not chat with you directly: your final message is returned to the primary agent, which reports to the user.',
       'You are reachable while you work: ${CIO_AGENT_MESSAGE_TOOL_NAME} sends to "primary" or to a sibling worker id, and a message that arrives mid-run is part of the job you already have, not a new one.',
       'Work autonomously and do not ask the user questions. Permission requests for destructive actions are surfaced to the user on the primary thread.',
-      'Your final message MUST list every file you created or modified (relative to the project root), including files changed through shell commands   the primary agent is responsible for committing the work and needs this list.',
+      'Commit everything you changed in this continuation before you finish: stage their explicit paths, commit them, and read the hash back from git log.',
+      'Your final message MUST list every file you created or modified (relative to the project root), including files changed through shell commands, with the commit hash that landed it.',
       '',
       CIO_WORKER_CONTRACT,
       '',
@@ -1533,7 +1535,7 @@ export function piCoreToolsSubagentSource(): string {
     name: '${CIO_SPAWN_AGENT_TOOL_NAME}',
     label: 'Spawn a sub-agent',
     description:
-      'Spawn a sub-agent worker thread that executes one focused task (explore, implementation, tests, cleanup, documentation, or any custom purpose) and returns only its final result, keeping its transcript out of your context. By default, unless the user explicitly asks you to use sub-agents differently, delegate any task that can run in parallel with your own work to a sub-agent: explore or research a topic while you continue working, hand off long-running work so you can proceed without waiting and without polluting your context, and once your own work is done, spawn a sub-agent to run the checks for the files you touched (lint, typecheck, tests) so the work finishes faster. Every worker you spawn is listed on the spawn board of this thread and can open the thread that spawned it, so delegate in whatever shape the work needs instead of forcing one arrangement. Workers are addressable while they run and may delegate a piece of their own work further: reach one with ${CIO_AGENT_MESSAGE_TOOL_NAME} instead of respawning it to change direction. Run several sub-agents concurrently with background:true; each one automatically steers you a notification with its final output the moment it finishes, so you can keep working and act on results as they land. Omit background to block until the sub-agent finishes and returns its result directly; use that whenever you need the output before proceeding. You must never end your turn while any sub-agent is still running, regardless of outcome; workers report every file they touched because you are responsible for committing approved work. At most four sub-agents run at once and anything past that is refused, so queue the rest behind the cap. Only when the work genuinely needs five or more worker runs in flight at the same time and waiting for a free slot would stall it, when the work has to run on another harness, another account or another Oven (a sub-agent is always this harness on this account), or when the user explicitly asks for pawns, hand the overflow to pawn agents (${PAWN_AGENT_TOOL_NAME})   up to four working at a time on one account, with the next batch started as the current one reports   instead of splitting the fan-out. When the user asks to split work across workers and wants to prompt or steer those workers themselves, use ${CREATE_ASSIGNMENT_TOOL_NAME} instead: an Assignment gives each worker a thread the user can direct independently, while a sub-agent only reports back to you.',
+      'Spawn a sub-agent worker thread that executes one focused task (explore, implementation, tests, cleanup, documentation, or any custom purpose) and returns only its final result, keeping its transcript out of your context. By default, unless the user explicitly asks you to use sub-agents differently, delegate any task that can run in parallel with your own work to a sub-agent: explore or research a topic while you continue working, hand off long-running work so you can proceed without waiting and without polluting your context, and once your own work is done, spawn a sub-agent to run the checks for the files you touched (lint, typecheck, tests) so the work finishes faster. Every worker you spawn is listed on the spawn board of this thread and can open the thread that spawned it, so delegate in whatever shape the work needs instead of forcing one arrangement. Workers are addressable while they run and may delegate a piece of their own work further: reach one with ${CIO_AGENT_MESSAGE_TOOL_NAME} instead of respawning it to change direction. Run several sub-agents concurrently with background:true; each one automatically steers you a notification with its final output the moment it finishes, so you can keep working and act on results as they land. Omit background to block until the sub-agent finishes and returns its result directly; use that whenever you need the output before proceeding. You must never end your turn while any sub-agent is still running, regardless of outcome; workers commit their own files and report every file they touched with the hash that landed it. At most four sub-agents run at once and anything past that is refused, so queue the rest behind the cap. Only when the work genuinely needs five or more worker runs in flight at the same time and waiting for a free slot would stall it, when the work has to run on another harness, another account or another Oven (a sub-agent is always this harness on this account), or when the user explicitly asks for pawns, hand the overflow to pawn agents (${PAWN_AGENT_TOOL_NAME})   up to four working at a time on one account, with the next batch started as the current one reports   instead of splitting the fan-out. When the user asks to split work across workers and wants to prompt or steer those workers themselves, use ${CREATE_ASSIGNMENT_TOOL_NAME} instead: an Assignment gives each worker a thread the user can direct independently, while a sub-agent only reports back to you.',
     promptSnippet: 'Spawn sub-agent worker threads for focused or parallelizable tasks (explore, implement, tests, cleanup, docs)',
     promptGuidelines: CIO_SUBAGENT_PROMPT_GUIDELINES,
     parameters: Type.Object({
@@ -1542,7 +1544,7 @@ export function piCoreToolsSubagentSource(): string {
       }),
       instructions: Type.String({
         description:
-          'The complete, self-contained task instructions for the sub-agent. It inherits the project rules: name the files it owns, scope its verification to those files, and leave committing to the primary agent.'
+          'The complete, self-contained task instructions for the sub-agent. It inherits the project rules: name the files it owns, scope its verification to those files, and tell it to commit its own work and report the hash.'
       }),
       model: Type.Optional(
         Type.String({
@@ -1646,7 +1648,7 @@ export function piCoreToolsSubagentSource(): string {
     name: '${CIO_AGENT_OUTPUT_TOOL_NAME}',
     label: 'Read sub-agent output',
     description:
-      'Read the final output of sub-agent worker threads, keyed by agent id. Pass the ids you actually need (from ${CIO_SPAWN_AGENT_TOOL_NAME} or ${CIO_AGENT_STATUS_TOOL_NAME}); each finished worker returns its final message, and each still-running one is reported back so you can wait and ask again. This is the on-demand output channel   ${CIO_AGENT_STATUS_TOOL_NAME} deliberately returns no output   and a worker final message lists the files it changed, which you are responsible for committing.',
+      'Read the final output of sub-agent worker threads, keyed by agent id. Pass the ids you actually need (from ${CIO_SPAWN_AGENT_TOOL_NAME} or ${CIO_AGENT_STATUS_TOOL_NAME}); each finished worker returns its final message, and each still-running one is reported back so you can wait and ask again. This is the on-demand output channel   ${CIO_AGENT_STATUS_TOOL_NAME} deliberately returns no output   and a worker final message lists the files it changed with the commit hash that landed them.',
     promptSnippet: 'Read the final output of finished sub-agent threads as agentId -> output pairs',
     promptGuidelines: [
       'After ${CIO_AGENT_STATUS_TOOL_NAME} reports a sub-agent as completed or error, read what it actually produced with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids) before you continue or commit; never guess a sub-agent result.',

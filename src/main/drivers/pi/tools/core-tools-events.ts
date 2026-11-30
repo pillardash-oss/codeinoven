@@ -172,7 +172,7 @@ export function piCoreToolsEventsSource(): string {
             content:
               'Your turn ended while sub-agents are still running: ' +
               running.join(', ') +
-              '. Do not finish your work yet. Call ${CIO_AGENT_STATUS_TOOL_NAME} with wait:true (or omit agent_id to cover them all) to let them finish, read each finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids), and incorporate every result   successful or failed   before ending your turn. Sub-agents report the files they changed; you are responsible for committing approved work.',
+              '. Do not finish your work yet. Call ${CIO_AGENT_STATUS_TOOL_NAME} with wait:true (or omit agent_id to cover them all) to let them finish, read each finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids), and incorporate every result   successful or failed   before ending your turn. Sub-agents commit their own files and report the hash with every path they changed, so a report you cannot find in git log is work you still have to commit.',
             display: false
           },
           { triggerTurn: true }

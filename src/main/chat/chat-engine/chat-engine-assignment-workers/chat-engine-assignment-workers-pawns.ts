@@ -595,7 +595,7 @@ export class ChatEnginePawnAgents {
       `You are a CodeInOven pawn agent: an independent worker thread spawned by the agent working on thread ${spawnerThreadId}, and you answer to that agent alone.`,
       purpose ? `Purpose: ${purpose}.` : '',
       `You run on ${settings.harnessId}${settings.ovenId === spawnerSettings?.ovenId ? '' : ` on the Oven ${settings.ovenId}`}, which may be a different harness from the agent that spawned you. Nothing about your instructions changes because of that: work in this checkout, use this harness's own tools, and report back the same way.`,
-      'The user cannot prompt you and does not answer you. Work autonomously, do not ask the user questions, and do not commit: the agent that spawned you reviews your work and commits it. Your report lists every path you changed as uncommitted, because that list is the only thing its commit can rely on.',
+      'The user cannot prompt you and does not answer you. Work autonomously, do not ask the user questions, and commit your own work before you report: the agent that spawned you reviews it, and your report lists every path you changed with the commit hash that landed it.',
       isUnrestrictedLevel(settings.permissionLevel)
         ? 'You have full access to this project.'
         : 'Destructive actions need approval, which is surfaced on the thread that spawned you.',
@@ -1261,7 +1261,7 @@ export class ChatEnginePawnAgents {
     const text = [
       `Pawn agent ${pawn.title} finished its task.`,
       purpose ? `Purpose: ${purpose}.` : '',
-      'Read its report, inspect the files it touched, and commit the work you accept: a pawn never commits, so the commit is yours or nobody makes it. If you leave any reported path uncommitted, name every one of those paths and say why.',
+      'Read its report, inspect the files it touched, and confirm its commits: the pawn commits its own work, so every path it reports must carry a hash you can find in git log. If you leave any reported path uncommitted, commit it or name every one of those paths and say why.',
       output || 'The pawn agent returned no message.',
       retryNote
     ]
