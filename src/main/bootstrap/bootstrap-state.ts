@@ -43,6 +43,7 @@ import type { SearchService } from '../search/search-service'
 import type { ProjectFilesService } from '../editor/project-files-service'
 import type { PrototypePreviewService } from '../prototypes/prototype-preview-service'
 import type { DirectoryPreviewService } from '../preview/directory-preview-service'
+import type { ArtifactPreviewService } from '../artifacts/artifact-preview-service'
 import type { BackgroundLifecycleService } from '../system/background-lifecycle-service'
 import type { PowerMonitorService } from '../system/power-monitor-service'
 
@@ -152,6 +153,8 @@ export interface BootstrapState {
   prototypePreviewService: PrototypePreviewService | null
   /** Loopback static servers behind the file tree's "Open in browser" action. */
   directoryPreviewService: DirectoryPreviewService | null
+  /** Loopback origin holding inline artifacts opened in the thread browser. */
+  artifactPreviewService: ArtifactPreviewService | null
   /**
    * Background mode: stay-alive decision, menu bar icon, window attach/teardown,
    * instance role, and headless boot. Constructed in the bootstrap, not here.
@@ -237,6 +240,7 @@ export function createBootstrapState(): BootstrapState {
     unregisterSearchIpc: null,
     prototypePreviewService: null,
     directoryPreviewService: null,
+    artifactPreviewService: null,
     backgroundLifecycle: null,
     powerMonitorService: null,
     parkingForBackground: false,

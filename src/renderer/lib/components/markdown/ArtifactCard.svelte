@@ -5,9 +5,12 @@
   import CioEye from '@pdslng/cio-icon/CioEye.svelte'
   import CioMarquee from '@pdslng/cio-icon/CioMarquee.svelte'
   import CioMaximize from '@pdslng/cio-icon/CioMaximize.svelte'
+  import CioThreadBrowser from '@pdslng/cio-icon/CioThreadBrowser.svelte'
   import CioWrapText from '@pdslng/cio-icon/CioWrapText.svelte'
   import { onDestroy } from 'svelte'
+  import { toast } from 'svelte-sonner'
   import { artifactKeyFor, artifactReferenceKind } from '$lib/artifact-element-reference'
+  import { openArtifactInThreadBrowser } from '$lib/open-artifact-in-browser'
   import { responseReferencesState } from '$lib/stores/response-references.svelte'
   import { artifactElementFocusState } from '$lib/stores/artifact-element-focus.svelte'
   import ArtifactInspector from './ArtifactInspector.svelte'
@@ -40,6 +43,8 @@
   let showSource = $state(false)
   /** The inspect toggle the user flipped; a composer jump arms it too. */
   let manualInspecting = $state(false)
+  /** The thread browser is being handed this artifact; the action waits on it. */
+  let openingInBrowser = $state(false)
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined
 
   /**
@@ -181,6 +186,34 @@
     const wasInspecting = inspecting
     releaseFocusRequest()
     manualInspecting = !wasInspecting
+  }
+
+  /**
+   * Hand this artifact to the thread browser as a page of its own.
+   *
+   * The viewer closes behind it: the artifact is now a tab in the conversation's
+   * browser, which is the surface the user just asked for, so keeping the modal
+   * over it would only cover the result.
+   */
+  async function openInThreadBrowser(): Promise<void> {
+    const scope = annotationScope
+    if (!scope || openingInBrowser) return
+    openingInBrowser = true
+    try {
+      if (!(await openArtifactInThreadBrowser(kind, code, scope))) {
+        toast.error('The artifact could not be opened in the thread browser')
+        return
+      }
+      closeViewer()
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : 'The artifact could not be opened in the thread browser'
+      )
+    } finally {
+      openingInBrowser = false
+    }
   }
 </script>
 
@@ -351,6 +384,20 @@
   </button>
 {/snippet}
 
+{#snippet openInBrowserAction()}
+  <button
+    type="button"
+    class="flex h-7 items-center gap-1.5 border border-border px-2.5 text-xs font-medium text-muted transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-50"
+    disabled={openingInBrowser}
+    title="Open {label} in the thread browser"
+    aria-label="Open {label} in the thread browser"
+    onclick={() => void openInThreadBrowser()}
+  >
+    <CioThreadBrowser size={14} />
+    <span>Open in browser</span>
+  </button>
+{/snippet}
+
 {#snippet viewerActions()}
   <div class="flex items-center gap-1.5">
     <div
@@ -362,6 +409,9 @@
     </div>
     {#if canInspect}
       {@render inspectAction()}
+    {/if}
+    {#if annotationScope}
+      {@render openInBrowserAction()}
     {/if}
   </div>
 {/snippet}

@@ -273,6 +273,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     { registerSpeechIpc },
     { PrototypePreviewService },
     { DirectoryPreviewService },
+    { ArtifactPreviewService },
     { ForeignRunService },
     { CrossInstanceThreadService },
     { ThreadTransferService },
@@ -311,6 +312,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     import('../ipc/speech-ipc'),
     import('../prototypes/prototype-preview-service'),
     import('../preview/directory-preview-service'),
+    import('../artifacts/artifact-preview-service'),
     import('../chat/foreign-run-service'),
     import('../chat/cross-instance-thread-service'),
     import('../chat/thread-transfer-service'),
@@ -912,6 +914,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   }
   await loadProjectWorkRoots(database)
   state.directoryPreviewService = new DirectoryPreviewService()
+  state.artifactPreviewService = new ArtifactPreviewService()
   // The in-app browser only navigates http(s), and a chat's own folder has no
   // server, so a page a chat wrote had no URL to open. The same loopback preview
   // server design and video already use now also serves a conversation's mount
@@ -1194,6 +1197,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     githubAuthService,
     skillUpdates: skillUpdateService,
     directoryPreviewService: state.directoryPreviewService,
+    artifactPreviewService: state.artifactPreviewService ?? undefined,
     prototypePreviewService: state.prototypePreviewService ?? undefined,
     powerWakeService: state.powerWakeService,
     backgroundLifecycle: state.backgroundLifecycle ?? undefined,
