@@ -9,6 +9,7 @@
    */
   import GitPullJobPanel from './GitPullJobPanel.svelte'
   import JobDockRow from '$lib/components/ui/JobDockRow.svelte'
+  import { showsJobChip } from '$lib/components/ui/job-view'
   import { gitPullJobs } from '$lib/stores/git-pull-jobs.svelte'
   import { gitPullJobStatusLabel } from './git-pull-copy'
   import { scopeState } from '$lib/stores/scope.svelte'
@@ -19,15 +20,13 @@
   }
 
   const minimized = $derived(
-    gitPullJobs.jobs
-      .filter((job) => job.minimized)
-      .map((job) => ({
-        id: job.id,
-        project: projectName(job.projectId),
-        title: `Pull ${job.remote}/${job.branch}`,
-        statusLabel: gitPullJobStatusLabel(job),
-        status: job.status
-      }))
+    gitPullJobs.jobs.filter(showsJobChip).map((job) => ({
+      id: job.id,
+      project: projectName(job.projectId),
+      title: `Pull ${job.remote}/${job.branch}`,
+      statusLabel: gitPullJobStatusLabel(job),
+      status: job.status
+    }))
   )
 </script>
 
@@ -36,6 +35,7 @@
     {job}
     storageKey={gitPullJobs.storageKeyFor(job.id)}
     onMinimize={() => gitPullJobs.minimize(job.id)}
+    onBackground={() => gitPullJobs.background(job.id)}
     onClose={() => gitPullJobs.close(job.id)}
   />
 {/each}

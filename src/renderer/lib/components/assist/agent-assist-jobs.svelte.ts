@@ -22,6 +22,14 @@ export interface AgentAssistJob {
   status: JobStatus
   error: string | null
   minimized: boolean
+  /**
+   * Whether the user sent this handoff to the background.
+   *
+   * A handoff with a thread is dismissed instead (the thread reports the run),
+   * so this only covers one that has no surface of its own yet: the panel
+   * closes, no chip shows while it works, and the chip appears once it settles.
+   */
+  backgrounded: boolean
   started: boolean
   /**
    * True while this job's thread holds a brief the user has not sent yet.
@@ -99,6 +107,7 @@ class AgentAssistJobs {
       status: 'running',
       error: null,
       minimized: false,
+      backgrounded: false,
       started: false,
       awaitingSend: false,
       tools: []
@@ -137,7 +146,12 @@ class AgentAssistJobs {
   }
 
   minimize(id: string): void {
-    this.patch(id, { minimized: true })
+    this.patch(id, { minimized: true, backgrounded: false })
+  }
+
+  /** Close the panel without a chip; the chip appears once the handoff settles. */
+  background(id: string): void {
+    this.patch(id, { minimized: false, backgrounded: true })
   }
 
   /**
@@ -155,7 +169,7 @@ class AgentAssistJobs {
     this.releaseWatchers()
   }
   expand(id: string): void {
-    this.patch(id, { minimized: false })
+    this.patch(id, { minimized: false, backgrounded: false })
   }
   close(id: string): void {
     this.clearPromptWait(id)
@@ -290,8 +304,15 @@ class AgentAssistJobs {
 
   private patch(id: string, patch: Partial<AgentAssistJob>): void {
     const job = this.jobs.find((entry) => entry.id === id)
-    if (job && job.status === 'running') Object.assign(job, patch)
-    else if (job && 'minimized' in patch) job.minimized = patch.minimized ?? false
+    if (!job) return
+    if (job.status === 'running') {
+      Object.assign(job, patch)
+      return
+    }
+    // A settled job only takes the panel state: where it sits in the dock is
+    // still the user's to change, and nothing about the run can move any more.
+    if (patch.minimized !== undefined) job.minimized = patch.minimized
+    if (patch.backgrounded !== undefined) job.backgrounded = patch.backgrounded
   }
 
   private finish(id: string, status: JobStatus, error: string | null = null): void {

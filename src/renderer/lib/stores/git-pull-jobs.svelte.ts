@@ -37,6 +37,11 @@ export interface GitPullJob {
   /** The refusal or the failure that stopped the run, or null. */
   error: string | null
   minimized: boolean
+  /**
+   * Whether the user sent this pull to the background: the panel is closed and
+   * shows no chip while the run works, and the chip appears once it settles.
+   */
+  backgrounded: boolean
   startedAt: number
   finishedAt: number | null
 }
@@ -77,6 +82,7 @@ class GitPullJobStore {
       result: null,
       error: null,
       minimized: false,
+      backgrounded: false,
       startedAt: Date.now(),
       finishedAt: null
     }
@@ -86,11 +92,16 @@ class GitPullJobStore {
   }
 
   minimize(id: string): void {
-    this.#patch(id, { minimized: true })
+    this.#patch(id, { minimized: true, backgrounded: false })
   }
 
   expand(id: string): void {
-    this.#patch(id, { minimized: false })
+    this.#patch(id, { minimized: false, backgrounded: false })
+  }
+
+  /** Close the panel without a chip; the chip appears once the pull settles. */
+  background(id: string): void {
+    this.#patch(id, { minimized: false, backgrounded: true })
   }
 
   /** Dismiss a finished job. A running one only ever minimizes. */

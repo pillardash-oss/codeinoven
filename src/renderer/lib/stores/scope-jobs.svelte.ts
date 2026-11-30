@@ -143,6 +143,15 @@ export interface ScopeJob {
   /** Merge runs only: the disposition and the target's name, for the panel copy. */
   merge: { mode: ScopeMergeMode; targetLabel: string } | null
   minimized: boolean
+  /**
+   * Whether the user sent this run to the background.
+   *
+   * Minimizing docks the run: the panel collapses and its chip is in the dock
+   * row right away. Sending it to the background is the stronger gesture: the
+   * panel closes and stays closed with no chip while the run works, and the
+   * chip appears once it settles so the outcome is still within reach.
+   */
+  backgrounded: boolean
   startedAt: number
   finishedAt: number | null
   /** Optional handoff from a completed background preparation job. */
@@ -432,17 +441,23 @@ class ScopeJobStore {
       activeStepId: job.steps[0]?.id ?? null,
       stage: null,
       finishedAt: null,
-      minimized: false
+      minimized: false,
+      backgrounded: false
     })
     void run()
   }
 
   minimize(id: string): void {
-    this.#patch(id, { minimized: true })
+    this.#patch(id, { minimized: true, backgrounded: false })
   }
 
   expand(id: string): void {
-    this.#patch(id, { minimized: false })
+    this.#patch(id, { minimized: false, backgrounded: false })
+  }
+
+  /** Close the panel without a chip; the chip appears once the run settles. */
+  background(id: string): void {
+    this.#patch(id, { minimized: false, backgrounded: true })
   }
 
   /** Dismiss a finished job. A running job only ever minimizes. */
@@ -719,6 +734,7 @@ class ScopeJobStore {
       conflictFiles: [],
       merge: input.merge ?? null,
       minimized: input.minimized ?? false,
+      backgrounded: false,
       startedAt: Date.now(),
       finishedAt: null
     }

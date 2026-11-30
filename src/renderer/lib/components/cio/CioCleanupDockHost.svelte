@@ -9,19 +9,18 @@
    */
   import CioCleanupJobPanel, { cioCleanupStatusLabel } from './CioCleanupJobPanel.svelte'
   import JobDockRow from '$lib/components/ui/JobDockRow.svelte'
+  import { showsJobChip } from '$lib/components/ui/job-view'
   import { cioCleanupStore } from '$lib/stores/cio-cleanup.svelte'
   import { APP_SLUG } from '$shared/brand'
 
   const minimized = $derived(
-    cioCleanupStore.jobs
-      .filter((job) => job.minimized)
-      .map((job) => ({
-        id: job.id,
-        project: '',
-        title: 'CIO Cleanup',
-        statusLabel: cioCleanupStatusLabel(job.progress),
-        status: job.status
-      }))
+    cioCleanupStore.jobs.filter(showsJobChip).map((job) => ({
+      id: job.id,
+      project: '',
+      title: 'CIO Cleanup',
+      statusLabel: cioCleanupStatusLabel(job.progress),
+      status: job.status
+    }))
   )
 </script>
 
@@ -30,6 +29,7 @@
     {job}
     storageKey={cioCleanupStore.storageKeyFor(job.id)}
     onMinimize={() => cioCleanupStore.minimize(job.id)}
+    onBackground={() => cioCleanupStore.background(job.id)}
     onClose={() => cioCleanupStore.close(job.id)}
   />
 {/each}

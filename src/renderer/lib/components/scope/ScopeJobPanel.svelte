@@ -22,10 +22,11 @@
     job: ScopeJob
     storageKey: string
     onMinimize: () => void
+    onBackground: () => void
     onClose: () => void
   }
 
-  let { job, storageKey, onMinimize, onClose }: Props = $props()
+  let { job, storageKey, onMinimize, onBackground, onClose }: Props = $props()
 
   const running = $derived(job.status === 'running')
   const done = $derived(job.status === 'succeeded')
@@ -142,7 +143,9 @@
   error={job.error}
   {note}
   minimized={job.minimized}
+  backgrounded={job.backgrounded}
   {onMinimize}
+  {onBackground}
   {onClose}
   {storageKey}
   actionLabel={canRetry ? 'Try again' : done ? job.action?.label : undefined}

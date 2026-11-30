@@ -45,7 +45,17 @@
     actionLabel?: string
     onAction?: () => void
     minimized: boolean
+    /**
+     * Whether the user sent this run to the background.
+     *
+     * The panel is then closed rather than docked: nothing of it stays on screen
+     * while it works, and its dock chip appears once it settles. Minimizing is
+     * the other gesture, and it docks the panel right away.
+     */
+    backgrounded?: boolean
     onMinimize: () => void
+    /** Where "Run in background" sends the panel: away, with no chip while it works. */
+    onBackground: () => void
     onClose: () => void
     storageKey: string
     dragLabel?: string
@@ -65,7 +75,9 @@
     actionLabel,
     onAction,
     minimized,
+    backgrounded = false,
     onMinimize,
+    onBackground,
     onClose,
     storageKey,
     dragLabel = 'Drag to move this run',
@@ -81,7 +93,7 @@
 
 <DockableModal
   {layer}
-  open
+  open={!backgrounded}
   {title}
   {minimized}
   closable={!running}
@@ -181,7 +193,7 @@
         type="button"
         class="mr-auto px-3 py-2 text-sm text-muted hover:bg-elevated"
         data-modal-dismiss
-        onclick={onMinimize}
+        onclick={onBackground}
       >
         Run in background
       </button>

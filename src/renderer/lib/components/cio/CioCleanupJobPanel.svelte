@@ -48,10 +48,11 @@
     job: CioCleanupJob
     storageKey: string
     onMinimize: () => void
+    onBackground: () => void
     onClose: () => void
   }
 
-  let { job, storageKey, onMinimize, onClose }: Props = $props()
+  let { job, storageKey, onMinimize, onBackground, onClose }: Props = $props()
 
   const running = $derived(job.status === 'running')
 
@@ -84,7 +85,9 @@
   error={job.progress.error ?? null}
   {note}
   minimized={job.minimized}
+  backgrounded={job.backgrounded}
   {onMinimize}
+  {onBackground}
   {onClose}
   {storageKey}
   actionLabel={running ? 'Stop cleanup' : undefined}

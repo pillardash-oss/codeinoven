@@ -8,6 +8,7 @@
    */
   import PrBatchJobPanel from './PrBatchJobPanel.svelte'
   import JobDockRow from '$lib/components/ui/JobDockRow.svelte'
+  import { showsJobChip } from '$lib/components/ui/job-view'
   import {
     prBatchJobStatusLabel,
     prBatchJobSubject,
@@ -21,15 +22,13 @@
   }
 
   const minimized = $derived(
-    prBatchJobs.jobs
-      .filter((job) => job.minimized)
-      .map((job) => ({
-        id: job.id,
-        project: projectName(job.projectId),
-        title: prBatchJobSubject(job),
-        statusLabel: prBatchJobStatusLabel(job),
-        status: job.status
-      }))
+    prBatchJobs.jobs.filter(showsJobChip).map((job) => ({
+      id: job.id,
+      project: projectName(job.projectId),
+      title: prBatchJobSubject(job),
+      statusLabel: prBatchJobStatusLabel(job),
+      status: job.status
+    }))
   )
 </script>
 
@@ -39,6 +38,7 @@
     projectName={projectName(job.projectId)}
     storageKey={prBatchJobs.storageKeyFor(job.id)}
     onMinimize={() => prBatchJobs.minimize(job.id)}
+    onBackground={() => prBatchJobs.background(job.id)}
     onClose={() => prBatchJobs.close(job.id)}
   />
 {/each}

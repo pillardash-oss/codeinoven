@@ -22,10 +22,11 @@
     projectName: string
     storageKey: string
     onMinimize: () => void
+    onBackground: () => void
     onClose: () => void
   }
 
-  let { job, projectName, storageKey, onMinimize, onClose }: Props = $props()
+  let { job, projectName, storageKey, onMinimize, onBackground, onClose }: Props = $props()
 
   const running = $derived(job.status === 'running')
   const succeeded = $derived(job.status === 'succeeded')
@@ -84,7 +85,9 @@
   error={job.error}
   {note}
   minimized={job.minimized}
+  backgrounded={job.backgrounded}
   {onMinimize}
+  {onBackground}
   {onClose}
   {storageKey}
   dragLabel="Drag to move the pull request batch"
