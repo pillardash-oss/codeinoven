@@ -6,7 +6,7 @@ import {
 } from '$shared/types'
 import { settledThreadReadsUnread } from '$shared/thread-status-policy'
 import { scopeState } from '$lib/stores/scope.svelte'
-import { delegatesWorking } from '$lib/thread-delegate-activity'
+import { delegatesAwaitingUser, delegatesWorking } from '$lib/thread-delegate-activity'
 import { threadWorkingForIndicator } from '$lib/components/layout/app-header-thread-status'
 
 /**
@@ -90,24 +90,40 @@ function markUnreadThread(counts: ThreadStateCounts, threadId: string): void {
  * auto-retry is hours away stops reading as work in progress. A coordinator
  * whose workers are running is working too: its own harness turn is idle
  * between handoffs, and the row that stands for the delegated work must say so.
+ *
+ * Attention outranks that roll-up: a thread whose own delegate is parked on a
+ * permission, question or secret is not producing work, however live its own
+ * turn still is   the gate is the one thing standing between the run and its
+ * next step, and only the user can open it. Reading it as "working" is what
+ * left a parent waiting on a blocked pawn with no indicator at all.
  */
-export function threadStateBucket(thread: Thread, now = Date.now()): ThreadStateBucket {
+export function threadStateBucket(
+  thread: Thread,
+  now = Date.now(),
+  threads: readonly Thread[] = scopeState.allScopeThreads
+): ThreadStateBucket {
+  const delegatesParked = delegatesAwaitingUser(thread, threads)
   if (
-    threadWorkingForIndicator(thread, now) ||
-    delegatesWorking(thread, scopeState.allScopeThreads)
+    !delegatesParked &&
+    (threadWorkingForIndicator(thread, now) || delegatesWorking(thread, threads))
   ) {
     return 'working'
   }
   if (thread.status === 'working-paused') return 'retry'
   if (thread.status === 'failed') return 'error'
-  if (thread.status === 'awaiting_approval') return 'attention'
+  if (thread.status === 'awaiting_approval' || delegatesParked) return 'attention'
   if (thread.status === 'spec') return 'spec'
   return 'settled'
 }
 
 /** Fold one thread into a group's counts, on the one bucket rule. */
-function addThreadStateCount(counts: ThreadStateCounts, thread: Thread, now: number): void {
-  switch (threadStateBucket(thread, now)) {
+function addThreadStateCount(
+  counts: ThreadStateCounts,
+  thread: Thread,
+  now: number,
+  threads: readonly Thread[]
+): void {
+  switch (threadStateBucket(thread, now, threads)) {
     case 'working':
       counts.working += 1
       break
@@ -157,7 +173,8 @@ function addThreadStateCount(counts: ThreadStateCounts, thread: Thread, now: num
  */
 export function countThreadStates(threads: Iterable<Thread>, now = Date.now()): ThreadStateCounts {
   const counts = emptyThreadStateCounts()
-  for (const thread of threads) addThreadStateCount(counts, thread, now)
+  const list = Array.isArray(threads) ? threads : [...threads]
+  for (const thread of list) addThreadStateCount(counts, thread, now, list)
   return counts
 }
 
@@ -216,7 +233,7 @@ export function countThreadStatesByGroup<K>(
     }
     const key = groupOf(thread)
     const counts = groups.get(key) ?? emptyThreadStateCounts()
-    addThreadStateCount(counts, thread, now)
+    addThreadStateCount(counts, thread, now, threads)
     groups.set(key, counts)
   }
   if (coordinatorsHeldUnread.size === 0) return groups

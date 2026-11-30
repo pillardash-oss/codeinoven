@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { coordinatorHasActiveDelegates, type Thread } from '../../src/lib/types'
-import { delegatesWorking } from '../../src/renderer/lib/thread-delegate-activity'
+import {
+  coordinatorHasActiveDelegates,
+  coordinatorHasParkedDelegates,
+  type Thread
+} from '../../src/lib/types'
+import {
+  delegatesAwaitingUser,
+  delegatesWorking
+} from '../../src/renderer/lib/thread-delegate-activity'
 
 /**
  * The indexed rule answers exactly what the scan answers.
@@ -147,7 +154,26 @@ describe('delegatesWorking', () => {
         expect(delegatesWorking(candidate, list)).toBe(
           coordinatorHasActiveDelegates(candidate, list)
         )
+        expect(delegatesAwaitingUser(candidate, list)).toBe(
+          coordinatorHasParkedDelegates(candidate, list)
+        )
       }
     }
+  })
+
+  it('reports an owned child parked on the user as attention, even while the owner works', () => {
+    const threads = [
+      thread('owner', { status: 'executing' }),
+      thread('pawn', {
+        coordinatorThreadId: 'owner',
+        userInputLocked: true,
+        status: 'awaiting_approval'
+      })
+    ]
+    expect(delegatesAwaitingUser(threads[0], threads)).toBe(true)
+    expect(delegatesAwaitingUser(threads[1], threads)).toBe(false)
+    expect(delegatesAwaitingUser(threads[0], threads)).toBe(
+      coordinatorHasParkedDelegates(threads[0], threads)
+    )
   })
 })

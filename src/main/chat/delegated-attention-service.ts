@@ -1,50 +1,45 @@
+import { delegationChainRoot } from '../../lib/delegated-attention'
 import type { DelegatedAttentionEntry } from '../../lib/delegated-attention'
+import { isOrchestrationChildThread } from '../../lib/types'
 import type { ChatEngine } from './chat-engine'
 import { Logger } from '../system/logger'
 
 /**
- * The attention a dispatched thread is asking for, mirrored into the conversation
- * that dispatched it.
+ * The attention work started from a conversation is asking for, mirrored into
+ * that conversation.
  *
- * A dispatched thread never notifies the user and never waits to be found: its
- * question, secret or permission is drawn in the conversation that started the
- * work, as the very same card the child thread shows. That is deliberate: the card
- * is the app's own, so an answer given in either place settles the one request, and
- * no agent has to relay a decision on the user's behalf.
+ * A dispatched run, a worker, an auditor and a pawn never wait to be found: the
+ * dispatched run is never the user's own work, and the orchestration children
+ * have no row of their own at all. Their question, secret, permission or provider
+ * wait is drawn in the conversation that owns the work, as the very same card the
+ * child thread shows. That is deliberate: the card is the app's own, so an answer
+ * given in either place settles the one request, and no agent has to relay a
+ * decision on the user's behalf.
  *
  * The mirror is a read, never a copy. Nothing is duplicated and nothing is stored:
  * the pending request stays owned by the child thread, and this only answers which
  * of those requests belong to the conversation the user has open.
  */
 
-/** How far a dispatch chain is walked, so a chain that loops can never hang a read. */
-const MAX_CHAIN_HOPS = 5
-
-/** The root of a dispatch chain: the conversation a person actually opened. */
+/**
+ * The root of a delegation chain: the conversation a person actually opened.
+ *
+ * Reads every hop by id, because a dispatched run can point into another
+ * project, so the walk itself lives in the shared module beside the rule
+ * (`delegationChainRoot`).
+ */
 async function chainRoot(
   engine: ChatEngine,
-  projectId: string,
   threadId: string
 ): Promise<{ projectId: string; threadId: string } | null> {
-  let currentProject = projectId
-  let currentThread = threadId
-  const seen = new Set<string>()
-  for (let hop = 0; hop < MAX_CHAIN_HOPS; hop++) {
-    const key = `${currentProject}:${currentThread}`
-    if (seen.has(key)) return null
-    seen.add(key)
-    const thread = await engine.threadManager.getThread(currentProject, currentThread)
-    if (!thread) return null
-    const origin = thread.dispatchOrigin
-    if (!origin) return { projectId: currentProject, threadId: currentThread }
-    currentProject = origin.initiatorProjectId
-    currentThread = origin.initiatorThreadId
-  }
-  return null
+  const thread = await engine.threadManager.getThreadById(threadId)
+  if (!thread) return null
+  const root = await delegationChainRoot(thread, (id) => engine.threadManager.getThreadById(id))
+  return { projectId: root.projectId, threadId: root.id }
 }
 
 /**
- * Every request the threads dispatched from this conversation are waiting on.
+ * Every request the threads hanging off this conversation are waiting on.
  *
  * Reads the live pending maps rather than a registry, so what the card shows is
  * exactly what the driver is blocked on. A request whose thread is gone, or whose
@@ -64,10 +59,18 @@ export async function listDelegatedAttention(
     childThreadId: string
   ): Promise<{ title: string; assistantId?: string } | null> => {
     if (childProjectId === projectId && childThreadId === threadId) return null
-    const root = await chainRoot(engine, childProjectId, childThreadId)
+    const root = await chainRoot(engine, childThreadId)
     if (!root || root.projectId !== projectId || root.threadId !== threadId) return null
     const thread = await engine.threadManager.getThread(childProjectId, childThreadId)
-    if (!thread?.dispatchOrigin?.initiatorThreadId) return null
+    if (!thread) return null
+    // Only work that hangs off this conversation is drawn here: a dispatched run
+    // (its `dispatchOrigin` names the thread that asked) or an owned worker,
+    // auditor or pawn (`coordinatorThreadId` names the thread it answers to). A
+    // thread the user opened on their own has no chain to this one and keeps its
+    // own card.
+    if (!isOrchestrationChildThread(thread) && !thread.dispatchOrigin?.initiatorThreadId) {
+      return null
+    }
     return {
       title: thread.title,
       ...(thread.assistantId ? { assistantId: thread.assistantId } : {})

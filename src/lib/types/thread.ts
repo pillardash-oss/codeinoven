@@ -583,6 +583,29 @@ export function coordinatorHasActiveDelegates(
 }
 
 /**
+ * Whether one of the threads this one owns is parked on the user.
+ *
+ * A worker, auditor or pawn is a real thread with a gate of its own, but nobody
+ * ever sees it as a row: the rail folds it into the row that owns it. A gate
+ * there is the user's to answer and nothing else can clear it, so the owner's
+ * row is the one that has to say so   and it says so whether its own turn is
+ * running or idle, because the work it started is standing still. This is that
+ * one rule; the renderer answers it from an index of the same thread list (see
+ * `delegatesAwaitingUser`) and a guard test holds the two together.
+ */
+export function coordinatorHasParkedDelegates(
+  coordinator: Thread,
+  threads: readonly Thread[]
+): boolean {
+  return threads.some(
+    (candidate) =>
+      candidate.id !== coordinator.id &&
+      candidate.coordinatorThreadId === coordinator.id &&
+      isThreadAwaitingUser(candidate)
+  )
+}
+
+/**
  * The thread whose row stands for the open thread. A worker or auditor child
  * never appears in the sidebar, so its coordinator (the Sr. Engineer) row
  * represents it: the parent stays visible and reads as the active row while

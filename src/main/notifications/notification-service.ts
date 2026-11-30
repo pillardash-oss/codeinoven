@@ -1,4 +1,5 @@
 import { unarchivedThreadSql } from '../../lib/archives'
+import { delegationChainRoot } from '../../lib/delegated-attention'
 import { app, BrowserWindow, Notification, shell } from 'electron'
 import { createHash } from 'node:crypto'
 import { trustedIpcMain as ipcMain } from '../ipc/trusted-ipc-main'
@@ -22,10 +23,12 @@ import {
   isAssistantRunThread,
   isAssistantSetupThread,
   isOrchestrationChildThread,
+  isThreadAwaitingUser,
   type Thread,
   type ThreadStatus
 } from '../../lib/types'
 import {
+  SETTLED_THREAD_STATUSES,
   THREAD_STATUSES,
   threadAwaitsIndependentAuditReview,
   threadStatusPolicy
@@ -66,7 +69,6 @@ const PERMISSION_STATE_PATH = 'state/notification-permission.json'
 const PERMISSION_VERIFY_DEDUP_MS = 15_000
 /** How long a background verification delivery may take before it is dropped. */
 const PERMISSION_VERIFY_TIMEOUT_MS = 4_000
-
 interface BadgeStateRecord {
   version: 1
   threads: string[]
@@ -705,6 +707,7 @@ export class NotificationService {
 
     try {
       const threads = await this.threadRepo.listAllViaWorker()
+      const ownerById = new Map(threads.map((thread) => [thread.id, thread]))
       const validKeys = new Set<string>()
       for (const thread of threads) {
         // A failure is durable evidence of an unattended run: badge it so the
@@ -720,6 +723,15 @@ export class NotificationService {
           !this.isPrematureCoordinatorCompletion(thread)
         ) {
           validKeys.add(`${thread.projectId}:${thread.id}`)
+        }
+        // A hidden child parked on the user counts against the row that owns it,
+        // exactly as its notice and its attention mark do. Without this, a
+        // restart dropped a gate the user had not answered from the badge.
+        if (!thread.read && isThreadAwaitingUser(thread)) {
+          const root = await delegationChainRoot(thread, (parentId) => ownerById.get(parentId))
+          if (root.id !== thread.id && !SETTLED_THREAD_STATUSES.includes(root.status)) {
+            validKeys.add(`${root.projectId}:${root.id}`)
+          }
         }
       }
       for (const key of [...this.badgeThreads]) {
@@ -788,7 +800,13 @@ export class NotificationService {
     // notifies, and only when the whole process is over or human intervention
     // is needed. Worker/auditor threads never notify, and the coordinator's
     // intermediate turn completions do not.
-    if (this.isSuppressedOrchestration(thread)) return
+    if (this.isSuppressedOrchestration(thread)) {
+      // One thing a hidden child can say to the user directly: it is parked on a
+      // permission, question or secret, and no agent can open that gate. Its
+      // owner keeps its own row, so the notice is keyed there and opens it.
+      await this.notifyParkedDelegate(thread)
+      return
+    }
     // Work this app dispatched is never the user's to be interrupted by: its
     // outcomes are reported into the conversation that asked for it, and the one
     // thing a report cannot carry   a question, a secret or a permission   is
@@ -838,6 +856,125 @@ export class NotificationService {
       clickPayload: { projectId: thread.projectId, threadId: thread.id },
       logLabel: 'Thread'
     })
+  }
+
+  /**
+   * Announce a hidden child that parked on the user.
+   *
+   * A worker, auditor or pawn is never a row the user opens, so its permission,
+   * question or secret card had no surface at all: the run stood still, the owner
+   * row kept pulsing, and nothing told the user the work was waiting on them. The
+   * notice is keyed to the conversation that draws the card (the root of the
+   * child's ownership chain, see `attentionRootOf`) so a click lands where the
+   * answer goes, and the badge counts that one row rather than a thread nobody
+   * can reach.
+   *
+   * Only the parked state qualifies. A child's completion and its failure are
+   * reported to the agent that spawned it, which decides what to do with them.
+   */
+  private async notifyParkedDelegate(thread: Thread): Promise<void> {
+    if (!isThreadAwaitingUser(thread)) return
+    // Work this app dispatched mirrors into the conversation that asked for it,
+    // which is also where the user must answer (`notify` above). A second card
+    // for the same gate would report one moment twice.
+    if (thread.dispatchOrigin?.initiatorThreadId) return
+    const ownerId = thread.coordinatorThreadId
+    if (ownerId === undefined) return
+    const threadKey = `${thread.projectId}:${thread.id}`
+    const previous = this.lastObservedStatus.get(threadKey)
+    this.lastObservedStatus.set(threadKey, thread.status)
+    if (previous === thread.status) return
+    if (thread.read) return
+    let owner: Thread | null
+    try {
+      owner = await this.threadRepo.getViaWorker(ownerId)
+    } catch (error) {
+      Logger.dev('Delegated thread owner lookup failed:', error)
+      return
+    }
+    // An owner that has settled no longer lists the child, and the settle sweep
+    // closes such a child out: a notice there would point at nothing.
+    if (!owner || SETTLED_THREAD_STATUSES.includes(owner.status)) return
+    const root = await this.attentionRootOf(owner)
+
+    let projectName = ''
+    let projectColor: string | undefined
+    try {
+      const project = await this.projectRepo.getViaWorker(root.projectId)
+      projectName = project?.name ?? ''
+      projectColor = project?.color
+    } catch (error) {
+      Logger.dev('Notification project name resolution failed:', error)
+    }
+
+    const rootKey = `${root.projectId}:${root.id}`
+    const source = this.notificationSource(root)
+    const assistantName =
+      source === 'assistant' ? await this.assistantSubjectName(root, 'attention') : ''
+    const payload = this.delegatedAttentionPayload(
+      thread,
+      root,
+      projectName || APP_NAME,
+      projectColor,
+      source,
+      assistantName
+    )
+    await this.deliverNotification(payload, {
+      retainKey: rootKey,
+      badgeThreadKey: rootKey,
+      clickPayload: { projectId: root.projectId, threadId: root.id },
+      logLabel: 'Delegated thread'
+    })
+  }
+
+  /**
+   * The conversation that owns a child's chain.
+   *
+   * A worker's owner is its Sr. Engineer, and a pawn's is the thread that spawned
+   * it, but either of those can itself be a run dispatched from another project.
+   * The card is drawn in the conversation at the head of that chain (see
+   * `listDelegatedAttention`), so that is where a notice must land, not on a run
+   * row the user cannot answer in. The walk itself is shared with that read.
+   */
+  private attentionRootOf(thread: Thread): Promise<Thread> {
+    return delegationChainRoot(thread, (id) => this.threadRepo.getViaWorker(id))
+  }
+
+  /**
+   * The payload for a child parked on the user, named after the child and
+   * delivered against the row that owns it.
+   *
+   * The title keeps the project/chat/assistant wording every parked notice uses,
+   * so the panel reads the same whichever thread raised the gate. The body names
+   * the child, because "waiting for your input" without saying who is waiting is
+   * exactly the mystery this notice exists to end.
+   */
+  private delegatedAttentionPayload(
+    child: Thread,
+    row: Thread,
+    projectName: string,
+    projectColor: string | undefined,
+    source: NotificationSource,
+    assistantName: string
+  ): AgentNotificationPayload {
+    const isAssistant = source === 'assistant'
+    const displayName = source === 'chat' ? 'Chat' : isAssistant ? 'Assistant' : projectName
+    const subjectName = assistantName || displayName
+    const childTitle = child.title.trim() || 'A delegated thread'
+    return {
+      id: `${APP_SLUG}-${row.projectId}-${row.id}-delegate-${child.id}-${child.status}-${child.updatedAt}`,
+      kind: 'attention',
+      title: `${subjectName} needs attention`,
+      body: isAssistant
+        ? `${childTitle} is waiting for your input.`
+        : `${childTitle} is waiting for your input in ${projectName}.`,
+      projectId: row.projectId,
+      threadId: row.id,
+      ...(row.assistantId ? { assistantId: row.assistantId } : {}),
+      source,
+      projectName,
+      projectColor
+    }
   }
 
   /**
