@@ -155,15 +155,6 @@
     </div>
   {/if}
 
-  <!-- When the app last looked for a release, and when it last started on one -->
-  <div class="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.6875rem] text-dimmed">
-    <span title={checkedTitle}>{checkedLabel}</span>
-    {#if appliedLabel}
-      <span aria-hidden="true">·</span>
-      <span title={appliedTitle}>{appliedLabel}</span>
-    {/if}
-  </div>
-
   <!-- Update controls, one row per setting with the control on the right -->
   <div class="mt-1 divide-y">
     <!-- Nightly builds enrollment -->
@@ -219,7 +210,17 @@
     <div class="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
       <div class="min-w-0">
         <p class="text-sm font-medium">Check for updates</p>
-        <p class="mt-0.5 text-xs leading-relaxed text-dimmed">Look for a new release now</p>
+        <!-- The row's own history replaces the generic "look for a release"
+             hint: it says what a click would do and when it last happened. -->
+        <p
+          class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-relaxed text-dimmed"
+        >
+          <span title={checkedTitle}>{checkedLabel}</span>
+          {#if appliedLabel}
+            <span aria-hidden="true">·</span>
+            <span title={appliedTitle}>{appliedLabel}</span>
+          {/if}
+        </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button
