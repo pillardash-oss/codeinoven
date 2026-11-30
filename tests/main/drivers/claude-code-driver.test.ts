@@ -220,6 +220,13 @@ describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
         '{"type":"system","subtype":"init","session_id":"native-1"}\n{"type":"result","subtype":"success","session_id":"native-1"}\n'
       )
     )
+    // The interrupted message's result is not the end of the turn: the steer
+    // still runs tools whose permission answers travel on this stdin.
+    expect(child.stdin.end).not.toHaveBeenCalled()
+    child.stdout.emit(
+      'data',
+      Buffer.from('{"type":"result","subtype":"success","session_id":"native-1"}\n')
+    )
     expect(child.stdin.end).toHaveBeenCalledOnce()
     child.emit('exit', 0, null)
     const next = new FakeChild()
