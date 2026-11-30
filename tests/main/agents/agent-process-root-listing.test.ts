@@ -3,17 +3,20 @@ import { AgentProcessService } from '../../../src/main/agents/agent-process-serv
 import type { ProcessSnapshotEntry } from '../../../src/main/agents/agent-process-service'
 
 // Hermetic: the real probe reads other processes' environments with `ps`, which
-// is nondeterministic in CI and on a developer machine.
+// is nondeterministic in CI and on a developer machine. Every other tool is muted
+// the same way, so a port scan (`lsof`, `netstat`) or the Windows `taskkill` a stop
+// goes through never decides the outcome of a test about root attribution.
 vi.mock('node:child_process', () => ({
   execFile: vi.fn(
     (
-      _command: string,
+      command: string,
       _args: readonly string[],
       options: unknown,
-      callback?: (error: Error | null) => void
+      callback?: (error: Error | null, stdout: string) => void
     ) => {
       const done = typeof options === 'function' ? options : callback
-      done?.(new Error('ownership probe unavailable in tests'))
+      if (command === 'ps') done?.(new Error('ownership probe unavailable in tests'))
+      else done?.(null, '')
     }
   )
 }))
@@ -67,7 +70,9 @@ describe('AgentProcessService root attribution', () => {
     service.watchProcess('session-1', ROOT_PID, 'node vite dev --port 5392', '/project')
 
     // The ownership check in `killProcess` is `list()`, so a refused stop is a
-    // missing row. Killing a pid this large fails with ESRCH and signals nothing.
+    // missing row. The pid does not exist, so no signal reaches anything: POSIX
+    // fails it with ESRCH and Windows with a `taskkill` the stubbed child_process
+    // answers for.
     await expect(service.killProcess('project-1', 'thread-1', ROOT_PID)).resolves.toBeUndefined()
   })
 

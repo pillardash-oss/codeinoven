@@ -14,6 +14,13 @@ import {
  */
 const SCRATCH = join(process.cwd(), '.cio/tmp/env-hook-tests')
 
+/**
+ * No Windows shell has a pre-exec point, so the hook declines every shell there and
+ * a terminal keeps the environment it always had. Every session below therefore
+ * needs a POSIX shell, and the one Windows test pins that refusal.
+ */
+const noPreExec = process.platform === 'win32'
+
 async function waitFor<T>(read: () => Promise<T | null>, timeoutMs = 4000): Promise<T> {
   const started = Date.now()
   for (;;) {
@@ -51,93 +58,114 @@ describe('installTerminalEnvHook', () => {
     expect(session).toBeNull()
   })
 
-  it('answers a request with the values the resolver admits and names them', async () => {
+  it.runIf(noPreExec)('declines a shell on Windows, which has no pre-exec point', async () => {
     session = await installTerminalEnvHook({
       sessionId: 'zsh',
       shell: '/bin/zsh',
       deferred: ['STRIPE_KEY'],
       environment: { APP_NAME: 'Oven' },
-      resolve: async ({ command, pwd }) =>
-        command === 'bun run deploy' && pwd === '/repo'
-          ? { STRIPE_KEY: "sk_live_1'" }
-          : ({} as Record<string, string>),
-      root
-    })
-    expect(session).not.toBeNull()
-    expect(session?.environment).toEqual({ APP_NAME: 'Oven' })
-    expect(session?.args).toEqual(['-l'])
-    const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
-    expect(directory.startsWith(root)).toBe(true)
-    expect(session?.variables['ZDOTDIR']).toBe(directory)
-
-    // The shell writes its request under a temporary name and renames it in.
-    await writeFile(join(directory, 'req.1.tmp'), '/repo\nbun run deploy\n', { mode: 0o600 })
-    await rm(join(directory, 'req.1'), { force: true }).catch(() => undefined)
-    const { rename } = await import('fs/promises')
-    await rename(join(directory, 'req.1.tmp'), join(directory, 'req.1'))
-
-    const response = await waitFor(async () => {
-      const names = await readdir(directory)
-      return names.includes('res.1') ? names : null
-    })
-    expect(response).toContain('undo.1')
-    expect(response).not.toContain('names.1')
-    expect(await readFile(join(directory, 'res.1'), 'utf8')).toBe(
-      'if [ "${STRIPE_KEY+x}" = x ]; then __cio_env_hook_had_STRIPE_KEY=1; ' +
-        '__cio_env_hook_saved_STRIPE_KEY=$STRIPE_KEY; else __cio_env_hook_had_STRIPE_KEY=; fi\n' +
-        "export STRIPE_KEY='sk_live_1'\\'''\n"
-    )
-    expect(await readFile(join(directory, 'undo.1'), 'utf8')).toBe(
-      'if [ -n "${__cio_env_hook_had_STRIPE_KEY-}" ]; then ' +
-        'STRIPE_KEY=$__cio_env_hook_saved_STRIPE_KEY; else unset STRIPE_KEY; fi\n' +
-        'unset __cio_env_hook_had_STRIPE_KEY __cio_env_hook_saved_STRIPE_KEY\n'
-    )
-    expect((await stat(join(directory, 'res.1'))).mode & 0o777).toBe(0o600)
-    expect(await readdir(directory)).not.toContain('req.1')
-  })
-
-  it('answers an admitted command with nothing, so the line runs unshortened', async () => {
-    session = await installTerminalEnvHook({
-      sessionId: 'zsh',
-      shell: '/bin/zsh',
-      deferred: ['STRIPE_KEY'],
-      environment: {},
       resolve: async () => ({}),
       root
     })
-    const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
-    await writeFile(join(directory, 'req.1'), '/repo\necho hi\n')
-
-    await waitFor(async () => {
-      const names = await readdir(directory)
-      return names.includes('res.1') ? names : null
-    })
-    expect(await readFile(join(directory, 'res.1'), 'utf8')).toBe('')
-    expect(await readFile(join(directory, 'undo.1'), 'utf8')).toBe('')
+    expect(session).toBeNull()
   })
 
-  it('still answers when the resolver throws, so the shell never waits out its poll', async () => {
-    session = await installTerminalEnvHook({
-      sessionId: 'zsh',
-      shell: '/bin/zsh',
-      deferred: ['STRIPE_KEY'],
-      environment: {},
-      resolve: async () => {
-        throw new Error('vault is locked')
-      },
-      root
-    })
-    const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
-    await writeFile(join(directory, 'req.1'), '/repo\nbun run deploy\n')
+  it.skipIf(noPreExec)(
+    'answers a request with the values the resolver admits and names them',
+    async () => {
+      session = await installTerminalEnvHook({
+        sessionId: 'zsh',
+        shell: '/bin/zsh',
+        deferred: ['STRIPE_KEY'],
+        environment: { APP_NAME: 'Oven' },
+        resolve: async ({ command, pwd }) =>
+          command === 'bun run deploy' && pwd === '/repo'
+            ? { STRIPE_KEY: "sk_live_1'" }
+            : ({} as Record<string, string>),
+        root
+      })
+      expect(session).not.toBeNull()
+      expect(session?.environment).toEqual({ APP_NAME: 'Oven' })
+      expect(session?.args).toEqual(['-l'])
+      const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
+      expect(directory.startsWith(root)).toBe(true)
+      expect(session?.variables['ZDOTDIR']).toBe(directory)
 
-    await waitFor(async () => {
-      const names = await readdir(directory)
-      return names.includes('res.1') ? names : null
-    })
-    expect(await readFile(join(directory, 'res.1'), 'utf8')).toBe('')
-  })
+      // The shell writes its request under a temporary name and renames it in.
+      await writeFile(join(directory, 'req.1.tmp'), '/repo\nbun run deploy\n', { mode: 0o600 })
+      await rm(join(directory, 'req.1'), { force: true }).catch(() => undefined)
+      const { rename } = await import('fs/promises')
+      await rename(join(directory, 'req.1.tmp'), join(directory, 'req.1'))
 
-  it('achieves a fish session with its hook on the command line', async () => {
+      const response = await waitFor(async () => {
+        const names = await readdir(directory)
+        return names.includes('res.1') ? names : null
+      })
+      expect(response).toContain('undo.1')
+      expect(response).not.toContain('names.1')
+      expect(await readFile(join(directory, 'res.1'), 'utf8')).toBe(
+        'if [ "${STRIPE_KEY+x}" = x ]; then __cio_env_hook_had_STRIPE_KEY=1; ' +
+          '__cio_env_hook_saved_STRIPE_KEY=$STRIPE_KEY; else __cio_env_hook_had_STRIPE_KEY=; fi\n' +
+          "export STRIPE_KEY='sk_live_1'\\'''\n"
+      )
+      expect(await readFile(join(directory, 'undo.1'), 'utf8')).toBe(
+        'if [ -n "${__cio_env_hook_had_STRIPE_KEY-}" ]; then ' +
+          'STRIPE_KEY=$__cio_env_hook_saved_STRIPE_KEY; else unset STRIPE_KEY; fi\n' +
+          'unset __cio_env_hook_had_STRIPE_KEY __cio_env_hook_saved_STRIPE_KEY\n'
+      )
+      expect((await stat(join(directory, 'res.1'))).mode & 0o777).toBe(0o600)
+      expect(await readdir(directory)).not.toContain('req.1')
+    }
+  )
+
+  it.skipIf(noPreExec)(
+    'answers an admitted command with nothing, so the line runs unshortened',
+    async () => {
+      session = await installTerminalEnvHook({
+        sessionId: 'zsh',
+        shell: '/bin/zsh',
+        deferred: ['STRIPE_KEY'],
+        environment: {},
+        resolve: async () => ({}),
+        root
+      })
+      const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
+      await writeFile(join(directory, 'req.1'), '/repo\necho hi\n')
+
+      await waitFor(async () => {
+        const names = await readdir(directory)
+        return names.includes('res.1') ? names : null
+      })
+      expect(await readFile(join(directory, 'res.1'), 'utf8')).toBe('')
+      expect(await readFile(join(directory, 'undo.1'), 'utf8')).toBe('')
+    }
+  )
+
+  it.skipIf(noPreExec)(
+    'still answers when the resolver throws, so the shell never waits out its poll',
+    async () => {
+      session = await installTerminalEnvHook({
+        sessionId: 'zsh',
+        shell: '/bin/zsh',
+        deferred: ['STRIPE_KEY'],
+        environment: {},
+        resolve: async () => {
+          throw new Error('vault is locked')
+        },
+        root
+      })
+      const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
+      await writeFile(join(directory, 'req.1'), '/repo\nbun run deploy\n')
+
+      await waitFor(async () => {
+        const names = await readdir(directory)
+        return names.includes('res.1') ? names : null
+      })
+      expect(await readFile(join(directory, 'res.1'), 'utf8')).toBe('')
+    }
+  )
+
+  it.skipIf(noPreExec)('achieves a fish session with its hook on the command line', async () => {
     session = await installTerminalEnvHook({
       sessionId: 'fish',
       shell: '/opt/homebrew/bin/fish',
@@ -151,22 +179,25 @@ describe('installTerminalEnvHook', () => {
     expect(session?.args[2]).toContain('fish_preexec')
   })
 
-  it('removes the session directory, and every value in it, on dispose', async () => {
-    session = await installTerminalEnvHook({
-      sessionId: 'zsh',
-      shell: '/bin/zsh',
-      deferred: ['KEY'],
-      environment: {},
-      resolve: async () => ({ KEY: 'value' }),
-      root
-    })
-    const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
-    await writeFile(join(directory, 'req.1'), '/repo\nrun\n')
-    await waitFor(async () => {
-      const names = await readdir(directory)
-      return names.includes('res.1') ? names : null
-    })
-    await session?.dispose()
-    await expect(readdir(directory)).rejects.toThrow()
-  })
+  it.skipIf(noPreExec)(
+    'removes the session directory, and every value in it, on dispose',
+    async () => {
+      session = await installTerminalEnvHook({
+        sessionId: 'zsh',
+        shell: '/bin/zsh',
+        deferred: ['KEY'],
+        environment: {},
+        resolve: async () => ({ KEY: 'value' }),
+        root
+      })
+      const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
+      await writeFile(join(directory, 'req.1'), '/repo\nrun\n')
+      await waitFor(async () => {
+        const names = await readdir(directory)
+        return names.includes('res.1') ? names : null
+      })
+      await session?.dispose()
+      await expect(readdir(directory)).rejects.toThrow()
+    }
+  )
 })

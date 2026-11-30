@@ -6,6 +6,13 @@ import { projectEnvTerminalHook } from '../../src/main/secrets/project-env-termi
 /** A scratch folder under the project, never the OS temp tree. */
 const SCRATCH = join(process.cwd(), '.cio/tmp/env-hook-binding')
 
+/**
+ * A session directory only exists where a shell has a pre-exec point, and no
+ * Windows shell has one, so the hook declines there and never writes a startup
+ * file. Every test that inspects a session directory is therefore POSIX-only.
+ */
+const noPreExec = process.platform === 'win32'
+
 async function waitFor<T>(read: () => Promise<T | null>, timeoutMs = 4000): Promise<T> {
   const started = Date.now()
   for (;;) {
@@ -61,95 +68,104 @@ describe('projectEnvTerminalHook', () => {
     expect(service.deferredEnvironment).not.toHaveBeenCalled()
   })
 
-  it('asks for the admitted names in the directory the shell is standing in', async () => {
-    const service = {
-      interactiveEnvironment: vi.fn().mockResolvedValue({
-        environment: { API_URL: 'https://api' },
-        preview: { entries: [], disabled: [], skipped: [] },
-        deferred: ['STRIPE_KEY', 'PLAIN'],
-        ruleDeferred: ['STRIPE_KEY']
-      }),
-      deferredEnvironment: vi
-        .fn()
-        .mockResolvedValue({ environment: { STRIPE_KEY: 'sk_live_1' }, deferred: [] })
+  it.skipIf(noPreExec)(
+    'asks for the admitted names in the directory the shell is standing in',
+    async () => {
+      const service = {
+        interactiveEnvironment: vi.fn().mockResolvedValue({
+          environment: { API_URL: 'https://api' },
+          preview: { entries: [], disabled: [], skipped: [] },
+          deferred: ['STRIPE_KEY', 'PLAIN'],
+          ruleDeferred: ['STRIPE_KEY']
+        }),
+        deferredEnvironment: vi
+          .fn()
+          .mockResolvedValue({ environment: { STRIPE_KEY: 'sk_live_1' }, deferred: [] })
+      }
+      const hook = projectEnvTerminalHook({
+        service,
+        resolveProjectPath: async () => projectRoot,
+        hookRoot: root
+      })
+      const session = await hook({
+        sessionId: 'term-2',
+        shell: '/bin/zsh',
+        projectId: 'p1',
+        threadId: 't1',
+        cwd: projectRoot,
+        directory: ''
+      })
+      expect(session).not.toBeNull()
+      dispose = session?.dispose ?? null
+      expect(session?.environment).toEqual({ API_URL: 'https://api' })
+
+      const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
+      // The shell reports the directory it is in, so a `cd` inside the terminal is
+      // what decides which env group a rule is compared against.
+      await writeFile(join(directory, 'req.1.tmp'), `${projectRoot}/packages/api\nbun run api\n`)
+      await rename(join(directory, 'req.1.tmp'), join(directory, 'req.1'))
+
+      await waitFor(async () => {
+        const names = await readdir(directory)
+        return names.includes('res.1') ? names : null
+      })
+      // The service resolves the directory itself, so a linked folder is read both
+      // as the path the shell walked and as the path it really leads to.
+      expect(service.deferredEnvironment).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: `${projectRoot}/packages/api`, command: 'bun run api' }),
+        ['STRIPE_KEY', 'PLAIN']
+      )
+      expect(await readFile(join(directory, 'res.1'), 'utf8')).toContain(
+        "export STRIPE_KEY='sk_live_1'"
+      )
     }
-    const hook = projectEnvTerminalHook({
-      service,
-      resolveProjectPath: async () => projectRoot,
-      hookRoot: root
-    })
-    const session = await hook({
-      sessionId: 'term-2',
-      shell: '/bin/zsh',
-      projectId: 'p1',
-      threadId: 't1',
-      cwd: projectRoot,
-      directory: ''
-    })
-    expect(session).not.toBeNull()
-    dispose = session?.dispose ?? null
-    expect(session?.environment).toEqual({ API_URL: 'https://api' })
+  )
 
-    const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
-    // The shell reports the directory it is in, so a `cd` inside the terminal is
-    // what decides which env group a rule is compared against.
-    await writeFile(join(directory, 'req.1.tmp'), `${projectRoot}/packages/api\nbun run api\n`)
-    await rename(join(directory, 'req.1.tmp'), join(directory, 'req.1'))
+  it.skipIf(noPreExec)(
+    'keeps the session directory for a cwd outside the project, like a worktree',
+    async () => {
+      const service = {
+        interactiveEnvironment: vi.fn().mockResolvedValue({
+          environment: {},
+          preview: { entries: [], disabled: [], skipped: [] },
+          deferred: ['STRIPE_KEY'],
+          ruleDeferred: ['STRIPE_KEY']
+        }),
+        deferredEnvironment: vi.fn().mockResolvedValue({ environment: {}, deferred: [] })
+      }
+      const hook = projectEnvTerminalHook({
+        service,
+        resolveProjectPath: async () => projectRoot,
+        hookRoot: root
+      })
+      const session = await hook({
+        sessionId: 'term-3',
+        shell: '/bin/zsh',
+        projectId: 'p1',
+        threadId: 't1',
+        cwd: '/worktrees/feature',
+        directory: 'packages/api'
+      })
+      dispose = session?.dispose ?? null
+      const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
+      // The shell writes under a temporary name and renames it in, so the watcher
+      // sees a file appear complete instead of a line still being written.
+      await writeFile(join(directory, 'req.1.tmp'), '/worktrees/feature\nbun run api\n')
+      await rename(join(directory, 'req.1.tmp'), join(directory, 'req.1'))
 
-    await waitFor(async () => {
-      const names = await readdir(directory)
-      return names.includes('res.1') ? names : null
-    })
-    // The service resolves the directory itself, so a linked folder is read both
-    // as the path the shell walked and as the path it really leads to.
-    expect(service.deferredEnvironment).toHaveBeenCalledWith(
-      expect.objectContaining({ cwd: `${projectRoot}/packages/api`, command: 'bun run api' }),
-      ['STRIPE_KEY', 'PLAIN']
-    )
-    expect(await readFile(join(directory, 'res.1'), 'utf8')).toContain(
-      "export STRIPE_KEY='sk_live_1'"
-    )
-  })
-
-  it('keeps the session directory for a cwd outside the project, like a worktree', async () => {
-    const service = {
-      interactiveEnvironment: vi.fn().mockResolvedValue({
-        environment: {},
-        preview: { entries: [], disabled: [], skipped: [] },
-        deferred: ['STRIPE_KEY'],
-        ruleDeferred: ['STRIPE_KEY']
-      }),
-      deferredEnvironment: vi.fn().mockResolvedValue({ environment: {}, deferred: [] })
+      await waitFor(async () => {
+        const names = await readdir(directory)
+        return names.includes('res.1') ? names : null
+      })
+      expect(service.deferredEnvironment).toHaveBeenCalledWith(
+        expect.objectContaining({ directory: 'packages/api', cwd: '/worktrees/feature' }),
+        ['STRIPE_KEY']
+      )
     }
-    const hook = projectEnvTerminalHook({
-      service,
-      resolveProjectPath: async () => projectRoot,
-      hookRoot: root
-    })
-    const session = await hook({
-      sessionId: 'term-3',
-      shell: '/bin/zsh',
-      projectId: 'p1',
-      threadId: 't1',
-      cwd: '/worktrees/feature',
-      directory: 'packages/api'
-    })
-    dispose = session?.dispose ?? null
-    const directory = session?.variables['CIO_ENV_HOOK_DIR'] ?? ''
-    await writeFile(join(directory, 'req.1'), '/worktrees/feature\nbun run api\n')
-
-    await waitFor(async () => {
-      const names = await readdir(directory)
-      return names.includes('res.1') ? names : null
-    })
-    expect(service.deferredEnvironment).toHaveBeenCalledWith(
-      expect.objectContaining({ directory: 'packages/api', cwd: '/worktrees/feature' }),
-      ['STRIPE_KEY']
-    )
-  })
+  )
 })
 
-describe('projectEnvTerminalHook command directories', () => {
+describe.skipIf(noPreExec)('projectEnvTerminalHook command directories', () => {
   const projectRoot = '/repo'
   let root: string
   let dispose: (() => Promise<void>) | null
