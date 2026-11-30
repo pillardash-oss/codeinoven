@@ -6,6 +6,7 @@ import type {
   BrowserDownload,
   CloseConfirmationLocalAiDownload,
   CloseConfirmationProject,
+  CloseConfirmationTab,
   UpdateBlockerSpeechPhase,
   UpdateBlockers,
   UpdaterChangelog,
@@ -159,6 +160,20 @@ export interface DictationActivitySource {
   activity(): { recording: number; transcribing: number }
 }
 
+/**
+ * Browser tabs holding a live microphone, camera or screen share, as the install
+ * gate sees them.
+ *
+ * Supply-only, like the downloads: the browser's capture observer owns the
+ * tracks, and the gate asks rather than keeping a second copy of that state. A
+ * restart ends every one of them, which is how an unattended install would drop
+ * a user out of a meeting, so it waits for the call to finish.
+ */
+export interface CaptureActivitySource {
+  /** Tabs in a call right now, with the devices each one holds. */
+  capturingTabs(): CloseConfirmationTab[]
+}
+
 /** A download holds the unattended install back only while its bytes arrive. */
 function activelyDownloading(downloads: readonly BrowserDownload[]): BrowserDownload[] {
   // A download the user paused is not progressing: it keeps its bytes and
@@ -183,6 +198,8 @@ export class UpdaterService {
   private localAiDownloadSource: LocalAiDownloadActivitySource | null = null
   /** The dictation pipeline, or null while speech is unavailable. */
   private dictationSource: DictationActivitySource | null = null
+  /** Browser tabs in a call, or null before the browser graph exists. */
+  private captureSource: CaptureActivitySource | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private _status: UpdaterStatus
   private statusListeners: Set<(status: UpdaterStatus) => void> = new Set()
@@ -623,6 +640,17 @@ export class UpdaterService {
   }
 
   /**
+   * Register the browser's live calls as a gate on the unattended install.
+   *
+   * A restart ends a tab's microphone, camera and screen share, so installing
+   * through one takes the user out of a meeting. Only an install the user asked
+   * for goes through anyway, exactly as it does past a running download.
+   */
+  setCaptureActivitySource(source: CaptureActivitySource | null): void {
+    this.captureSource = source
+  }
+
+  /**
    * Register dictation as a gate on the unattended install.
    *
    * A recording the user is still producing and a transcript the model has not
@@ -683,6 +711,23 @@ export class UpdaterService {
   }
 
   /**
+   * Tabs in a call the unattended install is still waiting on.
+   *
+   * An explicit install and a tray-initiated one proceed, exactly as they do past
+   * a running download: the user asked, and the prompt that would have warned
+   * about the meeting is theirs to skip.
+   */
+  private blockingCaptures(): CloseConfirmationTab[] {
+    if (this.installApproved || this.forceUpdateInBackground) return []
+    try {
+      return this.captureSource?.capturingTabs() ?? []
+    } catch (error: unknown) {
+      Logger.error('Updater: failed to read browser calls', error)
+      return []
+    }
+  }
+
+  /**
    * Describe everything standing between the app and the update it is waiting to
    * install, for the force-install modal.
    *
@@ -702,6 +747,7 @@ export class UpdaterService {
     // modal's wording disagrees with the rows under it.
     const downloads = this.blockingDownloads()
     const localAiDownloads = this.blockingLocalAiDownloads()
+    const tabs = this.blockingCaptures()
     const dictation = this.dictationActivity()
     const speechPhase: UpdateBlockerSpeechPhase | null =
       dictation.recording > 0 ? 'recording' : dictation.transcribing > 0 ? 'transcribing' : null
@@ -712,8 +758,10 @@ export class UpdaterService {
         dictation.recording +
         dictation.transcribing +
         downloads.length +
-        localAiDownloads.length,
+        localAiDownloads.length +
+        tabs.length,
       projects,
+      tabs,
       speech: speechPhase ? { phase: speechPhase } : null,
       downloads,
       localAiDownloads
@@ -1396,11 +1444,15 @@ export class UpdaterService {
       const downloads = threadCount === 0 && speechCount === 0 ? this.blockingDownloads() : []
       const localAiDownloads =
         threadCount === 0 && speechCount === 0 ? this.blockingLocalAiDownloads() : []
+      // A tab in a call dies with the restart, so it holds the install back the
+      // same way a recording does. Read last, for the same reason as downloads.
+      const tabs = threadCount === 0 && speechCount === 0 ? this.blockingCaptures() : []
       if (
         threadCount === 0 &&
         speechCount === 0 &&
         downloads.length === 0 &&
-        localAiDownloads.length === 0
+        localAiDownloads.length === 0 &&
+        tabs.length === 0
       ) {
         this.quitAndInstallNow()
         return
@@ -1413,7 +1465,8 @@ export class UpdaterService {
       this.broadcastWaitingForWork(
         threadCount,
         downloads.length + localAiDownloads.length,
-        speechCount
+        speechCount,
+        tabs.length
       )
 
       this.clearDeferredInstall()
@@ -1465,10 +1518,22 @@ export class UpdaterService {
     return count
   }
 
-  private broadcastWaitingForWork(threads: number, downloads: number, speech: number): void {
+  private broadcastWaitingForWork(
+    threads: number,
+    downloads: number,
+    speech: number,
+    calls: number
+  ): void {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-        sendToRenderer(win.webContents, 'updater:waiting-for-work', threads, downloads, speech)
+        sendToRenderer(
+          win.webContents,
+          'updater:waiting-for-work',
+          threads,
+          downloads,
+          speech,
+          calls
+        )
       }
     }
   }

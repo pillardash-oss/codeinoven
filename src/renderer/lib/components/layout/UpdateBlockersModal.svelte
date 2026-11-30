@@ -5,6 +5,7 @@
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
   import Modal from '$lib/components/ui/Modal.svelte'
   import WorkingThreadList from '$lib/components/shared/WorkingThreadList.svelte'
+  import CapturingTabList from '$lib/components/shared/CapturingTabList.svelte'
   import BrowserDownloadProgress from '$lib/components/browser/BrowserDownloadProgress.svelte'
   import StatusPill from '$lib/components/ui/StatusPill.svelte'
   import {
@@ -26,6 +27,8 @@
   const VISIBLE_DOWNLOADS = 4
 
   let hasThreads = $derived((payload?.projects.length ?? 0) > 0)
+  let tabs = $derived(payload?.tabs ?? [])
+  let hasTabs = $derived(tabs.length > 0)
   let speech = $derived(payload?.speech ?? null)
   let hasSpeech = $derived(speech !== null)
   let downloads = $derived(payload?.downloads ?? [])
@@ -38,7 +41,9 @@
   let hasLocalAiDownloads = $derived(localAiDownloads.length > 0)
   /** The model fetches an install throws away, as opposed to the ones that resume. */
   let lostLocalAiDownloads = $derived(localAiDownloads.filter((entry) => !entry.resumable))
-  let hasListings = $derived(hasThreads || hasSpeech || hasDownloads || hasLocalAiDownloads)
+  let hasListings = $derived(
+    hasThreads || hasTabs || hasSpeech || hasDownloads || hasLocalAiDownloads
+  )
   let forcing = $derived(updateBlockers.forcing)
   let failure = $derived(updateBlockers.failure)
 
@@ -54,6 +59,13 @@
   let costs = $derived.by(() => {
     const parts: string[] = []
     if (hasThreads) parts.push('working threads stop mid-turn')
+    if (hasTabs) {
+      parts.push(
+        tabs.length === 1
+          ? 'the browser call ends and the user is taken out of the meeting'
+          : 'the browser calls end and the user is taken out of the meetings'
+      )
+    }
     if (hasSpeech) {
       parts.push(
         speech?.phase === 'recording'
@@ -94,7 +106,7 @@
     !hasListings && (payload?.activeCount ?? 0) > 0
       ? `The update is waiting on ${payload?.activeCount} session${
           payload?.activeCount === 1 ? '' : 's'
-        } with no thread, dictation or download to show.`
+        } with no thread, call, dictation or download to show.`
       : ''
   )
 
@@ -148,6 +160,10 @@
 
       {#if hasThreads}
         <WorkingThreadList projects={payload.projects} />
+      {/if}
+
+      {#if hasTabs}
+        <CapturingTabList {tabs} />
       {/if}
 
       {#if hasSpeech}

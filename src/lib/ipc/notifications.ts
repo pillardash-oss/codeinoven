@@ -26,6 +26,27 @@ export interface CloseConfirmationProject {
   threads: CloseConfirmationThread[]
 }
 
+/**
+ * A browser tab holding a live microphone, camera or screen capture.
+ *
+ * A close ends the page's stream as surely as it ends a thread's turn, and for a
+ * tab sitting in a meeting that is the most costly thing on the prompt: the user
+ * is taken out of a call they are in the middle of. It is listed beside the
+ * working threads so the two kinds of work read the same way.
+ */
+export interface CloseConfirmationTab {
+  tabId: string
+  /** The page title, falling back to its address while the title is empty. */
+  title: string
+  /** The project the tab belongs to, so the prompt can group tabs like threads. */
+  projectId: string
+  projectName: string
+  microphone: boolean
+  camera: boolean
+  /** A screen share, which a close ends the same way. */
+  screen: boolean
+}
+
 /** An open file with unsaved edits, blocking the close. */
 export interface CloseConfirmationFile {
   projectId: string
@@ -57,6 +78,12 @@ export interface CloseConfirmationLocalAiDownload {
  *  populated by the renderer, which owns the unsaved-editor state. */
 export interface CloseConfirmationPayload {
   projects: CloseConfirmationProject[]
+  /**
+   * Browser tabs still holding a microphone, camera or screen share, as main
+   * sees them. Read at close time from the capture observer, so a meeting the
+   * user is in the middle of is on the prompt instead of ending silently.
+   */
+  tabs: CloseConfirmationTab[]
   files: CloseConfirmationFile[]
   /**
    * Browser downloads a quit would stop, as the main process sees them. Main is

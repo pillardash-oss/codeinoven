@@ -17,9 +17,11 @@ import {
 import { DEFAULT_CIO_CLEANUP_EXCLUDED_CATEGORIES } from '../../src/lib/types/cio-cleanup'
 import {
   UpdaterService,
+  type CaptureActivitySource,
   type DownloadActivitySource,
   type SessionActivitySource
 } from '../../src/main/notifications/updater-service'
+import type { CloseConfirmationTab } from '../../src/lib/ipc/notifications'
 import type { BrowserDownload } from '../../src/lib/ipc/browser'
 import {
   baseVersion,
@@ -231,6 +233,33 @@ function makeDownloadSource(downloads: BrowserDownload[]): {
   let current = downloads
   return {
     source: { inFlightDownloads: () => current },
+    set: (next) => {
+      current = next
+    }
+  }
+}
+
+function makeCall(overrides: Partial<CloseConfirmationTab> = {}): CloseConfirmationTab {
+  return {
+    tabId: 'browser:one',
+    title: 'Weekly sync',
+    projectId: 'project-1',
+    projectName: 'In-house',
+    microphone: true,
+    camera: false,
+    screen: false,
+    ...overrides
+  }
+}
+
+/** A capture source whose list a test can move, like the browser's own. */
+function makeCaptureSource(tabs: CloseConfirmationTab[]): {
+  source: CaptureActivitySource
+  set: (next: CloseConfirmationTab[]) => void
+} {
+  let current = tabs
+  return {
+    source: { capturingTabs: () => current },
     set: (next) => {
       current = next
     }
@@ -505,6 +534,55 @@ describe('UpdaterService session-safe install', () => {
     expect(blockers.downloads.map((download) => download.id)).toEqual(['download-1'])
     expect(blockers.activeCount).toBe(1)
     expect(blockers.version).toBe('9.9.9')
+  })
+
+  it('waits for a browser tab in a call instead of restarting through the meeting', async () => {
+    const storage = makeStorage()
+    const service = new UpdaterService(storage)
+    service.setChatEngine(makeChatEngine(() => 0))
+    const calls = makeCaptureSource([makeCall()])
+    service.setCaptureActivitySource(calls.source)
+
+    await emitDownloaded()
+
+    // The restart ends the tab's microphone and camera, so the unattended install
+    // waits the call out instead of dropping the user out of the meeting.
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+    expect(service.status.state).toBe('waiting')
+
+    calls.set([])
+    await vi.advanceTimersByTimeAsync(DEFERRED_POLL_MS)
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists the browser tabs in a call for the force-install modal', async () => {
+    const storage = makeStorage()
+    const service = new UpdaterService(storage)
+    service.setChatEngine(makeChatEngine(() => 0))
+    service.setCaptureActivitySource(makeCaptureSource([makeCall()]).source)
+
+    await emitDownloaded()
+
+    const blockers = service.blockers()
+    expect(blockers.tabs.map((tab) => tab.tabId)).toEqual(['browser:one'])
+    expect(blockers.activeCount).toBe(1)
+  })
+
+  it('installs anyway when the user asks for it while a browser tab is in a call', async () => {
+    const config = defaultConfig()
+    config.autoInstallUpdates = false
+    const storage = makeStorage({ getConfig: vi.fn(async () => config) })
+    const service = new UpdaterService(storage)
+    service.setChatEngine(makeChatEngine(() => 0))
+    service.setCaptureActivitySource(makeCaptureSource([makeCall()]).source)
+
+    await emitDownloaded()
+    expect(service.status.state).toBe('downloaded')
+
+    service.quitAndInstall()
+    await flush()
+
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1)
   })
 
   it('goes back to downloaded when the quit prompt is declined', async () => {
