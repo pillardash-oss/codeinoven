@@ -1261,7 +1261,7 @@ export class ChatEnginePawnAgents {
     const text = [
       `Pawn agent ${pawn.title} finished its task.`,
       purpose ? `Purpose: ${purpose}.` : '',
-      'Read its report, inspect the files it touched, and commit the work you accept: when creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. If you leave any reported path uncommitted, name every one of those paths and say why.',
+      'Read its report, inspect the files it touched, and commit the work you accept: when creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. Stage and commit only the paths it reported, by name, and never with git add -A or git commit -a. If you leave any reported path uncommitted, name every one of those paths and say why.',
       output || 'The pawn agent returned no message.',
       retryNote
     ]

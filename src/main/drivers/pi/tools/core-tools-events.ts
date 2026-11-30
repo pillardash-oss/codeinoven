@@ -172,7 +172,7 @@ export function piCoreToolsEventsSource(): string {
             content:
               'Your turn ended while sub-agents are still running: ' +
               running.join(', ') +
-              '. Do not finish your work yet. Call ${CIO_AGENT_STATUS_TOOL_NAME} with wait:true (or omit agent_id to cover them all) to let them finish, read each finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids), and incorporate every result   successful or failed   before ending your turn. When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. A worker reports the files it changed as uncommitted.',
+              '. Do not finish your work yet. Call ${CIO_AGENT_STATUS_TOOL_NAME} with wait:true (or omit agent_id to cover them all) to let them finish, read each finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids), and incorporate every result   successful or failed   before ending your turn. When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. A worker reports the files it changed as uncommitted. Commit only the paths a worker reported, by name, and never with git add -A or git commit -a.',
             display: false
           },
           { triggerTurn: true }
