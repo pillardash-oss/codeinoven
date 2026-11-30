@@ -160,6 +160,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     icon: CioPerson
   },
   {
+    id: 'heartbeat',
+    section: 'heartbeat',
+    group: 'agents',
+    title: 'Heartbeat',
+    description: 'Timed pings that keep a model’s usage window warm.',
+    keywords: ['ping', 'pong', 'usage window', 'reset', 'schedule'],
+    icon: CioHeartPulse
+  },
+  {
     id: 'memory',
     section: 'memory',
     group: 'agents',
@@ -298,15 +307,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     description: 'Cloud environments and deployments.',
     keywords: ['cloud', 'environments'],
     icon: CioCloud
-  },
-  {
-    id: 'heartbeat',
-    section: 'heartbeat',
-    group: 'compute',
-    title: 'Heartbeat',
-    description: 'Timed pings that keep a model’s usage window warm.',
-    keywords: ['ping', 'pong', 'usage window', 'reset', 'schedule'],
-    icon: CioHeartPulse
   },
   {
     id: 'account',
