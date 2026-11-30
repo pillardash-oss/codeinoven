@@ -676,6 +676,15 @@ export class ScopeToolService {
       throw new TypeError(`Unsupported ${APP_SCOPE_UTILITY_ID} action: ${String(call.action)}`)
     }
     const bucket = this.resolveScope(call.scope, context)
+    // The Default scope is the project-rooted fallback the board cannot exist
+    // without, so it is refused before the challenge is composed: an
+    // `auto_review` user must never be asked to approve an action the engine
+    // answers with "The Default scope cannot be deleted".
+    if (call.action === 'delete_scope' && bucket.id === DEFAULT_SCOPE_BUCKET_ID) {
+      throw new Error(
+        'The Default scope cannot be deleted: it is the project directory and the fallback scope of the board. Rename it, or move its threads to another scope, instead.'
+      )
+    }
     const project = await this.projects.getProject(context.projectId)
     const managed = bucket.root.kind === 'worktree'
     const target: ScopeTarget = { projectId: context.projectId, scopeBucketId: bucket.id }

@@ -61,7 +61,7 @@ Use these for the flow the app handed you, and give the user the pull request li
 
 Destructive actions, which challenge before they act:
 - detach_worktree: unregister the checkout and keep the scope.
-- delete_scope (deleteBranch?, threads: move-to-default|delete).
+- delete_scope (deleteBranch?, threads: move-to-default|delete). The Default scope cannot be deleted: it is the project directory and the board's fallback scope, so resolve a different scope first.
 - merge_into_project (target?, mode: merge-keep|merge-delete|merge-move-to-default).
 
 Without confirm true nothing is destroyed: the call returns the preflight plus an explicit challenge. Call again with confirm true only when the user really asked for that exact action. On an auto-review thread the app also asks the user to approve, and live processes in the target scope refuse outright.`
