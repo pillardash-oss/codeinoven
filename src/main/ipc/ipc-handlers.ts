@@ -216,8 +216,13 @@ export function registerIpcHandlers(
       threadManager.deleteThreadsInScope(projectId, bucketId),
     moveThreadsOutOfScope: (projectId, fromBucketId) =>
       threadManager.moveThreadsOutOfScope(projectId, fromBucketId),
-    moveThreadIntoScope: async (projectId, threadId, bucketId) => {
-      await threadManager.updateThread(projectId, threadId, { scopeBucketId: bucketId })
+    moveThreadIntoScope: async (projectId, threadId, bucketId, initiator) => {
+      await threadManager.updateThread(
+        projectId,
+        threadId,
+        { scopeBucketId: bucketId },
+        { initiator }
+      )
     }
   }
   scopeWorktreeService.attachThreadLifecycle(scopeThreadLifecycle)
