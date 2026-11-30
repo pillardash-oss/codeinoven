@@ -37,6 +37,41 @@ import {
   string
 } from './claude-values'
 
+/**
+ * Streamed content blocks, per message, mapped from their position in the
+ * stream to their per-type index.
+ *
+ * The settled assistant record ids its parts per type (`messageFromAssistant`),
+ * but stream events carry the block's position. With a thinking block first,
+ * the streamed text was `-1` while the record's copy of it was `-0`, so the
+ * message kept both and drew the same paragraph twice. Translating the
+ * position here gives both paths the same part id.
+ */
+const streamedBlocks = new Map<
+  string,
+  { indexes: Map<number, number>; counts: Map<string, number> }
+>()
+const STREAMED_BLOCKS_LIMIT = 64
+
+function streamedBlockIndex(messageId: string, position: number, type?: string): number {
+  let blocks = streamedBlocks.get(messageId)
+  if (!blocks) {
+    if (streamedBlocks.size >= STREAMED_BLOCKS_LIMIT) {
+      const oldest = streamedBlocks.keys().next().value
+      if (oldest !== undefined) streamedBlocks.delete(oldest)
+    }
+    blocks = { indexes: new Map(), counts: new Map() }
+    streamedBlocks.set(messageId, blocks)
+  }
+  const known = blocks.indexes.get(position)
+  if (known !== undefined) return known
+  if (!type) return position
+  const index = blocks.counts.get(type) ?? 0
+  blocks.counts.set(type, index + 1)
+  blocks.indexes.set(position, index)
+  return index
+}
+
 /** Folds Claude Code stream-json records into session messages and events. */
 
 /** Map one documented Claude Code stream-json record to CodeInOven's stable shapes. */
@@ -366,7 +401,8 @@ export function mapClaudeCodeRecord(
       if (block?.['type'] === 'tool_use' && string(block['name']) === 'AskUserQuestion') {
         return nativeSessionId ? { nativeSessionId } : null
       }
-      const index = number(event?.['index']) ?? current.parts.length
+      const position = number(event?.['index']) ?? current.parts.length
+      const index = streamedBlockIndex(current.id, position, string(block?.['type']))
       const part = block ? partFromBlock(current.id, block, index) : null
       return part
         ? {
@@ -409,7 +445,11 @@ export function mapClaudeCodeRecord(
           ? string(delta['text'])
           : undefined
     if (!text) return nativeSessionId ? { nativeSessionId } : null
-    const index = number(event['index']) ?? 0
+    const index = streamedBlockIndex(
+      current.id,
+      number(event['index']) ?? 0,
+      deltaType === 'thinking_delta' ? 'thinking' : 'text'
+    )
     const partKind = deltaType === 'thinking_delta' ? 'thinking' : 'text'
     return {
       nativeSessionId,
