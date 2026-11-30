@@ -17,6 +17,7 @@ import { isShippedBuild } from '../bootstrap/app-resources'
 import type { StorageEngine } from '../storage/storage-engine'
 import { sendToRenderer } from '../ipc/renderer-delivery'
 import { markBackgroundRelaunch } from './updater-relaunch'
+import { prepareAppImageRelaunch } from './updater-appimage-relaunch'
 import {
   UpdaterReleaseProvider,
   setCachedReleaseFallback,
@@ -237,6 +238,7 @@ export class UpdaterService {
   private localTransferRetryTimer: ReturnType<typeof setTimeout> | null = null
   /** Bounds how long a dispatched install may leave us running; see its arm site. */
   private installQuitWatchdog: ReturnType<typeof setTimeout> | null = null
+  private cancelAppImageRelaunch: (() => void) | null = null
   private installRecoveryPending = false
   /**
    * Runs at the start of every update-check cycle (startup, periodic, explicit).
@@ -331,6 +333,7 @@ export class UpdaterService {
       Logger.dev('Updater: no update available')
       this.pendingUpdateInfo = null
       this.forceUpdateInBackground = false
+      this.cancelAppImageRelaunch?.()
       this.updateQuitHooks?.end()
       this.updateState({ state: 'idle', blockedReason: undefined })
     })
@@ -395,6 +398,7 @@ export class UpdaterService {
       }
       // An install that failed before it could quit must not leave the park gate
       // disabled: the app has to stay parkable in the menu bar.
+      this.cancelAppImageRelaunch?.()
       this.updateQuitHooks?.end()
       // An install that had already been handed over is never a background blip:
       // we are still running, the user clicked install, and nothing else is
@@ -1503,6 +1507,7 @@ export class UpdaterService {
     this.clearInstallQuitWatchdog()
     // The quit this dispatch was driving is not happening, so the park gate goes
     // back to whatever it was before the install began.
+    this.cancelAppImageRelaunch?.()
     this.updateQuitHooks?.end()
     this.localTransferAttempts = 0
     this.clearLocalTransferRetry()
@@ -1569,7 +1574,13 @@ export class UpdaterService {
     // the app.quit() that quitAndInstall triggers, and the update would never be
     // applied; `begin` clears that gate and `end` (on failure) restores it.
     this.updateQuitHooks?.begin()
-    autoUpdater.quitAndInstall(background, background)
+    if (process.platform === 'linux' && process.env['APPIMAGE']) {
+      this.cancelAppImageRelaunch?.()
+      this.cancelAppImageRelaunch = prepareAppImageRelaunch()
+      autoUpdater.quitAndInstall(false, false)
+    } else {
+      autoUpdater.quitAndInstall(background, background)
+    }
     // The install is supposed to take this process down with it. If it does not,
     // nothing else reports back, so bound it here rather than leaving a click
     // that never finishes on screen.
@@ -1594,6 +1605,7 @@ export class UpdaterService {
       if (!this.installDispatched) return
       this.installDispatched = false
       Logger.error(`Updater: install of ${version ?? 'the update'} did not restart the app`)
+      this.cancelAppImageRelaunch?.()
       this.updateQuitHooks?.end()
       // Read before recording the failure, which counts the attempt and may
       // sweep the payload on the final one.
