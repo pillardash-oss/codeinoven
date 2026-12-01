@@ -123,7 +123,10 @@
     return path in projectState.entriesByDirectory ? path : parent
   }
 
-  const secretsTarget = $derived(secretsGroupFor(selectedPath))
+  // The path the user is on is the one the tree highlights: the row they clicked,
+  // and only without one the open tab. Reading the tab alone sent a folder picked
+  // in the tree (with no file open there) to the project root.
+  const secretsTarget = $derived(secretsGroupFor(projectState.selectedPaths.at(-1) ?? selectedPath))
   /** Whether the path the Secrets button would edit already holds a key. */
   const secretsPresent = $derived(projectSecretsPresence.hasKeys(projectId, secretsTarget))
   // The manifest is read once per project and kept in step by the env panel itself,
