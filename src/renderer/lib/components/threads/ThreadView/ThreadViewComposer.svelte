@@ -245,6 +245,7 @@
             recentModels={rendererRecovery.recentModels}
             onRemoveRecent={(key) => rendererRecovery.removeRecentModel(key)}
             sourceLabel="Assignment draft"
+            sourceKind="draft"
             sourceDetail={board.handleAgentEvent.thread.title}
             retryLabel="Retry draft"
             retrying={board.sources.assignmentDraftRetrying}
