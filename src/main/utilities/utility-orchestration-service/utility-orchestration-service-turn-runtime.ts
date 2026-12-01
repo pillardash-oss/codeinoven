@@ -24,7 +24,8 @@ import {
   UTILITY_MANAGE_TOOL_NAME,
   UTILITY_DIAGNOSTICS_TOOL_NAME,
   UTILITY_SUGGEST_TOOL_NAME,
-  PROCESS_TOOL_NAMES
+  PROCESS_TOOL_NAMES,
+  ENV_RUN_TOOL_NAME
 } from '../../../lib/gateway-tools'
 import { isOrchestrationTool } from '../../../lib/orchestration-tools'
 import { GROUP_CHAT_REPLY_TOOL_NAME, isDonTool } from '../../../lib/don-tools'
@@ -38,9 +39,11 @@ import { DESIGN_CAPABILITY_SEARCH_QUERY } from '../../../lib/design-skill'
 import { VIDEO_CAPABILITY_SEARCH_QUERY } from '../../../lib/video-skill'
 import { type McpClient } from '../../agents/mcp-stdio-client'
 import { gatewayHarnessTimeoutMs } from '../../../lib/gateway-timeout'
+import { agentEnvLauncherScript } from '../../secrets/agent-env-launcher'
 import { Logger } from '../../system/logger'
 import {
   BRIDGE_SCRIPT_PATH,
+  envLauncherScriptPath,
   buildCuaSessionId,
   buildUtilityGatewayScript,
   gatewayUtility
@@ -158,6 +161,9 @@ export class UtilityOrchestrationServiceTurnRuntime {
       // the app owns the stop instead: an agent that started a dev server or a
       // probe instance must be able to list it and end it on every turn.
       if (PROCESS_TOOL_NAMES.has(name)) return true
+      // A ruled env value never sits in an agent's shell, so the app running the
+      // command that needs it is the only way such a command can run at all.
+      if (name === ENV_RUN_TOOL_NAME) return true
       // Asking for a secret is an app capability rather than a utility
       // operation, and it never needs a secret to be installed: it is offered on
       // every turn that carries the gateway at all, plus every explicit setup
@@ -268,6 +274,12 @@ export class UtilityOrchestrationServiceTurnRuntime {
         buildUtilityGatewayScript(initialGatewayTools(gatewayTools))
       )
     )
+    // The env launcher a harness hook rewrites a ruled command into. It carries the
+    // same turn token the gateway script does and is removed with it.
+    await this.host.storage.writeRaw(
+      envLauncherScriptPath(id),
+      agentEnvLauncherScript(bridgeUrl, token)
+    )
     this.host.turns.set(id, { state, scriptPath, token })
     this.host.turnIdsByToken.set(token, id)
 
@@ -282,6 +294,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
       gatewayBatchingInstruction(codeMode),
       gatewayPerItemInstruction(codeMode),
       `App-managed utilities are available as first-class tools in this session: call ${UTILITY_SEARCH_TOOL_NAME} to search, ${UTILITY_ACTIVATE_TOOL_NAME} to activate, and ${UTILITY_INVOKE_TOOL_NAME} to invoke. The tools hold the turn-scoped gateway credentials internally   never call the gateway through the shell, and never print or persist tokens.`,
+      `Values from a project env file that carries an inject rule are never in your own shell. When a command needs them and fails for lack of them, run it with ${ENV_RUN_TOOL_NAME} through cio:gateway: the app runs it with those values and returns its output with each value redacted.`,
       `Never ask the user to paste a secret into chat. When you need one (an API key, token, or password), call ${ASK_SECRET_TOOL_NAME} with one entry per secret and a short title; you receive the environment variable name   and, for a value you interpolate in a shell command, a 0600 secret_path you read with \`"$(cat secret_path)"\`   never the value itself.`,
       'A project env file line written as `NAME=cio://<ref>` is a value the app already exports into your shell as `$NAME`: reference `$NAME` in the command that needs it, never resolve, print or ask for it again.',
       `When a needed capability is missing, check first whether your own tools already cover the work: text, code, SVG and HTML are yours to author, and a missing generator is not a missing capability when the request is vector or written work. That covers documents and assets only: an interface, a screen, a prototype or a set of design variations is not one of them and is never hand-written here, it is designed in the app's design session. Only what you genuinely cannot produce yourself earns an installation card: load ${UTILITY_SUGGEST_TOOL_NAME} through cio:gateway and offer it. Claim it is connected only after accepted. Keep credentials out of bundles and collect them with ${ASK_SECRET_TOOL_NAME}.`,
@@ -438,6 +451,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
     // daemon is stopped here once nothing needs it any more.
     await this.host.cuaBridge.releaseDaemonClaim(turn.state.id)
     await this.host.storage.remove(turn.scriptPath)
+    await this.host.storage.remove(envLauncherScriptPath(id)).catch(() => undefined)
     await this.host.units['orchestration'].audit(turn.state, 'turn.cleaned', {
       activatedUtilityIds: [...turn.state.activated.keys()]
     })

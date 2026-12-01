@@ -108,6 +108,12 @@ export interface LaunchEnvironmentContext {
    * about to enter.
    */
   directories?: readonly string[]
+  /**
+   * Treat every ruled file as not admitting this launch. An agent session uses it:
+   * it can read whatever it holds, so a ruled value reaches only a command the app
+   * runs for it.
+   */
+  withholdRuled?: boolean
 }
 
 export interface LaunchEnvironment {
@@ -763,6 +769,7 @@ export class ProjectEnvService {
       if (ruled) {
         if (
           options.withholdRuled === true ||
+          context.withholdRuled === true ||
           (injectTargets &&
             !injectRuleAllows(parseInjectRule(file.injectRule ?? []), injectTargets))
         ) {

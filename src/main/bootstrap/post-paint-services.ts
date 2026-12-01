@@ -1328,7 +1328,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     // an action script does, so it sees the root env and then every group's env,
     // deeper groups last so the nearest value wins.
     state.chatEngine?.state.agentSecrets.setProjectEnvironmentSource(
-      async ({ projectId, threadId, projectPath, cwd, command }) => {
+      async ({ projectId, threadId, projectPath, cwd, command, withholdRuled }) => {
         // A command the agent is about to run is described before it starts, so it
         // gets the same directory-aware, rule-aware values a terminal line or an
         // action script gets. The turn-start environment has no command yet and
@@ -1342,7 +1342,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
             projectId,
             threadId,
             cwd: cwd ?? projectPath,
-            command
+            command,
+            ...(withholdRuled ? { withholdRuled } : {})
           })
         }
         const groups = [

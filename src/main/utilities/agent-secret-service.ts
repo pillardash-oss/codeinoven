@@ -102,6 +102,8 @@ export interface ProjectEnvironmentContext {
   cwd?: string
   /** The command about to run, so its directories and inject rule can be honoured. */
   command?: string
+  /** Leave out every value a ruled env file holds, for a process the agent reads. */
+  withholdRuled?: boolean
 }
 
 /** Resolves the project-owned ENV values one agent turn should run with. */

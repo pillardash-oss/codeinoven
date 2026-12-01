@@ -27,9 +27,18 @@ import {
   PROCESS_STOP_TOOL_NAME,
   SESSION_ENVIRONMENT_ROUTE,
   ENV_PROBE_ROUTE,
-  ENV_RUN_ROUTE
+  ENV_RUN_ROUTE,
+  ENV_RUN_TOOL_NAME
 } from '../../../lib/gateway-tools'
-import { addedEnvironment, streamAgentEnvRun } from '../../secrets/agent-env-run'
+import {
+  addedEnvironment,
+  runAgentEnvCommand,
+  streamAgentEnvRun
+} from '../../secrets/agent-env-run'
+import { buildProcessEnvironmentAsync } from '../../drivers/cli-environment'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { agentEnvRunCommand } from '../../secrets/agent-env-launcher'
+import { envLauncherScriptPath } from '../utility-orchestration/utility-gateway-scripts'
 import {
   ORCHESTRATION_ANSWER_TOOL_NAME,
   ORCHESTRATION_DISPATCH_TOOL_NAME,
@@ -225,6 +234,8 @@ export class UtilityOrchestrationServiceOrchestration {
         return (state, input) => this.host.units['processes'].run(state, input, 'stop')
       case ASK_SECRET_TOOL_NAME:
         return (state, input) => this.askSecret(state, input)
+      case ENV_RUN_TOOL_NAME:
+        return (state, input) => this.envRunTool(state, input)
       case UTILITY_SUGGEST_TOOL_NAME:
         return (state, input) => this.host.units['capability-invoke'].suggestUtility(state, input)
       case ORCHESTRATION_TARGETS_TOOL_NAME:
@@ -762,7 +773,10 @@ export class UtilityOrchestrationServiceOrchestration {
       sessionId: state.request.sessionId,
       harnessId: state.request.harnessId,
       ...(cwd === undefined ? {} : { cwd }),
-      ...(command === undefined ? {} : { command })
+      ...(command === undefined ? {} : { command }),
+      // This answer lands in a process the agent reads, so a ruled value never
+      // rides it: a command that needs one is run by the app instead.
+      withholdRuled: true
     })
     return { environment }
   }
@@ -776,7 +790,12 @@ export class UtilityOrchestrationServiceOrchestration {
   private async commandAdditions(
     state: TurnState,
     input: unknown
-  ): Promise<{ added: Record<string, string>; cwd: string; command: string } | null> {
+  ): Promise<{
+    added: Record<string, string>
+    withheld: Record<string, string>
+    cwd: string
+    command: string
+  } | null> {
     const executor = this.host.sessionEnvironmentExecutor
     if (!executor) return null
     const body =
@@ -794,17 +813,72 @@ export class UtilityOrchestrationServiceOrchestration {
       sessionId: state.request.sessionId,
       harnessId: state.request.harnessId
     }
-    const [session, commandEnvironment] = await Promise.all([
-      executor(context),
+    // The same command resolved with and without its ruled files: the difference
+    // is exactly what its rule admits and the agent's own shell never holds.
+    const [withheld, admitted] = await Promise.all([
+      executor({ ...context, cwd, command, withholdRuled: true }),
       executor({ ...context, cwd, command })
     ])
-    return { added: addedEnvironment(commandEnvironment, session), cwd, command }
+    return { added: addedEnvironment(admitted, withheld), withheld, cwd, command }
   }
 
-  /** Whether one command needs the app to run it. Never returns a value. */
-  private async envProbe(state: TurnState, input: unknown): Promise<{ inject: boolean }> {
+  /**
+   * Whether one command needs the app to run it, and the line to run instead.
+   *
+   * Never returns a value. Windows has no POSIX shell to rewrite into, so there a
+   * ruled value simply never reaches an agent's shell.
+   */
+  private async envProbe(
+    state: TurnState,
+    input: unknown
+  ): Promise<{ inject: boolean; command?: string }> {
+    if (process.platform === 'win32') return { inject: false }
     const additions = await this.commandAdditions(state, input)
-    return { inject: additions !== null && Object.keys(additions.added).length > 0 }
+    if (!additions || Object.keys(additions.added).length === 0) return { inject: false }
+    const launcher = this.host.storage.resolve(envLauncherScriptPath(state.id))
+    return { inject: true, command: agentEnvRunCommand(launcher, additions.command) }
+  }
+
+  /**
+   * The `cio_env_run` tool: one command run to completion, redacted.
+   *
+   * The directory has to stay inside the project, the way the process tool's does:
+   * it decides which env file applies, and a path outside reaches none of them.
+   */
+  private async envRunTool(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
+    if (process.platform === 'win32') {
+      throw new Error('Running a command with ruled env values is not supported on Windows')
+    }
+    const root = state.request.projectPath
+    const requested = typeof input['cwd'] === 'string' && input['cwd'] ? input['cwd'] : root
+    const cwd = resolve(root, requested)
+    const inside = relative(root, cwd)
+    if (inside.startsWith('..') || isAbsolute(inside)) {
+      throw new Error('The working directory must stay inside the project')
+    }
+    const additions = await this.commandAdditions(state, { command: input['command'], cwd })
+    if (!additions) throw new Error('No command to run')
+    const seconds = typeof input['timeout_seconds'] === 'number' ? input['timeout_seconds'] : 600
+    const timeoutMs = Math.min(Math.max(seconds, 1), 600) * 1000
+    const base = await buildProcessEnvironmentAsync()
+    const baseEnvironment: Record<string, string> = {}
+    for (const [name, value] of Object.entries(base)) {
+      if (typeof value === 'string') baseEnvironment[name] = value
+    }
+    const result = await runAgentEnvCommand(
+      {
+        command: additions.command,
+        cwd: additions.cwd,
+        baseEnvironment: { ...baseEnvironment, ...additions.withheld },
+        injected: additions.added
+      },
+      timeoutMs
+    )
+    return {
+      ...result,
+      // Names only, so the agent can tell the rule applied without seeing a value.
+      injected: Object.keys(additions.added).sort()
+    }
   }
 
   /** Run one command with its admitted values, streaming redacted output. */

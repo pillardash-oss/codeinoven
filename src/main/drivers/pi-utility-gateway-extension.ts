@@ -35,6 +35,7 @@
 import {
   ASK_SECRET_TOOL_NAME,
   SESSION_ENVIRONMENT_ROUTE,
+  ENV_PROBE_ROUTE,
   GATEWAY_TOOLS,
   CORE_GATEWAY_TOOL_NAMES,
   gatewayToolForModel,
@@ -391,11 +392,11 @@ function applySessionEnvironment(environment) {
 /**
  * The project's ENV files and this thread's secrets, applied to the pi process
  * so every shell it starts sees them. With no arguments this is the turn-start
- * refresh, which names no command and therefore keeps the merged view. With a
- * command it is the command's own refresh: the gateway resolves the directory it
- * runs in and the inject rules it matches, so an agent's 'cd backend && …' sees
- * exactly what a terminal line in 'backend' sees. A gateway that cannot answer
- * leaves the environment as it was.
+ * refresh; with a command the gateway resolves the directory it runs in, so an
+ * agent's 'cd backend && …' sees the env files of 'backend'. A value from a ruled
+ * env file never arrives here, because the agent can read this process: a command
+ * whose rule admits one is rewritten into the app's launcher instead. A gateway
+ * that cannot answer leaves the environment as it was.
  */
 async function refreshSessionEnvironment(cwd, command) {
   let result
@@ -408,6 +409,28 @@ async function refreshSessionEnvironment(cwd, command) {
     return
   }
   applySessionEnvironment(result && typeof result === 'object' ? result.environment : null)
+}
+
+/**
+ * Rewrite one bash call into the app's env launcher when its rule needs it.
+ *
+ * The gateway answers only whether the app must run the command and the line to
+ * run instead, never a value. Any failure leaves the command as typed, so it runs
+ * without the values rather than with them exposed.
+ */
+async function routeThroughEnvLauncher(input, cwd) {
+  if (!input || typeof input.command !== 'string' || input.command.length === 0) return
+  try {
+    const answer = await callGateway(${JSON.stringify(ENV_PROBE_ROUTE)}, {
+      command: input.command,
+      ...(cwd ? { cwd } : {})
+    })
+    if (answer && answer.inject === true && typeof answer.command === 'string') {
+      input.command = answer.command
+    }
+  } catch {
+    // The command keeps its own text and runs without the ruled values.
+  }
 }
 
 export default function codeInOvenUtilityGatewayExtension(pi) {
@@ -424,6 +447,12 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
       const command = event.input && event.input.command
       if (typeof command !== 'string' || command.length === 0) return
       await refreshSessionEnvironment(ctx && ctx.cwd ? ctx.cwd : undefined, command)
+      // The refresh never carries a ruled value: this process is one the agent can
+      // read. A command whose rule admits one is rewritten into the app's launcher,
+      // which runs it with those values and prints its output redacted.
+      if (event.toolName === 'bash') {
+        await routeThroughEnvLauncher(event.input, ctx && ctx.cwd ? ctx.cwd : undefined)
+      }
     })
     pi.on('user_bash', async (event, ctx) => {
       if (!event.command) return

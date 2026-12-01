@@ -110,6 +110,108 @@ function commandShell(): string {
   return process.env['SHELL'] || '/bin/bash'
 }
 
+/** Start the command in its own process group, with the admitted values added. */
+function spawnCommand(request: AgentEnvRunRequest): ChildProcess {
+  return spawn(commandShell(), ['-c', request.command], {
+    cwd: request.cwd,
+    env: { ...request.baseEnvironment, ...request.injected },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32'
+  })
+}
+
+/** End a command this module started, with every process it spawned. */
+function stopTree(child: ChildProcess): void {
+  if (child.pid === undefined) return
+  try {
+    if (process.platform === 'win32') child.kill()
+    else process.kill(-child.pid, 'SIGTERM')
+  } catch (error: unknown) {
+    Logger.dev('An agent env run could not be stopped:', error)
+  }
+}
+
+/** What a finished command left behind, already redacted. */
+export interface AgentEnvRunResult {
+  exitCode: number
+  signal?: string
+  stdout: string
+  stderr: string
+  /** True when output past the cap was dropped from the front. */
+  truncated: boolean
+  timedOut: boolean
+}
+
+/** Output kept per stream; the tail is what a failing command's reader needs. */
+export const AGENT_ENV_RUN_OUTPUT_LIMIT = 30_000
+
+/**
+ * Run the command to completion and return its redacted output.
+ *
+ * The tool form of `streamAgentEnvRun`, for a harness whose shell the app cannot
+ * rewrite: the agent calls a tool instead, and the answer is the redacted result.
+ */
+export function runAgentEnvCommand(
+  request: AgentEnvRunRequest,
+  timeoutMs: number
+): Promise<AgentEnvRunResult> {
+  return new Promise((resolveRun) => {
+    const output = { stdout: '', stderr: '' }
+    let truncated = false
+    let timedOut = false
+    const keep = (stream: 'stdout' | 'stderr', text: string): void => {
+      const next = output[stream] + text
+      if (next.length > AGENT_ENV_RUN_OUTPUT_LIMIT) truncated = true
+      output[stream] = next.slice(-AGENT_ENV_RUN_OUTPUT_LIMIT)
+    }
+    let child: ChildProcess
+    try {
+      child = spawnCommand(request)
+    } catch (error: unknown) {
+      resolveRun({
+        exitCode: 1,
+        stdout: '',
+        stderr: error instanceof Error ? error.message : 'The command could not start',
+        truncated: false,
+        timedOut: false
+      })
+      return
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      stopTree(child)
+    }, timeoutMs)
+    for (const stream of ['stdout', 'stderr'] as const) {
+      const source = child[stream]
+      if (!source) continue
+      const decoder = new StringDecoder('utf8')
+      const redactor = createRedactor(request.injected)
+      source.on('data', (chunk: Buffer) => keep(stream, redactor.push(decoder.write(chunk))))
+      source.on('end', () => keep(stream, redactor.push(decoder.end()) + redactor.flush()))
+    }
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      resolveRun({
+        exitCode: 1,
+        ...output,
+        stderr: output.stderr + error.message,
+        truncated,
+        timedOut
+      })
+    })
+    child.on('close', (code, signal) => {
+      clearTimeout(timer)
+      resolveRun({
+        exitCode: code ?? 1,
+        ...(signal ? { signal } : {}),
+        ...output,
+        truncated,
+        timedOut
+      })
+    })
+  })
+}
+
 /**
  * Spawn the command and stream its redacted output as JSON lines.
  *
@@ -125,12 +227,7 @@ export function streamAgentEnvRun(request: AgentEnvRunRequest, response: ServerR
 
   let child: ChildProcess
   try {
-    child = spawn(commandShell(), ['-c', request.command], {
-      cwd: request.cwd,
-      env: { ...request.baseEnvironment, ...request.injected },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32'
-    })
+    child = spawnCommand(request)
   } catch (error: unknown) {
     write({ error: error instanceof Error ? error.message : 'The command could not start' })
     response.end()
@@ -138,16 +235,9 @@ export function streamAgentEnvRun(request: AgentEnvRunRequest, response: ServerR
   }
 
   let settled = false
-  const stop = (): void => {
-    if (settled || child.pid === undefined) return
-    try {
-      if (process.platform === 'win32') child.kill()
-      else process.kill(-child.pid, 'SIGTERM')
-    } catch (error: unknown) {
-      Logger.dev('An agent env run could not be stopped:', error)
-    }
-  }
-  response.on('close', stop)
+  response.on('close', () => {
+    if (!settled) stopTree(child)
+  })
 
   for (const stream of ['stdout', 'stderr'] as const) {
     const source = child[stream]
