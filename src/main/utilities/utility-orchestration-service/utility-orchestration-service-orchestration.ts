@@ -25,8 +25,11 @@ import {
   PROCESS_LIST_TOOL_NAME,
   PROCESS_START_TOOL_NAME,
   PROCESS_STOP_TOOL_NAME,
-  SESSION_ENVIRONMENT_ROUTE
+  SESSION_ENVIRONMENT_ROUTE,
+  ENV_PROBE_ROUTE,
+  ENV_RUN_ROUTE
 } from '../../../lib/gateway-tools'
+import { addedEnvironment, streamAgentEnvRun } from '../../secrets/agent-env-run'
 import {
   ORCHESTRATION_ANSWER_TOOL_NAME,
   ORCHESTRATION_DISPATCH_TOOL_NAME,
@@ -764,6 +767,72 @@ export class UtilityOrchestrationServiceOrchestration {
     return { environment }
   }
 
+  /**
+   * The values one command adds over the agent session's own environment.
+   *
+   * Both answers come from the same executor, so the difference is exactly what
+   * the command's inject rule admits and the session was never given.
+   */
+  private async commandAdditions(
+    state: TurnState,
+    input: unknown
+  ): Promise<{ added: Record<string, string>; cwd: string; command: string } | null> {
+    const executor = this.host.sessionEnvironmentExecutor
+    if (!executor) return null
+    const body =
+      typeof input === 'object' && input !== null && !Array.isArray(input)
+        ? (input as Record<string, unknown>)
+        : {}
+    const command = typeof body['command'] === 'string' ? body['command'] : ''
+    const cwd =
+      typeof body['cwd'] === 'string' && body['cwd'] ? body['cwd'] : state.request.projectPath
+    if (!command) return null
+    const context = {
+      projectId: state.request.projectId,
+      threadId: state.request.threadId,
+      projectPath: state.request.projectPath,
+      sessionId: state.request.sessionId,
+      harnessId: state.request.harnessId
+    }
+    const [session, commandEnvironment] = await Promise.all([
+      executor(context),
+      executor({ ...context, cwd, command })
+    ])
+    return { added: addedEnvironment(commandEnvironment, session), cwd, command }
+  }
+
+  /** Whether one command needs the app to run it. Never returns a value. */
+  private async envProbe(state: TurnState, input: unknown): Promise<{ inject: boolean }> {
+    const additions = await this.commandAdditions(state, input)
+    return { inject: additions !== null && Object.keys(additions.added).length > 0 }
+  }
+
+  /** Run one command with its admitted values, streaming redacted output. */
+  private async envRun(state: TurnState, input: unknown, response: ServerResponse): Promise<void> {
+    const additions = await this.commandAdditions(state, input)
+    if (!additions) {
+      this.respond(response, 400, { error: 'No command to run' })
+      return
+    }
+    const body = input as Record<string, unknown>
+    const raw = body['env']
+    const baseEnvironment: Record<string, string> = {}
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+      for (const [name, value] of Object.entries(raw)) {
+        if (typeof value === 'string') baseEnvironment[name] = value
+      }
+    }
+    streamAgentEnvRun(
+      {
+        command: additions.command,
+        cwd: additions.cwd,
+        baseEnvironment,
+        injected: additions.added
+      },
+      response
+    )
+  }
+
   async handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     try {
       const authorization = request.headers.authorization
@@ -776,7 +845,22 @@ export class UtilityOrchestrationServiceOrchestration {
       }
       const input = await readJsonBody(request)
       if (request.url === SESSION_ENVIRONMENT_ROUTE) {
+        // Only Pi applies values to its own process through this route. Every
+        // other harness's agent can read the turn token, so the route answering
+        // it would hand a ruled value to the agent in plain text.
+        if (state.request.harnessId !== 'pi') {
+          this.respond(response, 404, { error: 'Not found' })
+          return
+        }
         this.respond(response, 200, await this.sessionEnvironment(state, input))
+        return
+      }
+      if (request.url === ENV_PROBE_ROUTE) {
+        this.respond(response, 200, await this.envProbe(state, input))
+        return
+      }
+      if (request.url === ENV_RUN_ROUTE) {
+        await this.envRun(state, input, response)
         return
       }
       const handler = this.host.bridgeHandlers.get(request.url)
@@ -806,7 +890,10 @@ export class UtilityOrchestrationServiceOrchestration {
   async callRouteForTurn(turnId: string, route: string, input: unknown): Promise<unknown> {
     const state = this.host.turns.get(turnId)?.state
     if (!state) throw new Error('This turn is no longer active')
-    if (route === SESSION_ENVIRONMENT_ROUTE) return this.sessionEnvironment(state, input)
+    if (route === SESSION_ENVIRONMENT_ROUTE) {
+      if (state.request.harnessId !== 'pi') throw new Error(`The gateway has no route ${route}`)
+      return this.sessionEnvironment(state, input)
+    }
     const handler = this.host.bridgeHandlers.get(route)
     if (!handler) throw new Error(`The gateway has no route ${route}`)
     const direct = GATEWAY_TOOLS.find((tool) => tool.route === route)

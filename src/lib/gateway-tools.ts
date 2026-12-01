@@ -50,6 +50,14 @@ export const ASK_SECRET_TOOL_NAME = 'cio_ask_secret'
  */
 export const SESSION_ENVIRONMENT_ROUTE = '/session-environment'
 /**
+ * Gateway routes a harness's pre-tool hook calls for one shell command whose
+ * inject rule admits values the agent session does not hold. The probe answers
+ * only whether the app must run it; the run streams the command's output with
+ * every admitted value redacted. Neither ever returns a value.
+ */
+export const ENV_PROBE_ROUTE = '/env-probe'
+export const ENV_RUN_ROUTE = '/env-run'
+/**
  * The process handle an agent gets for what it starts.
  *
  * Process lifecycle belongs to the app, not to a shell command: a shell kill

@@ -563,22 +563,31 @@ export function injectRuleTargets(
 /**
  * Whether a rule admits this launch.
  *
- * One named command is enough, and a rule that names no directory applies wherever
- * the command runs. An empty rule list names nothing, so it admits nothing: callers
- * treat a file with no rule as unlimited before they ever ask this. A line ending in
- * `*` admits any command whose words begin with the rule's, on a word boundary.
+ * Every command on the line has to be one the rule names: a named command chained
+ * to another (`bunx convex dev && env`) would hand the other the same values. A
+ * command that hides another in a substitution (`$(...)`, backticks, `<(...)`)
+ * never matches, because a starred rule would otherwise admit whatever it runs. A
+ * rule that names no directory applies wherever the command runs. An empty rule
+ * list names nothing, so it admits nothing: callers treat a file with no rule as
+ * unlimited before they ever ask this. A line ending in `*` admits any command
+ * whose words begin with the rule's, on a word boundary.
  */
 export function injectRuleAllows(
   rule: readonly EnvInjectRuleTarget[],
   targets: readonly EnvInjectRuleTarget[]
 ): boolean {
-  return targets.some((target) =>
+  if (targets.length === 0) return false
+  if (targets.some((target) => HIDDEN_COMMAND.test(target.command))) return false
+  return targets.every((target) =>
     rule.some(
       (line) =>
         commandMatches(line, target.command) && (line.group === null || line.group === target.group)
     )
   )
 }
+
+/** Command substitution or process substitution inside one command. */
+const HIDDEN_COMMAND = /\$\(|`|<\(|>\(/u
 
 /** Whether one rule line names a command, exactly or as a word prefix. */
 function commandMatches(line: EnvInjectRuleTarget, command: string): boolean {

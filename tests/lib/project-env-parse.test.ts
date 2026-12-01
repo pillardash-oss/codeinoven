@@ -245,6 +245,26 @@ describe('inject rule matching', () => {
     ).toBe(true)
   })
 
+  it('admits a line only when every command on it is named', () => {
+    const rule = parseInjectRule(['bunx convex dev'])
+
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex dev && env', GROUPS))).toBe(false)
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex dev | tee out', GROUPS))).toBe(
+      false
+    )
+  })
+
+  it('never admits a command that hides another in a substitution', () => {
+    const rule = parseInjectRule(['bunx convex deploy *'])
+
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex deploy $(env)', GROUPS))).toBe(
+      false
+    )
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex deploy `env`', GROUPS))).toBe(
+      false
+    )
+  })
+
   it('keeps a starred rule on word boundaries, never a loose prefix', () => {
     const rule = parseInjectRule(['bunx convex deploy *'])
 
