@@ -157,12 +157,6 @@
    * docked. Null whenever nothing is in flight.
    */
   let submitPhase = $state<'commit' | 'push' | 'recover' | 'create' | null>(null)
-  /**
-   * Set when ⌘/Ctrl+Enter docked this sheet for a creation attempt, so a failed
-   * attempt can bring the panel back with its error instead of leaving it
-   * silently docked.
-   */
-  let dockedForShortcut = false
   /** Set when the push was rejected: shows the pull/rebase recovery panel. */
   let pushRejected = $state(false)
   /** Git's output for the latest rejected push, available on demand in the recovery panel. */
@@ -445,15 +439,10 @@
     void runCompare()
   }
 
-  async function createPullRequest(options: { dock?: boolean } = {}): Promise<void> {
+  async function createPullRequest(): Promise<void> {
     if (!originIdentity || !head || !base || !canCreate || submitting) return
-    // The ⌘/Ctrl+Enter chord docks the sheet for the duration of the sequence,
-    // so the work stays visible in the dock chip while the user moves on. A
-    // click on "Create pull request" keeps the panel open with its own progress.
-    if (options.dock) {
-      dockedForShortcut = !minimized
-      handleMinimize()
-    }
+    // Both a click on "Create pull request" and the ⌘/Ctrl+Enter chord keep the
+    // panel open with its own progress; minimizing stays the user's choice.
     // Submission owns the status area from this point. Invalidate an in-flight
     // comparison so a slow response cannot leave its spinner over a push error.
     compareSequence++
@@ -513,19 +502,7 @@
     } finally {
       submitting = false
       submitPhase = null
-      restoreAfterDockedShortcut()
     }
-  }
-
-  /**
-   * A creation attempt the ⌘/Ctrl+Enter chord docked comes back on failure: the
-   * error is actionable, so showing it beats leaving the user with a chip. A
-   * created pull request stays docked and is one click away in the chip.
-   */
-  function restoreAfterDockedShortcut(): void {
-    if (!dockedForShortcut) return
-    dockedForShortcut = false
-    if (!result && minimized) handleExpand()
   }
 
   /**
@@ -541,7 +518,7 @@
     if (result) return false
     if (submitting || creating) return true
     if (!canCreate) return true
-    void createPullRequest({ dock: true })
+    void createPullRequest()
     return true
   }
 
