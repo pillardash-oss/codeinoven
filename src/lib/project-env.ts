@@ -413,10 +413,20 @@ export interface EnvInjectRuleTarget {
   group: string | null
   /** The command, whitespace collapsed so two spacings of one line compare equal. */
   command: string
+  /**
+   * Whether this rule admits every command that starts with `command`.
+   *
+   * Set only by a rule line ending in `*`; a launch target is always one exact
+   * command, because the thing about to run is known word for word.
+   */
+  wildcard?: boolean
 }
 
 /** A `cd` at the start of a command, which decides the directory it runs in. */
 const LEADING_CD = /^cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;)?\s*/u
+
+/** A trailing `*`, which makes the words before it a prefix instead of a whole line. */
+const WILDCARD_SUFFIX = /(?:^|\s)\*$/u
 
 /** Whitespace between two words is never what a rule is about. */
 function collapseCommand(text: string): string {
@@ -480,7 +490,9 @@ function splitScriptCommands(script: string): string[] {
  *
  * `cd packages/convex-backend bun run deploy` means the command runs in that
  * package, so the rule carries both facts and a script that runs it in the root is
- * not the same launch.
+ * not the same launch. A trailing `*` widens the rule to every command that starts
+ * with those words, which is how `bunx convex deploy *` admits `-y` and `--prod`
+ * without admitting `bunx convex deployable`.
  */
 export function parseInjectRule(lines: readonly string[]): EnvInjectRuleTarget[] {
   return lines.flatMap((line) => {
@@ -492,7 +504,10 @@ export function parseInjectRule(lines: readonly string[]): EnvInjectRuleTarget[]
       group = commandGroup(cd[1] ?? cd[2] ?? cd[3] ?? '', [])
       command = command.slice(cd[0].length).trim()
     }
-    return command ? [{ group, command }] : []
+    const wildcard = WILDCARD_SUFFIX.test(command)
+    if (wildcard) command = command.replace(WILDCARD_SUFFIX, '').trim()
+    if (!command && !wildcard) return []
+    return [wildcard ? { group, command, wildcard } : { group, command }]
   })
 }
 
@@ -550,7 +565,8 @@ export function injectRuleTargets(
  *
  * One named command is enough, and a rule that names no directory applies wherever
  * the command runs. An empty rule list names nothing, so it admits nothing: callers
- * treat a file with no rule as unlimited before they ever ask this.
+ * treat a file with no rule as unlimited before they ever ask this. A line ending in
+ * `*` admits any command whose words begin with the rule's, on a word boundary.
  */
 export function injectRuleAllows(
   rule: readonly EnvInjectRuleTarget[],
@@ -559,8 +575,17 @@ export function injectRuleAllows(
   return targets.some((target) =>
     rule.some(
       (line) =>
-        line.command === target.command && (line.group === null || line.group === target.group)
+        commandMatches(line, target.command) && (line.group === null || line.group === target.group)
     )
+  )
+}
+
+/** Whether one rule line names a command, exactly or as a word prefix. */
+function commandMatches(line: EnvInjectRuleTarget, command: string): boolean {
+  if (!line.wildcard) return line.command === command
+  // A rule with no words (`*` alone) admits everything in its directory.
+  return (
+    line.command.length === 0 || command.startsWith(`${line.command} `) || command === line.command
   )
 }
 

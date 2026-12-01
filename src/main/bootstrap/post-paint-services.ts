@@ -1334,11 +1334,13 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
         // action script gets. The turn-start refresh has no command yet and keeps
         // the merged view, which the per-command refresh narrows again.
         if (command) {
+          // No `directory` here: the command's own cwd is the directory it runs
+          // in, so a shell that is already inside a package resolves that
+          // package's env file even when the command spells no `cd`.
           return resolveCommandEnvironment(projectEnvService, {
             projectId,
             threadId,
             cwd: cwd ?? projectPath,
-            directory: '',
             command
           })
         }
@@ -1411,11 +1413,14 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
             // gets the same directory-aware, rule-aware values the agent's own
             // commands get.
             if (script) {
+              // An explicit directory still wins, but an action that starts where
+              // its shell already is must resolve that directory instead of
+              // falling back to the project root.
               return resolveCommandEnvironment(projectEnvService, {
                 projectId,
                 threadId,
                 cwd,
-                directory,
+                ...(directory ? { directory } : {}),
                 command: script
               })
             }

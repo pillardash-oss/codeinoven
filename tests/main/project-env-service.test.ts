@@ -1153,6 +1153,88 @@ describe('resolveCommandEnvironment', () => {
     expect(environment).toEqual({ ROOT_URL: 'root', API_ONLY: 'api' })
   })
 
+  it('applies the package a command starts in, even when it spells no cd', async () => {
+    await service.createProjectEnvFile({ projectId: PROJECT_ID, group: '', fileName: '.env' })
+    await service.setProjectEnvValue({
+      projectId: PROJECT_ID,
+      group: '',
+      fileName: '.env',
+      name: 'ROOT_URL',
+      value: 'root'
+    })
+    await service.createProjectEnvFile({
+      projectId: PROJECT_ID,
+      group: 'packages/api',
+      fileName: '.env'
+    })
+    await service.setProjectEnvValue({
+      projectId: PROJECT_ID,
+      group: 'packages/api',
+      fileName: '.env',
+      name: 'DEPLOY_KEY',
+      value: 'sk-deploy'
+    })
+    await service.setProjectEnvInjectRule({
+      projectId: PROJECT_ID,
+      group: 'packages/api',
+      fileName: '.env',
+      text: 'bunx convex deploy -y'
+    })
+
+    const environment = await resolveCommandEnvironment(service, {
+      projectId: PROJECT_ID,
+      cwd: join(projectRoot, 'packages', 'api'),
+      directory: '',
+      command: 'bunx convex deploy -y'
+    })
+
+    expect(environment).toEqual({ ROOT_URL: 'root', DEPLOY_KEY: 'sk-deploy' })
+  })
+
+  it('resolves the same values whether the command cds in or starts there', async () => {
+    await service.createProjectEnvFile({
+      projectId: PROJECT_ID,
+      group: 'packages/api',
+      fileName: '.env'
+    })
+    await service.setProjectEnvValue({
+      projectId: PROJECT_ID,
+      group: 'packages/api',
+      fileName: '.env',
+      name: 'DEPLOY_KEY',
+      value: 'sk-deploy'
+    })
+    await service.setProjectEnvInjectRule({
+      projectId: PROJECT_ID,
+      group: 'packages/api',
+      fileName: '.env',
+      text: 'bunx convex deploy -y'
+    })
+    const command = 'bunx convex deploy -y'
+
+    const startedThere = await resolveCommandEnvironment(service, {
+      projectId: PROJECT_ID,
+      cwd: join(projectRoot, 'packages', 'api'),
+      command
+    })
+    const cdFirst = await resolveCommandEnvironment(service, {
+      projectId: PROJECT_ID,
+      cwd: projectRoot,
+      directory: '',
+      command: `cd packages/api && ${command}`
+    })
+    const openedThere = await resolveCommandEnvironment(service, {
+      projectId: PROJECT_ID,
+      cwd: join(projectRoot, 'packages', 'api'),
+      directory: 'packages/api',
+      command
+    })
+
+    expect(startedThere).toEqual({ DEPLOY_KEY: 'sk-deploy' })
+    expect(cdFirst).toEqual(startedThere)
+    expect(openedThere).toEqual(startedThere)
+  })
+
   it('honours an inject rule for the command the agent is about to run', async () => {
     await service.createProjectEnvFile({
       projectId: PROJECT_ID,

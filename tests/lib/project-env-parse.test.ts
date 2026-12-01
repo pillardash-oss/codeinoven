@@ -233,4 +233,43 @@ describe('inject rule matching', () => {
       )
     ).toBe(true)
   })
+
+  it('admits any arguments when a rule ends with a star', () => {
+    const rule = parseInjectRule(['bunx convex deploy *'])
+
+    expect(rule).toEqual([{ group: null, command: 'bunx convex deploy', wildcard: true }])
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex deploy', GROUPS))).toBe(true)
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex deploy -y', GROUPS))).toBe(true)
+    expect(
+      injectRuleAllows(rule, injectRuleTargets('bunx convex deploy --prod --yes', GROUPS))
+    ).toBe(true)
+  })
+
+  it('keeps a starred rule on word boundaries, never a loose prefix', () => {
+    const rule = parseInjectRule(['bunx convex deploy *'])
+
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex deployable', GROUPS))).toBe(false)
+    expect(injectRuleAllows(rule, injectRuleTargets('bunx convex dev', GROUPS))).toBe(false)
+    expect(injectRuleAllows(rule, injectRuleTargets('echo bunx convex deploy -y', GROUPS))).toBe(
+      false
+    )
+  })
+
+  it('lets a bare star admit every command in its directory', () => {
+    const anywhere = parseInjectRule(['*'])
+    expect(injectRuleAllows(anywhere, injectRuleTargets('bun run test', GROUPS))).toBe(true)
+    expect(injectRuleAllows(anywhere, injectRuleTargets('ls', GROUPS))).toBe(true)
+
+    const scoped = parseInjectRule(['cd packages/api *'])
+    expect(
+      injectRuleAllows(scoped, injectRuleTargets('cd packages/api && bun run test', GROUPS))
+    ).toBe(true)
+    expect(injectRuleAllows(scoped, injectRuleTargets('bun run test', GROUPS))).toBe(false)
+  })
+
+  it('keeps a star inside a word literal, since only a trailing one widens the rule', () => {
+    expect(parseInjectRule(['bun run deploy*'])).toEqual([
+      { group: null, command: 'bun run deploy*' }
+    ])
+  })
 })
