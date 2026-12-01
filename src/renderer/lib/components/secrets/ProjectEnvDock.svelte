@@ -643,8 +643,8 @@
 
   /** The rule textarea's hint, so an empty page shows the shape of a rule. */
   const RULE_PLACEHOLDER = `Write scripts that this secret should only be injected into, you can have multiple per line
-bunx convex deploy
-bun run deploy
+End a line with * to admit the same command with any arguments
+bunx convex deploy *
 cd packages/convex-backend bun run deploy`
 
   // ─── Find ─────────────────────────────────────────────────────────────────
