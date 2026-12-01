@@ -1331,8 +1331,9 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       async ({ projectId, threadId, projectPath, cwd, command }) => {
         // A command the agent is about to run is described before it starts, so it
         // gets the same directory-aware, rule-aware values a terminal line or an
-        // action script gets. The turn-start refresh has no command yet and keeps
-        // the merged view, which the per-command refresh narrows again.
+        // action script gets. The turn-start environment has no command yet and
+        // lives in a process the agent can read for the whole turn, so it carries
+        // only files no rule limits: a ruled value never sits in a session.
         if (command) {
           // No `directory` here: the command's own cwd is the directory it runs
           // in, so a shell that is already inside a package resolves that
@@ -1349,7 +1350,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
         ].sort((left, right) => left.split('/').length - right.split('/').length)
         let environment: Record<string, string> = {}
         for (const directory of ['', ...groups.filter((group) => group !== '')]) {
-          const resolved = await projectEnvService.environmentForLaunch({
+          const resolved = await projectEnvService.agentSessionEnvironment({
             projectId,
             threadId,
             cwd: projectPath,
