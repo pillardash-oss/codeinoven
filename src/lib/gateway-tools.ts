@@ -50,6 +50,21 @@ export const ASK_SECRET_TOOL_NAME = 'cio_ask_secret'
  */
 export const SESSION_ENVIRONMENT_ROUTE = '/session-environment'
 /**
+ * Gateway routes a harness's pre-tool hook calls for one shell command whose
+ * inject rule admits values the agent session does not hold. The probe answers
+ * only whether the app must run it; the run streams the command's output with
+ * every admitted value redacted. Neither ever returns a value.
+ */
+export const ENV_PROBE_ROUTE = '/env-probe'
+export const ENV_RUN_ROUTE = '/env-run'
+/**
+ * Runs one command with the env values its inject rule admits and returns its
+ * output with every one of them redacted. It is the path for a harness whose shell
+ * the app cannot intercept: an agent session never holds a ruled value, so a
+ * command that needs one is handed to the app. Granted on every gateway turn.
+ */
+export const ENV_RUN_TOOL_NAME = 'cio_env_run'
+/**
  * The process handle an agent gets for what it starts.
  *
  * Process lifecycle belongs to the app, not to a shell command: a shell kill
@@ -739,5 +754,36 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
     outputSchema: GATEWAY_OPERATION_RESULT_SCHEMA,
     route: '/process-stop',
     sentWhen: 'A process you started is still running and is no longer needed'
+  },
+  {
+    name: ENV_RUN_TOOL_NAME,
+    description:
+      'Run one shell command with the project env values its inject rule admits, and return its exit code and output with every one of those values redacted. Values from an env file that carries an inject rule are never in your own shell; when a command needs them (a deploy, a migration, a CLI that reads an API key) and your shell does not already route it through the app, run it here instead. It waits for the command to finish, so a server or watcher belongs in ' +
+      PROCESS_START_TOOL_NAME +
+      '. Every command on the line must be one the rule names, so do not chain extra commands or pipes onto it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: {
+          type: 'string',
+          description: 'Shell command to run, exactly as the inject rule names it.'
+        },
+        cwd: {
+          type: 'string',
+          description:
+            'Working directory, which decides the env file that applies. Defaults to this thread\u2019s project root; must stay inside the project.'
+        },
+        timeout_seconds: {
+          type: 'number',
+          description:
+            'Stop the command after this many seconds. Defaults to 600, which is also the limit.'
+        }
+      },
+      required: ['command'],
+      additionalProperties: false
+    },
+    outputSchema: GATEWAY_OPERATION_RESULT_SCHEMA,
+    route: '/env-command',
+    sentWhen: 'A command needs env values an inject rule keeps out of your shell'
   }
 ].map(withPagerFields)

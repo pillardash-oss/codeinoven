@@ -367,6 +367,8 @@ export interface SessionEnvironmentContext extends SecretRequestContext {
   cwd?: string
   /** The command about to run, when the transport announces it first. */
   command?: string
+  /** Leave out every value a ruled env file holds, for a process the agent reads. */
+  withholdRuled?: boolean
 }
 
 /** Which turn is asking, so the card is bound to the right thread and session. */

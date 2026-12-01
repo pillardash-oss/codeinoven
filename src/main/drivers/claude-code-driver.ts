@@ -15,6 +15,13 @@ import { CLAUDE_CREDENTIAL_LOCK_NAME, CrossProcessMutex } from '../system/cross-
 import { Logger } from '../system/logger'
 import { SecretsService } from '../secrets/secrets-service'
 import { prepareHarnessInvocation, runHarnessCommand } from './harness-runtime'
+import { GATEWAY_UTILITY_ID_PREFIX } from '../../lib/utility-ids'
+import {
+  CLAUDE_ENV_HOOK_CONFIG_ID,
+  CLAUDE_ENV_HOOK_RELATIVE_PATH,
+  claudeEnvHookScript,
+  claudeEnvHookSettings
+} from './claude-code/claude-env-hook'
 import type {
   CheapModelRequest,
   CheapModelResult,
@@ -613,6 +620,14 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     }
 
     if (Object.keys(mcpServers).length === 0) return {}
+    // The turn's gateway also carries the env hook: a ruled value never sits in the
+    // agent's session, so a command its rule admits is run by the app instead.
+    const gatewayUtility = request.resolvedUtilities.find(({ utility }) =>
+      utility.id.startsWith(GATEWAY_UTILITY_ID_PREFIX)
+    )?.utility
+    const gateway = gatewayUtility?.kind === 'mcp' ? gatewayUtility.config : undefined
+    const bridgeUrl = gateway?.environment?.['CODEINOVEN_UTILITY_BRIDGE_URL']
+    const bridgeToken = gateway?.environment?.['CODEINOVEN_UTILITY_BRIDGE_TOKEN']
     return {
       args: ['--mcp-config', '{{config:claude-mcp}}', '--strict-mcp-config'],
       configFiles: [
@@ -620,7 +635,16 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
           id: 'claude-mcp',
           relativePath: 'claude/mcp.json',
           content: JSON.stringify({ mcpServers }, null, 2)
-        }
+        },
+        ...(bridgeUrl && bridgeToken
+          ? [
+              {
+                id: CLAUDE_ENV_HOOK_CONFIG_ID,
+                relativePath: CLAUDE_ENV_HOOK_RELATIVE_PATH,
+                content: claudeEnvHookScript(bridgeUrl, bridgeToken)
+              }
+            ]
+          : [])
       ]
     }
   }
@@ -695,9 +719,12 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
           : selectedModelId
     if (modelId) args.push('--model', modelId)
     args.push('--effort', claudeEffort(options.settings.thinkingLevel))
+    const envHook = claudeEnvHookSettings(
+      this.utilityRuntime(session.id)?.configPaths[CLAUDE_ENV_HOOK_CONFIG_ID]
+    )
     args.push(
       '--settings',
-      JSON.stringify({ showThinkingSummaries: true, fastMode: fastInference })
+      JSON.stringify({ showThinkingSummaries: true, fastMode: fastInference, ...(envHook ?? {}) })
     )
     if (options.systemPrompt) args.push('--append-system-prompt', options.systemPrompt)
     if (options.allowedTools !== undefined)

@@ -532,24 +532,14 @@
    * A path holds as many env files as it has run modes, and the plus used to add a
    * key instead, so a directory that already had a `.env` could never gain a
    * `.env.local` from this panel. The new file is named for the first mode that path
-   * does not use yet and is created right away, so it appears in the picker and in
-   * the path's file row without waiting for a key to be typed into it.
+   * does not use yet and opens as an unsaved draft: it sits in the picker and the
+   * path's file row while this panel is open, and is stored only when a key in it
+   * is saved. Closing the panel drops a draft nobody saved, so a stray click never
+   * leaves an empty file behind in the project.
    */
   async function startNewFile(): Promise<void> {
     if (loading) return
-    error = ''
-    outcome = ''
-    skipped = []
-    try {
-      const name = suggestEnvFileName(groupFiles)
-      applyManifest(
-        projectId,
-        await invoke('secrets:envCreateFile', { projectId, group, fileName: name })
-      )
-      await openSibling(name)
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : 'Could not create this env file'
-    }
+    await openSibling(suggestEnvFileName(groupFiles))
   }
 
   /**

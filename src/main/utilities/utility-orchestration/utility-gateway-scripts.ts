@@ -16,6 +16,16 @@ import { videoStudioTools } from '../../video/video-studio-tools'
 export const BRIDGE_SCRIPT_PATH = 'runtime/utility-gateway/bridge.mjs'
 
 /**
+ * Where one turn's env launcher lives, beside its gateway script.
+ *
+ * A storage key, so it is always built with forward slashes; the storage engine
+ * resolves it to a platform path.
+ */
+export function envLauncherScriptPath(turnId: string): string {
+  return `${BRIDGE_SCRIPT_PATH}.${turnId}.env.mjs`
+}
+
+/**
  * Absolute cap on one gateway call, enforced by the bridge itself.
  *
  * The harness's own request timeout is the real lifetime bound, because it also sends

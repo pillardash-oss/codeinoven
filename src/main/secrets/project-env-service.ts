@@ -108,6 +108,12 @@ export interface LaunchEnvironmentContext {
    * about to enter.
    */
   directories?: readonly string[]
+  /**
+   * Treat every ruled file as not admitting this launch. An agent session uses it:
+   * it can read whatever it holds, so a ruled value reaches only a command the app
+   * runs for it.
+   */
+  withholdRuled?: boolean
 }
 
 export interface LaunchEnvironment {
@@ -637,6 +643,17 @@ export class ProjectEnvService {
   }
 
   /**
+   * The environment an agent session holds for a whole turn, before any command.
+   *
+   * An agent can read everything its process holds, so a ruled file contributes
+   * nothing here: its values reach only a command its rule names, resolved when
+   * that command is known, and never sit in a session the agent can print.
+   */
+  async agentSessionEnvironment(context: LaunchEnvironmentContext): Promise<LaunchEnvironment> {
+    return this.resolveLaunch(context, { withValues: true, withholdRuled: true })
+  }
+
+  /**
    * The environment an interactive shell starts with, and what waits for a command.
    *
    * A terminal is spawned before the user has typed anything, and a shell moves
@@ -680,6 +697,8 @@ export class ProjectEnvService {
       defer?: 'all'
       /** Return only these names, so a hook supplies what it took back. */
       names?: readonly string[]
+      /** Treat every ruled file as not admitting this launch. */
+      withholdRuled?: boolean
     }
   ): Promise<LaunchEnvironment> {
     const projectRoot = await this.requireProjectPath(context.projectId)
@@ -749,10 +768,20 @@ export class ProjectEnvService {
       const ruled = file.injectRule !== undefined && file.injectRule.length > 0
       if (ruled) {
         if (
-          injectTargets &&
-          !injectRuleAllows(parseInjectRule(file.injectRule ?? []), injectTargets)
+          options.withholdRuled === true ||
+          context.withholdRuled === true ||
+          (injectTargets &&
+            !injectRuleAllows(parseInjectRule(file.injectRule ?? []), injectTargets))
         ) {
-          for (const entry of file.entries) withheld.set(entry.name, withHeldReason(file))
+          // A withheld name is a no, the same way a turned-off key is: a shallower
+          // file declaring the same name must not quietly substitute a different
+          // secret for the one the user kept out of this script. Files arrive
+          // shallowest first, so dropping what is already chosen covers exactly
+          // those, while a deeper file, nearer the command, still supplies its own.
+          for (const entry of file.entries) {
+            withheld.set(entry.name, withHeldReason(file))
+            winners.delete(entry.name)
+          }
           continue
         }
       }
@@ -766,10 +795,6 @@ export class ProjectEnvService {
         })
       }
     }
-    // A withheld name is a no, the same way a turned-off key is: a shallower file
-    // declaring the same name must not quietly substitute a different secret for
-    // the one the user kept out of this script.
-    for (const name of withheld.keys()) winners.delete(name)
     if (context.threadId) {
       for (const entry of await this.dependencies.store.readThread(context.threadId)) {
         if (only && !only.has(entry.name)) continue
