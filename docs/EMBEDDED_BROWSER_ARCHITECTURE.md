@@ -411,7 +411,13 @@ If cookie migration remains a hard requirement after the browser workspace prove
   injects a track-counting `getUserMedia`/`getDisplayMedia` observer into each
   frame's own world over the same `executeJavaScript` boundary the labeled-dialog
   shim uses. The observer counts tracks only: it reads no stream, no media and no
-  page data, and it gives page script no way to reach privileged APIs.
+  page data, and it gives page script no way to reach privileged APIs. The same
+  state is what the two gates ask for, through
+  `browser/browser-capture-report.ts`: a quit lists the tab on the
+  close-confirmation prompt beside the working threads, and an unattended update
+  install waits for the call to end instead of restarting through it, because a
+  restart takes the user out of the meeting. A park lists the tab too: the backend
+  keeps running, but the window's browser and its streams do not.
 - Downloads are visible in the browser toolbar, not only in a menu: the button
   carries the count of unfinished downloads (running ones plus stopped ones
   waiting for a decision) and opens the list in normal layout flow.

@@ -887,7 +887,13 @@ function createWindow(): BrowserWindow {
       park,
       reason: state.backgroundLifecycle?.residencyReason() ?? null
     })
-    requestCloseConfirmation({ state, database, window: state.mainWindow, park })
+    requestCloseConfirmation({
+      state,
+      database,
+      window: state.mainWindow,
+      park,
+      browser: state.browserService
+    })
   })
 
   window.on('closed', () => {
@@ -1641,7 +1647,13 @@ app.on('before-quit', (event) => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
       // The renderer still owns the unsaved-file gate, so the same confirmation
       // round-trip runs   marked as a park, and answered with `app:parkWindow`.
-      requestCloseConfirmation({ state, database, window, park: true })
+      requestCloseConfirmation({
+        state,
+        database,
+        window,
+        park: true,
+        browser: state.browserService
+      })
     }
     return
   }
@@ -1663,7 +1675,8 @@ app.on('before-quit', (event) => {
       state,
       database,
       window: state.mainWindow,
-      install: quitForUpdate
+      install: quitForUpdate,
+      browser: state.browserService
     })
     return
   }

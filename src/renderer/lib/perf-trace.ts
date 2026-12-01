@@ -374,6 +374,14 @@ class PerfTracer {
       const now = Date.now()
       const gap = now - this.lastBeatAt
       this.lastBeatAt = now
+      // A runtime can retire its document while this interval is still scheduled,
+      // which is exactly what a test file does when its environment is torn down.
+      // The next beat then has nothing to read, so it ends the heartbeat instead of
+      // throwing from a timer no caller can catch.
+      if (typeof document === 'undefined') {
+        this.stopHeartbeat()
+        return
+      }
       if (document.hidden || document.visibilityState !== 'visible') return
       if (!isRenderFreeze(gap)) return
       const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
@@ -388,6 +396,13 @@ class PerfTracer {
       })
     }, 250)
     this.heartbeat.unref?.()
+  }
+
+  /** End the heartbeat, so a runtime that lost its document stops measuring it. */
+  private stopHeartbeat(): void {
+    if (this.heartbeat === null) return
+    clearInterval(this.heartbeat)
+    this.heartbeat = null
   }
 
   /**

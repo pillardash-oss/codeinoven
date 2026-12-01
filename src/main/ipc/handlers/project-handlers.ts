@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, stat } from 'fs/promises'
 import { basename, dirname, isAbsolute, join } from 'path'
 import { atomicWrite, getConfigRoot } from '../../../lib/utils'
+import { artifactPreviewPage, type ArtifactPreviewKind } from '../../../lib/artifact-preview-page'
 import { posixDirname } from '../../../lib/paths'
 import { Logger } from '../../system/logger'
 import { resolveAutoAnswerScope } from '../../system/auto-answer-scope'
@@ -1099,6 +1100,30 @@ export function registerProjectHandlers(ctx: IpcHandlerContext): void {
         directory: info.kind === 'directory' ? info.path : posixDirname(info.path),
         entryFile
       }
+    }
+  )
+  /**
+   * Serve one inline artifact as a page of its own and return the URL to open.
+   *
+   * The artifact is a fence in a message, so it has no file on disk and no URL.
+   * Main turns its source into the page it should be and holds it on the artifact
+   * preview origin, which gives the thread browser a real document with the
+   * artifact's own scripts and styles while the page stays out of the app's own
+   * surface.
+   */
+  ipcMain.handle(
+    'artifactPreview:open',
+    async (_, kind: unknown, code: unknown): Promise<{ url: string }> => {
+      const previews = options.artifactPreviewService
+      if (!previews) throw new TypeError('Artifact preview is unavailable')
+      if (kind !== 'html' && kind !== 'svg') {
+        throw new TypeError('Artifact kind must be html or svg')
+      }
+      const artifactKind: ArtifactPreviewKind = kind
+      // The renderer refuses an artifact past its own budget, so this bound only
+      // stops a broken caller from handing the main process an unbounded page.
+      const source = validateBoundedString(code, 'Artifact source', 1, 512_000)
+      return { url: await previews.publish(artifactPreviewPage(artifactKind, source)) }
     }
   )
   privileged(

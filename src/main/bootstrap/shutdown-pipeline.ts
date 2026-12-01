@@ -228,6 +228,13 @@ export async function runShutdownPipeline(context: ShutdownContext): Promise<voi
   }
 
   try {
+    await state.artifactPreviewService?.dispose()
+    state.artifactPreviewService = null
+  } catch (error) {
+    Logger.error('Artifact preview service cleanup failed during shutdown:', error)
+  }
+
+  try {
     state.unregisterSpeechIpc?.()
     state.unregisterSpeechIpc = null
     await state.speechService?.dispose()

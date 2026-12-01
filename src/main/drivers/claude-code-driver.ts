@@ -144,6 +144,13 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
    * thread kept showing working after the turn had finished.
    */
   private readonly liveBackgroundAgents = new Map<string, Set<string>>()
+  /**
+   * Steers written into the CURRENT turn process that have not produced their
+   * own result yet. The CLI can answer the interrupted message with a result
+   * and then go on to work the steer, so that first result is not the end of
+   * the turn: closing stdin there refused every tool call the steer needed.
+   */
+  private readonly pendingSteerResults = new Map<string, number>()
   /** Held while a first-party session spawn may be refreshing the credential. */
   private authSlotHeld = false
   /** Resolved when the current credential-refresh window closes. */
@@ -337,6 +344,7 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
       session.id,
       await claudeStreamInput(options.text, options.attachments, 'now')
     )
+    this.pendingSteerResults.set(session.id, (this.pendingSteerResults.get(session.id) ?? 0) + 1)
     this.appendUserMessage(session, options)
     await this.persistSession(session)
   }
@@ -1380,6 +1388,7 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
   private settleSubagentPartsOnProcessExit(session: PersistentCliSession): void {
     this.liveBackgroundAgents.delete(session.id)
     this.liveToolCalls.delete(session.id)
+    this.pendingSteerResults.delete(session.id)
     this.cancelTurnInputClose(session.id)
     for (const message of session.messages) {
       for (const part of message.parts) {
@@ -1423,7 +1432,15 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
       // Only agents this process launched still count. Parts carried over from
       // an earlier process are stale   their notification can never arrive.
       const backgroundAgents = (this.liveBackgroundAgents.get(context.sessionId)?.size ?? 0) > 0
-      if (backgroundAgents) {
+      const steersOwed = this.pendingSteerResults.get(context.sessionId) ?? 0
+      if (steersOwed > 0) {
+        // A steer is still owed its own result, so the CLI keeps working on
+        // this pipe. Keep it open, guarded by the stuck-turn deadline in case
+        // the CLI folded the steer into the result it just sent.
+        if (steersOwed === 1) this.pendingSteerResults.delete(context.sessionId)
+        else this.pendingSteerResults.set(context.sessionId, steersOwed - 1)
+        this.scheduleTurnInputClose(context.sessionId)
+      } else if (backgroundAgents) {
         // The process stays alive for agents that report back on this same
         // stdin. Arm the stuck-turn guard so a report that never comes ends the
         // turn instead of parking the thread forever, while a live agent keeps

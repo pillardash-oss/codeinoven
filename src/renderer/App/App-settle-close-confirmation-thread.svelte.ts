@@ -66,7 +66,10 @@ export class AppSettleCloseConfirmationThread extends BoardUnit<App> {
     }
     if (projects.length === current.projects.length) return
 
-    if (projects.length === 0 && current.files.length === 0) {
+    // A tab still in a call keeps the prompt open even with every thread
+    // settled: the meeting is the work the user must not be closed out of, so
+    // the close waits for their answer instead of taking it.
+    if (projects.length === 0 && current.files.length === 0 && current.tabs.length === 0) {
       this.closeConfirmation = null
       void this.confirmForceClose()
       return

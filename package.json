@@ -27,6 +27,7 @@
     "@xmldom/xmldom": "0.9.12",
     "plist": "3.1.1",
     "qs": "6.16.2",
+    "cross-spawn": "7.1.2",
     "fast-uri": "3.1.9",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.43.10",

@@ -811,7 +811,7 @@ export function piCoreToolsSubagentSource(): string {
       promptGuidelines: [
         'Scope each worker to the files or area it owns and tell it to verify only those; a project-wide check belongs to the agent that owns the thread.',
         'A piece you delegate must be separable from the work you keep, or you will duplicate each other.',
-        'When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. Name the commit and every path you landed in your final message, and never leave a reported path uncommitted without saying so.'
+        'When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. Stage and commit only the paths the worker reported, by name, and never with git add -A or git commit -a: a broad stage sweeps in changes the worker never touched. Name the commit and every path you landed in your final message, and never leave a reported path uncommitted without saying so.'
       ],
       parameters: Type.Object({
         purpose: Type.String({

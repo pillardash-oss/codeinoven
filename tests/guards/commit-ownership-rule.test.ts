@@ -19,6 +19,13 @@
  *   assignment), and the general behavior prompt never does. The behavior   *
  *   prompt only talks about committing and validating the agent's own work.  *
  *                                                                           *
+ *   The user also fixed HOW that commit is made: never with a broad stage.
+ *   Every place the spawning agent is told to commit delegated work says to
+ *   stage only the paths the worker reported, by name, and never with
+ *   `git add -A` or `git commit -a`, so a delegated commit cannot sweep in
+ *   changes the worker never touched. The primary agent's own rule already
+ *   bans broad staging.
+ *
  *   DO NOT: let a delegated agent commit, let a primary agent stop          *
  *   committing its own work, move the delegation rule back into the         *
  *   behavior prompt, or drop the clarification that keeps the two halves     *
@@ -49,6 +56,13 @@ const DELEGATION_CLAUSE =
   'they are not to commit, you are the one to validate and commit their work'
 const PRIMARY_COMMITS_CLAUSE =
   'you are to commit your work every time you make a change, unless otherwise asked not to'
+
+/**
+ * The staging rule the user added: a delegated commit carries the reported
+ * paths and nothing else, never a broad `git add -A` or `git commit -a`.
+ */
+const COMMIT_SCOPE_CLAUSE = 'commit only the paths'
+const BROAD_STAGE_BAN = 'never with git add -A or git commit -a'
 
 /**
  * Every source that describes creating a sub-agent, worker or pawn: the
@@ -138,6 +152,27 @@ describe('commit ownership', () => {
     )
     expect(pawns).toContain('do not commit')
     expect(pawns).toContain('as uncommitted')
+  })
+
+  it('forbids broad staging when the spawner commits delegated work', async () => {
+    for (const relativePath of DELEGATION_SOURCES) {
+      const source = await readSource(relativePath)
+      expect(
+        source.toLowerCase().includes(COMMIT_SCOPE_CLAUSE.toLowerCase()),
+        `${relativePath} does not scope the delegated commit to the reported paths`
+      ).toBe(true)
+      expect(
+        source.toLowerCase().includes(BROAD_STAGE_BAN.toLowerCase()),
+        `${relativePath} does not ban git add -A / git commit -a for a delegated commit`
+      ).toBe(true)
+    }
+  })
+
+  it('bans broad staging in the primary agent own commit rule', () => {
+    const prompt = DEFAULT_AGENT_BEHAVIOR_PROMPT
+    expect(prompt).toContain('Never use broad staging')
+    expect(prompt).toContain('git add -A')
+    expect(prompt).toContain('commit -a')
   })
 
   it('keeps this guard itself intact', async () => {

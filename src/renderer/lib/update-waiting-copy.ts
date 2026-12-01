@@ -20,5 +20,8 @@ export function describeWaitingWork(work: UpdaterWaitingWork): string {
   if (work.speech > 0) {
     parts.push(`${work.speech} voice ${work.speech === 1 ? 'recording' : 'recordings'}`)
   }
+  if (work.calls > 0) {
+    parts.push(`${work.calls} browser ${work.calls === 1 ? 'call' : 'calls'}`)
+  }
   return parts.length === 0 ? 'active work' : parts.join(' and ')
 }
