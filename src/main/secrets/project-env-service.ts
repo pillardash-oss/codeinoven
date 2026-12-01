@@ -752,7 +752,15 @@ export class ProjectEnvService {
           injectTargets &&
           !injectRuleAllows(parseInjectRule(file.injectRule ?? []), injectTargets)
         ) {
-          for (const entry of file.entries) withheld.set(entry.name, withHeldReason(file))
+          // A withheld name is a no, the same way a turned-off key is: a shallower
+          // file declaring the same name must not quietly substitute a different
+          // secret for the one the user kept out of this script. Files arrive
+          // shallowest first, so dropping what is already chosen covers exactly
+          // those, while a deeper file, nearer the command, still supplies its own.
+          for (const entry of file.entries) {
+            withheld.set(entry.name, withHeldReason(file))
+            winners.delete(entry.name)
+          }
           continue
         }
       }
@@ -766,10 +774,6 @@ export class ProjectEnvService {
         })
       }
     }
-    // A withheld name is a no, the same way a turned-off key is: a shallower file
-    // declaring the same name must not quietly substitute a different secret for
-    // the one the user kept out of this script.
-    for (const name of withheld.keys()) winners.delete(name)
     if (context.threadId) {
       for (const entry of await this.dependencies.store.readThread(context.threadId)) {
         if (only && !only.has(entry.name)) continue
