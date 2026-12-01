@@ -223,7 +223,13 @@ jobs:
       #   svelte.config.js, no user or network input, and the package ships no
       #   runtime code in the app bundle. The other dependency this audit used to
       #   report, qs (GHSA-6pq8-jhm2-2vcw), is fixed rather than accepted: the `qs`
-      #   override in package.json pins 6.16.2.
+      #   override in package.json pins 6.16.2. cross-spawn is fixed the same way:
+      #   GHSA-ghv9-86vm-4v8m (critical, command injection on Windows when spawning
+      #   batch files, >=7.0.0 <7.1.0) reached this tree through
+      #   @earendil-works/pi-coding-agent and @earendil-works/pi-mcp (both pin
+      #   7.0.6 exactly), @modelcontextprotocol/sdk, builder-util and eslint; the
+      #   `cross-spawn` override pins 7.1.2, the first patched 7.x, so no accepted
+      #   flag is needed for it.
       #
       #   GHSA-g3hv-75wg-m249 (moderate), minimatch <11.0.1
       #   reachable through four separate major lines: eslint >
