@@ -1423,7 +1423,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
                 threadId,
                 cwd,
                 ...(directory ? { directory } : {}),
-                command: script
+                command: script,
+                ruleMatch: 'any'
               })
             }
             const resolved = await projectEnvService.environmentForLaunch({

@@ -114,6 +114,11 @@ export interface LaunchEnvironmentContext {
    * runs for it.
    */
   withholdRuled?: boolean
+  /**
+   * How many of the command's steps a rule must name: `every` (the default, for an
+   * agent's command or a terminal line) or `any` (for a user-authored action).
+   */
+  ruleMatch?: 'every' | 'any'
 }
 
 export interface LaunchEnvironment {
@@ -771,7 +776,11 @@ export class ProjectEnvService {
           options.withholdRuled === true ||
           context.withholdRuled === true ||
           (injectTargets &&
-            !injectRuleAllows(parseInjectRule(file.injectRule ?? []), injectTargets))
+            !injectRuleAllows(
+              parseInjectRule(file.injectRule ?? []),
+              injectTargets,
+              context.ruleMatch ?? 'every'
+            ))
         ) {
           // A withheld name is a no, the same way a turned-off key is: a shallower
           // file declaring the same name must not quietly substitute a different

@@ -574,11 +574,15 @@ export function injectRuleTargets(
  */
 export function injectRuleAllows(
   rule: readonly EnvInjectRuleTarget[],
-  targets: readonly EnvInjectRuleTarget[]
+  targets: readonly EnvInjectRuleTarget[],
+  match: 'every' | 'any' = 'every'
 ): boolean {
   if (targets.length === 0) return false
   if (targets.some((target) => HIDDEN_COMMAND.test(target.command))) return false
-  return targets.every((target) =>
+  // An action is a script the user wrote and runs in their own terminal, so naming
+  // one of its steps (`bun run deploy -y`) is naming the action: its other steps
+  // (`bun run dev --once`) must not veto it. Agent commands keep `every`.
+  return targets[match]((target) =>
     rule.some(
       (line) =>
         commandMatches(line, target.command) && (line.group === null || line.group === target.group)
