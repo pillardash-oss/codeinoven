@@ -417,6 +417,15 @@ jobs:
       # time on the critical path. It asserts those jobs' results instead, and it
       # no longer re-runs the audit itself now that the audit is a step of the
       # gated `suite` job.
+      #
+      # A gated job that never ran arrives here as `cancelled` or `abandoned`,
+      # never as `failure`: GitHub drops a job its constrained pool cannot place
+      # after about 15 minutes — Quality #1029 lost `macOS quality and bundle
+      # budgets` exactly that way, with the other three jobs green — and a run
+      # superseded by a newer one is cancelled the same way. Both still fail this
+      # gate, because the check they carry never happened; only the annotation
+      # differs, so the reader is not sent looking for a red test that does not
+      # exist.
       - name: Assert every gated job succeeded
         env:
           SUITE_RESULT: ${{ needs.suite.result }}
@@ -433,9 +442,16 @@ jobs:
             label="${entry%%:*}"
             result="${entry#*:}"
             echo "$label -> $result"
-            if [ "$result" != "success" ]; then
-              echo "::error::$label reported '$result'"
-              failed=1
-            fi
+            case "$result" in
+              success) continue ;;
+              cancelled|abandoned)
+                echo "::error::$label never ran: no runner acquired the job (the macOS arm64 hosted pool is capacity constrained) or a newer run superseded this one. Nothing inside it failed. Re-run this workflow."
+                failed=1
+                ;;
+              *)
+                echo "::error::$label reported '$result'"
+                failed=1
+                ;;
+            esac
           done
           exit "$failed"
