@@ -17,6 +17,7 @@ import { visionModels } from '$lib/stores/vision-models.svelte'
 import { collectAgentSources, type AgentSource } from '$lib/agent-sources'
 import { isAbsoluteCitationPath, normalizeCitationPath } from '$lib/agent-source-citations'
 import { toPosixPath } from '$shared/paths'
+import { failedAssignmentDraftError } from '$shared/assignment/assignment-draft'
 import { revealFileInAppTree } from '$lib/reveal-file'
 import { openPassageInNewThread } from '$lib/quoted-passage'
 import { citationPathsState } from '$lib/stores/citation-paths.svelte'
@@ -328,7 +329,15 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
     if (this.root.loadOlderMessages.settings.loopMode === true) return ''
     if (this.root.submitBrainstormDecision.spec !== null) return ''
     if (this.root.submitSpecDecision.assignment !== null) return ''
-    return thread.lastError
+    // The failed row is not proof a draft ran: every failed turn writes one. A
+    // failed draft leaves its own errored worker card in the transcript, and
+    // only that card makes this a draft failure instead of a provider one.
+    return failedAssignmentDraftError({
+      messages: this.root.buildSpecActionPrompt.structureMessages,
+      projectId: thread.projectId,
+      threadId: thread.id,
+      lastError: thread.lastError
+    })
   })
 
   /** The user closed the failed-draft card for this view. */

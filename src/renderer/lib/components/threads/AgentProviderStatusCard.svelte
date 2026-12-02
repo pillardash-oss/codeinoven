@@ -52,7 +52,11 @@
     /** Called after a successful sign-in instead of the generic retry. */
     onSignedIn?: () => void
     onDismiss?: () => void
+    /** What the card's failure is attributed to, when it is not this thread's
+     *  own provider connection. A delegated worker names itself; the thread's
+     *  own Assignment draft is a run of this thread, not a worker on it. */
     sourceLabel?: string
+    sourceKind?: 'worker' | 'draft'
     sourceDetail?: string
     retryLabel?: string
     retrying?: boolean
@@ -87,6 +91,7 @@
     onSignedIn,
     onDismiss,
     sourceLabel,
+    sourceKind = 'worker',
     sourceDetail,
     retryLabel = 'Retry',
     retrying = false,
@@ -118,6 +123,9 @@
     return () => window.clearInterval(timer)
   })
   const issue = $derived(status.issue)
+  /** A delegated worker's failure reads as that worker's output; the thread's own
+   *  draft run keeps the issue's own name and only tags its source. */
+  const isWorkerSource = $derived(sourceLabel !== undefined && sourceKind === 'worker')
   const now = $derived.by(() => {
     if (issue.retryAt !== undefined || issue.autoResumeAt !== undefined) subscribeToClock()
     return Date.now()
@@ -315,7 +323,7 @@
   label="Provider status"
   placement="top"
   icon={waiting || autoResume ? CioClock : CioAttention}
-  title={sourceLabel ? 'Worker output error' : title}
+  title={isWorkerSource ? 'Worker output error' : title}
   tone={providerIssueTone(issue.kind, waiting)}
   {chip}
   bind:folded={foldState.folded}
@@ -329,7 +337,7 @@
   {#snippet meta()}
     <CardTag text={providerName} />
     {#if sourceLabel}
-      <CardTag text={`Worker · ${sourceLabel}`} tone="err" />
+      <CardTag text={isWorkerSource ? `Worker · ${sourceLabel}` : sourceLabel} tone="err" />
     {/if}
   {/snippet}
 
