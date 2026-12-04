@@ -283,7 +283,28 @@ export class NativeFloatingPanel {
     // selection listeners. Relay their document phase without replaying Svelte's
     // delegated control handlers, which already ran in the native event root.
     const relayMouse = (event: MouseEvent): void => {
-      const forwarded = new MouseEvent(event.type, event)
+      // The popup is its own window, so its coordinates start at its top-left.
+      // Translate them into the app window's space the same way pointer events
+      // are, or a context menu forwarded from the floating panel opens at the
+      // popup's local position in the app instead of where it was triggered.
+      const forwarded = new MouseEvent(event.type, {
+        bubbles: event.bubbles,
+        cancelable: event.cancelable,
+        composed: event.composed,
+        detail: event.detail,
+        view: window,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        clientX: this.origin.x + event.clientX,
+        clientY: this.origin.y + event.clientY,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+        button: event.button,
+        buttons: event.buttons,
+        relatedTarget: event.relatedTarget
+      })
       Object.defineProperty(forwarded, 'target', { value: event.target })
       document.dispatchEvent(forwarded)
     }
