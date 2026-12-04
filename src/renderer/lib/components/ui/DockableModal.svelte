@@ -788,15 +788,12 @@
 
     {#if minimized}
       <!--
-        No `z-index` here: the chip row inside is fixed and takes its own place in
-        the shared dock stack, so the row itself is the thing that comes to the
-        front when it is dragged. A `z-index` on this wrapper would make it a
-        stacking context and trap the row's place, leaving the wrapper's fixed
-        value to decide which dock covers which.
+        DockRow owns its fixed position, pointer events and place in the shared
+        stack. Keep it out of a fixed wrapper: fixed elements create stacking
+        contexts even with `z-index: auto`, which would trap the row below the
+        chat composer regardless of the row's own stack level.
       -->
-      <div class="pointer-events-auto fixed right-4 bottom-4">
-        {@render dock()}
-      </div>
+      {@render dock()}
     {/if}
   {/if}
 </BitsConfig>
