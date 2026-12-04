@@ -52,6 +52,21 @@ export function uniqueThreadContextReferences(
   return kept
 }
 
+/** Maximum label length accepted by prompt-reference validation. */
+const PROMPT_REFERENCE_LABEL_MAX = 100
+
+/**
+ * A prompt-reference label that is never empty and never over the validator
+ * limit, so a long or missing thread title cannot block the send.
+ */
+function promptReferenceLabel(value: string, fallback: string): string {
+  const normalized = value.trim()
+  const label = normalized.length > 0 ? normalized : fallback
+  return label.length > PROMPT_REFERENCE_LABEL_MAX
+    ? label.slice(0, PROMPT_REFERENCE_LABEL_MAX)
+    : label
+}
+
 /**
  * An attached conversation as the chip its message keeps.
  *
@@ -64,7 +79,7 @@ export function uniqueThreadContextReferences(
 export function threadReferenceAttachment(reference: ThreadContextReference): PromptReference {
   return {
     id: reference.threadId,
-    label: reference.title,
+    label: promptReferenceLabel(reference.title, 'Thread'),
     text: reference.threadId,
     kind: 'thread',
     threadId: reference.threadId,
