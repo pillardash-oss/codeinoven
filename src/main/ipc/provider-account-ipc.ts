@@ -334,13 +334,16 @@ export function registerProviderAccountIpc(
       // so a row naming one is still only a stale record: there is no credential
       // here to remove, and dropping the row is the whole operation.
       if (!capabilities || isAcpAgentId(harnessId)) {
-        if (accountId) await accounts.remove(accountId)
+        if (accountId) {
+          const removed = await accounts.remove(accountId)
+          if (removed) notifyProvidersChanged()
+        }
         return
       }
       const account = accountId
         ? await resolveCredentialAccount(accounts, harnessId, accountId)
         : undefined
-      return auth.logout(
+      await auth.logout(
         harnessId,
         rawProviderId === undefined
           ? undefined
@@ -351,6 +354,10 @@ export function registerProviderAccountIpc(
         // the selector its CLI logout needs non-interactively.
         account?.sourceId
       )
+      // Dropping a credential can remove the provider from the harness catalog,
+      // so pickers refresh at the moment the sign-out lands rather than keeping
+      // the stale provider until the next manual refresh.
+      notifyProvidersChanged()
     }
   )
   ipcMain.handle(
