@@ -154,9 +154,24 @@ export class AcpTransport {
     }
   }
 
-  /** Resume a session the agent still holds, replaying its history as updates. */
-  async loadSession(sessionId: string): Promise<void> {
-    await this.requireClient().request('session/load', { sessionId }, 120_000)
+  /**
+   * Resume a session the agent still holds, replaying its history as updates.
+   * The spec requires `cwd` and `mcpServers` here exactly as on `session/new`;
+   * agents that validate params (Kilo, OpenCode) refuse a bare session id.
+   */
+  async loadSession(sessionId: string, mcpServers: readonly AcpMcpServer[] = []): Promise<void> {
+    const result = acpRecord(
+      await this.requireClient().request(
+        'session/load',
+        { sessionId, cwd: this.projectPath, mcpServers: [...mcpServers] },
+        120_000
+      )
+    )
+    const configOptions = Array.isArray(result?.['configOptions'])
+      ? (result?.['configOptions'] as AcpNewSessionResult['configOptions'])
+      : undefined
+    const modelConfig = acpModelConfigOption({ configOptions })
+    if (modelConfig) this.modelConfigIds.set(sessionId, modelConfig.id)
   }
 
   /**

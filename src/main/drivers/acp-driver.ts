@@ -608,7 +608,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   ): Promise<AcpSessionBinding> {
     let binding = this.bindings.get(session.id)
     if (!binding) {
-      const resumed = await this.resumeSession(transport, session)
+      const resumed = await this.resumeSession(projectPath, transport, session)
       if (resumed) {
         binding = {
           projectPath,
@@ -672,6 +672,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
    * one, and the caller then opens a fresh session.
    */
   private async resumeSession(
+    projectPath: string,
     transport: AcpTransport,
     session: PersistentCliSession
   ): Promise<string | undefined> {
@@ -679,7 +680,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     if (!native || transport.agentCapabilities?.loadSession !== true) return undefined
     this.replayingSessions.add(session.id)
     try {
-      await transport.loadSession(native)
+      await transport.loadSession(native, this.mcpServers.get(projectPath) ?? [])
       return native
     } catch (error) {
       Logger.dev('The ACP agent could not resume its session', error)
