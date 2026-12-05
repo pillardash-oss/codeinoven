@@ -9,6 +9,7 @@ import {
   type AcpToolCallKind,
   type AcpToolCallStatus
 } from './acp-protocol'
+import { acpModelConfigOption } from './acp-catalog'
 
 /** How a fold publishes its parts to the driver's event stream. */
 export interface AcpTurnSink {
@@ -94,6 +95,8 @@ export class AcpTurnFold {
   /** Context occupancy the agent reported during the turn. */
   usedContext: number | undefined
   contextWindow: number | undefined
+  /** Model the agent reported running this turn on, when it said so. */
+  resolvedModelId: string | undefined
 
   constructor(
     readonly sessionId: string,
@@ -129,6 +132,14 @@ export class AcpTurnFold {
       case 'tool_call_update':
         this.upsertTool(update)
         return
+      case 'config_option_update': {
+        // ACP reports a model change, including the one an "auto" model routes
+        // to, by updating the model config option's current value. The turn is
+        // stamped with it so the transcript names the model that answered.
+        const current = acpModelConfigOption(update)?.currentValue
+        if (typeof current === 'string' && current) this.resolvedModelId = current
+        return
+      }
       case 'usage_update':
         this.usedContext = acpNumber(update.used)
         this.contextWindow = acpNumber(update.size)
@@ -158,7 +169,8 @@ export class AcpTurnFold {
           : { ...part }
       ),
       createdAt: this.createdAt,
-      harnessId: this.harnessId
+      harnessId: this.harnessId,
+      ...(this.resolvedModelId ? { modelId: this.resolvedModelId } : {})
     }
   }
 
