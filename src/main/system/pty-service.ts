@@ -116,6 +116,7 @@ export const ALLOWED_PTY_COMMANDS: ReadonlySet<string> = new Set([
  *  directories follow the account a session runs as, and the Local AI page
  *  needs Homebrew to run a job without waiting for a keypress (`HOMEBREW_NO_ASK`). */
 const COMMAND_ENVIRONMENT_KEYS = new Set([
+  'HOME',
   'PI_CODING_AGENT_DIR',
   'OPENCODE_CONFIG_DIR',
   'HOMEBREW_NO_ASK',
