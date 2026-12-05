@@ -1,4 +1,4 @@
-import { ASK_SECRET_TOOL_NAME, UTILITY_INVOKE_TOOL_NAME } from './gateway-tools'
+import { ASK_SECRET_TOOL_NAME, UTILITY_INVOKE_TOOL_NAME } from './gateway-tool-names'
 import { APP_BROWSER_UTILITY_ID, APP_CUA_DRIVER_UTILITY_ID } from './utility-ids'
 import { EXT_SIMULATION_TOOL_NAME } from './simulation-tools'
 import {

@@ -248,7 +248,7 @@ export class NativeFloatingPanel {
     const styles = document.createElement('div')
     nativeDocument.head.append(styles)
     const css = document.createElement('style')
-    css.textContent = `html,body{margin:0!important;width:100%;height:100%;overflow:hidden!important;background:transparent!important;pointer-events:auto!important}[data-native-floating-panel]{position:absolute!important;left:var(--floating-x,0px)!important;top:var(--floating-y,0px)!important;opacity:1!important}[data-native-floating-panel] button:not(:disabled):not([data-popover-drag-handle]){cursor:pointer}[data-native-floating-panel].invisible{visibility:hidden}@media(prefers-reduced-motion:no-preference){[data-native-floating-panel]{animation:native-floating-enter .14s ease-out}}@keyframes native-floating-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}`
+    css.textContent = `html,body{margin:0!important;width:100%;height:100%;overflow:hidden!important;background:transparent!important;pointer-events:auto!important} [data-native-floating-panel]{position:absolute!important;left:var(--floating-x,0px)!important;top:var(--floating-y,0px)!important;opacity:1!important} [data-native-floating-panel] button:not(:disabled):not([data-popover-drag-handle]){cursor:pointer} [data-native-floating-panel].invisible{visibility:hidden} @media(prefers-reduced-motion:no-preference){[data-native-floating-panel]{animation:native-floating-enter 140ms ease-out}} @keyframes native-floating-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}`
     nativeDocument.head.append(css)
     let stylesheetFrame: ReturnType<typeof setTimeout> | null = null
     const syncStyles = (): void => {
@@ -287,13 +287,25 @@ export class NativeFloatingPanel {
       // Translate them into the app window's space the same way pointer events
       // are, or a context menu forwarded from the floating panel opens at the
       // popup's local position in the app instead of where it was triggered.
-      const forwarded = new MouseEvent(event.type, event)
-      Object.defineProperties(forwarded, {
-        target: { value: event.target },
-        view: { value: window },
-        clientX: { value: this.origin.x + event.clientX },
-        clientY: { value: this.origin.y + event.clientY }
+      const forwarded = new MouseEvent(event.type, {
+        bubbles: event.bubbles,
+        cancelable: event.cancelable,
+        composed: event.composed,
+        detail: event.detail,
+        view: window,
+        screenX: event.screenX,
+        screenY: event.screenY,
+        clientX: this.origin.x + event.clientX,
+        clientY: this.origin.y + event.clientY,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+        button: event.button,
+        buttons: event.buttons,
+        relatedTarget: event.relatedTarget
       })
+      Object.defineProperty(forwarded, 'target', { value: event.target })
       document.dispatchEvent(forwarded)
     }
     const relayKey = (event: KeyboardEvent): void => {

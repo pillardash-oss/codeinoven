@@ -3,7 +3,7 @@ import {
   UTILITY_ACTIVATE_TOOL_NAME,
   UTILITY_INVOKE_TOOL_NAME,
   UTILITY_SEARCH_TOOL_NAME
-} from '$shared/gateway-tools'
+} from '$shared/gateway-tool-names'
 import { APP_SCOPE_UTILITY_ID } from '$shared/utility-ids'
 import { SCOPE_CAPABILITY_SEARCH_QUERY } from '$shared/scope-tool'
 import type {
