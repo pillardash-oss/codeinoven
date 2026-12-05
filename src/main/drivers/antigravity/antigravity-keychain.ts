@@ -8,6 +8,7 @@ import { Logger } from '../../system/logger'
 
 /** Where macOS keeps the login keychain, relative to the user's home. */
 const MAC_KEYCHAINS_DIR = join('Library', 'Keychains')
+const MAC_SECURITY_PLIST = join('Library', 'Preferences', 'com.apple.security.plist')
 
 /**
  * Give a redirected HOME its login keychain back.
@@ -46,6 +47,20 @@ export async function linkMacosLoginKeychain(
     await symlink(realKeychains, linkPath, 'dir')
   } catch (error) {
     Logger.dev(`Antigravity login keychain could not be linked at ${linkPath}:`, error)
+  }
+  const realPlist = join(realHome, MAC_SECURITY_PLIST)
+  if (existsSync(realPlist)) {
+    const linkPlist = join(containerHome, MAC_SECURITY_PLIST)
+    try {
+      await lstat(linkPlist)
+    } catch {
+      try {
+        await mkdir(dirname(linkPlist), { recursive: true })
+        await symlink(realPlist, linkPlist, 'file')
+      } catch (error) {
+        Logger.dev(`Antigravity security plist could not be linked at ${linkPlist}:`, error)
+      }
+    }
   }
 }
 
