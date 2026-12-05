@@ -8,19 +8,17 @@ import { ASSIGNMENT_PLAN_SCHEMA } from './assignment/assignment-plan-schema'
 /** Re-exported so every tool catalog imports the graph from one owner. */
 export { ASSIGNMENT_PLAN_SCHEMA }
 
-/** Stable application-facing name for the canonical specification contract. */
-export const ENGINEERING_SPEC_TOOL_NAME = 'engineering_spec'
-export const BRAINSTORM_DOCUMENT_TOOL_NAME = 'cio_brainstorm_doc'
-export const PRODUCT_REQUIREMENTS_DOCUMENT_TOOL_NAME = 'cio_prd'
-export const ASSIGNMENT_PLAN_TOOL_NAME = 'cio_assignment'
-export const FEATURE_AUDIT_TOOL_NAME = 'request_audit'
-export const AUDIT_REPORT_TOOL_NAME = 'audit_report'
-export const PROPOSE_MEMORY_TOOL_NAME = 'propose_memory'
+import {
+  ENGINEERING_SPEC_TOOL_NAME,
+  BRAINSTORM_DOCUMENT_TOOL_NAME,
+  PRODUCT_REQUIREMENTS_DOCUMENT_TOOL_NAME,
+  ASSIGNMENT_PLAN_TOOL_NAME,
+  FEATURE_AUDIT_TOOL_NAME,
+  AUDIT_REPORT_TOOL_NAME,
+  PROPOSE_MEMORY_TOOL_NAME
+} from './agent-tool-names'
 
-/** Corrective request sent when a planning agent returned prose instead of the contract. */
-export const ENGINEERING_SPEC_REQUEST_PROMPT =
-  `YOU MUST USE THE ${ENGINEERING_SPEC_TOOL_NAME} TOOL TO DEFINE THE SPEC, ` +
-  'NOT A GENERIC TEXT RESPONSE. ENSURE YOU FOLLOW THE INSTRUCTIONS TO THE LETTER.'
+export * from './agent-tool-names'
 
 /** Exact response schema supplied to the harness for specification generation. */
 export const SPEC_GENERATION_SCHEMA: Record<string, unknown> = {

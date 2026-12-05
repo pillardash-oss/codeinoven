@@ -17,6 +17,14 @@ export class ProjectFilesPanelFind {
   replaceValue = $state('')
   private replaceAction = $state<'one' | 'all'>('one')
   private replaceNonce = $state(0)
+  /** Bumped whenever the reader explicitly asks to visit a match (Next/Prev,
+   *  first match). The editor navigates only on this, never on a bare query
+   *  change, so a remount that still carries a stale find does not jump to a
+   *  match the reader searched for earlier. */
+  private visitNonce = $state(0)
+  get visit(): number {
+    return this.visitNonce
+  }
 
   replaceRequest = $derived<EditorReplaceRequest | null>(
     this.replaceNonce === 0
@@ -54,6 +62,7 @@ export class ProjectFilesPanelFind {
     this.replaceValue = ''
     this.replaceAction = 'one'
     this.replaceNonce = 0
+    this.visitNonce = 0
   }
 
   setQuery(query: string): void {
@@ -82,6 +91,15 @@ export class ProjectFilesPanelFind {
     const next = (this.active + 1) % this.total
     this.active = next
     findNavState.editorFindActiveIndex = next
+    this.visitNonce += 1
+  }
+
+  /** Visit the first match, used when a query is typed or replaced. */
+  goToFirst(): void {
+    if (this.total === 0) return
+    this.active = 0
+    findNavState.editorFindActiveIndex = 0
+    this.visitNonce += 1
   }
 
   prev(): void {
@@ -89,6 +107,7 @@ export class ProjectFilesPanelFind {
     const prev = (this.active - 1 + this.total) % this.total
     this.active = prev
     findNavState.editorFindActiveIndex = prev
+    this.visitNonce += 1
   }
 
   replaceOne(): void {

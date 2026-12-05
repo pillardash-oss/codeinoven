@@ -1,5 +1,5 @@
 import { invoke, waitForFeatures } from '$lib/ipc.svelte'
-import { ENGINEERING_SPEC_REQUEST_PROMPT } from '$shared/agent-tools'
+import { ENGINEERING_SPEC_REQUEST_PROMPT } from '$shared/agent-tool-names'
 import { workspaceState } from '$lib/stores/workspace.svelte'
 import { assistants } from '$lib/stores/assistants.svelte'
 import {

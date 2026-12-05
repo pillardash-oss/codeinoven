@@ -1,11 +1,14 @@
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, symlink } from 'node:fs/promises'
+import { lstat, mkdir, symlink, unlink } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Logger } from '../../system/logger'
 
 /** Where macOS keeps the login keychain, relative to the user's home. */
 const MAC_KEYCHAINS_DIR = join('Library', 'Keychains')
+const MAC_SECURITY_PLIST = join('Library', 'Preferences', 'com.apple.security.plist')
 
 /**
  * Give a redirected HOME its login keychain back.
@@ -44,5 +47,75 @@ export async function linkMacosLoginKeychain(
     await symlink(realKeychains, linkPath, 'dir')
   } catch (error) {
     Logger.dev(`Antigravity login keychain could not be linked at ${linkPath}:`, error)
+  }
+  const realPlist = join(realHome, MAC_SECURITY_PLIST)
+  if (existsSync(realPlist)) {
+    const linkPlist = join(containerHome, MAC_SECURITY_PLIST)
+    try {
+      await lstat(linkPlist)
+    } catch {
+      try {
+        await mkdir(dirname(linkPlist), { recursive: true })
+        await symlink(realPlist, linkPlist, 'file')
+      } catch (error) {
+        Logger.dev(`Antigravity security plist could not be linked at ${linkPlist}:`, error)
+      }
+    }
+  }
+}
+
+const runSecurity = promisify(execFile)
+
+/**
+ * The account keychain's file name. It must not be `login.keychain-db`: macOS
+ * treats a file of that name as the user's login keychain, refuses to unlock it
+ * with its own password and can route items into the real login keychain.
+ */
+const ACCOUNT_KEYCHAIN_FILE = 'codeinoven-account.keychain-db'
+
+/**
+ * Give a managed Antigravity account a keychain of its own.
+ *
+ * `agy` keeps its Google OAuth token under one fixed keychain service name, so
+ * every account that shares the user's login keychain shares one token: signing
+ * a second Google account in overwrites the first. A managed container instead
+ * gets its own keychain (empty password, no auto-lock), registered as the
+ * search list and default keychain for that HOME through `security` itself, so
+ * each account stores and reads only its own token and the user's real
+ * keychain is never touched.
+ *
+ * Containers made by older builds carry a symlink to the real keychains
+ * directory; that link is replaced, which means such an account signs in once
+ * more and from then on keeps its own credential.
+ */
+export async function ensureIsolatedLoginKeychain(containerHome: string): Promise<void> {
+  if (process.platform !== 'darwin') return
+  const keychainsDir = join(containerHome, MAC_KEYCHAINS_DIR)
+  const keychainPath = join(keychainsDir, ACCOUNT_KEYCHAIN_FILE)
+  try {
+    if ((await lstat(keychainsDir)).isSymbolicLink()) await unlink(keychainsDir)
+  } catch {
+    // Nothing there yet, which is the normal case for a new account.
+  }
+  try {
+    await mkdir(keychainsDir, { recursive: true })
+    await mkdir(join(containerHome, 'Library', 'Preferences'), { recursive: true })
+    if (!existsSync(keychainPath)) {
+      await runSecurity('security', ['create-keychain', '-p', '', keychainPath])
+    }
+    // No timeout and no lock on sleep, so a background turn never meets a
+    // locked keychain and an unlock prompt.
+    await runSecurity('security', ['set-keychain-settings', keychainPath])
+    await runSecurity('security', ['unlock-keychain', '-p', '', keychainPath])
+    // `security` writes these preferences under the HOME it is given, so the
+    // account's own preferences name its keychain and the user's stay as they are.
+    const env = { ...process.env, HOME: containerHome }
+    await runSecurity('security', ['list-keychains', '-d', 'user', '-s', keychainPath], { env })
+    await runSecurity('security', ['default-keychain', '-d', 'user', '-s', keychainPath], { env })
+  } catch (error) {
+    Logger.info('Antigravity account keychain could not be prepared', {
+      containerHome,
+      error: error instanceof Error ? error.message : String(error)
+    })
   }
 }

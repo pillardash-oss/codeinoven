@@ -5,6 +5,8 @@ import { record, stringValue } from './cline-values'
 /** Desktop-approval bridge state for one Cline turn. */
 export interface ClineApprovalBridge {
   directory: string
+  /** Directory holding the PreToolUse hook that forwards requests here. */
+  hooksDirectory: string
   timer: ReturnType<typeof setInterval>
   handled: Set<string>
 }
@@ -60,6 +62,53 @@ process.stdout.write(JSON.stringify(
         errorMessage: 'This inbox chat can use the web and read files explicitly attached by the user, but it cannot access other local files or run local commands.'
       }
 ))
+`
+}
+
+/**
+ * PreToolUse hook for reviewed tiers. It drops each tool request into the
+ * approval bridge directory and blocks until the bridge writes the decision,
+ * so the app's permission policy gates every tool without Cline's desktop
+ * approval IPC (which needs a session id Cline does not set in time).
+ */
+export function clineApprovalHook(approvalDirectory: string, readOnly: boolean): string {
+  return `#!/usr/bin/env node
+import { readFileSync, writeFileSync, existsSync, unlinkSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+const directory = ${JSON.stringify(approvalDirectory)}
+const readOnly = ${JSON.stringify(readOnly)}
+const payload = JSON.parse(readFileSync(0, 'utf8'))
+const request = payload.preToolUse ?? {}
+const toolName = request.tool ?? request.toolName ?? ''
+const input = request.parameters ?? {}
+const neutralTools = new Set(['ask_question', 'submit_and_exit', 'question'])
+
+function finish(approved, reason) {
+  process.stdout.write(JSON.stringify(approved ? { cancel: false } : { cancel: true, errorMessage: reason || 'Denied by CodeInOven permission policy.' }))
+  process.exit(0)
+}
+
+if (neutralTools.has(toolName)) finish(true)
+const id = randomUUID()
+const requestPath = join(directory, 'hook.request.' + id + '.json')
+const decisionPath = join(directory, 'hook.decision.' + id + '.json')
+writeFileSync(requestPath + '.part', JSON.stringify({ toolName, input, readOnly }))
+renameSync(requestPath + '.part', requestPath)
+const deadline = Date.now() + 10 * 60 * 1000
+const wait = new Int32Array(new SharedArrayBuffer(4))
+while (Date.now() < deadline) {
+  if (existsSync(decisionPath)) {
+    try {
+      const decision = JSON.parse(readFileSync(decisionPath, 'utf8'))
+      unlinkSync(decisionPath)
+      finish(decision.approved === true, decision.reason)
+    } catch {}
+  }
+  Atomics.wait(wait, 0, 0, 50)
+}
+finish(false, 'CodeInOven did not answer the tool approval in time.')
 `
 }
 

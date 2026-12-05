@@ -192,6 +192,11 @@ export async function linkAntigravityProfile(sessionHome: string, realHome: stri
     'file'
   )
   await linkInto(join(realGemini, 'config', 'projects'), join(gemini, 'config', 'projects'), 'dir')
+  // Git reads its identity and settings from HOME, so without these a turn
+  // cannot commit ("Author identity unknown") and cannot reach SSH remotes.
+  await linkInto(join(realHome, '.gitconfig'), join(sessionHome, '.gitconfig'), 'file')
+  await linkInto(join(realHome, '.config', 'git'), join(sessionHome, '.config', 'git'), 'dir')
+  await linkInto(join(realHome, '.ssh'), join(sessionHome, '.ssh'), 'dir')
 }
 
 /**

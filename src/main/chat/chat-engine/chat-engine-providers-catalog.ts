@@ -496,6 +496,10 @@ export class ChatEngineProvidersCatalog {
    * A driver enriched its catalog in the background (e.g. Cline fetched its
    * remote list). Re-merge every project that already has a cached catalog and
    * broadcast the update so open model pickers refresh without being reopened.
+   *
+   * If no project has a cached catalog yet (e.g. a new ACP agent was added
+   * before any project was opened), fetch the catalog for the inbox project
+   * so the new harness's models are available immediately.
    */
   async rebroadcastUpdatedCatalogs(): Promise<void> {
     // The shared snapshot is dropped even when no project has a cached catalog:
@@ -503,10 +507,15 @@ export class ChatEngineProvidersCatalog {
     // served the providers that no longer (or do not yet) exist.
     this.host.state.sharedProviderCatalog = null
     const projectIds = [...this.host.state.providerCache.keys()]
-    if (projectIds.length === 0) return
     let catalogs: ProviderCatalog[]
     try {
-      catalogs = await this.host.listProviders(projectIds[0] as string, true)
+      if (projectIds.length === 0) {
+        // No projects have cached catalogs yet - use the inbox project to
+        // fetch the new harness's models so they're available immediately.
+        catalogs = await this.host.listProviders(INBOX_PROJECT_ID, true)
+      } else {
+        catalogs = await this.host.listProviders(projectIds[0] as string, true)
+      }
     } catch (error) {
       Logger.info('Provider catalog refresh after harness update skipped', {
         error: error instanceof Error ? error.message : String(error)
@@ -518,6 +527,15 @@ export class ChatEngineProvidersCatalog {
       this.host.broadcast({
         type: 'providerCatalog.updated',
         projectId,
+        catalogs
+      })
+    }
+    // Also update the inbox project cache if it wasn't in the list
+    if (!projectIds.includes(INBOX_PROJECT_ID)) {
+      this.host.state.providerCache.set(INBOX_PROJECT_ID, catalogs)
+      this.host.broadcast({
+        type: 'providerCatalog.updated',
+        projectId: INBOX_PROJECT_ID,
         catalogs
       })
     }
