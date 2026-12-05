@@ -174,6 +174,12 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   private readonly transports = new Map<string, AcpTransport>()
   private readonly bindings = new Map<string, AcpSessionBinding>()
   private readonly activeTurns = new Map<string, AcpActiveTurn>()
+  /**
+   * App sessions whose agent session is being reloaded. `session/load` replays
+   * the whole conversation as `session/update` notifications before it answers;
+   * those are history the transcript already holds, never part of the new turn.
+   */
+  private readonly replayingSessions = new Set<string>()
   private readonly permissions = new AcpPermissionRegistry(HARNESS_NAME)
   private readonly catalogs = new Map<string, ProviderCatalog[]>()
   /** MCP servers this turn's utilities resolved to, handed to the agent at
@@ -225,6 +231,9 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       if (binding) binding.commands = [...typed.availableCommands]
       return
     }
+    // Replayed history from `session/load`: folding it into the live turn
+    // repeated every earlier answer inside the new one.
+    if (this.replayingSessions.has(session.id)) return
     if (typed.sessionUpdate === 'usage_update') {
       this.emit({
         type: 'usage.updated',
@@ -328,11 +337,25 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     try {
       const transport = this.transportFor(projectPath)
       const opened = await transport.newSession()
+      Logger.info('ACP session/new result', {
+        agentId: this.id,
+        sessionId: opened.sessionId,
+        hasModels: !!opened.models,
+        hasModes: !!opened.modes,
+        modelsKeys: opened.models ? Object.keys(opened.models) : [],
+        availableModelsCount: Array.isArray(opened.models?.availableModels)
+          ? opened.models.availableModels.length
+          : 0
+      })
       const catalogs = acpProviderCatalog(opened, agent.name, agent.id)
       this.catalogs.set(projectPath, catalogs)
       await this.discardSession(transport, opened.sessionId)
       return catalogs
     } catch (error) {
+      Logger.info('ACP listProviders error', {
+        agentId: this.id,
+        error: error instanceof Error ? error.message : String(error)
+      })
       return [
         {
           id: this.id,
@@ -654,6 +677,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   ): Promise<string | undefined> {
     const native = session.nativeSessionId
     if (!native || transport.agentCapabilities?.loadSession !== true) return undefined
+    this.replayingSessions.add(session.id)
     try {
       await transport.loadSession(native)
       return native
@@ -662,6 +686,8 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       session.nativeSessionId = undefined
       await this.persistSession(session).catch(() => undefined)
       return undefined
+    } finally {
+      this.replayingSessions.delete(session.id)
     }
   }
 

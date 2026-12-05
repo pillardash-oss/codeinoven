@@ -329,6 +329,21 @@ function mapClineUsageEvent(
   }
 }
 
+/**
+ * The summary a run that ended on `submit_and_exit` handed back. Cline reports
+ * that tool's receipt ("Submission recorded (verified): ...") as the run's text,
+ * which is bookkeeping, not the answer the model wrote into the call.
+ */
+function clineSubmittedSummary(state: ClineTurnState): string | undefined {
+  for (let index = state.parts.length - 1; index >= 0; index -= 1) {
+    const part = state.parts[index]
+    if (part?.type !== 'tool' || part.tool !== 'submit_and_exit') continue
+    const summary = stringValue(part.state.input['summary'])?.trim()
+    return summary || undefined
+  }
+  return undefined
+}
+
 export function mapCurrentClineRecord(
   entry: Record<string, unknown>,
   context: CliLineParseContext,
@@ -398,7 +413,7 @@ export function mapCurrentClineRecord(
     flushClineTextBuffers(state)
     const finishReason = stringValue(entry['finishReason'])
     const failed = finishReason === 'error'
-    const finalText = stringValue(entry['text']) ?? ''
+    const finalText = clineSubmittedSummary(state) ?? stringValue(entry['text']) ?? ''
     let finalTextPart: AgentPart | undefined
     if (finalText) {
       const part: AgentPart = {
