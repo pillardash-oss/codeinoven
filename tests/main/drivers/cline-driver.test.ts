@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChildProcess } from 'child_process'
 import type { AgentEvent } from '../../../src/lib/types'
@@ -51,7 +51,14 @@ const settings = {
   providerId: 'cline',
   modelId: 'poolside/laguna-s-2.1:free',
   thinkingLevel: 'medium' as const,
-  permissionLevel: 'auto_review' as const,
+  permissionLevel: 'auto_review' as const
+}
+
+/** The approval bridge directory is the parent of the PreToolUse hooks dir. */
+function bridgeDirectory(args: string[]): string {
+  const index = args.indexOf('--hooks-dir')
+  expect(index).toBeGreaterThan(-1)
+  return dirname(args[index + 1]!)
 }
 
 describe.skipIf(process.platform === 'win32')('ClineDriver approval bridge', () => {
@@ -62,7 +69,12 @@ describe.skipIf(process.platform === 'win32')('ClineDriver approval bridge', () 
     const child = new FakeChild()
     spawnMock.mockReturnValue(child as unknown as ChildProcess)
     const sessionId = await driver.createSession('/project', 'Cline')
-    await driver.sendPrompt('/project', { sessionId, settings, text: 'compose a PR', attachments: [] })
+    await driver.sendPrompt('/project', {
+      sessionId,
+      settings,
+      text: 'compose a PR',
+      attachments: []
+    })
 
     expect(spawnMock).toHaveBeenCalledTimes(1)
     const [, args, spawnOptions] = spawnMock.mock.calls[0] as [
@@ -72,9 +84,8 @@ describe.skipIf(process.platform === 'win32')('ClineDriver approval bridge', () 
     ]
     expect(args).toContain('--json')
     expect(spawnOptions.env?.['CLINE_SESSION_BACKEND_MODE']).toBe('local')
-    expect(spawnOptions.env?.['CLINE_TOOL_APPROVAL_MODE']).toBe('desktop')
-    const approvalDir = spawnOptions.env?.['CLINE_TOOL_APPROVAL_DIR']
-    expect(approvalDir).toBeTruthy()
+    expect(args[args.indexOf('--auto-approve') + 1]).toBe('true')
+    const approvalDir = bridgeDirectory(args)
 
     await mkdir(approvalDir!, { recursive: true })
     // Cline writes a request file and waits for a matching decision file.
@@ -129,13 +140,8 @@ describe.skipIf(process.platform === 'win32')('ClineDriver approval bridge', () 
       attachments: [],
       readOnly: true
     })
-    const [, , spawnOptions] = spawnMock.mock.calls[0] as [
-      string,
-      string[],
-      { env?: NodeJS.ProcessEnv }
-    ]
-    const approvalDir = spawnOptions.env?.['CLINE_TOOL_APPROVAL_DIR']
-    expect(approvalDir).toBeTruthy()
+    const [, args] = spawnMock.mock.calls[0] as [string, string[]]
+    const approvalDir = bridgeDirectory(args)
     await mkdir(approvalDir!, { recursive: true })
     await writeFile(
       join(approvalDir!, 'native-1.request.write.json'),
