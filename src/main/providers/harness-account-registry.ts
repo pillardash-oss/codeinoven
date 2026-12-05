@@ -9,7 +9,7 @@ import { isCodeInOvenCustomProviderId } from '../../lib/custom-provider-id'
 import { escapeRegExp, isGeneratedAccountLabelFor } from '../../lib/account-label'
 import { harnessSupportsMultipleAccounts } from '../agents/harness-registry'
 import { isAcpAgentId } from '../drivers/acp/acp-agents-store'
-import { linkMacosLoginKeychain } from '../drivers/antigravity/antigravity-keychain'
+import { ensureIsolatedLoginKeychain } from '../drivers/antigravity/antigravity-keychain'
 import type { StorageEngine } from '../storage/storage-engine'
 
 const REGISTRY_PATH = 'provider-accounts/accounts.json'
@@ -382,19 +382,19 @@ export class HarnessAccountRegistry {
    * Create an account's isolated home and give it everything a redirected HOME
    * needs beyond the directory itself. Antigravity's CLI reads its credential
    * from the macOS login keychain, which it locates through `$HOME`, so its
-   * container gets the real keychains directory linked in   otherwise the CLI
-   * finds no keychain and macOS offers to reset (delete) the user's one.
+   * container gets a login keychain of its own, so each account keeps its own
+   * Google token and macOS never offers to reset the user's keychain.
    */
   private async ensureContainerHome(harnessId: string, accountId: string): Promise<void> {
     await this.storage.ensureDirectory(`${CONTAINER_ROOT}/${accountId}`)
     if (harnessId !== 'antigravity') return
     this.repairedContainerHomes.add(accountId)
-    await linkMacosLoginKeychain(this.storage.resolve(`${CONTAINER_ROOT}/${accountId}`))
+    await ensureIsolatedLoginKeychain(this.storage.resolve(`${CONTAINER_ROOT}/${accountId}`))
   }
 
   /**
    * Finish the home of an antigravity container created before its container
-   * carried the login-keychain link. Repair runs once per account per process,
+   * carried its own login keychain. Repair runs once per account per process,
    * so a container made by an older build stops offering a keychain reset at the
    * first turn it takes rather than needing to be re-created by hand.
    */
@@ -404,7 +404,7 @@ export class HarnessAccountRegistry {
       if (account.harnessId !== 'antigravity' || account.containerKind !== 'managed') continue
       if (this.repairedContainerHomes.has(account.id)) continue
       this.repairedContainerHomes.add(account.id)
-      await linkMacosLoginKeychain(this.storage.resolve(`${CONTAINER_ROOT}/${account.id}`))
+      await ensureIsolatedLoginKeychain(this.storage.resolve(`${CONTAINER_ROOT}/${account.id}`))
     }
   }
 
