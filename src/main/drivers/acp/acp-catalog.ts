@@ -1,5 +1,12 @@
 import type { ProviderCatalog, ProviderModel } from '../../../lib/types'
-import { acpArray, acpRecord, acpString, type AcpNewSessionResult } from './acp-protocol'
+import {
+  acpArray,
+  acpRecord,
+  acpString,
+  type AcpConfigOption,
+  type AcpNewSessionResult
+} from './acp-protocol'
+import { Logger } from '../../system/logger'
 
 /** A mode the agent exposes, kept so the driver can name it in diagnostics. */
 export interface AcpModeSummary {
@@ -20,12 +27,27 @@ export function acpProviderCatalog(
   agentName: string,
   providerId: string
 ): ProviderCatalog[] {
-  const reported = acpArray(acpRecord(result.models)?.['availableModels'])
+  const modelsData = acpRecord(result.models)
+  const reported = acpArray(modelsData?.['availableModels'])
   const models: ProviderModel[] = []
+  // Current ACP agents (Kilo, OpenCode and others) report their models as a
+  // `configOptions` select with category "model" instead of the older
+  // `models.availableModels` list; read that first so their models show up.
+  for (const option of acpModelConfigValues(result)) {
+    if (models.some((model) => model.id === option.value)) continue
+    models.push({
+      id: option.value,
+      providerId,
+      name: option.name,
+      reasoning: false,
+      attachment: false,
+      toolcall: true
+    })
+  }
   for (const entry of reported) {
     const record = acpRecord(entry)
     const modelId = acpString(record?.['modelId'])
-    if (!modelId) continue
+    if (!modelId || models.some((model) => model.id === modelId)) continue
     models.push({
       id: modelId,
       providerId,
@@ -36,6 +58,14 @@ export function acpProviderCatalog(
     })
   }
   if (models.length === 0) {
+    Logger.info('ACP agent returned no models in session/new', {
+      agentName,
+      providerId,
+      hasModelsData: !!modelsData,
+      availableModelsCount: reported.length,
+      currentModelId: acpString(modelsData?.['currentModelId']),
+      rawModelsKeys: modelsData ? Object.keys(modelsData) : []
+    })
     models.push({
       id: 'default',
       providerId,
@@ -71,7 +101,41 @@ export function acpModes(result: AcpNewSessionResult): AcpModeSummary[] {
   return modes
 }
 
+/** The session config option that selects the model, when the agent exposes one. */
+export function acpModelConfigOption(
+  result: Pick<AcpNewSessionResult, 'configOptions'>
+): AcpConfigOption | undefined {
+  const options = result.configOptions ?? []
+  return (
+    options.find((option) => option.category === 'model' && option.type === 'select') ??
+    options.find((option) => option.id === 'model' && option.type === 'select')
+  )
+}
+
+/** Flattened values of the model config option; ACP allows grouped select options. */
+function acpModelConfigValues(result: AcpNewSessionResult): { value: string; name: string }[] {
+  const option = acpModelConfigOption(result)
+  const values: { value: string; name: string }[] = []
+  const visit = (entries: readonly unknown[]): void => {
+    for (const entry of entries) {
+      const record = acpRecord(entry)
+      if (!record) continue
+      const nested = acpArray(record['options'])
+      if (nested.length > 0) {
+        visit(nested)
+        continue
+      }
+      const value = acpString(record['value'])
+      if (value) values.push({ value, name: acpString(record['name']) ?? value })
+    }
+  }
+  visit(acpArray(option?.options))
+  return values
+}
+
 /** The model a session already selected, so a turn only sets it when it differs. */
 export function acpCurrentModel(result: AcpNewSessionResult): string | undefined {
+  const current = acpModelConfigOption(result)?.currentValue
+  if (typeof current === 'string' && current) return current
   return acpString(acpRecord(result.models)?.['currentModelId'])
 }

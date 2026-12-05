@@ -1,6 +1,9 @@
 import { buildProcessEnvironmentAsync } from '../cli-environment'
 import { AcpClient } from './acp-client'
+import { acpModelConfigOption } from './acp-catalog'
 import type { AcpAgent } from '../../../lib/acp'
+import { Logger } from '../../system/logger'
+import { join } from 'node:path'
 import {
   acpRecord,
   acpString,
@@ -41,6 +44,8 @@ export class AcpTransport {
   private client: AcpClient | null = null
   private starting: Promise<AcpInitializeResult> | null = null
   private capabilities: AcpAgentCapabilities | null = null
+  /** Session id to the config option id that selects its model, when reported. */
+  private readonly modelConfigIds = new Map<string, string>()
 
   constructor(
     readonly projectPath: string,
@@ -74,14 +79,25 @@ export class AcpTransport {
   /** Open a session in the project directory and report what the agent exposes. */
   async newSession(mcpServers: readonly AcpMcpServer[] = []): Promise<AcpNewSessionResult> {
     await this.initialize()
-    const result = acpRecord(
-      await this.requireClient().request('session/new', {
-        cwd: this.projectPath,
-        mcpServers: [...mcpServers]
-      })
-    )
+    const rawResult = await this.requireClient().request('session/new', {
+      cwd: this.projectPath,
+      mcpServers: [...mcpServers]
+    })
+    const result = acpRecord(rawResult)
     const sessionId = acpString(result?.['sessionId'])
     if (!sessionId) throw new Error('The ACP agent did not return a session id')
+    Logger.info('ACP newSession raw result', {
+      projectPath: this.projectPath,
+      sessionId,
+      resultKeys: result ? Object.keys(result) : [],
+      hasModels: !!result?.models,
+      hasModes: !!result?.modes
+    })
+    const configOptions = Array.isArray(result?.['configOptions'])
+      ? (result?.['configOptions'] as AcpNewSessionResult['configOptions'])
+      : undefined
+    const modelConfig = acpModelConfigOption({ configOptions })
+    if (modelConfig) this.modelConfigIds.set(sessionId, modelConfig.id)
     return {
       sessionId,
       ...(acpRecord(result?.['models'])
@@ -112,7 +128,30 @@ export class AcpTransport {
 
   /** Select the model a turn runs on. Unsupported agents ignore it. */
   async setModel(sessionId: string, modelId: string): Promise<void> {
-    await this.requireClient().request('session/set_model', { sessionId, modelId }, 30_000)
+    const configId = this.modelConfigIds.get(sessionId)
+    if (configId) {
+      await this.requireClient().request(
+        'session/set_config_option',
+        { sessionId, configId, value: modelId },
+        30_000
+      )
+      return
+    }
+    try {
+      await this.requireClient().request('session/set_model', { sessionId, modelId }, 30_000)
+    } catch (error) {
+      // A reloaded session never reported its config options here; agents that
+      // only implement the config option API still accept the standard "model" id.
+      await this.requireClient()
+        .request(
+          'session/set_config_option',
+          { sessionId, configId: 'model', value: modelId },
+          30_000
+        )
+        .catch(() => {
+          throw error
+        })
+    }
   }
 
   /** Resume a session the agent still holds, replaying its history as updates. */
@@ -196,6 +235,29 @@ export class AcpTransport {
   private async spawnEnvironment(config: AcpAgent): Promise<NodeJS.ProcessEnv> {
     const env = await buildProcessEnvironmentAsync()
     for (const [key, value] of Object.entries(config.env)) env[key] = value
+    // Pass KILO_CONFIG so Kilo CLI ACP server finds the user's config
+    if (!env.KILO_CONFIG) {
+      const os = await import('node:os')
+      const fs = await import('node:fs/promises')
+      const homedir = os.homedir()
+      const configPath = join(homedir, '.config', 'kilo', 'kilo.json')
+      const configPathC = join(homedir, '.config', 'kilo', 'kilo.jsonc')
+      if (
+        await fs
+          .access(configPath)
+          .then(() => true)
+          .catch(() => false)
+      ) {
+        env.KILO_CONFIG = configPath
+      } else if (
+        await fs
+          .access(configPathC)
+          .then(() => true)
+          .catch(() => false)
+      ) {
+        env.KILO_CONFIG = configPathC
+      }
+    }
     return env
   }
 }
