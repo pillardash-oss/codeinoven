@@ -146,6 +146,7 @@ export class AcpClient {
   async request(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
     const id = this.nextId++
     const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params })
+    Logger.dev('ACP request', { method, id, params })
     const child = this.child
     if (!child || this.closed) throw new Error('The ACP agent process is not running')
     return new Promise<unknown>((resolve, reject) => {
@@ -246,6 +247,7 @@ export class AcpClient {
       )
       return
     }
+    Logger.dev('ACP response', { method: entry.method, id, resultKeys: acpRecord(record['result']) ? Object.keys(acpRecord(record['result'])!) : [] })
     entry.resolve(record['result'])
   }
 

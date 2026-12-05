@@ -505,6 +505,7 @@ class ProviderCatalogStore {
 
   /** Force-invalidate the cache for all projects. Use when provider availability changes. */
   invalidateAll(): void {
+    this.cache.clear()
     this.refreshedAt.clear()
   }
 
