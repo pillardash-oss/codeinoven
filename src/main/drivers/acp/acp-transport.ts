@@ -4,7 +4,9 @@ import { acpModelConfigOption } from './acp-catalog'
 import type { AcpAgent } from '../../../lib/acp'
 import { Logger } from '../../system/logger'
 import { join } from 'node:path'
+import { AcpError } from './acp-client'
 import {
+  acpArray,
   acpRecord,
   acpString,
   type AcpAgentCapabilities,
@@ -46,6 +48,8 @@ export class AcpTransport {
   private capabilities: AcpAgentCapabilities | null = null
   /** Session id to the config option id that selects its model, when reported. */
   private readonly modelConfigIds = new Map<string, string>()
+  /** Agent-run auth methods from `initialize`, used when a session needs auth. */
+  private authMethodIds: string[] = []
 
   constructor(
     readonly projectPath: string,
@@ -79,10 +83,12 @@ export class AcpTransport {
   /** Open a session in the project directory and report what the agent exposes. */
   async newSession(mcpServers: readonly AcpMcpServer[] = []): Promise<AcpNewSessionResult> {
     await this.initialize()
-    const rawResult = await this.requireClient().request('session/new', {
-      cwd: this.projectPath,
-      mcpServers: [...mcpServers]
-    })
+    const rawResult = await this.withAuth(() =>
+      this.requireClient().request('session/new', {
+        cwd: this.projectPath,
+        mcpServers: this.supportedMcpServers(mcpServers)
+      })
+    )
     const result = acpRecord(rawResult)
     const sessionId = acpString(result?.['sessionId'])
     if (!sessionId) throw new Error('The ACP agent did not return a session id')
@@ -160,11 +166,16 @@ export class AcpTransport {
    * agents that validate params (Kilo, OpenCode) refuse a bare session id.
    */
   async loadSession(sessionId: string, mcpServers: readonly AcpMcpServer[] = []): Promise<void> {
+    // `session/resume` reattaches without replaying history; prefer it when the
+    // agent offers it, since the transcript already holds that history.
+    const method = this.capabilities?.sessionCapabilities.resume ? 'session/resume' : 'session/load'
     const result = acpRecord(
-      await this.requireClient().request(
-        'session/load',
-        { sessionId, cwd: this.projectPath, mcpServers: [...mcpServers] },
-        120_000
+      await this.withAuth(() =>
+        this.requireClient().request(
+          method,
+          { sessionId, cwd: this.projectPath, mcpServers: this.supportedMcpServers(mcpServers) },
+          120_000
+        )
       )
     )
     const configOptions = Array.isArray(result?.['configOptions'])
@@ -179,7 +190,45 @@ export class AcpTransport {
    * a catalog probe opens, so refreshing models does not leak conversations.
    */
   async closeSession(sessionId: string): Promise<void> {
-    await this.requireClient().request('session/close', { sessionId }, 30_000)
+    this.modelConfigIds.delete(sessionId)
+    if (!this.capabilities?.sessionCapabilities.close) return
+    try {
+      await this.requireClient().request('session/close', { sessionId }, 30_000)
+    } catch (error) {
+      // Close is idempotent: an already-gone session (-32002) is a success.
+      if (error instanceof AcpError && error.code === -32002) return
+      throw error
+    }
+  }
+
+  /**
+   * Remote MCP servers only go to an agent that advertised that transport;
+   * stdio is mandatory for every agent. Headers are required by the schema.
+   */
+  private supportedMcpServers(servers: readonly AcpMcpServer[]): AcpMcpServer[] {
+    const mcp = this.capabilities?.mcpCapabilities
+    return servers.flatMap((server) => {
+      if (!('type' in server))
+        return [{ ...server, args: server.args ?? [], env: server.env ?? [] }]
+      if (server.type === 'http' && !mcp?.http) return []
+      if (server.type === 'sse' && !mcp?.sse) return []
+      return [{ ...server, headers: server.headers ?? [] }]
+    })
+  }
+
+  /**
+   * Run a session request, authenticating once when the agent answers
+   * `auth_required` (-32000) and offers exactly one agent-run method.
+   */
+  private async withAuth<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run()
+    } catch (error) {
+      const methodId = this.authMethodIds.length === 1 ? this.authMethodIds[0] : undefined
+      if (!(error instanceof AcpError) || error.code !== -32000 || !methodId) throw error
+      await this.requireClient().request('authenticate', { methodId }, 120_000)
+      return run()
+    }
   }
 
   /** Stop the agent process; the next turn spawns a fresh one. */
@@ -235,6 +284,14 @@ export class AcpTransport {
       })
     )
     this.capabilities = acpCapabilities(result?.['agentCapabilities'])
+    // Terminal auth methods are only offered to clients that set auth.terminal,
+    // and must never be passed to `authenticate`; keep the agent-run ones.
+    this.authMethodIds = acpArray(result?.['authMethods']).flatMap((entry) => {
+      const method = acpRecord(entry)
+      const id = acpString(method?.['id'])
+      const type = acpString(method?.['type']) ?? 'agent'
+      return id && type === 'agent' ? [id] : []
+    })
     return {
       protocolVersion:
         typeof result?.['protocolVersion'] === 'number'
@@ -281,8 +338,17 @@ export class AcpTransport {
 function acpCapabilities(value: unknown): AcpAgentCapabilities {
   const record = acpRecord(value) ?? {}
   const prompt = acpRecord(record['promptCapabilities']) ?? {}
+  const mcp = acpRecord(record['mcpCapabilities']) ?? {}
+  const session = acpRecord(record['sessionCapabilities']) ?? {}
+  // A session capability is advertised as an object (possibly empty), never a boolean.
+  const advertised = (value: unknown): boolean => value === true || acpRecord(value) !== null
   return {
     loadSession: record['loadSession'] === true,
+    mcpCapabilities: { http: mcp['http'] === true, sse: mcp['sse'] === true },
+    sessionCapabilities: {
+      close: advertised(session['close']),
+      resume: advertised(session['resume'])
+    },
     promptCapabilities: {
       image: prompt['image'] === true,
       audio: prompt['audio'] === true,

@@ -196,6 +196,15 @@ export class AcpPermissionRegistry {
     this.pending.clear()
   }
 
+  /** Cancel one session's pending requests; the spec requires it on `session/cancel`. */
+  cancelSession(acpSessionId: string): void {
+    for (const [requestId, entry] of this.pending) {
+      if (entry.sessionId !== acpSessionId) continue
+      entry.settle({ outcome: { outcome: 'cancelled' } })
+      this.pending.delete(requestId)
+    }
+  }
+
   has(requestId: string): boolean {
     return this.pending.has(requestId)
   }

@@ -488,6 +488,9 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     const turn = this.activeTurns.get(sessionId)
     if (turn) turn.cancelledByApp = true
     this.transports.get(projectPath)?.cancel(binding.acpSessionId)
+    // ACP: a client that cancels MUST answer its pending permission requests
+    // with `cancelled`, or the agent waits on them and never ends the turn.
+    this.permissions.cancelSession(binding.acpSessionId)
   }
 
   async replyPermission(
@@ -677,7 +680,10 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     session: PersistentCliSession
   ): Promise<string | undefined> {
     const native = session.nativeSessionId
-    if (!native || transport.agentCapabilities?.loadSession !== true) return undefined
+    const capabilities = transport.agentCapabilities
+    const reattachable =
+      capabilities?.loadSession === true || capabilities?.sessionCapabilities.resume === true
+    if (!native || !reattachable) return undefined
     this.replayingSessions.add(session.id)
     try {
       await transport.loadSession(native, this.mcpServers.get(projectPath) ?? [])
