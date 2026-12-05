@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, symlink, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, symlink, unlink } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -51,29 +51,23 @@ export async function linkMacosLoginKeychain(
 
 const runSecurity = promisify(execFile)
 
-/** The default-keychain preference macOS reads from `$HOME/Library/Preferences`. */
-function defaultKeychainPlist(keychainPath: string): string {
-  const escaped = keychainPath.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>DefaultKeychain</key>
-  <string>${escaped}</string>
-</dict>
-</plist>
-`
-}
+/**
+ * The account keychain's file name. It must not be `login.keychain-db`: macOS
+ * treats a file of that name as the user's login keychain, refuses to unlock it
+ * with its own password and can route items into the real login keychain.
+ */
+const ACCOUNT_KEYCHAIN_FILE = 'codeinoven-account.keychain-db'
 
 /**
- * Give a managed Antigravity account a login keychain of its own.
+ * Give a managed Antigravity account a keychain of its own.
  *
  * `agy` keeps its Google OAuth token under one fixed keychain service name, so
  * every account that shares the user's login keychain shares one token: signing
  * a second Google account in overwrites the first. A managed container instead
- * gets its own `login.keychain-db` (empty password, no auto-lock) set as the
- * default for that HOME, so each account stores and reads only its own token
- * and the user's real keychain is never touched.
+ * gets its own keychain (empty password, no auto-lock), registered as the
+ * search list and default keychain for that HOME through `security` itself, so
+ * each account stores and reads only its own token and the user's real
+ * keychain is never touched.
  *
  * Containers made by older builds carry a symlink to the real keychains
  * directory; that link is replaced, which means such an account signs in once
@@ -82,7 +76,7 @@ function defaultKeychainPlist(keychainPath: string): string {
 export async function ensureIsolatedLoginKeychain(containerHome: string): Promise<void> {
   if (process.platform !== 'darwin') return
   const keychainsDir = join(containerHome, MAC_KEYCHAINS_DIR)
-  const keychainPath = join(keychainsDir, 'login.keychain-db')
+  const keychainPath = join(keychainsDir, ACCOUNT_KEYCHAIN_FILE)
   try {
     if ((await lstat(keychainsDir)).isSymbolicLink()) await unlink(keychainsDir)
   } catch {
@@ -90,6 +84,7 @@ export async function ensureIsolatedLoginKeychain(containerHome: string): Promis
   }
   try {
     await mkdir(keychainsDir, { recursive: true })
+    await mkdir(join(containerHome, 'Library', 'Preferences'), { recursive: true })
     if (!existsSync(keychainPath)) {
       await runSecurity('security', ['create-keychain', '-p', '', keychainPath])
     }
@@ -97,9 +92,11 @@ export async function ensureIsolatedLoginKeychain(containerHome: string): Promis
     // locked keychain and an unlock prompt.
     await runSecurity('security', ['set-keychain-settings', keychainPath])
     await runSecurity('security', ['unlock-keychain', '-p', '', keychainPath])
-    const prefsDir = join(containerHome, 'Library', 'Preferences')
-    await mkdir(prefsDir, { recursive: true })
-    await writeFile(join(prefsDir, 'com.apple.security.plist'), defaultKeychainPlist(keychainPath))
+    // `security` writes these preferences under the HOME it is given, so the
+    // account's own preferences name its keychain and the user's stay as they are.
+    const env = { ...process.env, HOME: containerHome }
+    await runSecurity('security', ['list-keychains', '-d', 'user', '-s', keychainPath], { env })
+    await runSecurity('security', ['default-keychain', '-d', 'user', '-s', keychainPath], { env })
   } catch (error) {
     Logger.info('Antigravity account keychain could not be prepared', {
       containerHome,
