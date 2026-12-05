@@ -60,11 +60,7 @@ const PROMPT_REFERENCE_LABEL_MAX = 100
  * limit, so a long or missing thread title cannot block the send.
  */
 function promptReferenceLabel(value: string, fallback: string): string {
-  const normalized = value.trim()
-  const label = normalized.length > 0 ? normalized : fallback
-  return label.length > PROMPT_REFERENCE_LABEL_MAX
-    ? label.slice(0, PROMPT_REFERENCE_LABEL_MAX)
-    : label
+  return (value.trim() || fallback).slice(0, PROMPT_REFERENCE_LABEL_MAX)
 }
 
 /**

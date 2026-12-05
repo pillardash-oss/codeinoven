@@ -207,7 +207,7 @@ export class AcpTransport {
    */
   private supportedMcpServers(servers: readonly AcpMcpServer[]): AcpMcpServer[] {
     const mcp = this.capabilities?.mcpCapabilities
-    return servers.flatMap((server) => {
+    return servers.flatMap((server): AcpMcpServer[] => {
       if (!('type' in server))
         return [{ ...server, args: server.args ?? [], env: server.env ?? [] }]
       if (server.type === 'http' && !mcp?.http) return []

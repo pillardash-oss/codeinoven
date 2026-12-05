@@ -9,19 +9,17 @@ import type { UpdaterWaitingWork } from '$shared/ipc-contract'
  * restart. Naming each is the only way the rail button and the Settings card can
  * say the same true thing the gate is acting on. Shared so they never drift.
  */
+const WAITING_KINDS = [
+  ['threads', 'active thread'],
+  ['downloads', 'running download'],
+  ['speech', 'voice recording'],
+  ['calls', 'browser call']
+] as const
+
 export function describeWaitingWork(work: UpdaterWaitingWork): string {
-  const parts: string[] = []
-  if (work.threads > 0) {
-    parts.push(`${work.threads} active ${work.threads === 1 ? 'thread' : 'threads'}`)
-  }
-  if (work.downloads > 0) {
-    parts.push(`${work.downloads} running ${work.downloads === 1 ? 'download' : 'downloads'}`)
-  }
-  if (work.speech > 0) {
-    parts.push(`${work.speech} voice ${work.speech === 1 ? 'recording' : 'recordings'}`)
-  }
-  if (work.calls > 0) {
-    parts.push(`${work.calls} browser ${work.calls === 1 ? 'call' : 'calls'}`)
-  }
+  const parts = WAITING_KINDS.flatMap(([key, noun]) => {
+    const count = work[key]
+    return count > 0 ? [`${count} ${noun}${count === 1 ? '' : 's'}`] : []
+  })
   return parts.length === 0 ? 'active work' : parts.join(' and ')
 }
