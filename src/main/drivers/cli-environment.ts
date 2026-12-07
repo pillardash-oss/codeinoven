@@ -187,6 +187,13 @@ function composeProcessEnvironment(
   const sep = pathSeparator(platform)
   const home =
     base['HOME'] ?? (platform === 'win32' ? (base['USERPROFILE'] ?? homedir()) : homedir())
+  // A managed account redirects HOME to its container, but a CLI the user
+  // installed lives in their real home. Searching only the redirected home's
+  // tool directories made every container process lose `agy` and fail with
+  // "spawn agy ENOENT". Both homes are searched, the redirected one first so
+  // an account-local tool still wins.
+  const userHome = homedir()
+  const toolHomes = home === userHome ? [home] : [home, userHome]
   const root = nvmRoot(base, platform)
   const windowsGit = platform === 'win32' ? selectedWindowsGitRuntime() : null
 
@@ -218,18 +225,20 @@ function composeProcessEnvironment(
           '/usr/local/bin',
           '/usr/bin',
           '/bin',
-          `${home}/.local/bin`,
-          `${home}/.opencode/bin`,
-          `${home}/.bun/bin`,
-          `${home}/.cargo/bin`,
-          `${home}/.npm-global/bin`,
-          `${home}/.local/share/pnpm`,
-          `${home}/.yarn/bin`,
-          `${home}/.volta/bin`,
-          `${home}/.asdf/shims`,
-          `${home}/.local/share/mise/shims`,
-          `${home}/.local/share/rtx/shims`,
-          `${home}/.nodenv/shims`
+          ...toolHomes.flatMap((toolHome) => [
+            `${toolHome}/.local/bin`,
+            `${toolHome}/.opencode/bin`,
+            `${toolHome}/.bun/bin`,
+            `${toolHome}/.cargo/bin`,
+            `${toolHome}/.npm-global/bin`,
+            `${toolHome}/.local/share/pnpm`,
+            `${toolHome}/.yarn/bin`,
+            `${toolHome}/.volta/bin`,
+            `${toolHome}/.asdf/shims`,
+            `${toolHome}/.local/share/mise/shims`,
+            `${toolHome}/.local/share/rtx/shims`,
+            `${toolHome}/.nodenv/shims`
+          ])
         ]
 
   // All installed nvm bins, newest-first, excluding the already-preferred one.

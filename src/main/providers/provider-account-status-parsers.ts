@@ -140,8 +140,28 @@ function parseAntigravityStatus(output: string, succeeded: boolean): HarnessAuth
       accounts: [{ id: 'google', providerId: 'google', label: 'Google', active: true }]
     }
   }
+  if (!succeeded) {
+    // The CLI's own reason is the only thing that makes a failed probe
+    // actionable. A missing binary in particular used to be flattened into
+    // "no recognizable status", which reads as if the sign-in were the problem.
+    if (/enoent/iu.test(clean)) {
+      return {
+        state: 'error',
+        accounts: [],
+        detail: 'The Antigravity CLI (agy) could not be found. Install it or check its location.'
+      }
+    }
+    const reason = clean.split(/\r?\n/u)[0]?.trim()
+    return {
+      state: 'error',
+      accounts: [],
+      detail: reason
+        ? `Antigravity failed to report its status: ${reason.slice(0, 200)}`
+        : 'Antigravity did not report a recognizable authentication status.'
+    }
+  }
   return {
-    state: succeeded ? 'unknown' : 'error',
+    state: 'unknown',
     accounts: [],
     detail: 'Antigravity did not report a recognizable authentication status.'
   }
