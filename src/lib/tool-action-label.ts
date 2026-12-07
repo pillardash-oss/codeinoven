@@ -491,7 +491,7 @@ function modelLabel(input: Record<string, unknown>): string | undefined {
 
 /** The app's own action-summary field, which a model fills only to label a call. */
 function actionSummaryLabel(input: Record<string, unknown>): string | undefined {
-  const value = input[ACTION_SUMMARY_INPUT_KEY] ?? input['actionSummary']
+  const value = input[ACTION_SUMMARY_INPUT_KEY] ?? input['actionSummary'] ?? input['toolSummary']
   if (typeof value !== 'string') return undefined
   const label = value.trim().replace(/\s+/gu, ' ')
   if (!label) return undefined
@@ -503,6 +503,48 @@ function actionSummaryLabel(input: Record<string, unknown>): string | undefined 
 /** Capitalize a lowercase action phrase for a row label. */
 export function capitalizeActionPhrase(phrase: string): string {
   return phrase.charAt(0).toUpperCase() + phrase.slice(1)
+}
+
+/** How much of the model's own lead-in a call label may carry before it stops
+ *  reading as an action and starts reading as a paragraph. */
+const NARRATION_LABEL_MAX_CHARACTERS = 110
+
+/**
+ * The action a call performs, as the model stated it in the sentence it wrote
+ * just before the call.
+ *
+ * Harnesses that carry no action summary of their own (OpenCode V2 reports no
+ * tool title, Antigravity's arguments are the command alone) send the tool's
+ * mechanics and nothing else, so this lead-in is the only statement of intent a
+ * trace ever receives. Only the last paragraph's last sentence describes the
+ * call that follows: everything above it was said about work already done.
+ */
+export function narrationActionLabel(text: string | undefined): string | undefined {
+  const prose = text?.trim()
+  if (!prose) return undefined
+  const paragraph =
+    prose
+      .split(/\n{2,}/u)
+      .map((block) => block.trim())
+      .filter(Boolean)
+      .at(-1) ?? ''
+  const sentences = paragraph.split(/(?<=[.!?])\s+/u).filter(Boolean)
+  // Markdown a lead-in often wears: a list marker, an emphasis around the verb.
+  const spoken = (sentences.at(-1) ?? '')
+    .replace(/^[>*_#\s-]+/u, '')
+    .replace(/[*_`]+/gu, '')
+    .replace(/[:\s]+$/u, '')
+    .trim()
+  // A question is a decision the user still owns, never what the call does.
+  if (spoken.length < 3 || spoken.endsWith('?')) return undefined
+  const label =
+    spoken.length > NARRATION_LABEL_MAX_CHARACTERS
+      ? `${spoken
+          .slice(0, NARRATION_LABEL_MAX_CHARACTERS - 1)
+          .replace(/\s+\S*$/u, '')
+          .trimEnd()}…`
+      : spoken
+  return capitalizeActionPhrase(label)
 }
 
 /**
@@ -541,6 +583,9 @@ export interface ToolActionLabelSource {
   output?: string
   /** True when the call ran model-written code or was made from inside it. */
   codeMode?: boolean
+  /** The last sentence the model wrote before the call. Harnesses that send no
+   *  action summary of their own state their intent only in that lead-in. */
+  narration?: string
 }
 
 /**
@@ -592,6 +637,12 @@ export function toolActionLabel(source: ToolActionLabelSource): string | undefin
   if (appKey && APP_TOOL_ACTIONS[appKey]) {
     return capitalizeActionPhrase(APP_TOOL_ACTIONS[appKey])
   }
+  // The sentence the model wrote just before the call is its stated intent, so
+  // it outranks every name-shaped guess below it. It is checked here rather than
+  // first because an app tool's explicit summary and the app's own vocabulary
+  // say more than a lead-in that may also describe the step around the call.
+  const narrated = narrationActionLabel(source.narration)
+  if (narrated) return narrated
   if (source.codeMode === true) {
     return isCodeModeToolName(tool) ? capitalizeActionPhrase(CODE_MODE_ACTION) : undefined
   }

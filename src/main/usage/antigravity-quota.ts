@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { AgentRateLimitWindow } from '../../lib/types'
+import { accountKeychainPath } from '../drivers/antigravity/antigravity-keychain'
 import { buildProcessEnvironment } from '../drivers/cli-environment'
 import { Logger } from '../system/logger'
 
@@ -374,15 +376,23 @@ const execFileAsync = promisify(execFile)
  * the keychain is the only store left on a machine where it worked. The value
  * is the same JSON object the file store holds, wrapped by the Go keyring
  * package in a `go-keyring-base64:` envelope.
+ *
+ * A HOME-isolated account keeps its token in the keychain its container owns, so
+ * `home` selects that file explicitly. Without a path `security` only consults
+ * the user's login keychain, which would hand a managed account the primary
+ * account's token and, with it, the wrong quota.
  */
-async function readKeychainTokenStore(): Promise<AntigravityTokenStore | null> {
+async function readKeychainTokenStore(home?: string): Promise<AntigravityTokenStore | null> {
   if (process.platform !== 'darwin') return null
+  const keychainPath = home === undefined ? undefined : accountKeychainPath(home)
+  if (keychainPath !== undefined && !existsSync(keychainPath)) return null
   try {
-    const { stdout } = await execFileAsync(
-      MACOS_SECURITY_BINARY,
-      ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'],
-      { timeout: REQUEST_TIMEOUT_MS, maxBuffer: 64 * 1024 }
-    )
+    const args = ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w']
+    if (keychainPath !== undefined) args.push(keychainPath)
+    const { stdout } = await execFileAsync(MACOS_SECURITY_BINARY, args, {
+      timeout: REQUEST_TIMEOUT_MS,
+      maxBuffer: 64 * 1024
+    })
     const stored = stdout.trim()
     if (stored.length === 0) return null
     const payload = stored.startsWith(KEYCHAIN_BASE64_PREFIX)
@@ -398,9 +408,9 @@ async function readKeychainTokenStore(): Promise<AntigravityTokenStore | null> {
 /**
  * The CLI's token store for this account: its file first, then the keychain.
  *
- * macOS keeps one login keychain for every HOME, so the keychain item always
- * belongs to the default account. A HOME-isolated account container must not
- * read it, or it would report the primary account's quota as its own.
+ * The keychain belongs to the HOME the CLI ran under. The default account uses
+ * the user's login keychain, while a managed container has one of its own, so
+ * each account reads only its own credential and quota.
  */
 async function readTokenStore(
   environment: NodeJS.ProcessEnv
@@ -410,8 +420,7 @@ async function readTokenStore(
     const store = await readTokenFile(join(home, '.gemini', 'antigravity-cli', name))
     if (store) return store
   }
-  if (home !== homedir()) return null
-  return readKeychainTokenStore()
+  return readKeychainTokenStore(home === homedir() ? undefined : home)
 }
 
 /**

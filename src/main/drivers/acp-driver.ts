@@ -245,6 +245,13 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       return
     }
     turn?.fold.apply(typed)
+    // Remember the model the agent resolved to on this session so a later
+    // auto/free turn can name it in provenance instead of falling back to 'default'.
+    if (typed.sessionUpdate === 'config_option_update') {
+      const binding = this.bindings.get(session.id)
+      const resolved = turn?.fold.resolvedModelId
+      if (typeof resolved === 'string' && resolved && binding) binding.modelId = resolved
+    }
   }
 
   /** One agent request. Permission cards are the only thing we implement. */
@@ -447,12 +454,6 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   async sendPrompt(projectPath: string, opts: SendPromptOptions): Promise<void> {
     const session = await this.requireSession(projectPath, opts.sessionId)
     this.appendUserMessage(session, opts)
-    this.setTurnProvenance(
-      session.id,
-      opts.settings.providerId,
-      opts.settings.modelId,
-      opts.settings.thinkingLevel
-    )
     await this.persistSession(session)
 
     const turnIndex = session.messages.filter((message) => message.role === 'user').length
@@ -462,6 +463,19 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       const transport = this.transportFor(projectPath)
       const init = await transport.initialize()
       const binding = await this.bindSession(projectPath, session, opts.settings, transport)
+      // When the thread runs auto/free (modelId starts with 'default'), the agent
+      // picks its own model. Remember what it resolved to so the next turn's
+      // provenance names the model that actually answered instead of 'default'.
+      const modelId =
+        opts.settings.modelId && !opts.settings.modelId.startsWith('default')
+          ? opts.settings.modelId
+          : binding.modelId
+      this.setTurnProvenance(
+        session.id,
+        opts.settings.providerId,
+        modelId,
+        opts.settings.thinkingLevel
+      )
       const capabilities: AcpPromptCapabilities =
         init.agentCapabilities?.promptCapabilities ?? NO_PROMPT_CAPABILITIES
       // ACP has no system-prompt field and its sessions outlive this launch, so

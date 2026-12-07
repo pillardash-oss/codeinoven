@@ -58,6 +58,7 @@ import {
 import { buildOpenCodeV2FormReply, mapOpenCodeV2PendingForms } from './opencode-v2/v2-forms'
 import { isOpenCodeV2AbortError, openCodeV2Issue } from './opencode-v2/v2-issues'
 import { mapOpenCodeV2Messages } from './opencode-v2/v2-messages'
+import { narrationActionLabel } from '../../lib/tool-action-label'
 import {
   buildOpenCodeV2ModelRef,
   buildOpenCodeV2PermissionRuleset,
@@ -205,6 +206,17 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private assistantMessages = new Map<string, string>()
   /** Tool name by call id, per session (V2 tool results carry no name). */
   private toolNames = new Map<string, Map<string, string>>()
+  /**
+   * The action label a call was given from the model's own lead-in, per session.
+   *
+   * V2 reports no tool title and no action summary, so the sentence the model
+   * wrote before a call is the only intent the trace ever gets. It is attached
+   * to every snapshot of that call, because each snapshot is mapped fresh and a
+   * later one would otherwise fall back to the raw tool name.
+   */
+  private callLabels = new Map<string, Map<string, string>>()
+  /** The lead-in the model wrote but has not labelled a call with yet, per session. */
+  private narrations = new Map<string, string>()
   /** The step's most recent structured error, used to enrich final failures. */
   private stepErrors = new Map<string, unknown>()
   /** Message id the in-flight compaction writes to, per session. */
@@ -929,6 +941,8 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.toolNames.clear()
     this.stepErrors.clear()
     this.compactionMessages.clear()
+    this.callLabels.clear()
+    this.narrations.clear()
     this.modelVariants.clear()
     this.pendingRequests.clear()
     for (const runtime of this.utilityRuntimes.values()) {
@@ -1584,6 +1598,17 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     const assistantMessageId = stringValue(event.data['assistantMessageID'])
     if (sessionId && assistantMessageId) this.assistantMessages.set(sessionId, assistantMessageId)
     switch (event.type) {
+      case 'session.text.ended': {
+        // The block the model just finished is the lead-in to whatever it calls
+        // next. Keep only the label it yields, so a text that says nothing about
+        // an action consumes the previous one instead of reusing it.
+        if (sessionId) {
+          const label = narrationActionLabel(stringValue(event.data['text']))
+          if (label) this.narrations.set(sessionId, label)
+          else this.narrations.delete(sessionId)
+        }
+        break
+      }
       case 'session.tool.input.started': {
         const callId = stringValue(event.data['id'])
         const name = stringValue(event.data['name'])
@@ -1645,8 +1670,40 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       toolNames: this.toolNames.get(sessionId)
     }
     for (const mapped of mapOpenCodeV2Event(event, context)) {
-      this.emit(mapped)
+      this.emit(this.withCallLabel(mapped, sessionId))
     }
+  }
+
+  /**
+   * Name the call with the intent the model stated before making it.
+   *
+   * The label is applied to every snapshot of the call, because each V2 event is
+   * mapped into a fresh part and only the snapshots that carry it keep the row
+   * from falling back to its raw tool name. The lead-in is taken on whichever
+   * snapshot of the call arrives first after the model wrote it, so a harness
+   * that ends the text block a beat later still labels the call.
+   */
+  private withCallLabel(event: AgentEvent, sessionId: string | undefined): AgentEvent {
+    if (event.type !== 'message.part.updated' || event.part.type !== 'tool') return event
+    if (event.part.actionLabel) return event
+    const label = this.callLabelFor(sessionId, event.part.callID)
+    if (!label) return event
+    return { ...event, part: { ...event.part, actionLabel: label } }
+  }
+
+  /** The label one call carries: the one it was given, or the model's lead-in. */
+  private callLabelFor(sessionId: string | undefined, callID: string): string | undefined {
+    if (!sessionId) return undefined
+    const labels = this.callLabels.get(sessionId)
+    const given = labels?.get(callID)
+    if (given) return given
+    const narration = this.narrations.get(sessionId)
+    if (!narration) return undefined
+    const next = labels ?? new Map<string, string>()
+    next.set(callID, narration)
+    this.callLabels.set(sessionId, next)
+    // Keep the narration for other calls in this turn; it's cleared in finalizeExecution.
+    return narration
   }
 
   /** The three V2 events that end a turn. */
@@ -1676,6 +1733,8 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.stepErrors.delete(sessionId)
     this.toolNames.delete(sessionId)
     this.compactionMessages.delete(sessionId)
+    this.callLabels.delete(sessionId)
+    this.narrations.delete(sessionId)
 
     if (event.type === 'session.execution.failed') {
       const raw = event.data['error'] ?? stepError
