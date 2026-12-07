@@ -174,7 +174,7 @@ export const invokeProviderContract = {
     PendingHarnessAccount
   >,
   'providerAccounts:inspectPending': {} as Contract<
-    [pendingAccountId: string],
+    [pendingAccountId: string, settleLogin?: boolean],
     ProviderAccountAuthStatus
   >,
   'providerAccounts:finalizePending': {} as Contract<

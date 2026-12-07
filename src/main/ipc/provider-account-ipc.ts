@@ -6,6 +6,7 @@ import type { StorageEngine } from '../storage/storage-engine'
 import { validateEntityId } from './ipc-validation'
 import type { HarnessAuthAccount, HarnessAuthStatus } from '../drivers/driver.interface'
 import { ProviderAccountOrchestrator } from '../providers/provider-account-orchestrator'
+import { reconcileAntigravityLoginCredential } from '../drivers/antigravity/antigravity-keychain'
 import {
   HarnessAccountRegistry,
   legacyHarnessAccountId
@@ -108,16 +109,27 @@ export function registerProviderAccountIpc(
       rawProviderId === undefined ? undefined : validateEntityId(rawProviderId, 'Provider ID', 256)
     )
   )
-  ipcMain.handle('providerAccounts:inspectPending', async (_, rawPendingAccountId: unknown) => {
-    const pending = accounts.pendingAccountById(
-      validateEntityId(rawPendingAccountId, 'Pending account ID', 256)
-    )
-    const capabilities = await auth.capabilities(pending.harnessId)
-    return {
-      capabilities,
-      ...(await auth.getStatus(pending.harnessId, undefined, accounts.environment(pending)))
+  ipcMain.handle(
+    'providerAccounts:inspectPending',
+    async (_, rawPendingAccountId: unknown, rawSettleLogin?: unknown) => {
+      const pending = accounts.pendingAccountById(
+        validateEntityId(rawPendingAccountId, 'Pending account ID', 256)
+      )
+      // The login terminal just closed: before asking the CLI whether it is
+      // signed in, move a sign-in that landed in the user's login keychain into
+      // the keychain this account owns, or the probe reports "signed out" for a
+      // sign-in that actually succeeded.
+      if (rawSettleLogin === true && pending.harnessId === 'antigravity') {
+        const home = accounts.environment(pending)['HOME']
+        if (home) await reconcileAntigravityLoginCredential(home)
+      }
+      const capabilities = await auth.capabilities(pending.harnessId)
+      return {
+        capabilities,
+        ...(await auth.getStatus(pending.harnessId, undefined, accounts.environment(pending)))
+      }
     }
-  })
+  )
   ipcMain.handle(
     'providerAccounts:finalizePending',
     async (_, rawPendingAccountId: unknown, rawProviderId: unknown, rawLabel?: unknown) => {

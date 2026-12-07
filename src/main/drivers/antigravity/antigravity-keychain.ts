@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, symlink, unlink } from 'node:fs/promises'
+import { lstat, mkdir, stat, symlink, unlink } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -89,6 +89,13 @@ export function accountKeychainPath(containerHome: string): string {
   return join(containerHome, MAC_KEYCHAINS_DIR, ACCOUNT_KEYCHAIN_FILE)
 }
 
+/** Login-keychain item the CLI's Go keyring package stores its token under. */
+export const ANTIGRAVITY_KEYCHAIN_SERVICE = 'gemini'
+export const ANTIGRAVITY_KEYCHAIN_ACCOUNT = 'antigravity'
+
+const SECURITY_BINARY = '/usr/bin/security'
+const KEYCHAIN_OUTPUT_LIMIT = 64 * 1024
+
 /**
  * Give a managed Antigravity account a keychain of its own.
  *
@@ -134,4 +141,147 @@ export async function ensureIsolatedLoginKeychain(containerHome: string): Promis
       error: error instanceof Error ? error.message : String(error)
     })
   }
+}
+
+/**
+ * The CLI's stored token, read from a keychain: the user's login keychain when
+ * no path is given, an account's own keychain otherwise.
+ *
+ * The value is returned exactly as the CLI stored it (the Go keyring package's
+ * `go-keyring-base64:` envelope included) so a caller that moves it between
+ * keychains preserves the format the CLI expects to read back.
+ */
+export async function readAntigravityKeychainSecret(keychainPath?: string): Promise<string | null> {
+  if (process.platform !== 'darwin') return null
+  if (keychainPath !== undefined && !existsSync(keychainPath)) return null
+  const args = [
+    'find-generic-password',
+    '-s',
+    ANTIGRAVITY_KEYCHAIN_SERVICE,
+    '-a',
+    ANTIGRAVITY_KEYCHAIN_ACCOUNT,
+    '-w'
+  ]
+  if (keychainPath !== undefined) args.push(keychainPath)
+  try {
+    const { stdout } = await runSecurity(SECURITY_BINARY, args, {
+      maxBuffer: KEYCHAIN_OUTPUT_LIMIT
+    })
+    const stored = stdout.trim()
+    return stored.length > 0 ? stored : null
+  } catch (error) {
+    // A missing item is the normal answer for a keychain that never held one.
+    Logger.dev('Antigravity keychain item unavailable:', error)
+    return null
+  }
+}
+
+/**
+ * When the CLI's keychain item was last written, in epoch milliseconds, or null
+ * when the keychain holds no item. Read from the item's attributes, never its
+ * protected data, so this never raises a keychain access prompt.
+ */
+async function keychainItemModifiedAt(keychainPath?: string): Promise<number | null> {
+  if (process.platform !== 'darwin') return null
+  if (keychainPath !== undefined && !existsSync(keychainPath)) return null
+  const args = [
+    'find-generic-password',
+    '-s',
+    ANTIGRAVITY_KEYCHAIN_SERVICE,
+    '-a',
+    ANTIGRAVITY_KEYCHAIN_ACCOUNT
+  ]
+  if (keychainPath !== undefined) args.push(keychainPath)
+  try {
+    const { stdout } = await runSecurity(SECURITY_BINARY, args, {
+      maxBuffer: KEYCHAIN_OUTPUT_LIMIT
+    })
+    // `"mdat"<timedate>=0x<hex> "YYYYMMDDHHMMSSZ\0"`   the hex blob is the
+    // timestamp in ASCII, and the quoted copy is its human-readable form.
+    const match = /"mdat"<timedate>=0x([0-9A-Fa-f]+)/u.exec(stdout)
+    if (!match) return null
+    const [stamp] = Buffer.from(match[1], 'hex').toString('utf8').split('\u0000')
+    const parsed = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/u.exec(stamp ?? '')
+    if (!parsed) return null
+    return Date.UTC(
+      Number(parsed[1]),
+      Number(parsed[2]) - 1,
+      Number(parsed[3]),
+      Number(parsed[4]),
+      Number(parsed[5]),
+      Number(parsed[6])
+    )
+  } catch {
+    return null
+  }
+}
+
+/** Put the CLI's token into a keychain, replacing an item that is already there. */
+async function writeKeychainSecret(secret: string, keychainPath: string): Promise<void> {
+  await runSecurity(SECURITY_BINARY, [
+    'add-generic-password',
+    '-U',
+    '-s',
+    ANTIGRAVITY_KEYCHAIN_SERVICE,
+    '-a',
+    ANTIGRAVITY_KEYCHAIN_ACCOUNT,
+    '-w',
+    secret,
+    keychainPath
+  ])
+}
+
+/**
+ * Move a sign-in that just completed into the account's own keychain.
+ *
+ * The CLI resolves its keyring through the keychain search list of the HOME it
+ * runs under, but a sign-in can still land in the user's login keychain (the
+ * search list is a per-user preference, and not every macOS version honors a
+ * redirected HOME for it). When that happens the account's container stays
+ * empty, the post-exit status probe reads it as signed out, and the whole
+ * sign-in is thrown away even though it succeeded.
+ *
+ * So when the login terminal closes, the login keychain is checked for an item
+ * written after the container was created, and that token is copied into the
+ * container's keychain. The user's login keychain is left untouched: it is the
+ * CLI's own store for the default account, and deleting from it would sign that
+ * account out. Copying is enough because the container is what this account's
+ * turns read.
+ *
+ * Returns whether a credential was moved.
+ */
+export async function reconcileAntigravityLoginCredential(containerHome: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  const keychainPath = accountKeychainPath(containerHome)
+  if (!existsSync(keychainPath)) return false
+  const signedInAt = await keychainItemModifiedAt()
+  if (signedInAt === null) return false
+  // Only a token written after this container was reserved belongs to the
+  // sign-in that just ran; an older one is the user's default account.
+  let containerCreatedAt: number
+  try {
+    const info = await stat(containerHome)
+    containerCreatedAt = info.birthtimeMs > 0 ? info.birthtimeMs : info.ctimeMs
+  } catch {
+    return false
+  }
+  if (signedInAt <= containerCreatedAt) return false
+  const ownedAt = await keychainItemModifiedAt(keychainPath)
+  if (ownedAt !== null && ownedAt >= signedInAt) return false
+  const secret = await readAntigravityKeychainSecret()
+  if (secret === null) return false
+  if ((await readAntigravityKeychainSecret(keychainPath)) === secret) return false
+  try {
+    await writeKeychainSecret(secret, keychainPath)
+  } catch (error) {
+    Logger.info('Antigravity sign-in could not be moved into the account keychain', {
+      containerHome,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return false
+  }
+  Logger.info('Moved a completed Antigravity sign-in into the account keychain', {
+    containerHome
+  })
+  return true
 }
