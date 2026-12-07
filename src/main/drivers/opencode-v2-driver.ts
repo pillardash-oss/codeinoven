@@ -1619,8 +1619,16 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
         }
         break
       }
+      case 'session.step.ended':
       case 'session.step.failed':
-        if (sessionId) this.stepErrors.set(sessionId, event.data['error'])
+        if (sessionId) {
+          if (event.type === 'session.step.failed') {
+            this.stepErrors.set(sessionId, event.data['error'])
+          }
+          // A lead-in introduces the calls of the step it was written in. Keeping
+          // it past that step made every later row of the turn repeat one sentence.
+          this.narrations.delete(sessionId)
+        }
         break
       case 'permission.asked': {
         const requestId = stringValue(event.data['id'])
@@ -1702,7 +1710,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     const next = labels ?? new Map<string, string>()
     next.set(callID, narration)
     this.callLabels.set(sessionId, next)
-    // Keep the narration for other calls in this turn; it's cleared in finalizeExecution.
+    // Keep the narration for the other calls of this step; the step's end drops it.
     return narration
   }
 
