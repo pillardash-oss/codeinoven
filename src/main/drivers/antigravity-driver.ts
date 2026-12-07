@@ -739,7 +739,11 @@ export function mapAntigravityRecord(
     const actionLabel = toolActionLabel({
       tool: toolName,
       input,
-      output
+      output,
+      // Antigravity sends no title and no action summary: the prose the model
+      // streamed before this step is the only statement of intent it makes, and
+      // it is cleared below, so it is read here or lost.
+      narration: state.text
     })
     const part: AgentPart = {
       type: 'tool',
