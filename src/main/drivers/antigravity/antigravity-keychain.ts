@@ -34,6 +34,17 @@ export async function linkMacosLoginKeychain(
   if (process.platform !== 'darwin') return
   const realKeychains = join(realHome, MAC_KEYCHAINS_DIR)
   if (!existsSync(realKeychains)) return
+  const accountKeychainPath = join(realKeychains, ACCOUNT_KEYCHAIN_FILE)
+  if (existsSync(accountKeychainPath)) {
+    try {
+      await runSecurity('security', ['unlock-keychain', '-p', '', accountKeychainPath])
+    } catch (error) {
+      Logger.dev(
+        `Antigravity account keychain could not be unlocked at ${accountKeychainPath}:`,
+        error
+      )
+    }
+  }
   const linkPath = join(containerHome, MAC_KEYCHAINS_DIR)
   try {
     // A dangling symlink already occupies the path, and lstat sees it.
