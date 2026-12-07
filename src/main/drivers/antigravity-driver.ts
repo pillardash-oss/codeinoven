@@ -410,6 +410,8 @@ function mapAntigravityRateLimits(value: unknown): AgentRateLimitWindow[] {
 interface AntigravityTurnState {
   /** agy conversation id, latched from the stream or the resumed conversation. */
   conversationId: string | undefined
+  /** Whether any `agent_response` `text_delta` was streamed during this turn. */
+  streamedTextDelta: boolean
   /** Thinking text per streamed step already merged from the brain transcript. */
   brainThinking: Map<number, string>
   /**
@@ -592,7 +594,7 @@ export function mapAntigravityRecord(
         : (stringValue(result['error']) ??
           stringProperty(record(result['error']) ?? {}, 'message', 'detail') ??
           `Antigravity run ${status.toLowerCase()}`)
-    if (response) {
+    if (response && !state.streamedTextDelta) {
       state.text = response
       upsertPart(state, textPart(state))
     }
@@ -713,6 +715,7 @@ export function mapAntigravityRecord(
       }
       return { ...base, events: stepUsage ? [stepUsage] : [] }
     }
+    state.streamedTextDelta = true
     state.text += delta
     upsertPart(state, textPart(state))
     const events: SessionAgentEvent[] = [
@@ -752,10 +755,17 @@ export function mapAntigravityRecord(
         ...(error ? { error } : {})
       }
     }
+    const events: SessionAgentEvent[] = []
+    if (state.text) {
+      // Any text streamed before a tool call is intermediate step narration;
+      // clear it so the final text part only holds the answer after the last tool.
+      state.text = ''
+      const clearedText = textPart(state)
+      upsertPart(state, clearedText)
+      events.push({ type: 'message.part.updated', sessionId: context.sessionId, part: clearedText })
+    }
     upsertPart(state, part)
-    const events: SessionAgentEvent[] = [
-      { type: 'message.part.updated', sessionId: context.sessionId, part }
-    ]
+    events.push({ type: 'message.part.updated', sessionId: context.sessionId, part })
     if (stepUsage) events.push(stepUsage)
     return { ...base, messages: [antigravityMessage(state)], events }
   }
@@ -1077,6 +1087,7 @@ export class AntigravityDriver extends PersistentCliDriver {
       messageId: `antigravity:${session.id}:${turnIndex}`,
       createdAt: Date.now(),
       text: '',
+      streamedTextDelta: false,
       parts: [],
       started: false,
       conversationId: session.nativeSessionId,
