@@ -1702,8 +1702,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     const next = labels ?? new Map<string, string>()
     next.set(callID, narration)
     this.callLabels.set(sessionId, next)
-    // One lead-in describes the call it introduced, not the next one.
-    this.narrations.delete(sessionId)
+    // Keep the narration for other calls in this turn; it's cleared in finalizeExecution.
     return narration
   }
 
