@@ -205,7 +205,8 @@ export function wrapOpenCodeV2SystemContext(systemPrompt: string): string {
   return [
     '[System instructions for this session]',
     systemPrompt,
-    'OpenCode V2 tool access: execute runs Code Mode scripts for tools in its catalog. That catalog is not the complete list of tools available to this model. Native read, glob, grep, edit, write, patch, and shell tools are called directly when exposed by the active agent and permissions. A missing search result inside execute does not establish that a native tool is unavailable. Use the native file tools directly for repository work; use execute for catalog tools. Do not interpret Code Mode instructions about catalog tools as prohibiting direct native tool calls.'
+    'OpenCode V2 tool access: execute runs Code Mode scripts for tools in its catalog. That catalog is not the complete list of tools available to this model. Native read, glob, grep, edit, write, patch, and shell tools are called directly when exposed by the active agent and permissions. A missing search result inside execute does not establish that a native tool is unavailable. Use the native file tools directly for repository work; use execute for catalog tools. Do not interpret Code Mode instructions about catalog tools as prohibiting direct native tool calls.',
+    "App utilities inside Code Mode: the catalog `search()` only matches the gateway's own tool names and descriptions, so it never finds an app capability such as the browser, design, video or Svelte utilities, and an empty `search()` result says nothing about them. Discover them with `await tools.utilities.cio_util_find({ query, action_summary })`, activate with `tools.utilities.cio_util_init`, and invoke with `tools.utilities.cio_util_use`, all awaited from inside one execute script. Only a cio_util_find result whose notFound is true means a capability is absent."
   ]
     .filter(Boolean)
     .join('\n\n')

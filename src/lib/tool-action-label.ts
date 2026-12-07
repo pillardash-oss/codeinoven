@@ -1,4 +1,4 @@
-import { isQuestionToolName, isTodoToolName } from './agent-interactions'
+import { isCodeModeToolName, isQuestionToolName, isTodoToolName } from './agent-interactions'
 import type { AgentPart } from './types'
 
 /**
@@ -13,6 +13,9 @@ import type { AgentPart } from './types'
  * Two readers share this list: the trace row label a tool part carries, and the
  * harness-agnostic recap a resumed session is handed.
  */
+/** The action a code-mode script call performed. */
+const CODE_MODE_ACTION = 'ran a code-mode script'
+
 export const TOOL_ACTION_PATTERNS: Array<{ match: RegExp; label: string }> = [
   { match: /todo/i, label: 'updated the task list' },
   { match: /task|spawn.?agent|subagent|agent.?status/i, label: 'delegated to a sub-agent' },
@@ -510,6 +513,9 @@ export function capitalizeActionPhrase(phrase: string): string {
 export function patternActionPhrase(tool: string): string | undefined {
   const appKey = appToolKey(tool)
   if (appKey && APP_TOOL_ACTIONS[appKey]) return APP_TOOL_ACTIONS[appKey]
+  // A code-mode tool (`execute`, `exec`) runs a model-written script, not a
+  // shell command, so the shell pattern would misname it.
+  if (isCodeModeToolName(tool)) return CODE_MODE_ACTION
   return TOOL_ACTION_PATTERNS.find(({ match }) => match.test(tool))?.label
 }
 
@@ -586,7 +592,9 @@ export function toolActionLabel(source: ToolActionLabelSource): string | undefin
   if (appKey && APP_TOOL_ACTIONS[appKey]) {
     return capitalizeActionPhrase(APP_TOOL_ACTIONS[appKey])
   }
-  if (source.codeMode === true) return undefined
+  if (source.codeMode === true) {
+    return isCodeModeToolName(tool) ? capitalizeActionPhrase(CODE_MODE_ACTION) : undefined
+  }
   // A skill call is the agent loading instructions for how to do the work, and
   // the skill's own name is the only label that says which work it loaded for.
   if (isSkillToolName(tool)) {
