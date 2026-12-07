@@ -135,6 +135,9 @@
     if (!hostElement) return
     let cancelled = false
     let created: FileEditorController | null = null
+    // Snapshot the saved position before the editor exists: any report the new
+    // mount makes flows back into this prop, and must not replace what we restore.
+    const savedViewport = initialViewport ? { ...initialViewport } : null
     const syncDocument = (): void => created?.setRoot(hostElement.ownerDocument)
     hostElement.addEventListener('native-floating-document-change', syncDocument)
     void createFileEditor({
@@ -172,10 +175,10 @@
       // it is the state they start from rather than the top of the file. A
       // one-shot reveal that was already handled by a previous mount is
       // skipped below, so this position is not overwritten by a stale line.
-      if (initialViewport) {
-        const anchor = Math.max(0, Math.min(initialViewport.anchor, value.length))
-        const head = Math.max(0, Math.min(initialViewport.head, value.length))
-        instance.restoreViewport({ anchor, head, scrollTop: initialViewport.scrollTop })
+      if (savedViewport) {
+        const anchor = Math.max(0, Math.min(savedViewport.anchor, value.length))
+        const head = Math.max(0, Math.min(savedViewport.head, value.length))
+        instance.restoreViewport({ anchor, head, scrollTop: savedViewport.scrollTop })
       }
     })
     return () => {

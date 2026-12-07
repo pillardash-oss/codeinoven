@@ -962,9 +962,9 @@ export async function createFileEditor(
   // because the listener only fires on transactions, and a remount over an
   // earlier file would otherwise leave a toolbar showing a stale history.
   reportHistory(view.state)
-  // The initial viewport report is forced for the same reason: a remount must
-  // know where this mount started, so leaving and returning restores it.
-  reportViewport(view.state, view.scrollDOM.scrollTop)
+  // The viewport is deliberately not reported here: a fresh mount sits at the
+  // top of the file, and reporting that would overwrite the position a previous
+  // mount saved before the owner gets the chance to restore it.
   void setLanguage(path, languageCompartment, view)
 
   function setFind(query: string, _activeIndex: number): void {
