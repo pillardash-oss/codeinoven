@@ -14,6 +14,7 @@ import type {
 } from '../../lib/types'
 import { buildProcessEnvironmentAsync } from './cli-environment'
 import { isUnrestrictedLevel } from '../../lib/permission-level'
+import { toolActionLabel } from '../../lib/tool-action-label'
 import { attachmentReferences } from './attachment-reference'
 import { antigravityModelSlugs } from './antigravity-model-output'
 import type {
@@ -731,15 +732,22 @@ export function mapAntigravityRecord(
       stringValue(errorRecord?.['message']) ??
       (typeof errorValue === 'string' ? errorValue : undefined)
     const output = stringValue(toolInfo?.['output'])
+    const input = record(toolInfo?.['parameters']) ?? {}
+    const actionLabel = toolActionLabel({
+      tool: toolName,
+      input,
+      output
+    })
     const part: AgentPart = {
       type: 'tool',
       id: callId,
       messageID: state.messageId,
       callID: callId,
       tool: toolName,
+      ...(actionLabel ? { actionLabel } : {}),
       state: {
         status: error ? 'error' : terminal ? 'completed' : 'running',
-        input: record(toolInfo?.['parameters']) ?? {},
+        input,
         ...(output ? { output } : {}),
         ...(error ? { error } : {})
       }
