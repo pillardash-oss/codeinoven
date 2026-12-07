@@ -491,7 +491,7 @@ function modelLabel(input: Record<string, unknown>): string | undefined {
 
 /** The app's own action-summary field, which a model fills only to label a call. */
 function actionSummaryLabel(input: Record<string, unknown>): string | undefined {
-  const value = input[ACTION_SUMMARY_INPUT_KEY] ?? input['actionSummary']
+  const value = input[ACTION_SUMMARY_INPUT_KEY] ?? input['actionSummary'] ?? input['toolSummary']
   if (typeof value !== 'string') return undefined
   const label = value.trim().replace(/\s+/gu, ' ')
   if (!label) return undefined
