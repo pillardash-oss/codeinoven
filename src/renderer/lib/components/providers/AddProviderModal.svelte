@@ -607,15 +607,24 @@
     }
   }
 
+  /** The idle screen this harness returns to when a flow ends without a result. */
+  function restingStep(): ConnectStep {
+    return pickerLogin && !apiKeyEntry ? 'idle' : 'picking'
+  }
+
   function cancelConnection(): void {
     const closingLogin = step === 'running' && loginHandoff !== null
     loginHandoff = null
     selectedProvider = null
     apiKey = ''
     accountLabel = ''
-    step = pickerLogin && !apiKeyEntry ? 'idle' : 'picking'
-    if (closingLogin) void settleLoginTerminal(null, 0, '')
-    else void discardPendingAccount()
+    if (closingLogin) {
+      step = 'verifying'
+      void settleLoginTerminal(null, 0, '')
+    } else {
+      step = restingStep()
+      void discardPendingAccount()
+    }
   }
 
   /**
@@ -626,6 +635,10 @@
    * login keychain, and it is moved into this account's keychain there. So a
    * successful sign-in is kept even when the CLI's own exit was not clean, and
    * only a store that really holds no credential is reported as a failed one.
+   *
+   * This runs behind the `verifying` step, which blocks the panel while it
+   * waits: the inspect can take a CLI probe's worth of time, and a panel that
+   * looked idle meanwhile made the sign-in look lost.
    */
   async function settleLoginTerminal(
     attemptedProvider: OfferedProvider | null,
@@ -633,8 +646,14 @@
     output: string
   ): Promise<void> {
     const pendingId = pendingAccountId
-    if (!pendingId) return
+    if (!pendingId) {
+      step = restingStep()
+      return
+    }
     const providerName = attemptedProvider?.name ?? 'Provider'
+    // The terminal is gone, so the browser handover that docked this panel is
+    // over: bring it back in front of the user to show the outcome.
+    oauth.docked = false
     try {
       const pendingStatus = await invoke('providerAccounts:inspectPending', pendingId, true)
       if (pendingAccountId !== pendingId) return
@@ -645,6 +664,7 @@
         : pendingStatus.accounts.find((account) => account.active !== false)
       if (authenticated) {
         await finishAuthentication(authenticated.providerId, authenticated.label)
+        if (step === 'verifying') step = restingStep()
         return
       }
       if (exitCode !== 0) {
@@ -656,11 +676,13 @@
         actionWarning = `${providerName} exited without completing sign-in.`
       }
       await discardPendingAccount()
+      step = restingStep()
     } catch (inspectError) {
       actionError =
         inspectError instanceof Error
           ? inspectError.message
           : `${providerName} sign-in could not be verified.`
+      step = restingStep()
     }
   }
 
@@ -669,7 +691,7 @@
     loginHandoff = null
     selectedProvider = null
     apiKey = ''
-    step = pickerLogin && !apiKeyEntry ? 'idle' : 'picking'
+    step = 'verifying'
     await settleLoginTerminal(attemptedProvider, exitCode, output)
   }
 
