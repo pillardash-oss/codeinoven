@@ -1,16 +1,17 @@
 name: Promotion version
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - nightly
     types:
       - opened
       - reopened
       - ready_for_review
+      - synchronize
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: promotion-version-${{ github.event.pull_request.number }}
