@@ -70,6 +70,13 @@
         {#if finalizingAccount}<CioSpinner size={13} class="animate-spin" />{/if}
         Save account
       </button>
+    {:else if step === 'verifying'}
+      <div
+        class="flex h-9 items-center gap-1.5 bg-elevated px-4 text-xs font-medium text-dimmed"
+        aria-live="polite"
+      >
+        <CioSpinner size={13} class="animate-spin" /> Finishing sign-in…
+      </div>
     {:else if step === 'running'}
       <button
         class="flex h-9 items-center gap-1.5 border bg-elevated px-4 text-xs font-medium hover:bg-overlay"

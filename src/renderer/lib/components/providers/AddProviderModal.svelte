@@ -607,52 +607,92 @@
     }
   }
 
+  /** The idle screen this harness returns to when a flow ends without a result. */
+  function restingStep(): ConnectStep {
+    return pickerLogin && !apiKeyEntry ? 'idle' : 'picking'
+  }
+
   function cancelConnection(): void {
+    const closingLogin = step === 'running' && loginHandoff !== null
     loginHandoff = null
     selectedProvider = null
     apiKey = ''
     accountLabel = ''
-    step = pickerLogin && !apiKeyEntry ? 'idle' : 'picking'
-    void discardPendingAccount()
+    if (closingLogin) {
+      step = 'verifying'
+      void settleLoginTerminal(null, 0, '')
+    } else {
+      step = restingStep()
+      void discardPendingAccount()
+    }
+  }
+
+  /**
+   * Settle a login terminal that closed, whichever way it closed.
+   *
+   * The pending inspect reconciles the account's credential store before it
+   * reads a status: a sign-in that completed can leave its token in the user's
+   * login keychain, and it is moved into this account's keychain there. So a
+   * successful sign-in is kept even when the CLI's own exit was not clean, and
+   * only a store that really holds no credential is reported as a failed one.
+   *
+   * This runs behind the `verifying` step, which blocks the panel while it
+   * waits: the inspect can take a CLI probe's worth of time, and a panel that
+   * looked idle meanwhile made the sign-in look lost.
+   */
+  async function settleLoginTerminal(
+    attemptedProvider: OfferedProvider | null,
+    exitCode: number,
+    output: string
+  ): Promise<void> {
+    const pendingId = pendingAccountId
+    if (!pendingId) {
+      step = restingStep()
+      return
+    }
+    const providerName = attemptedProvider?.name ?? 'Provider'
+    // The terminal is gone, so the browser handover that docked this panel is
+    // over: bring it back in front of the user to show the outcome.
+    oauth.docked = false
+    try {
+      const pendingStatus = await invoke('providerAccounts:inspectPending', pendingId, true)
+      if (pendingAccountId !== pendingId) return
+      const authenticated = attemptedProvider
+        ? pendingStatus.accounts.find(
+            (account) => account.providerId === attemptedProvider.id && account.active !== false
+          )
+        : pendingStatus.accounts.find((account) => account.active !== false)
+      if (authenticated) {
+        await finishAuthentication(authenticated.providerId, authenticated.label)
+        if (step === 'verifying') step = restingStep()
+        return
+      }
+      if (exitCode !== 0) {
+        const detail = loginFailureDetail(output)
+        actionWarning = `${providerName} sign-in exited with code ${exitCode}.${
+          detail ? ` ${detail}` : ''
+        }`
+      } else {
+        actionWarning = `${providerName} exited without completing sign-in.`
+      }
+      await discardPendingAccount()
+      step = restingStep()
+    } catch (inspectError) {
+      actionError =
+        inspectError instanceof Error
+          ? inspectError.message
+          : `${providerName} sign-in could not be verified.`
+      step = restingStep()
+    }
   }
 
   async function handleLoginExit(exitCode: number, output: string): Promise<void> {
     const attemptedProvider = selectedProvider
-    const providerName = selectedProvider?.name ?? 'Provider'
     loginHandoff = null
     selectedProvider = null
     apiKey = ''
-    step = pickerLogin && !apiKeyEntry ? 'idle' : 'picking'
-    if (exitCode === 0) {
-      if (!pendingAccountId) return
-      try {
-        const pendingStatus = await invoke('providerAccounts:inspectPending', pendingAccountId)
-        const authenticated = attemptedProvider
-          ? pendingStatus.accounts.find(
-              (account) => account.providerId === attemptedProvider.id && account.active !== false
-            )
-          : pendingStatus.accounts.find((account) => account.active !== false)
-        if (!authenticated) {
-          actionWarning = `${providerName} exited without completing sign-in.`
-          await discardPendingAccount()
-        } else {
-          await finishAuthentication(authenticated.providerId, authenticated.label)
-        }
-      } catch (inspectError) {
-        actionError =
-          inspectError instanceof Error
-            ? inspectError.message
-            : `${providerName} sign-in could not be verified.`
-      }
-    } else {
-      // The CLI named the reason in the terminal the user was just watching, so
-      // it belongs in the notice instead of an exit code on its own.
-      const detail = loginFailureDetail(output)
-      actionWarning = `${providerName} sign-in exited with code ${exitCode}.${
-        detail ? ` ${detail}` : ''
-      }`
-      await discardPendingAccount()
-    }
+    step = 'verifying'
+    await settleLoginTerminal(attemptedProvider, exitCode, output)
   }
 
   /** Resolve the registered account behind one connected-provider row. Every

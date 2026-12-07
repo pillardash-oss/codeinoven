@@ -5,7 +5,7 @@ import type {
 } from '$shared/types'
 
 export type AddTab = 'connect' | 'custom'
-export type ConnectStep = 'idle' | 'picking' | 'running' | 'labeling'
+export type ConnectStep = 'idle' | 'picking' | 'running' | 'verifying' | 'labeling'
 
 /** True when an offered provider matches a provider-search query. */
 export function providerMatchesSearch(provider: OfferedProvider, query: string): boolean {

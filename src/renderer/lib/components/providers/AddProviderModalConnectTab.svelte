@@ -281,6 +281,16 @@
         $ {shellCommand(loginHandoff)}
       </p>
     </div>
+  {:else if step === 'verifying'}
+    <div
+      class="flex h-60 flex-col items-center justify-center gap-3 border bg-surface"
+      role="status"
+      aria-live="polite"
+    >
+      <CioSpinner size={18} class="animate-spin text-dimmed" />
+      <p class="text-xs font-medium text-foreground">Finishing sign-in…</p>
+      <p class="text-[0.6875rem] text-dimmed">Reading the new credential into this account.</p>
+    </div>
   {:else if step === 'picking'}
     <div class="space-y-2">
       <div class="flex items-center justify-between gap-2">

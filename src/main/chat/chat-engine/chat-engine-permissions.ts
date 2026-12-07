@@ -234,6 +234,27 @@ export class ChatEnginePermissions {
         pending.resumeStatus
       )
     }
+    // The answer resumes the turn, so the session is working again from this
+    // moment. While the card waited, the persisted `awaiting_approval` status
+    // deliberately cleared the renderer's run state, and no harness reports a
+    // fresh `working` for merely continuing the same turn: without this the
+    // thread looked dead after Allow until the next streamed part arrived or a
+    // remount probed the session. Another card still pending keeps the thread
+    // parked, so only a session with nothing left to answer is marked working.
+    if (!this.host.units['turns-sessions'].sessionAwaitsUserInput(pending.request.sessionId)) {
+      if (sideChat) {
+        // Only the side chat's own session resumes: broadcasting its working
+        // state without the thread reconcile leaves the parent thread untouched.
+        this.host.sessionStatuses.set(pending.request.sessionId, { state: 'working' })
+        this.host.broadcast({
+          type: 'session.status',
+          sessionId: pending.request.sessionId,
+          status: { state: 'working' }
+        })
+      } else {
+        this.host.units['turns-sessions'].markSessionWorking(pending.request.sessionId)
+      }
+    }
     if (alternativeInstruction !== undefined) {
       const alternativeMessageId = createMessageId()
       if (sideChat) {

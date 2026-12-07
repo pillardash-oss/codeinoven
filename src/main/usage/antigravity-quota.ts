@@ -1,11 +1,11 @@
-import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import type { AgentRateLimitWindow } from '../../lib/types'
-import { accountKeychainPath } from '../drivers/antigravity/antigravity-keychain'
+import {
+  accountKeychainPath,
+  readAntigravityKeychainSecret
+} from '../drivers/antigravity/antigravity-keychain'
 import { buildProcessEnvironment } from '../drivers/cli-environment'
 import { Logger } from '../system/logger'
 
@@ -248,12 +248,8 @@ export const ANTIGRAVITY_TOKEN_FILE_NAMES = [
   'antigravity-oauth-token'
 ] as const
 
-/** Login-keychain item the CLI's Go keyring package stores its token under. */
-const KEYCHAIN_SERVICE = 'gemini'
-const KEYCHAIN_ACCOUNT = 'antigravity'
 /** Prefix the Go keyring package puts on a value it base64-encodes into an item. */
 const KEYCHAIN_BASE64_PREFIX = 'go-keyring-base64:'
-const MACOS_SECURITY_BINARY = '/usr/bin/security'
 
 /** Home directory the CLI's token lookup is redirected to, when it is. */
 function tokenHome(environment: NodeJS.ProcessEnv): string {
@@ -367,8 +363,6 @@ async function readTokenFile(path: string): Promise<AntigravityTokenStore | null
   }
 }
 
-const execFileAsync = promisify(execFile)
-
 /**
  * The CLI's token as the macOS login keychain holds it.
  *
@@ -383,24 +377,16 @@ const execFileAsync = promisify(execFile)
  * account's token and, with it, the wrong quota.
  */
 async function readKeychainTokenStore(home?: string): Promise<AntigravityTokenStore | null> {
-  if (process.platform !== 'darwin') return null
   const keychainPath = home === undefined ? undefined : accountKeychainPath(home)
-  if (keychainPath !== undefined && !existsSync(keychainPath)) return null
+  const stored = await readAntigravityKeychainSecret(keychainPath)
+  if (stored === null) return null
   try {
-    const args = ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w']
-    if (keychainPath !== undefined) args.push(keychainPath)
-    const { stdout } = await execFileAsync(MACOS_SECURITY_BINARY, args, {
-      timeout: REQUEST_TIMEOUT_MS,
-      maxBuffer: 64 * 1024
-    })
-    const stored = stdout.trim()
-    if (stored.length === 0) return null
     const payload = stored.startsWith(KEYCHAIN_BASE64_PREFIX)
       ? Buffer.from(stored.slice(KEYCHAIN_BASE64_PREFIX.length), 'base64').toString('utf8')
       : stored
     return JSON.parse(payload) as AntigravityTokenStore
   } catch (error) {
-    Logger.dev('Antigravity keychain token unavailable:', error)
+    Logger.dev('Antigravity keychain token unreadable:', error)
     return null
   }
 }
