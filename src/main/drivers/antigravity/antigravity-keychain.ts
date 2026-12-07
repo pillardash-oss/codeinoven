@@ -84,6 +84,11 @@ const runSecurity = promisify(execFile)
  */
 const ACCOUNT_KEYCHAIN_FILE = 'codeinoven-account.keychain-db'
 
+/** The isolated login keychain a managed account's HOME owns. */
+export function accountKeychainPath(containerHome: string): string {
+  return join(containerHome, MAC_KEYCHAINS_DIR, ACCOUNT_KEYCHAIN_FILE)
+}
+
 /**
  * Give a managed Antigravity account a keychain of its own.
  *
@@ -102,7 +107,7 @@ const ACCOUNT_KEYCHAIN_FILE = 'codeinoven-account.keychain-db'
 export async function ensureIsolatedLoginKeychain(containerHome: string): Promise<void> {
   if (process.platform !== 'darwin') return
   const keychainsDir = join(containerHome, MAC_KEYCHAINS_DIR)
-  const keychainPath = join(keychainsDir, ACCOUNT_KEYCHAIN_FILE)
+  const keychainPath = accountKeychainPath(containerHome)
   try {
     if ((await lstat(keychainsDir)).isSymbolicLink()) await unlink(keychainsDir)
   } catch {
