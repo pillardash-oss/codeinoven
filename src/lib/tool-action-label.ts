@@ -500,6 +500,16 @@ function actionSummaryLabel(input: Record<string, unknown>): string | undefined 
     : label
 }
 
+/**
+ * The label a call's own arguments carry: the app's action summary or the
+ * model's `description` (OpenCode's bash sends one with every command). A
+ * driver checks this before it falls back to the model's lead-in sentence.
+ */
+export function toolInputActionLabel(input: Record<string, unknown>): string | undefined {
+  const label = actionSummaryLabel(input) ?? modelLabel(input)
+  return label ? capitalizeActionPhrase(label) : undefined
+}
+
 /** Capitalize a lowercase action phrase for a row label. */
 export function capitalizeActionPhrase(phrase: string): string {
   return phrase.charAt(0).toUpperCase() + phrase.slice(1)
