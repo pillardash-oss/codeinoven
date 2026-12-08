@@ -1,5 +1,6 @@
 import type { AgentPart } from '$shared/types'
 import { isCodeModeToolName } from '$shared/agent-interactions'
+import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
 import { subagentStatusIsTerminal } from './subagent-presentation'
 
@@ -280,7 +281,11 @@ function moreCompleteWorkingPart(current: AgentPart, incoming: AgentPart): Agent
   ) {
     // Whichever side carries the terminal lifecycle state wins, regardless of
     // which list was passed as "preferred".
-    return isTerminalWorkingPart(incoming) ? incoming : current
+    const settled = isTerminalWorkingPart(incoming) ? incoming : current
+    const other = settled === incoming ? current : incoming
+    return settled.type === 'tool' && other.type === 'tool'
+      ? keepToolCallDetail(other, settled)
+      : settled
   }
   if (
     current.type === incoming.type &&
