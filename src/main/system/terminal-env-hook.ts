@@ -37,6 +37,17 @@ const SESSION_DIRECTORY_MODE = 0o700
 const SESSION_FILE_MODE = 0o600
 /** Root of every hook session, under the app's own data root. */
 const HOOK_ROOT = 'runtime/env-hook'
+/**
+ * Gap between safety sweeps of a live session.
+ *
+ * The watcher below is the fast path, but a kernel event can be delayed or lost
+ * under load, and a request that is never seen leaves the shell to run its line
+ * without the values its rule admitted. The shell itself waits a second for an
+ * answer, so a sweep well inside that window turns a lost event into a short
+ * delay instead. It lives only while the session does, and never keeps the
+ * process alive on its own.
+ */
+const SAFETY_SWEEP_MS = 250
 
 /** One resolved shell command, as the hook asks for it. */
 export interface TerminalEnvHookResolution {
@@ -196,6 +207,10 @@ export async function installTerminalEnvHook(
   } catch (error: unknown) {
     Logger.dev('The terminal env hook could not watch its session directory:', error)
   }
+  // The watcher is the fast path; this sweep is the guarantee. It is armed for
+  // the life of the session only, and unref'd so it never holds the app open.
+  const safety = setInterval(schedule, SAFETY_SWEEP_MS)
+  safety.unref()
   schedule()
 
   return {
@@ -205,6 +220,7 @@ export async function installTerminalEnvHook(
     dispose: async () => {
       if (disposed) return
       disposed = true
+      clearInterval(safety)
       watcher?.close()
       await queue.catch(() => undefined)
       await rm(directory, { recursive: true, force: true }).catch(() => undefined)
