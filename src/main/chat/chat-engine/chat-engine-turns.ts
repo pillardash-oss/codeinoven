@@ -46,6 +46,7 @@ import {
 } from './chat-engine-changes'
 import { turnStreamPath } from './chat-engine-pure'
 import { toolActionLabelForPart } from '../../../lib/tool-action-label'
+import { ToolCallNarration } from '../tool-call-narration'
 import { displayDeviceAttention } from '../../display/display-device-attention'
 import { ChatEngine, isTurnBoundaryPrompt } from '../chat-engine'
 import { IdleSignalParking, type ParkedIdle } from './chat-engine-turns-idle-parking'
@@ -59,6 +60,8 @@ export class ChatEngineTurns {
    * restart has no turn left to settle.
    */
   private readonly parkedIdles: IdleSignalParking
+  /** The agent's lead-in sentence, handed to the one call that follows it. */
+  private readonly toolNarration = new ToolCallNarration()
 
   constructor(private readonly host: ChatEngine) {
     this.parkedIdles = new IdleSignalParking({
@@ -572,9 +575,18 @@ export class ChatEngineTurns {
     // log, the transcript mirror) shows one label instead of re-deriving it from
     // a harness's own tool name. A thread recorded before the field existed has
     // no label and keeps rendering its title or tool name, which costs nothing.
-    if (event.type === 'message.part.updated' && event.part.type === 'tool') {
-      event.part = toolActionLabelForPart(event.part)
+    // Harnesses whose shell call carries only the command (Codex, Cline, ACP)
+    // get the sentence the agent wrote just before it, once per lead-in.
+    if (event.type === 'message.part.updated' && event.part.type === 'text') {
+      this.toolNarration.noteText(event.sessionId, event.part)
     }
+    if (event.type === 'message.part.updated' && event.part.type === 'tool') {
+      event.part = toolActionLabelForPart(
+        event.part,
+        this.toolNarration.take(event.sessionId, event.part)
+      )
+    }
+    if (event.type === 'session.idle') this.toolNarration.clear(event.sessionId)
     if (!isIdleSignalEvent(event)) this.parkedIdles.cancel(event.sessionId)
     // Any live harness activity means the session's project is doing work
     // keep its idle-server clock reset until the stream goes quiet.

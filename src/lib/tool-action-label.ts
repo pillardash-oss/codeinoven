@@ -697,10 +697,12 @@ export function toolActionLabel(source: ToolActionLabelSource): string | undefin
  * same part when there is nothing to add, so the common case allocates nothing.
  */
 export function toolActionLabelForPart(
-  part: Extract<AgentPart, { type: 'tool' }>
+  part: Extract<AgentPart, { type: 'tool' }>,
+  narration?: string
 ): Extract<AgentPart, { type: 'tool' }> {
   if (part.actionLabel) return part
   const label = toolActionLabel({
+    narration,
     tool: part.tool,
     input: part.state.input,
     title: part.state.title,
