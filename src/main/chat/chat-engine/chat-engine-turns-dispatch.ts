@@ -368,117 +368,150 @@ export class ChatEngineTurnsDispatch {
     // Stop targets the session already running in this thread. The picker may
     // have changed since that session started, so resolve its owning harness
     // before falling back to the current settings for legacy threads.
-    const driverId =
-      this.host.sessionRegistry.get(thread.sessionId)?.driverId ??
-      thread.sessionHarnessId ??
-      thread.settings?.harnessId ??
-      DEFAULT_HARNESS
-    const { driver, projectPath } = await this.host.resolve(
-      projectId,
-      driverId,
-      threadId,
-      this.host.sessionRegistry.get(thread.sessionId)?.accountId ?? thread.sessionAccountId
-    )
-    // Workers run in their own sessions and must stop with the thread they
-    // were spawned from   see stopThreadChildSessions. A move is the
-    // exception: its release stops the pawn threads itself, with the transfer
-    // reason, so they stay resumable on the adopting instance instead of being
-    // stamped as a user stop here.
-    if (options.reason !== 'transfer') {
-      await this.host.units['assignment-workers'].stopThreadChildSessions(projectId, threadId)
-    }
-    // Everything past this call is the teardown that makes the stop real: the
-    // parked question and permission are cleared, the watchdog is disarmed, and
-    // the thread is written back as `interrupted`. A driver that throws must not
-    // be able to skip any of it, because that is precisely the state no later
-    // Stop can escape: the thread keeps reporting itself as working, a card
-    // nothing owns stays on screen, and `clearNotificationAborting` below never
-    // runs so the thread stops notifying at all. Capture the failure, finish the
-    // teardown, then report it so the caller still learns the harness refused.
-    let abortFailure: unknown = null
-    // A stop ends every piece of work the thread started, and the image
-    // descriptor's disposable vision session is one of them: aborting only the
-    // thread's own session left the vision call streaming (and billing) until
-    // its inactivity deadline, long after the thread reported itself idle.
-    await this.host.units['media-visual'].abortImageDescriptorWork(thread.sessionId, threadId)
+    //
+    // Everything below is teardown, and its last step is the one write that
+    // makes the stop visible: the thread's status. That chain is a series of
+    // awaits (driver abort, transcript persistence, ledger settle) and any of
+    // them throwing used to skip the write, leaving the thread reading as
+    // working with its status control locked, forever, because no later event
+    // belongs to the session the stop just tore down. `stopSettled` lets the
+    // finally at the end finish that write whatever happens above.
+    let stopSettled = false
     try {
-      // A move uses the harness's transfer stop when it has one: the work is
-      // continuing on the adopting instance, so it must not be torn down the
-      // way a user stop tears it down.
-      if (options.reason === 'transfer' && driver.abortForTransfer) {
-        await driver.abortForTransfer(projectPath, thread.sessionId)
-      } else {
-        await driver.abort(projectPath, thread.sessionId)
-      }
-    } catch (error) {
-      abortFailure = error
-    }
-    await this.host.units['utilities'].cleanupTurnUtilities(thread.sessionId)
-    updateRetryWakeWindow(thread.sessionId, null)
-    // A held steer's turn is dead   undo is no longer meaningful, drop it.
-    this.host.units['turns-steer'].clearHeldSteers(thread.sessionId)
-    // A thread waiting on a scheduled usage-reset retry has no live turn to
-    // abort, so a Stop click must cancel the pending resume itself   otherwise
-    // the scheduler fires later and silently revives the thread the user
-    // deliberately stopped. Every record of this thread goes: a successor
-    // session id (retry failures re-track under a new one) must not survive.
-    this.host.state.retryScheduler?.clear(thread.sessionId)
-    this.host.state.retryScheduler?.dropThread(threadId)
-    // A queued specification generation must die with the run the user just
-    // stopped. If the persisted spec-generation record survives, reopening the
-    // thread resumes the exact spec work the user deliberately cancelled.
-    // Only pending/generating records are removed: a failed record never
-    // auto-resumes and backs the dedicated Retry card.
-    const pendingInitialSpec = await this.host.units['spec-lifecycle'].readPendingInitialSpec(
-      projectId,
-      threadId
-    )
-    if (
-      pendingInitialSpec &&
-      (pendingInitialSpec.state === 'pending' || pendingInitialSpec.state === 'generating')
-    ) {
-      this.host.state.userAbortedInitialSpecOperations.add(
-        this.host.units['spec'].initialSpecKey(projectId, threadId)
+      const driverId =
+        this.host.sessionRegistry.get(thread.sessionId)?.driverId ??
+        thread.sessionHarnessId ??
+        thread.settings?.harnessId ??
+        DEFAULT_HARNESS
+      const { driver, projectPath } = await this.host.resolve(
+        projectId,
+        driverId,
+        threadId,
+        this.host.sessionRegistry.get(thread.sessionId)?.accountId ?? thread.sessionAccountId
       )
-      await this.host.units['spec-lifecycle'].clearPendingInitialSpec(projectId, threadId)
+      // Workers run in their own sessions and must stop with the thread they
+      // were spawned from   see stopThreadChildSessions. A move is the
+      // exception: its release stops the pawn threads itself, with the transfer
+      // reason, so they stay resumable on the adopting instance instead of being
+      // stamped as a user stop here.
+      if (options.reason !== 'transfer') {
+        await this.host.units['assignment-workers'].stopThreadChildSessions(projectId, threadId)
+      }
+      // Everything past this call is the teardown that makes the stop real: the
+      // parked question and permission are cleared, the watchdog is disarmed, and
+      // the thread is written back as `interrupted`. A driver that throws must not
+      // be able to skip any of it, because that is precisely the state no later
+      // Stop can escape: the thread keeps reporting itself as working, a card
+      // nothing owns stays on screen, and `clearNotificationAborting` below never
+      // runs so the thread stops notifying at all. Capture the failure, finish the
+      // teardown, then report it so the caller still learns the harness refused.
+      let abortFailure: unknown = null
+      // A stop ends every piece of work the thread started, and the image
+      // descriptor's disposable vision session is one of them: aborting only the
+      // thread's own session left the vision call streaming (and billing) until
+      // its inactivity deadline, long after the thread reported itself idle.
+      await this.host.units['media-visual'].abortImageDescriptorWork(thread.sessionId, threadId)
+      try {
+        // A move uses the harness's transfer stop when it has one: the work is
+        // continuing on the adopting instance, so it must not be torn down the
+        // way a user stop tears it down.
+        if (options.reason === 'transfer' && driver.abortForTransfer) {
+          await driver.abortForTransfer(projectPath, thread.sessionId)
+        } else {
+          await driver.abort(projectPath, thread.sessionId)
+        }
+      } catch (error) {
+        abortFailure = error
+      }
+      await this.host.units['utilities'].cleanupTurnUtilities(thread.sessionId)
+      updateRetryWakeWindow(thread.sessionId, null)
+      // A held steer's turn is dead   undo is no longer meaningful, drop it.
+      this.host.units['turns-steer'].clearHeldSteers(thread.sessionId)
+      // A thread waiting on a scheduled usage-reset retry has no live turn to
+      // abort, so a Stop click must cancel the pending resume itself   otherwise
+      // the scheduler fires later and silently revives the thread the user
+      // deliberately stopped. Every record of this thread goes: a successor
+      // session id (retry failures re-track under a new one) must not survive.
+      this.host.state.retryScheduler?.clear(thread.sessionId)
+      this.host.state.retryScheduler?.dropThread(threadId)
+      // A queued specification generation must die with the run the user just
+      // stopped. If the persisted spec-generation record survives, reopening the
+      // thread resumes the exact spec work the user deliberately cancelled.
+      // Only pending/generating records are removed: a failed record never
+      // auto-resumes and backs the dedicated Retry card.
+      const pendingInitialSpec = await this.host.units['spec-lifecycle'].readPendingInitialSpec(
+        projectId,
+        threadId
+      )
+      if (
+        pendingInitialSpec &&
+        (pendingInitialSpec.state === 'pending' || pendingInitialSpec.state === 'generating')
+      ) {
+        this.host.state.userAbortedInitialSpecOperations.add(
+          this.host.units['spec'].initialSpecKey(projectId, threadId)
+        )
+        await this.host.units['spec-lifecycle'].clearPendingInitialSpec(projectId, threadId)
+      }
+      this.host.sessionStatuses.set(thread.sessionId, { state: 'idle' })
+      this.host.units['questions'].clearPendingQuestionsForSession(thread.sessionId)
+      this.host.units['permissions'].clearPendingPermissionsForSession(thread.sessionId)
+      // A stop must leave nothing running on this thread, and the watchdog armed
+      // for the turn it just ended would only re-check a session that is done.
+      this.host.units['turns-sessions'].clearSessionWatchdog(thread.sessionId)
+      // The user stopped this run deliberately   reflect it immediately so the
+      // sidebar indicator never stays stuck on "working". A deliberate stop is
+      // "done (read)": it is not an error and not pending the user's attention.
+      // A stopped turn reports nothing from its provider (and may never run its
+      // idle finalization at all), so the work it already streamed is persisted
+      // from the durable log now, while its boundary still covers that work. Any
+      // later turn, and the log's own compaction, would scope it out for good.
+      await this.host.units['messages-write'].persistStreamedTurnWork(
+        projectId,
+        threadId,
+        thread.sessionId
+      )
+      // The ledger row and its `active` checkpoint are the shared answer to "is
+      // this still running", and the idle finalization that settles them belongs
+      // to the harness session a stop is tearing down. A stop is exactly when
+      // that report may never arrive   and a turn adopted from a departed
+      // instance has no harness here at all   so the stop settles it itself.
+      // Otherwise the row outlives the run: thread, workers and Assignment all
+      // stopped, while every surface reading the ledger still claims live work.
+      if (options.reason !== 'transfer') {
+        await this.host.checkpointManager
+          .markActiveUserStopped(projectId, threadId)
+          .catch((error) => Logger.dev('Stopped turn settle failed:', error))
+      }
+      await this.host.threadManager.setStatus(projectId, threadId, 'interrupted', { read: true })
+      stopSettled = true
+      if (projectId === GLOBAL_BROWSER_PROJECT_ID) {
+        await this.host.storage.drainRaw(turnStreamPath(projectId, threadId))
+        await this.host.threadManager.loadMessagePage(projectId, threadId, undefined, 1)
+      }
+      clearNotificationAborting(projectId, threadId)
+      if (abortFailure) throw abortFailure
+    } finally {
+      if (!stopSettled) {
+        // The teardown failed before the stop became visible. A user stop is
+        // final, so the row may not keep reading as working while its status
+        // control is locked out: settle the run and the row here, each step on
+        // its own so one failure cannot skip the other, and let the teardown's
+        // own error reach the caller afterwards.
+        this.host.sessionStatuses.set(thread.sessionId, { state: 'idle' })
+        this.host.units['turns-sessions'].clearSessionWatchdog(thread.sessionId)
+        this.host.units['questions'].clearPendingQuestionsForSession(thread.sessionId)
+        this.host.units['permissions'].clearPendingPermissionsForSession(thread.sessionId)
+        if (options.reason !== 'transfer') {
+          await this.host.checkpointManager
+            .markActiveUserStopped(projectId, threadId)
+            .catch((error) => Logger.dev('Stopped turn settle failed:', error))
+        }
+        await this.host.threadManager
+          .setStatus(projectId, threadId, 'interrupted', { read: true })
+          .catch((error) => Logger.error('Stopped thread status write failed:', error))
+        clearNotificationAborting(projectId, threadId)
+      }
     }
-    this.host.sessionStatuses.set(thread.sessionId, { state: 'idle' })
-    this.host.units['questions'].clearPendingQuestionsForSession(thread.sessionId)
-    this.host.units['permissions'].clearPendingPermissionsForSession(thread.sessionId)
-    // A stop must leave nothing running on this thread, and the watchdog armed
-    // for the turn it just ended would only re-check a session that is done.
-    this.host.units['turns-sessions'].clearSessionWatchdog(thread.sessionId)
-    // The user stopped this run deliberately   reflect it immediately so the
-    // sidebar indicator never stays stuck on "working". A deliberate stop is
-    // "done (read)": it is not an error and not pending the user's attention.
-    // A stopped turn reports nothing from its provider (and may never run its
-    // idle finalization at all), so the work it already streamed is persisted
-    // from the durable log now, while its boundary still covers that work. Any
-    // later turn, and the log's own compaction, would scope it out for good.
-    await this.host.units['messages-write'].persistStreamedTurnWork(
-      projectId,
-      threadId,
-      thread.sessionId
-    )
-    // The ledger row and its `active` checkpoint are the shared answer to "is
-    // this still running", and the idle finalization that settles them belongs
-    // to the harness session a stop is tearing down. A stop is exactly when
-    // that report may never arrive   and a turn adopted from a departed
-    // instance has no harness here at all   so the stop settles it itself.
-    // Otherwise the row outlives the run: thread, workers and Assignment all
-    // stopped, while every surface reading the ledger still claims live work.
-    if (options.reason !== 'transfer') {
-      await this.host.checkpointManager
-        .markActiveUserStopped(projectId, threadId)
-        .catch((error) => Logger.dev('Stopped turn settle failed:', error))
-    }
-    await this.host.threadManager.setStatus(projectId, threadId, 'interrupted', { read: true })
-    if (projectId === GLOBAL_BROWSER_PROJECT_ID) {
-      await this.host.storage.drainRaw(turnStreamPath(projectId, threadId))
-      await this.host.threadManager.loadMessagePage(projectId, threadId, undefined, 1)
-    }
-    clearNotificationAborting(projectId, threadId)
-    if (abortFailure) throw abortFailure
   }
 
   async loopReworkPrompt(report: AuditReport, iteration: number): Promise<string> {
