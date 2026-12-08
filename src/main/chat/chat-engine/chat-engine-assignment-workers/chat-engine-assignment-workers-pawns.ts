@@ -257,7 +257,7 @@ export class ChatEnginePawnAgents {
     if (!settings) throw new Error('The pawn agent has no model settings.')
 
     const driverId = settings.harnessId || DEFAULT_HARNESS
-    const { driver, projectPath } = await this.host.resolve(
+    const { projectPath } = await this.host.resolve(
       projectId,
       driverId,
       pawn.id,
@@ -331,13 +331,29 @@ export class ChatEnginePawnAgents {
       'Pawn agent'
     )
     try {
-      await driver.sendPrompt(projectPath, {
-        sessionId,
+      // The first run goes through the app's own send path, exactly like a
+      // retry: that path opens the turn's checkpoint (the snapshot the changes
+      // card and diff panel read), persists the pawn's prompt on its thread and
+      // broadcasts the turn. Sending straight to the driver skipped all of it,
+      // so a pawn's main run had no checkpoint to diff and its prompt was
+      // never a user message the transcript could align to.
+      await this.host.sendPrompt(
+        projectId,
+        pawn.id,
         settings,
-        text: prompt,
-        attachments: [],
-        userMessageId: messageId
-      })
+        prompt,
+        [],
+        undefined,
+        messageId,
+        undefined,
+        undefined,
+        undefined,
+        'internal',
+        {
+          action: `Pawn agent · ${pawn.title}`.slice(0, 120),
+          body: instructions.slice(0, 20_000)
+        }
+      )
     } catch (error) {
       // The turn never started, so nothing will ever resolve this waiter. Keep
       // its rejection handled and let the original failure reach the agent.

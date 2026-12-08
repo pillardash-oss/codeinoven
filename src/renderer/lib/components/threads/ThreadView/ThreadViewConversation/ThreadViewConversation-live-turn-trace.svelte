@@ -85,14 +85,16 @@
   )}
   projectId={board.handleAgentEvent.thread.projectId}
   threadId={board.handleAgentEvent.thread.id}
-  onToggle={(open, userOpened, userFolded) =>
+  onToggle={(open, userOpened, userFolded) => {
     agentRuns.setTraceOpen(
       board.handleAgentEvent.thread.projectId,
       board.pollStreamParts.conversationId,
       open,
       userOpened,
       userFolded
-    )}
+    )
+    if (!latestOnly) board.pollStreamParts.topUpOpenedTrace(open)
+  }}
   onReaderClaimsViewport={inGroupBubble
     ? undefined
     : () => board.loadOlderMessages.claimViewportForReading()}

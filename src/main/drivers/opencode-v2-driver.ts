@@ -1694,6 +1694,11 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private withCallLabel(event: AgentEvent, sessionId: string | undefined): AgentEvent {
     if (event.type !== 'message.part.updated' || event.part.type !== 'tool') return event
     if (event.part.actionLabel) return event
+    // A call already labelled keeps that label on every later snapshot. Its
+    // progress and success events carry no arguments, so the checks below
+    // would skip them and the final row fell back to its tool name.
+    const given = sessionId ? this.callLabels.get(sessionId)?.get(event.part.callID) : undefined
+    if (given) return { ...event, part: { ...event.part, actionLabel: given } }
     // The call's own description says what it does. Stamping the lead-in first
     // blocked it, so every bash row repeated the sentence before it.
     const input = event.part.state.input ?? {}

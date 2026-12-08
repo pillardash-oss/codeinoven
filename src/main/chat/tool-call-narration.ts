@@ -20,6 +20,9 @@ interface Lead {
  */
 export class ToolCallNarration {
   private leads = new Map<string, Lead>()
+  /** Lead-ins already handed out, per session and call, so every later
+   *  snapshot of that call keeps its label. */
+  private given = new Map<string, Map<string, string>>()
 
   /** Remember the latest text block of a session. */
   noteText(sessionId: string, part: TextPart): void {
@@ -33,6 +36,8 @@ export class ToolCallNarration {
 
   /** The lead-in this call should be labelled with, if any. */
   take(sessionId: string, part: ToolPart): string | undefined {
+    const given = this.given.get(sessionId)?.get(part.callID)
+    if (given) return given
     const lead = this.leads.get(sessionId)
     if (!lead || lead.consumed) return undefined
     const input = part.state.input ?? {}
@@ -44,11 +49,15 @@ export class ToolCallNarration {
     // Arguments still streaming: the call may yet name itself.
     if (Object.keys(input).length === 0 && part.state.status === 'pending') return undefined
     lead.consumed = true
+    const calls = this.given.get(sessionId) ?? new Map<string, string>()
+    calls.set(part.callID, lead.text)
+    this.given.set(sessionId, calls)
     return lead.text
   }
 
   /** Forget a session whose turn ended. */
   clear(sessionId: string): void {
     this.leads.delete(sessionId)
+    this.given.delete(sessionId)
   }
 }

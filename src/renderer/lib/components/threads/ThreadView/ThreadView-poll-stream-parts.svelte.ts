@@ -308,10 +308,11 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    */
   private surfacedClosingTextIds: Record<string, true> = {}
 
-  /** Older backing entries one inner-scroll page pulls in. Bigger than the
-   *  render page so a scroll gesture reveals a useful run of steps, small enough
-   *  that mounting them never stalls a frame; the main process clamps it. */
-  STREAM_OLDER_PAGE_SIZE = 60
+  /** Older backing entries one inner-scroll page pulls in, and the top-up an
+   *  opened trace gets when it only holds its first page. Bigger than the render
+   *  page so there is room to scroll back, small enough that mounting them never
+   *  stalls a frame; the main process clamps it. */
+  STREAM_OLDER_PAGE_SIZE = COMPLETED_TURN_PAGE_SIZE
 
   /**
    * Durable working-trace parts loaded from the SSE log. They fill gaps in the
@@ -987,6 +988,15 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  The page is authoritative for the entries it carries: an entry the poll had
    *  already appended out of place (a part older than the mounted window that kept
    *  updating) adopts its real position instead of staying stuck at the tail. */
+  /** Opening a live trace that still holds only its newest page pulls one older
+   *  page, so the reader lands on a trace with room to scroll back instead of a
+   *  short run that never reaches the scroll that pages more in. */
+  topUpOpenedTrace(open: boolean): void {
+    if (!open || !this.streamTrace.hasOlder) return
+    if (this.streamTrace.parts.length > WORKING_TRACE_PAGE_SIZE) return
+    void this.loadOlderStreamParts()
+  }
+
   async loadOlderStreamParts(): Promise<void> {
     const oldest = this.streamTrace.parts[0]
     if (!oldest || !this.streamTrace.hasOlder) return
