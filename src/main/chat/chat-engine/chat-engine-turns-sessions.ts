@@ -15,7 +15,7 @@ import type {
   Thread,
   ThreadSettings
 } from '../../../lib/types'
-import { workerReportsToCoordinator } from '../../../lib/types'
+import { threadTracksReadStatus, workerReportsToCoordinator } from '../../../lib/types'
 import { decideModelSwitchCompaction } from '../../../lib/model-switch-compaction'
 import { handoffTailTokenBudget } from '../../../lib/prompt-budget'
 import { selectHistoryTail } from './chat-engine-message-text'
@@ -252,6 +252,23 @@ export class ChatEngineTurnsSessions {
         driverId,
         accountId
       )
+      // The session that ran on the previous harness is closed by this switch, so
+      // it is recorded as a checkpoint of its own: the thread's windows stay
+      // complete no matter which harness ended them.
+      if (switchedRuntime && previousSessionId) {
+        await this.host.units['checkpoints']
+          .recordClosedSession({
+            projectId,
+            threadId,
+            sessionId: previousSessionId,
+            harnessId: previousHarnessId ?? driverId,
+            nextSessionId: sessionId,
+            kind: 'harness-switch',
+            projectPath,
+            label: 'Moved to another harness'
+          })
+          .catch(() => {})
+      }
       if (parked) {
         nativeHistoryBound = true
         this.host.state.parkedSessionReplay.set(sessionId, {
@@ -383,6 +400,19 @@ export class ChatEngineTurnsSessions {
         projectPath,
         thread.settings
       )
+      // The session may already be at its checkpoint line. Close it and continue
+      // on a successor before this turn is dispatched, instead of running the
+      // work inside a window that is already at its limit and letting the
+      // harness compact (or refuse) mid-turn.
+      const checkpointed = await this.host.units['checkpoints'].checkpointBeforeTurn({
+        projectId,
+        threadId,
+        sessionId,
+        driver,
+        projectPath,
+        settings: thread.settings
+      })
+      if (checkpointed) sessionId = checkpointed
     }
 
     // The switch succeeded (a replacement session is bound). Best-effort release
@@ -516,18 +546,33 @@ export class ChatEngineTurnsSessions {
     this.host.state.sessionNativeHistory.delete(sessionId)
     this.host.state.parkedSessionReplay.delete(sessionId)
     this.clearSessionWatchdog(sessionId)
+    this.host.units['work-stall'].endTurn(sessionId)
     this.host.units['questions'].clearPendingQuestionsForSession(sessionId)
     this.host.units['permissions'].clearPendingPermissionsForSession(sessionId)
     this.host.units['media-visual'].clearPendingImageDescriptorDecisionsForSession(sessionId)
     this.host.state.activeCompactions.delete(sessionId)
   }
 
-  /** Return the latest provider lifecycle state retained for this thread. */
-  async getSessionStatus(projectId: string, threadId: string): Promise<AgentSessionStatus | null> {
+  /**
+   * Return the latest provider lifecycle state retained for this thread.
+   *
+   * `preloadedThread` is the row an aggregate read already has: passing it skips
+   * the row read below. `undefined` means "read it here" and `null` means
+   * "already known to be absent", so every other call site keeps answering
+   * exactly as before.
+   */
+  async getSessionStatus(
+    projectId: string,
+    threadId: string,
+    preloadedThread?: Thread | null
+  ): Promise<AgentSessionStatus | null> {
     projectId = validateEntityId(projectId, 'Project ID')
     threadId = validateEntityId(threadId, 'Thread ID')
     await this.host.threadCreation?.awaitReady(threadId)
-    const thread = await this.host.threadManager.getThread(projectId, threadId)
+    const thread =
+      preloadedThread === undefined
+        ? await this.host.threadManager.getThread(projectId, threadId)
+        : preloadedThread
     if (!thread) return null
     if (this.host.state.ovenChat.remote(thread)) {
       await this.host.state.ovenChat.restore(thread)
@@ -868,6 +913,10 @@ export class ChatEngineTurnsSessions {
     // process. Nothing here kills a live turn: the watchdog's own grace window
     // and its silence ceiling decide, exactly as they do for a reported one.
     this.host.units['lifecycle'].startSessionWatchdog(sessionId)
+    // The turn's one work-stall check is armed here, from the start of the
+    // turn. Streaming events and later steers re-announce the working state
+    // without moving it, and any real file change ends it for this turn.
+    this.host.units['work-stall'].noteTurnStarted(sessionId)
     if (changed) {
       this.host.sessionStatuses.set(sessionId, { state: 'working' })
       this.host.broadcast({
@@ -959,7 +1008,16 @@ export class ChatEngineTurnsSessions {
     }
   }
 
-  /** Ask the active harness to summarize and compact this thread's context. */
+  /**
+   * Shrink this thread's context on request.
+   *
+   * This is a **checkpoint**: the session is closed and the thread continues on
+   * a successor with the brief, so the conversation is never summarized away and
+   * every earlier window stays readable by thread id. A harness compaction is
+   * only taken when the checkpoint could not happen (no driver session, a
+   * harness that refuses a new one), because losing the request is worse than
+   * rewriting the transcript.
+   */
   async compactSession(projectId: string, threadId: string): Promise<void> {
     projectId = validateEntityId(projectId, 'Project ID')
     threadId = validateEntityId(threadId, 'Thread ID')
@@ -969,6 +1027,14 @@ export class ChatEngineTurnsSessions {
     }
     if (!thread.settings) {
       throw new Error('Select a model before compacting this thread')
+    }
+    const checkpointed = await this.host.units['checkpoints'].checkpointNow(projectId, threadId)
+    if (checkpointed) {
+      broadcastToast(
+        'Checked in this thread: it continues in a fresh session, and the earlier history is still readable.',
+        'info'
+      )
+      return
     }
     const driverId = thread.settings.harnessId ?? DEFAULT_HARNESS
     const account = await this.host.state.accountRegistry.resolveForProvider(
@@ -1090,6 +1156,8 @@ export class ChatEngineTurnsSessions {
   handleSessionIdleSignal(sessionId: string): void {
     if (this.host.handledIdleSessions.has(sessionId)) return
     this.host.handledIdleSessions.add(sessionId)
+    // The turn is over: its work-stall check and outcome go with it.
+    this.host.units['work-stall'].endTurn(sessionId)
     // Some idle paths record the status without broadcasting it, so the turn's
     // end is announced here as well as on the status stream.
     this.host.units['turns'].announceTurnActivityChange()
@@ -1314,7 +1382,11 @@ export class ChatEngineTurnsSessions {
         info.threadId,
         retryPaused ? 'working-paused' : 'failed',
         {
-          read: false,
+          // A failed run is unread so nobody misses it, except on an
+          // orchestration child: a worker's failure is reported to the
+          // Sr. Engineer, and a dot on the coordinator row would say the user
+          // has something to read when the Assignment is already saying it.
+          read: currentThread !== null && !threadTracksReadStatus(currentThread),
           ...(error ? { error } : {}),
           ...(errorDetail ? { errorDetail } : {})
         }

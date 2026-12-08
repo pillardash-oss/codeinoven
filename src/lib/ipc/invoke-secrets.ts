@@ -2,11 +2,13 @@ import type {
   ProjectEnvApplyTextRequest,
   ProjectEnvApplyTextResult,
   ProjectEnvEntry,
+  ProjectEnvEntryRequest,
+  ProjectEnvEntryToggleRequest,
   ProjectEnvFile,
   ProjectEnvFileRequest,
-  ProjectEnvEntryRequest,
   ProjectEnvImportRequest,
   ProjectEnvImportResult,
+  ProjectEnvInjectRuleRequest,
   ProjectEnvLaunchPreview,
   ProjectEnvPreviewRequest,
   ProjectEnvThreadEntryRequest,
@@ -30,7 +32,17 @@ export const invokeSecretsContract = {
   'secrets:envThreadList': {} as Contract<[threadId: string], ProjectEnvEntry[]>,
   'secrets:envSetValue': {} as Contract<[request: ProjectEnvValueRequest], ProjectEnvFile[]>,
   'secrets:envRemoveEntry': {} as Contract<[request: ProjectEnvEntryRequest], ProjectEnvFile[]>,
+  /** Turn one key on or off while keeping its stored value. */
+  'secrets:envSetEntryDisabled': {} as Contract<
+    [request: ProjectEnvEntryToggleRequest],
+    ProjectEnvFile[]
+  >,
   'secrets:envCreateFile': {} as Contract<[request: ProjectEnvFileRequest], ProjectEnvFile[]>,
+  /** Replace the commands an env file's keys may be injected into, one per line. */
+  'secrets:envSetInjectRule': {} as Contract<
+    [request: ProjectEnvInjectRuleRequest],
+    ProjectEnvFile[]
+  >,
   /** Replace one managed file with the lines of a typed `.env` body. */
   'secrets:envApplyText': {} as Contract<
     [request: ProjectEnvApplyTextRequest],

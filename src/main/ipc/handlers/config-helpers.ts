@@ -13,22 +13,6 @@ import {
   normalizePrototypeCdnOrigin
 } from '../../../lib/prototypes/prototype-cdn'
 import {
-  DESIGN_ASSIGNMENT_ID_MAX_LENGTH,
-  DESIGN_ASSIGNMENT_INSTRUCTIONS_MAX_LENGTH,
-  DESIGN_ASSIGNMENT_LABEL_MAX_LENGTH,
-  DESIGN_ASSIGNMENT_OUTPUTS,
-  MAX_DESIGN_ASSIGNMENTS,
-  designAssignmentIsMedia,
-  designAssignmentOutputWork,
-  isDesignAssignmentId,
-  isDesignAssignmentOutput
-} from '../../../lib/design-assignments'
-import {
-  MEDIA_PROVIDER_IDS,
-  isValidMediaModel,
-  isMediaProviderId
-} from '../../../lib/media-generation'
-import {
   MAX_BROWSER_CUSTOM_SEARCH_ENGINES,
   MAX_BROWSER_SEARCH_ENGINE_NAME_LENGTH,
   isBuiltInBrowserSearchEngineId,
@@ -60,6 +44,8 @@ import {
   MIN_MAX_BACKGROUND_WAKE_HOLD_MS,
   MIN_CIO_CLEANUP_RETENTION_DAYS,
   MAX_CIO_CLEANUP_RETENTION_DAYS,
+  MAX_STEER_TO_START_WORK_MINUTES,
+  MIN_STEER_TO_START_WORK_MINUTES,
   isCioCleanupCategoryId,
   normalizeCioCleanupExcludedCategories
 } from '../../../lib/types'
@@ -71,15 +57,12 @@ import type {
   AgentModelSelection,
   AppConfigPatch,
   AuxiliaryAgentConfig,
-  DesignAssignment,
-  DesignConfig,
   EditorId,
   HeartbeatConfig,
   InferenceMode,
   LocalProfileAnalyticsRange,
   LocalUsageClearInput,
   LocalUsageRecordStore,
-  MediaGenerationConfig,
   ModelProfile,
   PermissionLevel,
   ThinkingLevel
@@ -182,9 +165,7 @@ const CONFIG_PATCH_FIELDS = new Set([
   'memory',
   'agentDefaults',
   'auxiliaryAgents',
-  'design',
   'modelProfiles',
-  'mediaGeneration',
   'agentBehaviorPrompt',
   'autoDownloadUpdates',
   'autoInstallUpdates',
@@ -193,6 +174,7 @@ const CONFIG_PATCH_FIELDS = new Set([
   'imageDescriptorAskAgain',
   'autoRetryAfterReset',
   'resumeWorkOnRestart',
+  'steerToStartWorkMinutes',
   'defaultMergeMethod',
   'defaultPullStrategy',
   'maxDiffLines',
@@ -223,13 +205,20 @@ const CONFIG_PATCH_FIELDS = new Set([
   'llamaCppUnload'
 ])
 
-const AGENT_DEFAULT_FIELDS = new Set([
+const AGENT_DEFAULT_FIELDS = new Set(['imageDescriptor', 'imageDescriptorFallback'])
+/**
+ * Role defaults this build no longer has.
+ *
+ * They are dropped rather than refused: an install that stored them still has
+ * them in its config file, and a validator that threw on its own old fields
+ * would lock that user out of every settings save. The roles now inherit the
+ * thread that created them, so there is nothing left to carry the value into.
+ */
+const RETIRED_AGENT_DEFAULT_FIELDS = new Set([
   'seniorEngineer',
   'worker',
   'auditor',
   'pawn',
-  'imageDescriptor',
-  'imageDescriptorFallback',
   'syncFromThreadChanges'
 ])
 function isUnloadOption(value: unknown): value is '5m' | '10m' | '20m' | '30m' | 'keep' {
@@ -275,29 +264,10 @@ function validateAgentModelSelection(value: unknown, label: string): AgentModelS
 function validateAgentDefaults(value: unknown): AgentDefaultsConfig {
   if (!isRecord(value)) throw new TypeError('Agent defaults must be an object')
   for (const field of Object.keys(value)) {
-    if (!AGENT_DEFAULT_FIELDS.has(field)) {
-      throw new TypeError(`Unsupported agent defaults field: ${field}`)
-    }
-  }
-  if (typeof value.syncFromThreadChanges !== 'boolean') {
-    throw new TypeError('Agent default thread synchronization must be a boolean')
+    if (AGENT_DEFAULT_FIELDS.has(field) || RETIRED_AGENT_DEFAULT_FIELDS.has(field)) continue
+    throw new TypeError(`Unsupported agent defaults field: ${field}`)
   }
   return {
-    syncFromThreadChanges: value.syncFromThreadChanges,
-    ...(value.seniorEngineer === undefined
-      ? {}
-      : {
-          seniorEngineer: validateAgentModelSelection(value.seniorEngineer, 'Sr. Engineer default')
-        }),
-    ...(value.worker === undefined
-      ? {}
-      : { worker: validateAgentModelSelection(value.worker, 'Worker default') }),
-    ...(value.auditor === undefined
-      ? {}
-      : { auditor: validateAgentModelSelection(value.auditor, 'Auditor default') }),
-    ...(value.pawn === undefined
-      ? {}
-      : { pawn: validateAgentModelSelection(value.pawn, 'Pawn default') }),
     ...(value.imageDescriptor === undefined
       ? {}
       : {
@@ -341,16 +311,6 @@ export function validateAuxiliaryAgents(value: unknown): AuxiliaryAgentConfig {
   }
   return auxiliaryAgents
 }
-
-/** Fields one design assignment may carry, and no others. */
-const DESIGN_ASSIGNMENT_FIELDS = new Set([
-  'id',
-  'label',
-  'produces',
-  'instructions',
-  'selection',
-  'mediaModel'
-])
 
 /**
  * Validate the user's design assignments.
@@ -464,97 +424,6 @@ function validateThinkingLevel(value: unknown, label: string): ThinkingLevel {
     throw new TypeError(`${label} must be one of ${THINKING_LEVEL_ORDER.join(', ')}`)
   }
   return value as ThinkingLevel
-}
-
-function validateDesignConfig(value: unknown): DesignConfig {
-  if (!isRecord(value)) throw new TypeError('Design settings must be an object')
-  for (const field of Object.keys(value)) {
-    if (field !== 'assignments') throw new TypeError(`Unsupported design settings field: ${field}`)
-  }
-  const assignments = value.assignments
-  if (!Array.isArray(assignments)) {
-    throw new TypeError('Design assignments must be an array')
-  }
-  if (assignments.length > MAX_DESIGN_ASSIGNMENTS) {
-    throw new TypeError(`Design assignments accept at most ${MAX_DESIGN_ASSIGNMENTS} rows`)
-  }
-  const seen = new Set<string>()
-  const validated: DesignAssignment[] = assignments.map((entry: unknown, index: number) => {
-    const label = `Design assignment ${index + 1}`
-    if (!isRecord(entry)) throw new TypeError(`${label} must be an object`)
-    for (const field of Object.keys(entry)) {
-      if (!DESIGN_ASSIGNMENT_FIELDS.has(field)) {
-        throw new TypeError(`Unsupported ${label} field: ${field}`)
-      }
-    }
-    const id = requireString(entry.id, `${label} ID`)
-    if (id.length > DESIGN_ASSIGNMENT_ID_MAX_LENGTH || !isDesignAssignmentId(id)) {
-      throw new TypeError(`${label} ID must be a short lowercase handle like "image-generation"`)
-    }
-    if (seen.has(id)) throw new TypeError(`Design assignments repeat the ID "${id}"`)
-    seen.add(id)
-    const name = requireString(entry.label, `${label} name`)
-    if (name.length > DESIGN_ASSIGNMENT_LABEL_MAX_LENGTH) {
-      throw new TypeError(`${label} name is too long`)
-    }
-    const instructions = entry.instructions
-    if (
-      instructions !== undefined &&
-      (typeof instructions !== 'string' ||
-        instructions.length > DESIGN_ASSIGNMENT_INSTRUCTIONS_MAX_LENGTH)
-    ) {
-      throw new TypeError(`${label} guidance is too long`)
-    }
-    const produces = entry.produces
-    if (produces !== undefined && !isDesignAssignmentOutput(produces)) {
-      throw new TypeError(`${label} output must be one of ${DESIGN_ASSIGNMENT_OUTPUTS.join(', ')}`)
-    }
-    const output = produces ?? 'text'
-    const common = {
-      id,
-      label: name,
-      // Copywriting is the default and the only output a config written before
-      // this field existed could mean, so storing it would add a word to every
-      // row.
-      ...(produces === undefined || produces === 'text' ? {} : { produces }),
-      ...(instructions === undefined || instructions.trim().length === 0 ? {} : { instructions })
-    }
-    // A craft's model comes from the place that can actually run it: a media
-    // craft names a generation model, a text craft a harness model. Requiring
-    // the wrong one would store a row that can never run.
-    if (designAssignmentIsMedia(output)) {
-      if (!isValidMediaModel(entry.mediaModel)) {
-        throw new TypeError(
-          `${label} needs a generation model like "owner/name" for ${designAssignmentOutputWork(output)}`
-        )
-      }
-      return { ...common, mediaModel: entry.mediaModel.trim() }
-    }
-    return { ...common, selection: validateAgentModelSelection(entry.selection, `${label} model`) }
-  })
-  return { assignments: validated }
-}
-
-/**
- * Validate the generation backend choice.
- *
- * Only the provider id is configurable: the token lives in the secure vault and
- * the model for each craft is the user's design assignment, so there is nothing
- * else here that could point the app at a service the user did not choose.
- */
-function validateMediaGenerationConfig(value: unknown): MediaGenerationConfig {
-  if (!isRecord(value)) throw new TypeError('Generation settings must be an object')
-  for (const field of Object.keys(value)) {
-    if (field !== 'providerId') {
-      throw new TypeError(`Unsupported generation settings field: ${field}`)
-    }
-  }
-  const providerId = value.providerId
-  if (providerId === undefined || providerId === null) return { providerId: null }
-  if (!isMediaProviderId(providerId)) {
-    throw new TypeError(`Generation provider must be one of ${MEDIA_PROVIDER_IDS.join(', ')}`)
-  }
-  return { providerId }
 }
 
 const FONT_FAMILIES = new Set(APP_FONT_OPTIONS.map((font) => font.id))
@@ -1067,16 +936,8 @@ export function validateAppConfigPatch(value: unknown): AppConfigPatch {
     patch.auxiliaryAgents = validateAuxiliaryAgents(value.auxiliaryAgents)
   }
 
-  if ('design' in value) {
-    patch.design = validateDesignConfig(value.design)
-  }
-
   if ('modelProfiles' in value) {
     patch.modelProfiles = validateModelProfiles(value.modelProfiles)
-  }
-
-  if ('mediaGeneration' in value) {
-    patch.mediaGeneration = validateMediaGenerationConfig(value.mediaGeneration)
   }
 
   if ('agentBehaviorPrompt' in value) {
@@ -1135,6 +996,18 @@ export function validateAppConfigPatch(value: unknown): AppConfigPatch {
       throw new TypeError('resumeWorkOnRestart must be a boolean')
     }
     patch.resumeWorkOnRestart = value.resumeWorkOnRestart
+  }
+
+  if ('steerToStartWorkMinutes' in value) {
+    if (
+      typeof value.steerToStartWorkMinutes !== 'number' ||
+      !Number.isInteger(value.steerToStartWorkMinutes) ||
+      value.steerToStartWorkMinutes < MIN_STEER_TO_START_WORK_MINUTES ||
+      value.steerToStartWorkMinutes > MAX_STEER_TO_START_WORK_MINUTES
+    ) {
+      throw new TypeError('Steer-to-start-work minutes must be a whole number between 1 and 120')
+    }
+    patch.steerToStartWorkMinutes = value.steerToStartWorkMinutes
   }
 
   if ('agentAccountVisibility' in value) {

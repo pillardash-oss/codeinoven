@@ -7,7 +7,8 @@
   import {
     createFileEditor,
     type FileEditorController,
-    type FileEditorHistoryState
+    type FileEditorHistoryState,
+    type FileEditorViewport
   } from '$lib/editor/codemirror-file-editor'
 
   interface Props {
@@ -27,6 +28,10 @@
     findQuery?: string
     findActiveIndex?: number
     findNonce?: number
+    /** Bumped whenever the reader explicitly asks to visit a match. The
+     *  editor navigates only on this, so a remount that still carries a stale
+     *  find does not jump to a match. */
+    findVisitNonce?: number
     replaceRequest?: {
       nonce: number
       action: 'one' | 'all'
@@ -36,6 +41,10 @@
     focusCharacter?: number
     focusLine?: number | null
     focusLineRequest?: number
+    /** Nonces the previous mount already revealed, so a remount does not
+     *  re-center on a stale citation or Go to line. New requests carry a
+     *  higher nonce and still fire exactly once. */
+    handledFocusLineRequest?: number
     /** Editor command request driven by toolbar buttons (undo/redo); the
      *  nonce makes each request fire exactly once. */
     editRequest?: { nonce: number; action: 'undo' | 'redo' } | null
@@ -45,6 +54,16 @@
     /** Mirror of the editor's undo/redo depth, so a toolbar can disable the
      *  actions that would do nothing. */
     onHistoryChange?: (state: FileEditorHistoryState) => void
+    /** Told when a one-shot reveal was just shown, so the owner can mark it
+     *  handled and a remount does not re-centre on the same stale line. */
+    onFocusLineHandled?: (request: number) => void
+    /** Reported whenever the caret or scroll position moves, so the owner can
+     *  hand it back to the next mount of this editor. */
+    onViewportChange?: (viewport: FileEditorViewport) => void
+    /** Where this mount should start: the position a previous mount saved.
+     *  When it is set, the editor restores it before any one-shot reveal or
+     *  find run, so leaving and returning keeps the reader on their line. */
+    initialViewport?: FileEditorViewport | null
     /** A managed `cio://` reference in the buffer was opened with the modifier held. */
     onSecretReference?: (name: string, secretRef: string) => void
   }
@@ -66,15 +85,20 @@
     findQuery = '',
     findActiveIndex = 0,
     findNonce = 0,
+    findVisitNonce = 0,
     replaceRequest = null,
     focusCharacter,
     focusLine = null,
     focusLineRequest = 0,
+    handledFocusLineRequest: handledFocusLineRequestProp = 0,
     editRequest = null,
     onInput,
     onFindMatches = undefined,
     onReplaceDone = undefined,
     onHistoryChange,
+    onFocusLineHandled,
+    onViewportChange,
+    initialViewport = null,
     onSecretReference = undefined
   }: Props = $props()
 
@@ -83,7 +107,13 @@
   // The controller is a class-like object with closures; deep reactivity would
   // proxy it and break identity with the instance held by the editor module.
   let controller = $state.raw<FileEditorController | null>(null)
-  let handledFocusLineRequest = 0
+  // A remount starts from what the previous mount already handled, not from 0:
+  // otherwise a stale one-shot reveal re-fires on the new editor and centres
+  // it on a line the reader left behind. `svelte-ignore state_referenced_locally`
+  // marks the intent: the seed is read once at mount, later clicks flow through
+  // the reveal effect below.
+  // svelte-ignore state_referenced_locally
+  let handledFocusLineRequest = $state(handledFocusLineRequestProp)
   let handledReplaceNonce = 0
   let handledEditNonce = 0
 
@@ -105,6 +135,9 @@
     if (!hostElement) return
     let cancelled = false
     let created: FileEditorController | null = null
+    // Snapshot the saved position before the editor exists: any report the new
+    // mount makes flows back into this prop, and must not replace what we restore.
+    const savedViewport = initialViewport ? { ...initialViewport } : null
     const syncDocument = (): void => created?.setRoot(hostElement.ownerDocument)
     hostElement.addEventListener('native-floating-document-change', syncDocument)
     void createFileEditor({
@@ -126,6 +159,7 @@
       onDocChange: (text) => onInput({ currentTarget: { value: text } }),
       onFindMatches,
       onHistoryChange,
+      onViewportChange,
       // A prop is read when the gesture happens, so the owner can re-target the
       // panel without rebuilding the editor.
       onSecretReference: (name, secretRef) => onSecretReference?.(name, secretRef)
@@ -137,6 +171,15 @@
       created = instance
       syncDocument()
       controller = instance
+      // The saved position lands before the find and reveal effects run, so
+      // it is the state they start from rather than the top of the file. A
+      // one-shot reveal that was already handled by a previous mount is
+      // skipped below, so this position is not overwritten by a stale line.
+      if (savedViewport) {
+        const anchor = Math.max(0, Math.min(savedViewport.anchor, value.length))
+        const head = Math.max(0, Math.min(savedViewport.head, value.length))
+        instance.restoreViewport({ anchor, head, scrollTop: savedViewport.scrollTop })
+      }
     })
     return () => {
       cancelled = true
@@ -170,10 +213,23 @@
     controller?.setSpellcheck(spellcheck)
   })
 
+  // The find effect only paints the matches now. Navigating to a match (Next /
+  // Prev, or the panel jumping to a match) is a separate, explicit request,
+  // so a remount that still carries a stale find does not move the caret to a
+  // match the reader searched for earlier.
   $effect(() => {
     controller?.setFind(findQuery, findActiveIndex)
     // findNonce lets the parent force a re-scan (e.g. after a replace).
     void findNonce
+  })
+
+  let handledFindVisitNonce = 0
+  $effect(() => {
+    const nonce = findVisitNonce
+    if (!controller || nonce === 0 || nonce === handledFindVisitNonce) return
+    if (!findQuery) return
+    handledFindVisitNonce = nonce
+    controller.scrollToFindMatch(findActiveIndex, findQuery)
   })
 
   $effect(() => {
@@ -203,6 +259,7 @@
     if (!controller || !requestedLine || request === 0 || request === handledFocusLineRequest)
       return
     handledFocusLineRequest = request
+    onFocusLineHandled?.(request)
     controller.revealLine(requestedLine, focusCharacter)
   })
 </script>

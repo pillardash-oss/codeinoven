@@ -106,21 +106,28 @@ export class DesignBoardGallery extends BoardUnit<DesignBoard> {
    * the board never blanks while it waits.
    */
   items = $derived.by(() => {
-    if (this.video) {
-      const project = projectWorkState.itemsFor(
-        this.root.props.projectId,
-        'video',
-        this.root.props.threadId
-      )
-      return project.length > 0 ? project : (this.designState?.items ?? [])
-    }
-    return this.root.props.kind !== undefined
-      ? projectWorkState.itemsFor(
+    const listed = (() => {
+      if (this.video) {
+        const project = projectWorkState.itemsFor(
           this.root.props.projectId,
-          this.root.props.kind,
+          'video',
           this.root.props.threadId
         )
-      : (this.designState?.items ?? [])
+        return project.length > 0 ? project : (this.designState?.items ?? [])
+      }
+      return this.root.props.kind !== undefined
+        ? projectWorkState.itemsFor(
+            this.root.props.projectId,
+            this.root.props.kind,
+            this.root.props.threadId
+          )
+        : (this.designState?.items ?? [])
+    })()
+    // Newest first, always. A listing is read from disk, from the project registry
+    // and from a session's own answer, and the dropdown is the one place the user
+    // reads all of it at once: whoever answered, the last work the user touched is
+    // the row at the top, so the ordering never depends on which read arrived last.
+    return [...listed].sort((left, right) => right.updatedAt - left.updatedAt)
   })
 
   /** The folder this thread last previewed, when it belongs to the kind on screen.
@@ -731,17 +738,22 @@ export class DesignBoardGallery extends BoardUnit<DesignBoard> {
   /**
    * Catch the board up with what a settled turn wrote.
    *
-   * The canvas state decides whether the canvas entry is behind, and the sweep
-   * behind `loadGallery` is what pictures a screen the turn just wrote, so a design
-   * that gained a screen shows it without the user pressing Refresh. The sweep is
-   * cached against each file's own stamp, so a settle that changed nothing loads no
-   * page at all.
+   * The project's listing is re-read first, because the switcher's order and its
+   * names come from it: a turn that wrote a newer design or composition has to be
+   * visible at the top of the dropdown, not only in the screens below it. The
+   * canvas state decides whether the canvas entry is behind, and the sweep behind
+   * `loadGallery` is what pictures a screen the turn just wrote, so a design that
+   * gained a screen shows it without the user pressing Refresh. The sweep is cached
+   * against each file's own stamp, so a settle that changed nothing loads no page
+   * at all.
    *
    * A composition is read for its canvas state only: its picture comes from the
    * thread's own tab, and re-picturing it would move a page the user may be
    * watching.
    */
   async refreshSettledWork(): Promise<void> {
+    await projectWorkState.refresh(this.root.props.projectId, this.root.props.threadId)
+    await this.loadState()
     await this.loadCanvas()
     if (this.video) return
     await this.loadGallery()

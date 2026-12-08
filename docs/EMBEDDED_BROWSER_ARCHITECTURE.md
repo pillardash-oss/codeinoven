@@ -59,13 +59,16 @@ material way, and the difference is deliberate.
   degrades to an empty, process-local storage whenever another app instance already
   holds the profile's storage database, so a second instance read no tabs, saved none,
   and the next launch restored nothing without a single error being raised.
-- **A browser tab's agent conversation is a real chat thread, not a side chat.** It
-  lives in the reserved hidden `browser-global` project, one thread per tab, linked by
-  `PersistedBrowserTab.assistantThreadId`, so its transcript, title, harness session and
-  model persist exactly as any other thread's do. It is created when the user first
-  opens the agent on that tab and deleted when the conversation (or the tab that owns
-  it) is closed, and the rail shows it through the ordinary conversation surface with a
-  controller that keeps it a panel rather than the primary conversation.
+- **A browser tab's agent conversations are real chat threads, not side chats.** They
+  live in the reserved hidden `browser-global` project, linked by
+  `PersistedBrowserTab.assistantThreadIds` as a list: a page can be asked more than
+  one thing, so a tab owns one thread per conversation and the rail lists them as
+  tabs, with its `+` starting another for the same page. Each transcript, title,
+  harness session and model persists exactly as any other thread's does. They are
+  created when the user opens the agent on that tab (or asks for another conversation)
+  and deleted when the conversation (or the tab that owns it) is closed, and the rail
+  shows each through the ordinary conversation surface with a controller that keeps it
+  a panel rather than the primary conversation.
   - Every thread list filters that container out at the repository boundary, and the
     renderer refuses its `thread:updated` broadcasts too
     (`src/renderer/lib/stores/scope-threads.svelte.ts`), so a browser chat can never
@@ -408,7 +411,13 @@ If cookie migration remains a hard requirement after the browser workspace prove
   injects a track-counting `getUserMedia`/`getDisplayMedia` observer into each
   frame's own world over the same `executeJavaScript` boundary the labeled-dialog
   shim uses. The observer counts tracks only: it reads no stream, no media and no
-  page data, and it gives page script no way to reach privileged APIs.
+  page data, and it gives page script no way to reach privileged APIs. The same
+  state is what the two gates ask for, through
+  `browser/browser-capture-report.ts`: a quit lists the tab on the
+  close-confirmation prompt beside the working threads, and an unattended update
+  install waits for the call to end instead of restarting through it, because a
+  restart takes the user out of the meeting. A park lists the tab too: the backend
+  keeps running, but the window's browser and its streams do not.
 - Downloads are visible in the browser toolbar, not only in a menu: the button
   carries the count of unfinished downloads (running ones plus stopped ones
   waiting for a decision) and opens the list in normal layout flow.
@@ -593,6 +602,21 @@ browser view is the surface on screen. Without the first the chord fell through 
 the application menu's "Close Window" and closed the app; without the second it
 did nothing at all. Repeated presses empty the strip, and the view drops to its
 empty state when the last tab goes.
+
+### New tab on the new-thread chord
+
+A browser reserves both the chord that opens a tab and the chord the rest of the
+app uses to start a thread, so inside a browser a press of either has to open a
+tab. `browser-new-tab` therefore carries `mod+t` and `mod+n` in the keymap, and
+the browser claims both in `before-input-event`. Claiming `mod+n` is what stops it
+travelling back to the app as a page-key replay of `nav-new-thread`: the
+reserved-chord table in `appShortcutChords` drops every chord the browser already
+answers, so the chord never reaches the renderer's new-thread handler from a page
+or from the browser chrome. The action is forwarded as `new-tab`, which the strip
+owns, so the tab joins the container the key was pressed in (a thread's sidebar
+browser, the full screen overlay, or the global browser) rather than whichever
+strip happens to be on screen. With no browser holding the keyboard, `mod+n`
+keeps its app meaning and starts a new thread.
 
 ### Bookmarks
 

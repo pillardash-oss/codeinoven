@@ -29,6 +29,7 @@ import type { SecretsService } from '../secrets/secrets-service'
 import type { StorageEngine } from '../storage/storage-engine'
 import {
   clineApprovalRequest,
+  clineApprovalHook,
   clineWebOnlyHook,
   isClineWebOnlyTurn,
   type ClineApprovalBridge
@@ -191,7 +192,7 @@ export class ClineDriver extends PersistentCliDriver {
     )
   }
 
-  /** Cheapest available free/pass models, shared by title and grading runs. */
+  /** Cheapest available free/pass models, shared by title and summary runs. */
   private async cheapestCandidates(): Promise<TitleModelCandidate[]> {
     const remote = await fetchClineCatalog()
     const catalogs = remote.length > 0 ? remote : await this.listProviders()
@@ -341,12 +342,22 @@ export class ClineDriver extends PersistentCliDriver {
       ? await this.prepareWebOnlyHook(session.id, options)
       : undefined
 
-    if (isUnrestrictedLevel(options.settings.permissionLevel) || webOnlyTurn) {
-      args.push('--auto-approve', 'true')
-    } else {
-      args.push('--auto-approve', 'false')
-    }
-    if (webOnlyHookDirectory) args.push('--hooks-dir', webOnlyHookDirectory)
+    // Every tier runs Cline with auto-approve on. Reviewed tiers gate each tool
+    // through a PreToolUse hook that asks the app's approval bridge instead of
+    // Cline's desktop approval IPC: Cline 3.0.76 only records the session id
+    // that IPC needs after the first prompt finishes, so every tool call in that
+    // prompt was denied with "Desktop tool approval IPC is not configured".
+    const reviewed = !isUnrestrictedLevel(options.settings.permissionLevel) && !webOnlyTurn
+    const bridge = reviewed
+      ? await this.startApprovalBridge(
+          session.id,
+          projectPath,
+          options.readOnly === true ? 'read_only' : 'auto_review'
+        )
+      : undefined
+    const hooksDirectory = bridge?.hooksDirectory ?? webOnlyHookDirectory
+    args.push('--auto-approve', 'true')
+    if (hooksDirectory) args.push('--hooks-dir', hooksDirectory)
 
     args.push('-c', projectPath)
 
@@ -370,14 +381,7 @@ export class ClineDriver extends PersistentCliDriver {
     env['CLINE_SESSION_BACKEND_MODE'] = 'local'
 
     let onProcessExit: (() => void) | undefined
-    if (!isUnrestrictedLevel(options.settings.permissionLevel) && !webOnlyTurn) {
-      const bridge = await this.startApprovalBridge(
-        session.id,
-        projectPath,
-        options.readOnly === true ? 'read_only' : 'auto_review'
-      )
-      env['CLINE_TOOL_APPROVAL_MODE'] = 'desktop'
-      env['CLINE_TOOL_APPROVAL_DIR'] = bridge.directory
+    if (bridge) {
       onProcessExit = () => this.stopApprovalBridge(session.id)
     } else if (webOnlyHookDirectory) {
       onProcessExit = () => this.stopWebOnlyHook(session.id)
@@ -459,7 +463,11 @@ export class ClineDriver extends PersistentCliDriver {
     mode: 'read_only' | 'auto_review'
   ): Promise<ClineApprovalBridge> {
     const directory = join(this.storage.resolve('drivers/cline'), 'approvals', sessionId)
-    await mkdir(directory, { recursive: true })
+    const hooksDirectory = join(directory, 'hooks')
+    await mkdir(hooksDirectory, { recursive: true })
+    const hookPath = join(hooksDirectory, 'PreToolUse')
+    await writeFile(hookPath, clineApprovalHook(directory, mode === 'read_only'), 'utf8')
+    await chmod(hookPath, 0o700)
     const policy = new PermissionPolicy({ projectRoot: projectPath, mode: 'auto_review' })
     const handled = new Set<string>()
     const pending = new Map<string, Promise<void>>()
@@ -475,7 +483,7 @@ export class ClineDriver extends PersistentCliDriver {
     }
     const timer = setInterval(sweep, 250)
     timer.unref()
-    const bridge: ClineApprovalBridge = { directory, timer, handled }
+    const bridge: ClineApprovalBridge = { directory, hooksDirectory, timer, handled }
     this.approvalBridges.set(sessionId, bridge)
     sweep()
     return bridge

@@ -551,6 +551,8 @@ class ProjectFilesWorkspace {
         loadingDiff: true,
         focusLine: null,
         focusLineRequest: 0,
+        viewport: null,
+        handledFocusLineRequest: 0,
         error: null
       })
     }
@@ -602,6 +604,30 @@ class ProjectFilesWorkspace {
     tab.focusCharacter = character
     tab.focusLine = Math.max(1, Math.floor(line))
     tab.focusLineRequest += 1
+  }
+
+  /** Remember where the editor left this tab's caret and scroll position, so
+   *  the next mount restores the line the reader was on. */
+  setViewport(
+    projectId: string,
+    tabId: string,
+    viewport: { anchor: number; head: number; scrollTop: number }
+  ): void {
+    const tab = this.ensureState(projectId).tabs.find((candidate) => candidate.id === tabId)
+    if (!tab) return
+    tab.viewport = {
+      anchor: viewport.anchor,
+      head: viewport.head,
+      scrollTop: viewport.scrollTop
+    }
+  }
+
+  /** Mark the highest reveal nonce a mount has already shown, so a later
+   *  remount does not re-centre on a stale one-shot reveal. */
+  markFocusLineHandled(projectId: string, tabId: string, request: number): void {
+    const tab = this.ensureState(projectId).tabs.find((candidate) => candidate.id === tabId)
+    if (!tab) return
+    if (request > tab.handledFocusLineRequest) tab.handledFocusLineRequest = request
   }
 
   async openLocation(
@@ -928,6 +954,8 @@ class ProjectFilesWorkspace {
         loadingDiff: false,
         focusLine: null,
         focusLineRequest: 0,
+        viewport: null,
+        handledFocusLineRequest: 0,
         error: null
       }
       state.tabs.push(tab)

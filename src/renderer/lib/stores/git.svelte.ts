@@ -39,6 +39,7 @@ import {
   type GitHubWorkflowRunDetail,
   type GitHubWorkflowRunPage,
   type GitIdentity,
+  type GitPushProgress,
   type GitRemoteInfo,
   type GitRemoteIssue,
   type GitStashEntry,
@@ -196,6 +197,18 @@ export class GitState {
    * scope's state, and late responses for the prior target are suppressed.
    */
   activeScopeBucketId: string | null = $state(null)
+
+  /**
+   * The claim behind the two fields above, kept plain on purpose.
+   *
+   * `activate` and `deactivate` are both called from effects - the Git panel
+   * claims its checkout, the header releases the target when the selected thread
+   * has no Git context. A `$state` guard would make each of those effects depend
+   * on the very state it writes, so the header's release and the panel's claim
+   * would invalidate each other forever (`effect_update_depth_exceeded`). Only
+   * the guards read this; renders read the reactive mirrors.
+   */
+  claimedTargetKey: string | null = null
 
   /**
    * Monotonic identity for the currently activated project/scope target.
@@ -565,6 +578,9 @@ export class GitState {
   activate(projectId: string, scopeBucketId?: string): void {
     return this.units['lifecycle'].activate(projectId, scopeBucketId)
   }
+  holdTarget(projectId: string, scopeBucketId?: string): () => void {
+    return this.units['lifecycle'].holdTarget(projectId, scopeBucketId)
+  }
   notifyScopeChanged(projectId: string, scopeBucketId: string): void {
     return this.units['runtime'].notifyScopeChanged(projectId, scopeBucketId)
   }
@@ -703,6 +719,21 @@ export class GitState {
   }
   push(projectId: string, setUpstream: boolean, remote?: string, branch?: string) {
     return this.units['runtime'].push(projectId, setUpstream, remote, branch)
+  }
+  /**
+   * Stop the push running in this checkout. Resolves to whether one was still in
+   * flight, so a click that arrives after it finished settles the control.
+   */
+  stopPush(projectId: string): Promise<boolean> {
+    return this.units['runtime'].stopPush(projectId)
+  }
+  /** The last stage git reported for this checkout's push, or null when none is running. */
+  pushStageFor(projectId: string): GitPushProgress | null {
+    return this.units['runtime'].pushStageFor(projectId)
+  }
+  /** Whether the running push is one the panel's stop control can call off. */
+  canStopPush(projectId: string): boolean {
+    return this.units['runtime'].canStopPush(projectId)
   }
   pullIntegrate(
     projectId: string,

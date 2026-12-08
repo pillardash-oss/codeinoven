@@ -16,6 +16,7 @@ import type {
 import type { SyncPeerService } from '../../git/sync-peer-service'
 import type { ProjectFilesService } from '../../editor/project-files-service'
 import type { DirectoryPreviewService } from '../../preview/directory-preview-service'
+import type { ArtifactPreviewService } from '../../artifacts/artifact-preview-service'
 import type { PrototypePreviewService } from '../../prototypes/prototype-preview-service'
 import type { CheckpointManager } from '../../storage/checkpoint-manager'
 import type { ThreadCreationCoordinator } from '../../chat/thread-creation-coordinator'
@@ -64,6 +65,8 @@ export interface RegisterIpcHandlersOptions {
   projectFilesService?: ProjectFilesService
   /** Loopback static servers behind the file tree's "Open in browser" action. */
   directoryPreviewService?: DirectoryPreviewService
+  /** Loopback origin holding inline artifacts opened in the thread browser. */
+  artifactPreviewService?: ArtifactPreviewService
   /** Prototype preview server, so a CDN settings change applies to the next preview. */
   prototypePreviewService?: PrototypePreviewService
   powerWakeService?: PowerWakeService
@@ -169,6 +172,7 @@ export type IpcChatEngine = Pick<
       | 'setAssignmentWorkerScopeProvisioner'
       | 'refreshSensitiveFilePermissions'
       | 'gitHeadCommit'
+      | 'readOpenDigest'
     >
   >
 

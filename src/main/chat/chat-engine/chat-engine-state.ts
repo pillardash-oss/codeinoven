@@ -30,7 +30,6 @@ import { UtilityRuntimeService } from '../../utilities/utility-runtime-service'
 import { UtilityRegistryService } from '../../utilities/utility-registry-service'
 import { AgentSecretService } from '../../utilities/agent-secret-service'
 import { CapabilityDiscoveryService } from '../../agents/capability-discovery-service'
-import type { ExpertSettingsService } from '../../design/expert-settings-service'
 import { McpConnectionTestService } from '../../utilities/mcp-connection-test-service'
 import { McpOAuthService } from '../../utilities/mcp-oauth/mcp-oauth-service'
 import { BaseUrlProviderService } from '../../providers/base-url-provider-service'
@@ -64,6 +63,7 @@ import { GeneratedArtifactService } from '../generated-artifact-service'
 import { GenerationClock } from '../../../lib/usage-rate'
 import type {
   ActiveAssignmentDraftSession,
+  ActiveAuditProgressRun,
   ActiveBrainstormConversationTurn,
   ActiveBrainstormSession,
   ActiveInitialSpecSession,
@@ -339,6 +339,13 @@ export class ChatEngineState {
   /** Sessions owned by stopped Assignments stay quarantined until an explicit Resume. */
   stoppedAssignmentSessions = new Set<string>()
 
+  /**
+   * Audit runs currently recording their own progress, keyed by auditor thread.
+   * The entry exists only while an audit turn runs; the durable record is the
+   * JSONL log the unit appends to, which outlives a crash.
+   */
+  readonly auditProgressRuns = new Map<string, ActiveAuditProgressRun>()
+
   /** Consecutive no-op coordinator continuations per Assignment (stall guard). */
   assignmentContinuationStalls = new Map<string, number>()
 
@@ -365,6 +372,15 @@ export class ChatEngineState {
    * retry, on success, on a harness change, on Stop and at shutdown.
    */
   preservedAssignmentDraftSessions = new Map<string, ActiveAssignmentDraftSession>()
+
+  /**
+   * Why a draft run's last answer was rejected.
+   *
+   * A retry continues the failed session, so the model still has to be told what
+   * the validator refused about its previous answer; without this the same graph
+   * comes back and the same issues fail it again. Cleared when a draft lands.
+   */
+  assignmentDraftFailures = new Map<string, string>()
 
   /** Parent-thread session a draft run reports its card into, so it stays live. */
   assignmentDraftParentSessions = new Map<string, string>()
@@ -513,6 +529,19 @@ export class ChatEngineState {
 
   /** Serializes durable child-to-coordinator queue reads and writes per Sr. Engineer thread. */
   readonly coordinatorHandoffQueueLocks = new Map<string, Promise<void>>()
+
+  /**
+   * Serializes the delegated-report queue's reads and writes per parent thread,
+   * so ten pawns finishing together cannot overwrite each other's report.
+   */
+  readonly delegationReportQueueLocks = new Map<string, Promise<void>>()
+
+  /**
+   * One in-flight delivery per parent thread. It resolves to whether the drain
+   * delivered a batch, so an idle signal can tell "the parent was woken with
+   * news" from "nothing was waiting".
+   */
+  readonly delegationReportDrains = new Map<string, Promise<boolean>>()
 
   /**
    * Prevents concurrent idle signals from dispatching the same queued handoff
@@ -704,6 +733,23 @@ export class ChatEngineState {
   sessionWatchdogs = new Map<string, ReturnType<typeof setTimeout>>()
 
   /**
+   * Per-session work-stall checks, keyed by sessionId.
+   *
+   * Each turn gets exactly one check, armed when the turn becomes active and
+   * never moved by streaming events or steers. The record keeps the turn it was
+   * armed for, so a turn that started without the previous one settling gets its
+   * own full window instead of inheriting the old timer.
+   */
+  workStallChecks = new Map<string, { timer: ReturnType<typeof setTimeout>; turnKey: string }>()
+
+  /**
+   * Sessions whose active turn already reached its verdict, mapped to that turn:
+   * the steer was sent, or a file action made it unnecessary. Cleared with the
+   * turn, so the next turn gets its own single check.
+   */
+  workStallSettledTurns = new Map<string, string>()
+
+  /**
    * Which harness still holds resources for which project, and how long each has
    * been quiet.
    *
@@ -763,14 +809,6 @@ export class ChatEngineState {
 
   utilityOrchestration!: UtilityOrchestrationService
 
-  /**
-   * What each thread decided about the experts its design or video session may
-   * use. Wired by the service graph after the window exists; until then a
-   * delegation reads the config directly, which is what this app did before a
-   * thread could answer for itself.
-   */
-  expertSettings: ExpertSettingsService | null = null
-
   usageRepo!: HarnessUsageRepo
 
   assistantRepo!: AssistantRepo
@@ -819,9 +857,9 @@ export class ChatEngineState {
   cioVideoThreads = new Map<string, true>()
 
   /** Threads whose user has opened an orchestration session with
-   *  @cio-hey (current turn or history). The session is what grants the
-   *  workstation tools, so it stays active for every later turn of the thread
-   *  rather than for one message. */
+   *  @cio-hey (current turn or history). The session is what briefs the agent on
+   *  the workstation and app-control tools, so it stays active for every later
+   *  turn of the thread rather than for one message. */
   cioOrchestrateThreads = new Map<string, true>()
 
   /**

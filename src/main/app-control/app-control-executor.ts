@@ -34,17 +34,15 @@ export interface AppControlExecutor {
 /**
  * Config fields the user owns alone, stripped from every agent-driven patch.
  *
- * `agentDefaults.pawn` picks the model a pawn agent runs on. An agent spawns a
- * pawn on its own model when the value is unset, so it never has a reason to
- * write it, and a default that an agent could repoint would stop meaning what
- * the user chose. The settings page writes it through the same
- * `config:update` channel, so the field is only removed here, at the
- * agent-facing door.
+ * `agentDefaults.imageDescriptor` picks the vision model that describes images for
+ * a text-only thread. An agent that wanted a different description can read the
+ * image itself; nothing it is asked to do requires repointing the model the whole
+ * app uses, so it never has a reason to write it.
  *
- * `keybindings` is the user's keyboard, and a shortcut an agent could remap is
- * a shortcut that stopped doing what the person at the keyboard expects. The
- * Keymap settings page saves it through this same channel, so it is removed at
- * the agent-facing door as well.
+ * `keybindings` is the user's keyboard, and a shortcut an agent could remap is a
+ * shortcut that stopped doing what the person at the keyboard expects. The Keymap
+ * settings page saves it through this same channel, so it is removed at the
+ * agent-facing door as well.
  */
 function withoutUserOwnedConfig(patch: unknown): unknown {
   if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) return patch
@@ -54,8 +52,9 @@ function withoutUserOwnedConfig(patch: unknown): unknown {
   if (typeof agentDefaults !== 'object' || agentDefaults === null || Array.isArray(agentDefaults))
     return candidate
   const defaults = { ...(agentDefaults as Record<string, unknown>) }
-  if (!('pawn' in defaults)) return candidate
-  delete defaults['pawn']
+  const owned = ['imageDescriptor', 'imageDescriptorFallback'].filter((field) => field in defaults)
+  if (owned.length === 0) return candidate
+  for (const field of owned) delete defaults[field]
   return { ...candidate, agentDefaults: defaults }
 }
 
@@ -145,6 +144,8 @@ const CHANNEL_ARG_HINTS: Readonly<Record<string, string>> = {
   'cloudDeploy:deployments': 'projectId, providerKind, containerId, accountId?',
   'cloudDeploy:containerLog':
     'projectId, providerKind, containerId, deploymentId?, accountId?, serviceName? (a logSources id, for one compose container), before? (cursor from the previous page), refresh? (boolean). Returns one page of the log: log, hasMore, cursor. The newest page comes first; pass cursor back as before to read the page above it until hasMore is false.',
+  'cloudDeploy:logAttachment':
+    'projectId, providerKind, containerId, threadId, deploymentId?, accountId?, serviceName? Saves the complete log as a text file in that chat and returns { path, lines, characters }. Read it with the filesystem tools; the log view pages this same payload, so nothing is missing from it.',
   'browser:loadTabs': 'no arguments',
   'taskManager:list':
     'no arguments. Returns the processes CodeInOven started, with pid, command, cwd, project, thread and listening ports.',

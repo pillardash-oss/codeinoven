@@ -6,64 +6,25 @@ import { ENGINEERING_TOOLS } from './engineering-tools'
 import { EXT_SIMULATION_TOOLS } from './simulation-tools'
 import { PAWN_TOOLS } from './pawn-tools'
 
-/** Stable app-owned gateway tool names. */
-export const UTILITY_SEARCH_TOOL_NAME = 'cio_util_find'
-export const UTILITY_ACTIVATE_TOOL_NAME = 'cio_util_init'
-export const UTILITY_INVOKE_TOOL_NAME = 'cio_util_use'
-/** Most items one `cio_util_use` call may carry in `inputs`. */
-export const UTILITY_INVOKE_BATCH_LIMIT = 32
-/** Items of one `inputs` batch in flight at once. */
-export const UTILITY_INVOKE_BATCH_CONCURRENCY = 4
-/** Most utilities one `cio_util_init` call may activate in `inputs`. */
-export const UTILITY_ACTIVATE_BATCH_LIMIT = 8
-/** Activations of one `inputs` batch in flight at once. */
-export const UTILITY_ACTIVATE_BATCH_CONCURRENCY = 2
-/** Explicit-setup-only operation for installing validated utility definitions. */
-export const UTILITY_MANAGE_TOOL_NAME = 'cio_util_manage'
-/**
- * Always-available, read-only app diagnostics for debugging user-reported issues.
- * This is an app capability rather than a utility operation, so the gateway
- * grants its route on every turn: a user reporting a problem never has to
- * re-send their message with a tag before the agent can look at the thread or
- * the log they named.
- */
-export const UTILITY_DIAGNOSTICS_TOOL_NAME = 'cio_util_diagnose'
-/**
- * Proposes a capability the agent found for the user to install. Always
- * available, so an agent that discovers a needed connection can offer it
- * instead of dead-ending on a harness-native suggestion the app cannot render.
- */
-export const UTILITY_SUGGEST_TOOL_NAME = 'cio_util_suggest'
-/** Post-compaction capability re-dump: re-lists one utility's full docs by id. */
-export const UTILITY_DOCS_TOOL_NAME = 'cio_util_docs_lookup'
-/**
- * Asks the user for secret values (API keys, tokens, passwords) and hands the
- * agent only the names it interpolates them under. One app tool for every
- * harness: the value goes to the encrypted vault, and the model never sees it.
- */
-export const ASK_SECRET_TOOL_NAME = 'cio_ask_secret'
-/**
- * Gateway route an in-process transport (Pi) calls at the start of every agent
- * run to apply the project's ENV and the thread's secrets to its own session.
- * It is not a model tool: the turn token alone authorizes it, and its values
- * never reach a tool result.
- */
-export const SESSION_ENVIRONMENT_ROUTE = '/session-environment'
-/**
- * The process handle an agent gets for what it starts.
- *
- * Process lifecycle belongs to the app, not to a shell command: a shell kill
- * cannot prove it started its target, so it is refused in every form (see
- * `unmanagedProcessKillReason`). That refusal used to point at the task-manager
- * channels, which an ordinary thread cannot reach, leaving an agent that started
- * a dev server or a probe instance with no way to stop it. These three tools are
- * the sanctioned path instead, granted on every turn that carries the gateway:
- * the app starts the process and records its pid, lists what this thread owns,
- * and stops one of those pids after re-verifying ownership in main.
- */
-export const PROCESS_LIST_TOOL_NAME = 'cio_process_list'
-export const PROCESS_START_TOOL_NAME = 'cio_process_start'
-export const PROCESS_STOP_TOOL_NAME = 'cio_process_stop'
+import {
+  UTILITY_SEARCH_TOOL_NAME,
+  UTILITY_ACTIVATE_TOOL_NAME,
+  UTILITY_INVOKE_TOOL_NAME,
+  UTILITY_INVOKE_BATCH_LIMIT,
+  UTILITY_ACTIVATE_BATCH_LIMIT,
+  UTILITY_MANAGE_TOOL_NAME,
+  UTILITY_DIAGNOSTICS_TOOL_NAME,
+  UTILITY_SUGGEST_TOOL_NAME,
+  UTILITY_DOCS_TOOL_NAME,
+  ASK_SECRET_TOOL_NAME,
+  ENV_RUN_TOOL_NAME,
+  PROCESS_LIST_TOOL_NAME,
+  PROCESS_START_TOOL_NAME,
+  PROCESS_STOP_TOOL_NAME
+} from './gateway-tool-names'
+
+export * from './gateway-tool-names'
+
 /** The app-owned process tools, granted together on every gateway turn. */
 export const PROCESS_TOOL_NAMES: ReadonlySet<string> = new Set([
   PROCESS_LIST_TOOL_NAME,
@@ -114,6 +75,59 @@ export function gatewayPerItemInstruction(codeMode: boolean): string {
     : `One utility invocation per item is the most expensive shape a turn can take: when the same inspect-only operation must run for many inputs (a validator over every changed file, a documentation read for several topics), make ONE ${UTILITY_INVOKE_TOOL_NAME} call with \`inputs\` set to the list (up to ${UTILITY_INVOKE_BATCH_LIMIT} per call), put the independent tool calls in one assistant message, use one gateway \`batch\` for the app tools and activated-utility operations you need, or drive local work from ONE shell command. Never invoke a utility once per item, and never call the gateway through the shell.`
 }
 
+/**
+ * The app-owned process tools a capability search must hand back.
+ *
+ * These are gateway tools, not utilities, so `cio_util_find` used to answer a
+ * process question with unrelated utilities and no mention of them. A model
+ * believed that answer, could not stop a dev server it had started itself, and
+ * left it running. A search that is about a process now names the tools that
+ * already exist and says they are called directly.
+ */
+export interface DirectProcessTool {
+  id: string
+  kind: 'tool'
+  name: string
+  callDirectly: true
+  description: string
+}
+
+export function processDirectToolsForQuery(query: string): DirectProcessTool[] {
+  if (
+    !/(?:process|server|daemon|watcher|kill|stop|shut ?down|port|lifecycle|background)/iu.test(
+      query
+    )
+  ) {
+    return []
+  }
+  return [
+    {
+      id: PROCESS_LIST_TOOL_NAME,
+      kind: 'tool',
+      name: "List this thread's processes",
+      callDirectly: true,
+      description:
+        'App-owned tool, already available: call it directly. Lists the processes this thread owns with their pids, commands and ports. It is not a utility, so it never needs activation.'
+    },
+    {
+      id: PROCESS_START_TOOL_NAME,
+      kind: 'tool',
+      name: 'Start a long-running process',
+      callDirectly: true,
+      description:
+        'App-owned tool, already available: call it directly. Starts a dev server, probe or watcher as an app-owned process and returns its pid, so it outlives the tool call and can be stopped later. It is not a utility, so it never needs activation.'
+    },
+    {
+      id: PROCESS_STOP_TOOL_NAME,
+      kind: 'tool',
+      name: 'Stop one process this thread owns',
+      callDirectly: true,
+      description:
+        "App-owned tool, already available: call it directly. Stops one pid this thread owns, including a server backgrounded from this session's own shell; the app re-verifies ownership, so another project's server is refused. It is not a utility, so it never needs activation."
+    }
+  ]
+}
+
 export function initialGatewayTools(
   tools: readonly GatewayToolDefinition[]
 ): GatewayToolDefinition[] {
@@ -156,7 +170,7 @@ const MODEL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   cio_util_diagnose:
     'Read-only app diagnostics: search every thread by keyword and by meaning for context, find threads, read bounded messages or redacted logs, inspect schema, or run bounded SELECT queries. Never changes data.',
   cio_process_list:
-    'List the processes this thread owns with their pids, commands, working directories and ports. Read it before stopping anything and to answer "is it still running?".',
+    'List the processes this thread owns with their pids, commands, working directories and ports, plus any app-owned process in this project that no thread claims (reported, never stoppable from here). Read it before stopping anything and to answer "is it still running?".',
   cio_process_start:
     'Start a long-running command as an app-owned process and get its pid, so it outlives the tool call and can be stopped later. Use it for a dev server, a probe instance or a watcher instead of backgrounding one in the shell.',
   cio_process_stop:
@@ -208,6 +222,56 @@ export interface GatewayToolDefinition {
 const GATEWAY_OPERATION_RESULT_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: true
+}
+
+/**
+ * The fields any call that answers with a payload may carry, on top of its own.
+ *
+ * A result larger than one page is answered as page 1 of N with the counts and a
+ * reference, and these three fields are how the caller reads the rest: `page` for
+ * the next one, `charSize` to take a bigger page in one round trip rather than
+ * six, and `pageRef` so a later page is a read of what the app already holds
+ * instead of a second run of a call that may have changed something.
+ *
+ * Declared on every tool that declares an output schema, because a harness
+ * rejects an argument its tool's schema does not name. The gateway strips them
+ * before dispatch, so a utility never receives one.
+ */
+export const GATEWAY_PAGER_PROPERTIES: Record<string, unknown> = {
+  page: {
+    type: 'number',
+    minimum: 1,
+    description:
+      'Page of a paged result to read, one-based. Page 2 and later also need the pageRef the first page returned.'
+  },
+  charSize: {
+    type: 'number',
+    minimum: 2_000,
+    maximum: 200_000,
+    description:
+      'Characters this call may return, when the default page is too small for what you need. Raising it returns the payload in one round trip; the app caps it at 200000.'
+  },
+  pageRef: {
+    type: 'string',
+    description:
+      'Reference a paged result returned. Pass it with page (or with charSize and page 1) to read more of that same result without running the tool again.'
+  }
+}
+
+/** Add the pager fields to one tool's schema, leaving every other field alone. */
+function withPagerFields(tool: GatewayToolDefinition): GatewayToolDefinition {
+  const schema = tool.inputSchema
+  const properties = schema['properties']
+  if (tool.outputSchema === undefined) return tool
+  if (typeof properties !== 'object' || properties === null || Array.isArray(properties))
+    return tool
+  return {
+    ...tool,
+    inputSchema: {
+      ...schema,
+      properties: { ...(properties as Record<string, unknown>), ...GATEWAY_PAGER_PROPERTIES }
+    }
+  }
 }
 
 /**
@@ -448,7 +512,7 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
   {
     name: UTILITY_DIAGNOSTICS_TOOL_NAME,
     description:
-      "Read-only CodeInOven app diagnostics: search every project's threads for context by keyword and by meaning (search_threads includes matching passages for content hits), look up any thread by id or exact title across projects, read a bounded page of its mirrored conversation, list the projects, scopes and assistants a search can be narrowed to, read recent app log entries (logs/<YYYY-MM-DD>/main.jsonl, error.log, permission-events.jsonl), inspect the app SQLite schema, and run read-only SELECT statements when the structured actions cannot answer the question. All output is redacted and bounded. Available on every turn that carries the gateway, so use it whenever the user reports a problem with the app, a thread, an assistant, or a log line instead of asking them to re-send the request with @cio-utility. Never write, delete, or configure anything with it.",
+      "Read-only CodeInOven app diagnostics: search every project's threads for context by keyword and by meaning (search_threads includes matching passages for content hits), look up any thread by id or exact title across projects, read a bounded page of its mirrored conversation (each message carries its tool calls and their results, and before_id pages back through the whole thread), list the projects, scopes and assistants a search can be narrowed to, read recent app log entries (logs/<YYYY-MM-DD>/main.jsonl, error.log, permission-events.jsonl), inspect the app SQLite schema, and run read-only SELECT statements when the structured actions cannot answer the question. All output is redacted and bounded. Available on every turn that carries the gateway, so use it whenever the user reports a problem with the app, a thread, an assistant, or a log line instead of asking them to re-send the request with @cio-utility. Never write, delete, or configure anything with it.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -471,6 +535,16 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
             'For lookup_thread: thread id or exact thread title. For search_threads: what the conversation was about, in words; it ranks titles and content, including by meaning.'
         },
         thread_id: { type: 'string', description: 'For read_messages: the thread id to inspect.' },
+        before_id: {
+          type: 'string',
+          description:
+            'For read_messages: return the page OLDER than this message id, so a long thread can be read back to its beginning. Use the nextBeforeId of the page you just read, or any message id in this thread. Omit it for the newest page.'
+        },
+        checkpoint_id: {
+          type: 'string',
+          description:
+            'For read_messages: read one checkpoint window of the thread — the messages the session behind that checkpoint covered — instead of the newest page. An unknown id is refused.'
+        },
         project_id: {
           type: 'string',
           description:
@@ -495,7 +569,7 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
         limit: {
           type: 'number',
           description:
-            'Optional cap; read_messages returns at most 120 messages, read_log at most 200 entries.'
+            'Optional cap; read_messages returns at most 120 messages per page, read_log at most 200 entries.'
         },
         level: {
           type: 'string',
@@ -626,5 +700,36 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
     outputSchema: GATEWAY_OPERATION_RESULT_SCHEMA,
     route: '/process-stop',
     sentWhen: 'A process you started is still running and is no longer needed'
+  },
+  {
+    name: ENV_RUN_TOOL_NAME,
+    description:
+      'Run one shell command with the project env values its inject rule admits, and return its exit code and output with every one of those values redacted. Values from an env file that carries an inject rule are never in your own shell; when a command needs them (a deploy, a migration, a CLI that reads an API key) and your shell does not already route it through the app, run it here instead. It waits for the command to finish, so a server or watcher belongs in ' +
+      PROCESS_START_TOOL_NAME +
+      '. Every command on the line must be one the rule names, so do not chain extra commands or pipes onto it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: {
+          type: 'string',
+          description: 'Shell command to run, exactly as the inject rule names it.'
+        },
+        cwd: {
+          type: 'string',
+          description:
+            'Working directory, which decides the env file that applies. Defaults to this thread\u2019s project root; must stay inside the project.'
+        },
+        timeout_seconds: {
+          type: 'number',
+          description:
+            'Stop the command after this many seconds. Defaults to 600, which is also the limit.'
+        }
+      },
+      required: ['command'],
+      additionalProperties: false
+    },
+    outputSchema: GATEWAY_OPERATION_RESULT_SCHEMA,
+    route: '/env-command',
+    sentWhen: 'A command needs env values an inject rule keeps out of your shell'
   }
-]
+].map(withPagerFields)

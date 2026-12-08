@@ -340,13 +340,19 @@ export const IPC_EVENT_CONTRACT = {
    * that have not been transcribed and pasted. Pushed on every deferred
    * decision, so a rail button, an open Settings card and the blockers modal all
    * read the same answer. A live terminal is never part of it: only threads,
-   * downloads and dictation hold an update back.
+   * downloads and dictation hold an update back. A browser tab in a call is
+   * counted for the same reason: the restart ends its microphone or camera.
    *
    * Separate numbers rather than one payload object on purpose: the event
    * contract is one large union, and an object payload here pushes TypeScript's
    * representation of it past its complexity limit in the preload bridge.
    */
-  'updater:waiting-for-work': [] as unknown as [threads: number, downloads: number, speech: number],
+  'updater:waiting-for-work': [] as unknown as [
+    threads: number,
+    downloads: number,
+    speech: number,
+    calls: number
+  ],
   /**
    * State of the app-owned TypeSafe (Jev) capability, pushed after any change
    * to the key or after a connection check, so an open Settings card never
@@ -638,5 +644,11 @@ export const IPC_EVENT_CONTRACT = {
    */
   'orchestration:changed': [] as unknown as [
     change: import('../types/orchestration').OrchestrationDispatchChange
-  ]
+  ],
+  /**
+   * One live stage of a push in flight, as git reports it. A push is a single
+   * long round trip, so this is the only signal that a large one is moving; the
+   * panel shows the percentage and nothing else depends on it.
+   */
+  'git:pushProgress': [] as unknown as [progress: import('../types/git').GitPushProgress]
 }

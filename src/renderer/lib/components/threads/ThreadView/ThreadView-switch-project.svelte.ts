@@ -47,6 +47,42 @@ import {
 } from '../thread-message-presentation'
 import type { ThreadView } from './ThreadView-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
+/**
+ * Identity of an assistant draft. The recap the agent wrote stays in the
+ * conversation, so a draft the user dismissed or discarded is recognised by what
+ * it says rather than by the message that carries it.
+ */
+function draftSignature(draft: { knowledge: string; plan: AssistantPlanDraft | null }): string {
+  return `${draft.knowledge.length}:${JSON.stringify(draft.plan)}`
+}
+
+/**
+ * How long a discovered command list is trusted.
+ *
+ * `agent:listCommands` makes the harness enumerate its commands and skills,
+ * which costs the main process between one and four seconds, and it was asked
+ * again on every thread mount. Switching threads therefore paid that probe each
+ * time, and the conversation's own reads queued behind it, which is what made a
+ * click feel like it hammered the machine. The list changes only when a skill is
+ * installed or the project's configuration edited, so it is kept per project and
+ * harness for a minute: long enough that a switch is free, short enough that a
+ * skill installed in a terminal shows up without a restart.
+ */
+const COMMANDS_FRESH_MS = 60_000
+
+/** Discovered commands by `projectId:harnessId`, with when they were read. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const commandReads = new Map<string, { at: number; commands: ScopedHarnessCommand[] }>()
+
+/** Reads in flight, so three mounts settling at once share one probe. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const commandReadsInFlight = new Map<string, Promise<ScopedHarnessCommand[]>>()
+
+/** The cache key a command read belongs to. */
+function commandReadKey(projectId: string, harnessId: string | undefined): string {
+  return `${projectId}:${harnessId}`
+}
+
 /** One concern of the ThreadView board. */
 export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
   constructor(root: ThreadView) {
@@ -146,7 +182,6 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
   }
 
   commands = $state<ScopedHarnessCommand[]>([])
-
   projectIconUrl = $state<string | null>(null)
 
   compacting = $state(false)
@@ -314,36 +349,66 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
 
   async refreshCommands(): Promise<void> {
     const scope = this.root.studioTemporaryChatContext.capabilityScope()
+    const key = commandReadKey(scope.projectId, scope.harnessId)
+    const cached = commandReads.get(key)
+    if (cached !== undefined && Date.now() - cached.at < COMMANDS_FRESH_MS) {
+      this.applyCommands(cached.commands)
+      return
+    }
+    const pending = commandReadsInFlight.get(key)
+    if (pending) {
+      try {
+        this.applyCommands(await pending)
+      } catch {
+        // The read that is already running reports its own failure.
+      }
+      return
+    }
+    const read = invoke('agent:listCommands', scope.projectId, scope.threadId, scope.harnessId)
+    commandReadsInFlight.set(key, read)
     try {
-      const discovered = await invoke(
-        'agent:listCommands',
-        scope.projectId,
-        scope.threadId,
-        scope.harnessId
-      )
-      // A side chat is read-only and owns no thread row, so its harness session
-      // commands (config, settings, usage-credits) cannot run there. Only its
-      // skills stay on the menu; they ride the read-only prompt path below.
-      this.commands = this.root.loadOlderMessages.hasController
-        ? discovered.filter((command) => command.source === 'skill')
-        : discovered
+      const discovered = await read
+      commandReads.set(key, { at: Date.now(), commands: discovered })
+      this.applyCommands(discovered)
     } catch {
       // Command discovery is supplementary; messaging remains available.
-      this.commands = []
+      this.applyCommands([])
+    } finally {
+      commandReadsInFlight.delete(key)
     }
   }
 
-  async compactWork(): Promise<void> {
+  /**
+   * Put a command list on the menu, minus the ones this conversation cannot run.
+   *
+   * A side chat is read-only and owns no thread row, so its harness session
+   * commands (config, settings, usage-credits) cannot run there. Only its skills
+   * stay on the menu; they ride the read-only prompt path below.
+   */
+  private applyCommands(discovered: ScopedHarnessCommand[]): void {
+    this.commands = this.root.loadOlderMessages.hasController
+      ? discovered.filter((command) => command.source === 'skill')
+      : discovered
+  }
+
+  /**
+   * Check the thread in: the session closes and a successor continues it.
+   *
+   * The busy flag is the composer's `compacting` reading, kept under its old name
+   * so the shoe and the usage panel did not have to change: what the user sees is
+   * Checkpointing, and what runs is the checkpoint, not a harness compaction.
+   */
+  async checkpointWork(): Promise<void> {
     if (this.compacting || this.busy) return
     const { projectId, id } = this.root.handleAgentEvent.thread
     this.compacting = true
     this.root.handleAgentEvent.errorMessage = ''
     try {
-      await invoke('agent:compact', projectId, id)
+      await invoke('agent:checkpoint', projectId, id)
       await this.root.abortRun.refreshMessages()
     } catch (error) {
       this.root.handleAgentEvent.errorMessage =
-        error instanceof Error ? error.message : 'The work could not be compacted.'
+        error instanceof Error ? error.message : 'The thread could not be checked in.'
     } finally {
       this.compacting = false
     }
@@ -371,6 +436,14 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
       assistantBehaviorSession: { ...this.assistantBehaviorSession, dismissals: 1 }
     })
   }
+
+  /**
+   * Identity of the draft the user threw away. A discarded draft is not the draft
+   * the assistant runs on: it is only ever a proposal, so dropping it leaves the
+   * saved behavior, schedule and connections untouched. Declared before the draft
+   * below, which reads it.
+   */
+  assistantDraftDiscarded = $state('')
 
   /**
    * The complete draft the agent has presented for this assistant: the knowledge it
@@ -402,6 +475,11 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
         !this.root.abortRun.isAssistantRevision(draft, plan)
       )
         return null
+      // A discarded revision stays discarded. The agent's recap message cannot be
+      // removed from the transcript, so the draft it carries is dropped by identity
+      // here and never offered for saving again.
+      if (this.assistantDraftDiscarded === draftSignature({ knowledge: draft.knowledge, plan }))
+        return null
       return { knowledge: draft.knowledge, plan }
     }
   )
@@ -410,11 +488,7 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
    * Identity of the current draft. Dismissing the recap card hides it only for
    * this revision, so a revised draft brings the card back.
    */
-  assistantDraftSignature = $derived(
-    this.assistantDraft
-      ? `${this.assistantDraft.knowledge.length}:${JSON.stringify(this.assistantDraft.plan)}`
-      : ''
-  )
+  assistantDraftSignature = $derived(this.assistantDraft ? draftSignature(this.assistantDraft) : '')
 
   assistantSaving = $state(false)
 
@@ -449,6 +523,60 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
       this.root.handleAgentEvent.pendingQuestionRequests.length === 0 &&
       (this.assistantBehaviorSession === undefined || this.assistantSessionReady)
   )
+
+  /**
+   * Whether the pending draft can be thrown away.
+   *
+   * A revision can: the assistant already follows saved instructions, and the
+   * draft only replaces them once the user signs it off. The first setup cannot,
+   * because there is no saved behavior behind the draft to fall back to, so it can
+   * only be saved or kept in the editor.
+   */
+  canDiscardAssistantDraft = $derived(
+    this.root.props.assistantKnowledgeComplete &&
+      (this.root.abortRun.assistant?.knowledge.trim().length ?? 0) > 0
+  )
+
+  /** One discard confirmation at a time, so a second press cannot queue another. */
+  assistantDiscardGate = $state(false)
+
+  /**
+   * Throw the agent's pending revision away.
+   *
+   * The ask is destructive, so it is confirmed first with what survives spelled
+   * out. On the go-ahead the agent's turn is stopped   a change it is still
+   * writing would otherwise land after the user said no to it   and the draft is
+   * dropped by identity, which closes the recap and hands the composer back.
+   * Nothing is written, so the assistant keeps exactly what it has now.
+   */
+  async discardAssistantDraft(): Promise<void> {
+    if (!this.canDiscardAssistantDraft || this.assistantSaving || this.assistantDiscardGate) return
+    this.assistantDiscardGate = true
+    try {
+      // The draft on screen is the one being thrown away, so its identity is taken
+      // before the stop: settling a running turn can rewrite the draft the cascade
+      // computes, and the discarded one has to stay discarded either way.
+      const discarded = this.assistantDraftSignature
+      const name = this.root.abortRun.assistant?.name ?? 'this assistant'
+      const approved = await appConfirm.request({
+        title: `Discard the revision to ${name}?`,
+        body: [
+          'The agent stops working on the change.',
+          `The instructions ${name} follows now are kept exactly as they are.`
+        ],
+        note: 'The draft in this conversation is dropped. Nothing is saved, so the behavior, schedule and connections stay as they are.',
+        tone: 'danger',
+        confirmLabel: 'Discard revision',
+        cancelLabel: 'Keep editing'
+      })
+      if (!approved) return
+      await this.root.abortRun.abortRun()
+      this.assistantDraftDiscarded = discarded
+      this.root.unmirroredTraceStartTime.finishAssistantBehaviorSession()
+    } finally {
+      this.assistantDiscardGate = false
+    }
+  }
 
   /**
    * The user's go-ahead for the pending assistant recap: commit the draft, then
@@ -616,6 +744,10 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
       await this.saveAssistantKnowledge()
       return
     }
+    if (commandId === 'command:checkpoint' || commandId === 'command:compact') {
+      await this.checkpointWork()
+      return
+    }
     if (commandId === 'command:cio-utility') {
       this.root.unmirroredTraceStartTime.triggerCioUtilityTurn(args)
       return
@@ -711,8 +843,8 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
       return
     }
 
-    if (action.id === 'command:compact') {
-      await this.compactWork()
+    if (action.id === 'command:checkpoint' || action.id === 'command:compact') {
+      await this.checkpointWork()
       return
     }
 

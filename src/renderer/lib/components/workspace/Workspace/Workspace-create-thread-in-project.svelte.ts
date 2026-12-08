@@ -3,6 +3,7 @@ import { markConversationPainted } from '$lib/conversation-painted'
 import { scheduleDeferredWork } from '$lib/deferred-work'
 
 import { invoke, waitForFeatures } from '$lib/ipc.svelte'
+import { perfMarkNextPaint, perfSpan } from '$lib/perf-trace'
 import { getProjectIcon, loadProjectIcons } from '$lib/project-icons'
 import { reportError } from '$lib/stores/app-errors.svelte'
 import { assistants } from '$lib/stores/assistants.svelte'
@@ -19,7 +20,6 @@ import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { threadSettings } from '$lib/stores/thread-settings.svelte'
 import { findEmptyNewThread, threadVisitKey, workspaceState } from '$lib/stores/workspace.svelte'
 import {
-  persistInheritedThreadSettings,
   settingsForNewAssistantTask,
   settingsForNewThread,
   threadWithInheritedSettings,
@@ -40,6 +40,11 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import { WorkspaceProjectDialogs } from '../WorkspaceProjectDialogs.svelte'
 import type { Workspace } from './Workspace-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
+/** Resolve on the next macrotask, after this one's work has had its frame. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 /** One concern of the Workspace board. */
 export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
   constructor(root: Workspace) {
@@ -100,7 +105,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
     if (isBrowserAssistantThread(thread)) return
     const index = this.allThreads.findIndex((candidate) => candidate.id === thread.id)
     if (index < 0) {
-      this.allThreads = [thread, ...this.allThreads]
+      this.allThreads.unshift(thread)
       return
     }
     const existing = this.allThreads[index]
@@ -108,13 +113,19 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       (candidate, candidateIndex) => candidateIndex !== index && candidate.id === thread.id
     )
     if (!hasDuplicate && this.root.mergeThreadsInList.sidebarRowUnchanged(existing, thread)) return
-    let replaced = false
-    this.allThreads = this.allThreads.flatMap((candidate) => {
-      if (candidate.id !== thread.id) return [candidate]
-      if (replaced) return []
-      replaced = true
-      return [thread]
-    })
+    // Replace the row in place. Rebuilding the whole array for one row (a
+    // `flatMap` over every thread on every `thread:updated`) gave the list a new
+    // identity each time, so every derivation that reads it re-filtered and
+    // re-sorted every project, and every mounted row was reconciled, for a
+    // change that belongs to one row. An index write keeps the array and marks
+    // exactly that element; the duplicate sweep stays, in place, for an
+    // ingestion that ran twice.
+    this.allThreads[index] = thread
+    for (let candidate = this.allThreads.length - 1; candidate >= 0; candidate -= 1) {
+      if (candidate !== index && this.allThreads[candidate]?.id === thread.id) {
+        this.allThreads.splice(candidate, 1)
+      }
+    }
   }
 
   /**
@@ -234,7 +245,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       // already refills the statuses it can see on its own, and the restored
       // entries merge in whenever the read lands (both paths dedupe on id).
       void notificationPanelState.restoreFromStore()
-      notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
+      void notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
       scopeState.setThreads(uniqueThreads)
       void this.rescueDraftThreads()
       this.root.switcherPanelTabs.sidebar.initExpandedFolders(projectList.filter((p) => !p.hidden))
@@ -376,7 +387,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       this.projects = projectList
       const uniqueThreads = this.uniqueThreadList(threadList)
       this.root.mergeThreadsInList.mergeThreadsInList(uniqueThreads)
-      notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
+      void notificationPanelState.hydrateFromThreads(uniqueThreads, projectList)
       this.projectIcons.clear()
       for (const [projectId, iconUrl] of await loadProjectIcons(projectList)) {
         this.projectIcons.set(projectId, iconUrl)
@@ -732,7 +743,20 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
     // Instant mount: create optimistic thread locally so the composer
     // paints on the same tick as the click   no IPC on the critical path.
     // Git branch and persistence hydrate async via the thread:update broadcast.
+    //
+    // Measured as two spans on purpose. The first ends when the composer has a
+    // thread to draw; the second covers the background persistence the user is
+    // not waiting for. Reporting them as one number would blame the click for
+    // work that finishes after the screen has already updated.
+    const createSpan = perfSpan('thread.create', {
+      projectId: project.id,
+      assistant: assistantId !== undefined,
+      scopeBucket: requestedBucketId !== undefined
+    })
+    // Marks inside the create span, because the span alone cannot say which of
+    // its stages the click was waiting on. Every one of them runs on the click.
     const optimisticId = this.root.markThreadReadAndApply.newOptimisticThreadId()
+    createSpan.mark('id')
     const optimisticThread = {
       id: optimisticId,
       projectId: project.id,
@@ -759,10 +783,21 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
     const thread = optimisticThread as unknown as typeof optimisticThread & {
       settings: typeof inheritedSettings
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    this.upsertThreadInList(thread as any)
+    createSpan.mark('thread')
+    // The list is not the click. A new thread reaches the sidebar as a row in a
+    // list of hundreds, and writing it here rebuilds that list's derivations in
+    // the same task that mounts the conversation, so the blank pane the user
+    // asked for waits behind the sidebar row nobody is looking at yet. The row
+    // lands in the task after the pane has had its frame; the conversation is
+    // already open and does not read this list to draw itself.
     threadMessages.seedEmpty(thread.projectId, thread.id)
-    this.root.switcherPanelTabs.sidebar.expandedFolders.add(project.id)
+    createSpan.mark('seed')
+    // Sidebar folder expansion is not on the first frame: the composer and the
+    // cleared conversation are what the click has to deliver, and a folder that
+    // is already open does not change by being told so one frame earlier.
+    scheduleDeferredWork('createThread:expandFolder', () => {
+      this.root.switcherPanelTabs.sidebar.expandedFolders.add(project.id)
+    })
     if (scopeBucketId) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       if (scopeBucketId) scopeState.updateThread(thread as any)
@@ -771,12 +806,27 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     workspaceState.openThread(thread as any, project)
+    createSpan.mark('open')
     // Empty-state creation (no existing thread was open): this new thread gets
     // the centered composer head start even if the project holds other threads.
     // Threads created from an existing thread never get the marker.
     if (!activeThread) workspaceState.markThreadFreshFromEmptyState(thread.id)
+    // The click is done when the pane exists, which is now. The span ends here so
+    // it measures the interaction; the paint mark starts here so it measures when
+    // the user could see it. Both used to include the sidebar write below, which
+    // is why neither could say which of them was slow.
+    createSpan.end('ok')
+    perfMarkNextPaint('thread.create.paint', { projectId: project.id })
+    // Yield once so the pane built above gets its own frame, then put the row in
+    // the sidebar list. One task, not one interaction: the row appears before a
+    // reader can move their eyes to it, and the click no longer pays for it.
+    await nextTask()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    this.upsertThreadInList(thread as any)
+    createSpan.mark('row')
     // Persist in background with the same stable id   no ID swap, branch
     // detection runs after the first thread:update broadcast, never blocking typing.
+    const persistSpan = perfSpan('thread.create.persist', { projectId: project.id })
     void invoke('thread:create', {
       id: optimisticId,
       projectId: project.id,
@@ -790,23 +840,26 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       ...(gettingStarted ? { titleSource: 'manual' as const, assistantGettingStarted: true } : {})
     })
       .then((created) => {
+        persistSpan.end('ok')
         // Server confirms with same id; upsert the authoritative row (now with branch when ready)
         const confirmed = activeThread?.settings
           ? threadWithInheritedSettings(created, inheritedSettings)
           : created
         this.upsertThreadInList(confirmed)
-        if (workspaceState.selectedThread?.id === optimisticId) {
-          workspaceState.openThread(confirmed, project)
-        }
-        if (activeThread?.settings) {
-          // Settings already applied optimistically and persisted by thread:create;
-          // this update keeps the pre-fix main-process path honest now that the
-          // row is guaranteed durable.
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          void persistInheritedThreadSettings(thread as any, inheritedSettings).catch(() => {})
-        }
+        // The conversation is already open and its selector says so, so this is
+        // the same thread with a better row, not a second open: `openThread`
+        // again would re-record the visit, re-stamp every row's age, walk the
+        // notice list and persist the selection a second time, each of them an
+        // IPC or a storage write the user is waiting behind for no new state.
+        workspaceState.adoptConfirmedThread(confirmed)
+        // The inherited settings are already on the row: `thread:create` was
+        // handed them above and persisted them. A second `thread:updateSettings`
+        // cost an IPC round trip, two synchronous SQLite statements on the
+        // Electron main thread and a whole second `thread:update` fan-out for a
+        // row that would not change.
       })
       .catch((error) => {
+        persistSpan.fail(error)
         // Creation failed   remove the optimistic thread so the UI does not strand on a phantom
         const idx = this.allThreads.findIndex((t) => t.id === optimisticId)
         if (idx !== -1) this.allThreads.splice(idx, 1)

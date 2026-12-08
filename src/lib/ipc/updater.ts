@@ -3,7 +3,11 @@
  * Runtime handlers still validate untrusted values at the IPC boundary.
  */
 import type { BrowserDownload } from './browser'
-import type { CloseConfirmationLocalAiDownload, CloseConfirmationProject } from './notifications'
+import type {
+  CloseConfirmationLocalAiDownload,
+  CloseConfirmationProject,
+  CloseConfirmationTab
+} from './notifications'
 
 export interface UpdaterStatus {
   canAutoUpdate: boolean
@@ -24,6 +28,20 @@ export interface UpdaterStatus {
    * into a retry instead of a dead end that only opens About.
    */
   installRetryable?: boolean
+  /**
+   * Epoch ms of the last update check attempt, persisted so About can show when
+   * the app last looked for a release. Absent until the first check of a build
+   * that records it.
+   */
+  lastCheckedAt?: number
+  /**
+   * Epoch ms of the launch that first ran the version now installed. It is
+   * stamped on startup, not at install time, because the version that actually
+   * runs is the only proof the update was applied.
+   */
+  lastUpdatedAt?: number
+  /** The version that release replaced, when the app observed the change. */
+  lastUpdatedFromVersion?: string
 }
 
 /** Release notes of the newest published release for the configured channel. */
@@ -73,6 +91,14 @@ export interface UpdateBlockers {
   /** Working threads, grouped by project and most active first. */
   projects: CloseConfirmationProject[]
   /**
+   * Browser tabs still holding a microphone, camera or screen share.
+   *
+   * The unattended install waits for these instead of restarting through a call,
+   * because the restart ends the page's capture. An install the user asks for
+   * goes through anyway, exactly as it does past a running download.
+   */
+  tabs: CloseConfirmationTab[]
+  /**
    * The voice pipeline that has not finished, or null when dictation is idle.
    *
    * Reported by the renderer, which owns the microphone, the recorder and the
@@ -114,4 +140,6 @@ export interface UpdaterWaitingWork {
   downloads: number
   /** Voice pipelines (recording, transcribing or pasting) still running. */
   speech: number
+  /** Browser tabs in a call: a live microphone, camera or screen share. */
+  calls: number
 }

@@ -24,20 +24,12 @@ import {
   UTILITY_MANAGE_TOOL_NAME,
   UTILITY_DIAGNOSTICS_TOOL_NAME,
   UTILITY_SUGGEST_TOOL_NAME,
-  PROCESS_TOOL_NAMES
+  PROCESS_TOOL_NAMES,
+  ENV_RUN_TOOL_NAME
 } from '../../../lib/gateway-tools'
-import {
-  isOrchestrationTool,
-  ORCHESTRATION_DISPATCH_TOOL_NAME,
-  ORCHESTRATION_STATUS_TOOL_NAME,
-  ORCHESTRATION_TARGETS_TOOL_NAME
-} from '../../../lib/orchestration-tools'
+import { isOrchestrationTool } from '../../../lib/orchestration-tools'
 import { GROUP_CHAT_REPLY_TOOL_NAME, isDonTool } from '../../../lib/don-tools'
-import {
-  APP_CONTROL_CALL_TOOL_NAME,
-  APP_CONTROL_CATALOG_TOOL_NAME,
-  isAppControlTool
-} from '../../../lib/app-control-tools'
+import { isAppControlTool } from '../../../lib/app-control-tools'
 import { isEngineeringTool } from '../../../lib/engineering-tools'
 import { SCOPE_CAPABILITY_SEARCH_QUERY } from '../../../lib/scope-tool'
 import { PAWN_AGENT_TOOL_NAME, isPawnTool } from '../../../lib/pawn-tools'
@@ -47,9 +39,11 @@ import { DESIGN_CAPABILITY_SEARCH_QUERY } from '../../../lib/design-skill'
 import { VIDEO_CAPABILITY_SEARCH_QUERY } from '../../../lib/video-skill'
 import { type McpClient } from '../../agents/mcp-stdio-client'
 import { gatewayHarnessTimeoutMs } from '../../../lib/gateway-timeout'
+import { agentEnvLauncherScript } from '../../secrets/agent-env-launcher'
 import { Logger } from '../../system/logger'
 import {
   BRIDGE_SCRIPT_PATH,
+  envLauncherScriptPath,
   buildCuaSessionId,
   buildUtilityGatewayScript,
   gatewayUtility
@@ -116,7 +110,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
     // A video session works the same way: the user opened it, so the edit pass
     // travels with the turn and both operations are callable from the first
     // token. Its craft notes are a constant, but the paragraph about the models
-    // the user staffed is resolved from live settings, because the same experts
+    // the user staffed is resolved from live settings, because the same
     // staff a composition and a design.
     if (request.videoSession && request.videoSession !== 'off') {
       const video = eligible.find(({ utility }) => utility.id === APP_VIDEO_UTILITY_ID)
@@ -165,9 +159,11 @@ export class UtilityOrchestrationServiceTurnRuntime {
       // Process lifecycle belongs to whoever started the process. A shell kill
       // cannot prove it started its target, so it is refused in every form and
       // the app owns the stop instead: an agent that started a dev server or a
-      // probe instance must be able to list it and end it on every turn, not
-      // only in Full Access or an @cio-hey session.
+      // probe instance must be able to list it and end it on every turn.
       if (PROCESS_TOOL_NAMES.has(name)) return true
+      // A ruled env value never sits in an agent's shell, so the app running the
+      // command that needs it is the only way such a command can run at all.
+      if (name === ENV_RUN_TOOL_NAME) return true
       // Asking for a secret is an app capability rather than a utility
       // operation, and it never needs a secret to be installed: it is offered on
       // every turn that carries the gateway at all, plus every explicit setup
@@ -178,20 +174,12 @@ export class UtilityOrchestrationServiceTurnRuntime {
       // does not have must be able to offer it instead of dead-ending on a
       // harness-native suggestion the app cannot render.
       if (name === UTILITY_SUGGEST_TOOL_NAME) return hasOnDemand || request.allowManagement === true
-      // The workstation tools start real work on a machine. A thread running in
-      // full access reaches them with no tag, exactly like the app-control tools
-      // below; every other thread reaches them only after the user opens an
-      // @cio-hey session. The gateway refuses a route the turn never received.
+      // The workstation tools start real work on a machine. They are offered on
+      // every turn that carries the gateway at all, like the pawn and process
+      // tools: starting work is the point of the gateway, and what a dispatched
+      // thread may then do is gated on that thread's own permission level.
       if (isOrchestrationTool(name)) {
-        return (
-          // The orchestrator is the one conversation that starts work by
-          // definition: its roster and the project list are what it dispatches
-          // from, so it never needs the tag or the full-access tier.
-          request.donTurn === true ||
-          request.delegationReach === true ||
-          isUnrestrictedLevel(request.permissionLevel) ||
-          (request.orchestrationSession !== undefined && request.orchestrationSession !== 'off')
-        )
+        return true
       }
       // Don's own tools are granted only on Don's thread. Delegating work and
       // recording what the user is called are the orchestrator's job, so no other
@@ -216,16 +204,11 @@ export class UtilityOrchestrationServiceTurnRuntime {
       if (isPawnTool(name)) {
         return true
       }
-      // The app-control tools let a turn drive the app itself. A thread running
-      // in full access reaches them with no tag, which is the starting block for
-      // the per-channel permission gates to come; every other thread reaches
-      // them only after the user opens an @cio-hey session. The gateway refuses
-      // a route the turn never received.
+      // The app-control tools let a turn drive the app itself, and they are
+      // offered on every turn too. What a call may change is the per-channel
+      // permission gate's business, not the tool list's.
       if (isAppControlTool(name)) {
-        return (
-          isUnrestrictedLevel(request.permissionLevel) ||
-          (request.orchestrationSession !== undefined && request.orchestrationSession !== 'off')
-        )
+        return true
       }
       return (
         hasOnDemand ||
@@ -291,19 +274,16 @@ export class UtilityOrchestrationServiceTurnRuntime {
         buildUtilityGatewayScript(initialGatewayTools(gatewayTools))
       )
     )
+    // The env launcher a harness hook rewrites a ruled command into. It carries the
+    // same turn token the gateway script does and is removed with it.
+    await this.host.storage.writeRaw(
+      envLauncherScriptPath(id),
+      agentEnvLauncherScript(bridgeUrl, token)
+    )
     this.host.turns.set(id, { state, scriptPath, token })
     this.host.turnIdsByToken.set(token, id)
 
     const gateway = gatewayUtility(request, this.host.storage.resolve(scriptPath), bridgeUrl, token)
-    // A real project thread (the same turns that may create the thread's own
-    // engineering artifacts) that is neither in full access nor in an @cio-hey
-    // session does not receive the app-control or workstation tools. It is still
-    // told they exist, so it asks the user to tag it instead of working around
-    // them.
-    const sessionToolsAskRequired =
-      request.artifactTools === true &&
-      !isUnrestrictedLevel(request.permissionLevel) &&
-      (request.orchestrationSession === undefined || request.orchestrationSession === 'off')
     // One batching contract, worded for the tool surface this harness actually
     // has: naming code mode to a harness without a script runner is a rule the
     // model cannot follow, and every per-item call it then makes re-reads the
@@ -314,28 +294,19 @@ export class UtilityOrchestrationServiceTurnRuntime {
       gatewayBatchingInstruction(codeMode),
       gatewayPerItemInstruction(codeMode),
       `App-managed utilities are available as first-class tools in this session: call ${UTILITY_SEARCH_TOOL_NAME} to search, ${UTILITY_ACTIVATE_TOOL_NAME} to activate, and ${UTILITY_INVOKE_TOOL_NAME} to invoke. The tools hold the turn-scoped gateway credentials internally   never call the gateway through the shell, and never print or persist tokens.`,
+      `Values from a project env file that carries an inject rule are never in your own shell. When a command needs them and fails for lack of them, run it with ${ENV_RUN_TOOL_NAME} through cio:gateway: the app runs it with those values and returns its output with each value redacted.`,
       `Never ask the user to paste a secret into chat. When you need one (an API key, token, or password), call ${ASK_SECRET_TOOL_NAME} with one entry per secret and a short title; you receive the environment variable name   and, for a value you interpolate in a shell command, a 0600 secret_path you read with \`"$(cat secret_path)"\`   never the value itself.`,
       'A project env file line written as `NAME=cio://<ref>` is a value the app already exports into your shell as `$NAME`: reference `$NAME` in the command that needs it, never resolve, print or ask for it again.',
       `When a needed capability is missing, check first whether your own tools already cover the work: text, code, SVG and HTML are yours to author, and a missing generator is not a missing capability when the request is vector or written work. That covers documents and assets only: an interface, a screen, a prototype or a set of design variations is not one of them and is never hand-written here, it is designed in the app's design session. Only what you genuinely cannot produce yourself earns an installation card: load ${UTILITY_SUGGEST_TOOL_NAME} through cio:gateway and offer it. Claim it is connected only after accepted. Keep credentials out of bundles and collect them with ${ASK_SECRET_TOOL_NAME}.`,
       `Read-only app diagnostics are available with ${UTILITY_DIAGNOSTICS_TOOL_NAME} (lookup_thread, search_threads, list_groups, read_messages, read_log, list_schema, query_sql). When the user reports a problem with the app, a thread, an assistant, or a log line, look the evidence up yourself with it instead of asking them to re-send the request with a tag: it reads threads across projects, mirrored conversation pages, log tails, the app schema, and read-only SELECTs, and it never writes, deletes, or reconfigures anything.`,
       ...(gatewayTools.some(({ name }) => isPawnTool(name))
         ? [
-            `A pawn agent (${PAWN_AGENT_TOOL_NAME}) is an independent worker thread that answers only to you: it is how you do real work without spending your own context. Spawn one for a long implementation, a broad refactor, independent verification, or research that would otherwise flood this conversation, and give it the complete task, the files it owns, and how to check its own work. It runs on the user's pawn default model when one is configured, otherwise on your model at the lowest thinking level, and it never commits: read its report, inspect the files it touched, and commit them yourself. You keep directing it: when the user corrects or redirects a pawn's work, call the tool again with that pawn's pawn_id and their instruction, and it reaches the work in progress instead of starting over. Do not spawn a second pawn to change direction. It is not extra sub-agent capacity: ${CIO_SPAWN_AGENT_TOOL_NAME} runs at most four workers at once, so a pawn is the way past that ceiling only when the work genuinely needs five or more worker runs in flight at the same time and waiting for a free slot would stall it, or when the user explicitly asks for pawns   and then it is one pawn carrying the overflow, never a fan-out of pawns you decided on yourself.`
+            `A pawn agent (${PAWN_AGENT_TOOL_NAME}) is an independent worker thread that answers only to you: it is how you do real work without spending your own context. Spawn one for a long implementation, a broad refactor, independent verification, or research that would otherwise flood this conversation, and give it the complete task, the files it owns, and how to check its own work. With nothing named it inherits you exactly   your harness, your account, your model, your Oven   at the lowest thinking level and the app default permission tier, and it does not commit: when creating these types of agents, they are not to commit, you are the one to validate and commit their work; but do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. Read its report, inspect the files it touched, and commit them yourself: commit only the paths it reported, by name, and never with git add -A or git commit -a. Name harnessId, providerId and modelId to run it on another harness, accountId to use another account of the same harness, ovenId to run it on another machine, and permissionLevel to let it run unsupervised when the user said so: a pawn is a real thread, so a worker on another harness or another Oven is simply a thread opened there, and its report reaches you the same way. Prefer ${CIO_SPAWN_AGENT_TOOL_NAME} when the work needs the same harness and the same account and fits inside its four-worker cap, because that worker stays nested in this harness; reach for a pawn when you need another harness, another account, another Oven, or more runs in flight than the cap allows. Pawns run in batches: four working at a time on one account is the recommended batch and not a cap, so a larger plan spawns its first four, reads their reports, and then starts the next four, spreading the work across accounts with accountId when one account is already carrying four. You keep directing it: when the user corrects or redirects a pawn's work, call the tool again with that pawn's pawn_id and their instruction, and it reaches the work in progress instead of starting over. Do not spawn a second pawn to change direction.`
           ]
         : []),
       ...(gatewayTools.some(({ name }) => isEngineeringTool(name))
         ? [
             `Brainstorm, PRD, Spec, Assignment and Achievement are artifact tools you turn on yourself: discover the matching cio_create_* schema through cio:gateway and invoke it in the same turn the user explicitly asks for that artifact by name. Brainstorm or "explore this idea" -> cio_create_brainstorm; product requirements or PRD -> cio_create_prd; spec or specification -> cio_create_spec; split this into tasks or assign workers/agents -> cio_create_assignment; "keep going until it works" or "do this until the goal is reached" -> cio_create_achievement. A plan is not a spec: when the user asks for a plan, a checklist, an approach or the steps, write that plan yourself in prose or a markdown file and do the work. Never convert a plan request into a stage, never pick a stage because the work is large or multi-step, and never ask the user to enable a stage they did not name. Ask once whether they want independently promptable Assignment workers or inline sub-agents when that preference is unknown.`
-          ]
-        : []),
-      ...(sessionToolsAskRequired
-        ? [
-            `You can read and drive the app itself (its panels, settings, git and cloud deployments) with ${APP_CONTROL_CATALOG_TOOL_NAME} and ${APP_CONTROL_CALL_TOOL_NAME}. This thread is not running in full access and no @cio-hey session is open, so those tools are not in your tool list. When the task needs them, say so and ask the user to tag their next message with @cio-hey, or to switch the thread to full access. Do not try to reach the app's channels another way.`
-          ]
-        : []),
-      ...(sessionToolsAskRequired
-        ? [
-            `You can read the workstation and dispatch real work onto a chosen machine with ${ORCHESTRATION_TARGETS_TOOL_NAME}, ${ORCHESTRATION_DISPATCH_TOOL_NAME} and ${ORCHESTRATION_STATUS_TOOL_NAME}. This thread is not running in full access and no @cio-hey session is open, so those tools are not in your tool list. When the task needs them, say so and ask the user to tag their next message with @cio-hey, or to switch the thread to full access. Do not dispatch work another way.`
           ]
         : []),
       ...(hasScopeCapability
@@ -386,6 +357,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
               ' and its id, no re-activation needed. If context compaction dropped its capability docs, re-list them with ' +
               UTILITY_DOCS_TOOL_NAME +
               ' (accepts only the utility id). MCP clients are reconnected per turn as needed, so direct reuse costs nothing until you actually invoke.',
+            'A result larger than the character budget (15000 by default) arrives as page 1 of N, behind a header naming the tool, the page and how many there are, the charSize in force, the characters returned, the characters left and a pageRef. Read the rest with {page, pageRef} on the same tool: that reads what the app already holds rather than running the tool again, so a page never repeats a mutation, and the reference keeps working in later turns of this thread. When you need the whole payload at once, pass charSize (up to 200000) on the call itself instead of paging.',
             ...(state.bank.size > 0
               ? [
                   `Thread utilities bank (registered in earlier turns; invoke directly with ${UTILITY_INVOKE_TOOL_NAME}): ${[
@@ -479,6 +451,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
     // daemon is stopped here once nothing needs it any more.
     await this.host.cuaBridge.releaseDaemonClaim(turn.state.id)
     await this.host.storage.remove(turn.scriptPath)
+    await this.host.storage.remove(envLauncherScriptPath(id)).catch(() => undefined)
     await this.host.units['orchestration'].audit(turn.state, 'turn.cleaned', {
       activatedUtilityIds: [...turn.state.activated.keys()]
     })

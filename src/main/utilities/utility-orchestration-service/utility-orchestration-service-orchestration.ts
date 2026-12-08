@@ -25,8 +25,20 @@ import {
   PROCESS_LIST_TOOL_NAME,
   PROCESS_START_TOOL_NAME,
   PROCESS_STOP_TOOL_NAME,
-  SESSION_ENVIRONMENT_ROUTE
+  SESSION_ENVIRONMENT_ROUTE,
+  ENV_PROBE_ROUTE,
+  ENV_RUN_ROUTE,
+  ENV_RUN_TOOL_NAME
 } from '../../../lib/gateway-tools'
+import {
+  addedEnvironment,
+  runAgentEnvCommand,
+  streamAgentEnvRun
+} from '../../secrets/agent-env-run'
+import { buildProcessEnvironmentAsync } from '../../drivers/cli-environment'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { agentEnvRunCommand } from '../../secrets/agent-env-launcher'
+import { envLauncherScriptPath } from '../utility-orchestration/utility-gateway-scripts'
 import {
   ORCHESTRATION_ANSWER_TOOL_NAME,
   ORCHESTRATION_DISPATCH_TOOL_NAME,
@@ -55,13 +67,18 @@ import {
 } from '../../../lib/engineering-tools'
 import { PAWN_AGENT_TOOL_NAME } from '../../../lib/pawn-tools'
 import { EXT_SIMULATION_TOOL_NAME } from '../../../lib/simulation-tools'
-import { NO_EXPERTS, type EffectiveExperts } from '../../../lib/experts'
 import { currentWorkRoot, currentWorkRoots } from '../../design/work-roots-state'
 import { gatewayStructuredResult } from '../../../lib/image-payload'
 import {
   budgetGatewayOutput,
   type GatewayOutputMeasurement
 } from '../utility-orchestration/utility-gateway-output'
+import {
+  GatewayPageStore,
+  heldPageResult,
+  pageOversizedResult,
+  readPageRequest
+} from '../utility-orchestration/utility-gateway-pager'
 import { acquireCuaSnapshotLease } from '../cua-snapshot-lease'
 import {
   cuaRefusal,
@@ -69,7 +86,6 @@ import {
   reanchorCuaAction,
   type CuaSnapshotView
 } from '../../../lib/cua-driver'
-import type { ExpertSettingsService } from '../../design/expert-settings-service'
 import { ThreadRepo } from '../../database/repositories/thread-repo'
 import { DesignRepo } from '../../database/repositories/design-repo'
 import { ProjectRepo } from '../../database/repositories/project-repo'
@@ -128,6 +144,17 @@ export class UtilityOrchestrationServiceOrchestration {
    * proof dies with the turn that produced it.
    */
   private readonly rosterReadTurns = new WeakSet<TurnState>()
+
+  /**
+   * The payloads held for paging.
+   *
+   * One store for the app rather than one per turn: a page is usually asked for
+   * after time has passed, and a reference that died with its turn would refuse
+   * exactly the read it was made for. The store bounds itself by document count
+   * and total characters, and refuses a reference outside the thread it was held
+   * for.
+   */
+  private readonly pagedText = new GatewayPageStore()
 
   constructor(private readonly host: UtilityOrchestrationService) {}
 
@@ -207,6 +234,8 @@ export class UtilityOrchestrationServiceOrchestration {
         return (state, input) => this.host.units['processes'].run(state, input, 'stop')
       case ASK_SECRET_TOOL_NAME:
         return (state, input) => this.askSecret(state, input)
+      case ENV_RUN_TOOL_NAME:
+        return (state, input) => this.envRunTool(state, input)
       case UTILITY_SUGGEST_TOOL_NAME:
         return (state, input) => this.host.units['capability-invoke'].suggestUtility(state, input)
       case ORCHESTRATION_TARGETS_TOOL_NAME:
@@ -263,17 +292,6 @@ export class UtilityOrchestrationServiceOrchestration {
    */
   setAuthoredWorkSessionRecorder(recorder: AuthoredWorkSessionRecorder | null): void {
     this.host.authoredWorkSessionRecorder = recorder
-  }
-
-  /**
-   * Register the service that owns what a thread decided about its experts.
-   *
-   * The playbook names the models the user staffed, so a thread whose experts are
-   * muted has to be described by the same policy that refuses `delegate`, or a
-   * session would be offered a delegation it cannot make.
-   */
-  setExpertSettings(settings: ExpertSettingsService | null): void {
-    this.host.expertSettings = settings
   }
 
   /**
@@ -736,18 +754,157 @@ export class UtilityOrchestrationServiceOrchestration {
    * the model through the files it reads, never through this response.
    */
   private async sessionEnvironment(
-    state: TurnState
+    state: TurnState,
+    input?: unknown
   ): Promise<{ environment: Record<string, string> }> {
     const executor = this.host.sessionEnvironmentExecutor
     if (!executor) return { environment: {} }
+    const body =
+      typeof input === 'object' && input !== null && !Array.isArray(input)
+        ? (input as Record<string, unknown>)
+        : {}
+    const cwd = typeof body['cwd'] === 'string' && body['cwd'] ? body['cwd'] : undefined
+    const command =
+      typeof body['command'] === 'string' && body['command'] ? body['command'] : undefined
     const environment = await executor({
       projectId: state.request.projectId,
       threadId: state.request.threadId,
       projectPath: state.request.projectPath,
       sessionId: state.request.sessionId,
-      harnessId: state.request.harnessId
+      harnessId: state.request.harnessId,
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(command === undefined ? {} : { command }),
+      // This answer lands in a process the agent reads, so a ruled value never
+      // rides it: a command that needs one is run by the app instead.
+      withholdRuled: true
     })
     return { environment }
+  }
+
+  /**
+   * The values one command adds over the agent session's own environment.
+   *
+   * Both answers come from the same executor, so the difference is exactly what
+   * the command's inject rule admits and the session was never given.
+   */
+  private async commandAdditions(
+    state: TurnState,
+    input: unknown
+  ): Promise<{
+    added: Record<string, string>
+    withheld: Record<string, string>
+    cwd: string
+    command: string
+  } | null> {
+    const executor = this.host.sessionEnvironmentExecutor
+    if (!executor) return null
+    const body =
+      typeof input === 'object' && input !== null && !Array.isArray(input)
+        ? (input as Record<string, unknown>)
+        : {}
+    const command = typeof body['command'] === 'string' ? body['command'] : ''
+    const cwd =
+      typeof body['cwd'] === 'string' && body['cwd'] ? body['cwd'] : state.request.projectPath
+    if (!command) return null
+    const context = {
+      projectId: state.request.projectId,
+      threadId: state.request.threadId,
+      projectPath: state.request.projectPath,
+      sessionId: state.request.sessionId,
+      harnessId: state.request.harnessId
+    }
+    // The same command resolved with and without its ruled files: the difference
+    // is exactly what its rule admits and the agent's own shell never holds.
+    const [withheld, admitted] = await Promise.all([
+      executor({ ...context, cwd, command, withholdRuled: true }),
+      executor({ ...context, cwd, command })
+    ])
+    return { added: addedEnvironment(admitted, withheld), withheld, cwd, command }
+  }
+
+  /**
+   * Whether one command needs the app to run it, and the line to run instead.
+   *
+   * Never returns a value. Windows has no POSIX shell to rewrite into, so there a
+   * ruled value simply never reaches an agent's shell.
+   */
+  private async envProbe(
+    state: TurnState,
+    input: unknown
+  ): Promise<{ inject: boolean; command?: string }> {
+    if (process.platform === 'win32') return { inject: false }
+    const additions = await this.commandAdditions(state, input)
+    if (!additions || Object.keys(additions.added).length === 0) return { inject: false }
+    const launcher = this.host.storage.resolve(envLauncherScriptPath(state.id))
+    return { inject: true, command: agentEnvRunCommand(launcher, additions.command) }
+  }
+
+  /**
+   * The `cio_env_run` tool: one command run to completion, redacted.
+   *
+   * The directory has to stay inside the project, the way the process tool's does:
+   * it decides which env file applies, and a path outside reaches none of them.
+   */
+  private async envRunTool(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
+    if (process.platform === 'win32') {
+      throw new Error('Running a command with ruled env values is not supported on Windows')
+    }
+    const root = state.request.projectPath
+    const requested = typeof input['cwd'] === 'string' && input['cwd'] ? input['cwd'] : root
+    const cwd = resolve(root, requested)
+    const inside = relative(root, cwd)
+    if (inside.startsWith('..') || isAbsolute(inside)) {
+      throw new Error('The working directory must stay inside the project')
+    }
+    const additions = await this.commandAdditions(state, { command: input['command'], cwd })
+    if (!additions) throw new Error('No command to run')
+    const seconds = typeof input['timeout_seconds'] === 'number' ? input['timeout_seconds'] : 600
+    const timeoutMs = Math.min(Math.max(seconds, 1), 600) * 1000
+    const base = await buildProcessEnvironmentAsync()
+    const baseEnvironment: Record<string, string> = {}
+    for (const [name, value] of Object.entries(base)) {
+      if (typeof value === 'string') baseEnvironment[name] = value
+    }
+    const result = await runAgentEnvCommand(
+      {
+        command: additions.command,
+        cwd: additions.cwd,
+        baseEnvironment: { ...baseEnvironment, ...additions.withheld },
+        injected: additions.added
+      },
+      timeoutMs
+    )
+    return {
+      ...result,
+      // Names only, so the agent can tell the rule applied without seeing a value.
+      injected: Object.keys(additions.added).sort()
+    }
+  }
+
+  /** Run one command with its admitted values, streaming redacted output. */
+  private async envRun(state: TurnState, input: unknown, response: ServerResponse): Promise<void> {
+    const additions = await this.commandAdditions(state, input)
+    if (!additions) {
+      this.respond(response, 400, { error: 'No command to run' })
+      return
+    }
+    const body = input as Record<string, unknown>
+    const raw = body['env']
+    const baseEnvironment: Record<string, string> = {}
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+      for (const [name, value] of Object.entries(raw)) {
+        if (typeof value === 'string') baseEnvironment[name] = value
+      }
+    }
+    streamAgentEnvRun(
+      {
+        command: additions.command,
+        cwd: additions.cwd,
+        baseEnvironment,
+        injected: additions.added
+      },
+      response
+    )
   }
 
   async handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -762,7 +919,22 @@ export class UtilityOrchestrationServiceOrchestration {
       }
       const input = await readJsonBody(request)
       if (request.url === SESSION_ENVIRONMENT_ROUTE) {
-        this.respond(response, 200, await this.sessionEnvironment(state))
+        // Only Pi applies values to its own process through this route. Every
+        // other harness's agent can read the turn token, so the route answering
+        // it would hand a ruled value to the agent in plain text.
+        if (state.request.harnessId !== 'pi') {
+          this.respond(response, 404, { error: 'Not found' })
+          return
+        }
+        this.respond(response, 200, await this.sessionEnvironment(state, input))
+        return
+      }
+      if (request.url === ENV_PROBE_ROUTE) {
+        this.respond(response, 200, await this.envProbe(state, input))
+        return
+      }
+      if (request.url === ENV_RUN_ROUTE) {
+        await this.envRun(state, input, response)
         return
       }
       const handler = this.host.bridgeHandlers.get(request.url)
@@ -792,7 +964,10 @@ export class UtilityOrchestrationServiceOrchestration {
   async callRouteForTurn(turnId: string, route: string, input: unknown): Promise<unknown> {
     const state = this.host.turns.get(turnId)?.state
     if (!state) throw new Error('This turn is no longer active')
-    if (route === SESSION_ENVIRONMENT_ROUTE) return this.sessionEnvironment(state)
+    if (route === SESSION_ENVIRONMENT_ROUTE) {
+      if (state.request.harnessId !== 'pi') throw new Error(`The gateway has no route ${route}`)
+      return this.sessionEnvironment(state, input)
+    }
     const handler = this.host.bridgeHandlers.get(route)
     if (!handler) throw new Error(`The gateway has no route ${route}`)
     const direct = GATEWAY_TOOLS.find((tool) => tool.route === route)
@@ -802,18 +977,39 @@ export class UtilityOrchestrationServiceOrchestration {
       typeof input === 'object' && input !== null && !Array.isArray(input)
         ? (input as Record<string, unknown>)
         : {}
-    const result = await handler(state, body)
+    // The pager fields belong to the gateway, never to the tool: they are read
+    // here and stripped, so a utility never receives an argument its schema does
+    // not declare.
+    const { request: page, rest } = readPageRequest(body)
+    if (page.pageRef !== null) {
+      const held = this.pagedText.read(state.request.threadId, page.pageRef)
+      if (!held)
+        throw new Error(
+          'That page reference is not held any more, or belongs to another thread. Call the tool again for a new first page.'
+        )
+      // A later page is a read, never a second dispatch: a preview, a checkpoint
+      // or any other mutation must not run again because its answer was long.
+      return heldPageResult(held, page)
+    }
+    const result = await handler(state, rest)
     // A tool that declares an output schema is answered with the payload both
     // ways: content parts for a model, the same data for a script. Every other
     // route keeps the exact body it has always returned.
+    const shaped = this.host.structuredRoutes.has(route) ? gatewayStructuredResult(result) : result
+    const presented = pageOversizedResult(
+      shaped,
+      state.request.threadId,
+      direct.name,
+      page,
+      this.pagedText
+    )
     let measurement: GatewayOutputMeasurement | undefined
-    const prepared = await budgetGatewayOutput(
-      this.host.structuredRoutes.has(route) ? gatewayStructuredResult(result) : result,
-      state.request.projectPath,
-      (value) => {
+    const prepared = await budgetGatewayOutput(presented, state.request.projectPath, {
+      limit: page.charSize,
+      observe: (value) => {
         measurement = value
       }
-    )
+    })
     if (measurement) {
       await this.audit(state, 'gateway.output_budgeted', {
         ...measurement,
@@ -968,15 +1164,14 @@ export class UtilityOrchestrationServiceOrchestration {
 
   /**
    * The design capability's playbook, with the external-asset paragraph rebuilt
-   * from the current settings policy and the delegation section rebuilt from the
-   * experts this thread may use.
+   * from the current settings policy.
    *
    * Resolved rather than seeded because both facts are user settings: the CDN
-   * allowlist decides which hosts will actually load, and the experts decide which
-   * models a design turn is allowed to delegate to, and whether it may at all.
-   * All paths that hand the playbook to a model   activation, the promotion a
-   * `@cio-design` session performs at turn start, and a post-compaction docs
-   * re-dump   come through here, so they cannot disagree.
+   * allowlist decides which hosts will actually load, and the work roots say
+   * where a design or a composition is written. All paths that hand the playbook
+   * to a model   activation, the promotion a `@cio-design` session performs at
+   * turn start, and a post-compaction docs re-dump   come through here, so they
+   * cannot disagree.
    */
   async workContext(
     threadId: string
@@ -990,18 +1185,6 @@ export class UtilityOrchestrationServiceOrchestration {
         ? `\nThe current ${current.kind} is in ${JSON.stringify(current.directory)}. Continue editing this folder. An individual save-path change affects only this folder. The project save root controls new work. Use the current recorded path rather than paths in older messages.\n`
         : ''
     }
-  }
-
-  /**
-   * The experts a thread's session may delegate to.
-   *
-   * The expert settings service owns the decision, so a service graph that has
-   * not wired one reads as "nothing is staffed", which is the honest answer for a
-   * deployment without the design capability rather than a promise the app cannot
-   * keep.
-   */
-  async expertsForThread(threadId: string): Promise<EffectiveExperts> {
-    return this.host.expertSettings ? this.host.expertSettings.effectiveFor(threadId) : NO_EXPERTS
   }
 
   /** Build the capability payload (tools, operations, or instructions) that

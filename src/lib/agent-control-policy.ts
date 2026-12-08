@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 /** Shared by local prompts, remote Oven prompts, and utility capability guidance. */
 export const BACKGROUND_AGENT_CONTROL_INSTRUCTION = [
   'BACKGROUND-FIRST AGENT CONTROL:',
@@ -71,7 +73,7 @@ export function unmanagedProcessKillReason(
   if (!command.trim()) return null
 
   const refused =
-    'Not executed: stopping a process from a shell command is refused in every form (by pid, port, name, signal or pattern, or by an interpreter, a script, or a nested shell that does it), because the command cannot prove it started that process and another project or the user may own it. CodeInOven owns process lifecycle: a process this session started is stopped by pid through the app with cio_process_stop, after listing your own with cio_process_list, and anything else is left running. If a port is busy, start your own server on another port. If a process must go, report it instead of guessing.'
+    'Not executed: stopping a process from a shell command is refused in every form (by pid, port, name, signal or pattern, or by an interpreter, a script, or a nested shell that does it), because the command cannot prove it started that process and another project or the user may own it. CodeInOven owns process lifecycle: call cio_process_list directly to see the processes this thread owns (it is an app tool, not a utility, so cio_util_find never lists it and it needs no activation), then call cio_process_stop with the pid you own, including a server you backgrounded from your own shell: it carries this session, so the app can prove it is yours. Start the next long-running command with cio_process_start instead of backgrounding it. Anything you do not own is left running: say which pid and port it is instead of guessing. If a port is busy, start your own server on another port.'
 
   /** Programs that terminate a process. `kill.exe` and friends reduce to these. */
   const stopPrograms = new Set([
@@ -187,20 +189,10 @@ export function unmanagedProcessKillReason(
     ) {
       return null
     }
-    const moduleProcess = (
-      globalThis as {
-        process?: { getBuiltinModule?: (specifier: string) => unknown; cwd?: () => string }
-      }
-    ).process
-    const fsModule = moduleProcess?.getBuiltinModule?.('node:fs')
-    const readFileSync = (
-      fsModule as { readFileSync?: (target: string, encoding: string) => string } | undefined
-    )?.readFileSync
-    if (!readFileSync) return null
-    const candidates = [path, `${moduleProcess?.cwd?.() ?? '.'}/${path}`]
+    const candidates = [path, `${process.cwd()}/${path}`]
     for (const candidate of candidates) {
       try {
-        return String(readFileSync.call(fsModule, candidate, 'utf8')).slice(0, 200_000)
+        return String(readFileSync(candidate, 'utf8')).slice(0, 200_000)
       } catch {
         // A path this process cannot read cannot be executed by it either.
       }
@@ -443,7 +435,7 @@ export function unmanagedProcessKillReason(
 export function unmanagedBrowserShellReason(
   toolName: string,
   input: Record<string, unknown>,
-  options?: { threadBrowserAvailable?: boolean }
+  options?: { threadBrowserAvailable?: boolean; cwd?: string }
 ): string | null {
   if (!['bash', 'powershell', 'cmd'].includes(toolName)) return null
   const command = typeof input['command'] === 'string' ? input['command'] : ''
@@ -457,7 +449,20 @@ export function unmanagedBrowserShellReason(
   if (!threadBrowserAvailable) return null
 
   const refused =
-    'Not executed: launching your own browser is refused while this thread has its in-app browser, which is the only browser that shows the page the app is serving, in the tab the user can watch. Use it first: find it with cio_util_find (query "browser"), activate it with cio_util_init, and drive the page with its operations   open a tab, navigate, read the console, click, type, and take a screenshot. Only when that browser genuinely cannot serve this thread may you fall back to a headless browser, and the app allows the fallback itself (an Oven thread, where the browser tab belongs to this machine, is already allowed). When you are refused here, that means the app has not marked this thread unavailable: use the in-app browser, or say what it could not do and report the check you could not run. A binary that happens to be on disk is not permission to use it.'
+    'Not executed: launching your own browser is refused while this thread has its in-app browser, which is the only browser that shows the page the app is serving, in the tab the user can watch. It is already installed, so do not search for it: call cio_util_init with utility_id "cio:browser" and drive the page with its operations   open, navigate, reload, run (a whole flow in one call), snapshot, query, screenshot, console, click, type, press, select, check, mouse, drag, scroll, viewport, upload, evaluate, wait. Only when that browser genuinely cannot serve this thread may you fall back to a headless browser, and the app allows the fallback itself (an Oven thread, where the browser tab belongs to this machine, is already allowed). When you are refused here, the app has not marked this thread unavailable: use the in-app browser, or say what it could not do and report the check you could not run. A binary that happens to be on disk is not permission to use it.'
+
+  /**
+   * A refusal for the step before the launch: looking for a browser on the
+   * machine.
+   *
+   * This is the message an agent reads when it tries to answer "is there a
+   * browser here?" with `ls /Applications` or `which chrome`. It leads with the
+   * rule the agent skipped, because the claim that follows such a lookup ("no
+   * browser automation") is the expensive mistake: it costs a whole feature its
+   * verification while the browser was one gateway call away.
+   */
+  const refusedLookup =
+    'Not executed: this command looks for a browser on this machine, and that is not where the answer is. This app hosts the in-app browser itself, so it is already installed: call cio_util_find whenever you are unsure whether a capability exists, then cio_util_init with utility_id "cio:browser" and drive the page in the tab the user can watch (open, navigate, reload, run, snapshot, query, screenshot, console, click, type, press, select, check, scroll, viewport, upload, evaluate, wait). An empty directory listing is not evidence that there is no browser, only that you looked in the wrong place, and it is never a reason to report that the session cannot test a page. Before you reach outside the app for any tool, package or binary, search the utility gateway first: only a cio_util_find result whose notFound is true says a capability does not exist here.'
 
   /** Programs that are a browser, or a launcher that drives one. */
   const browserPrograms = new Set([
@@ -541,6 +546,50 @@ export function unmanagedBrowserShellReason(
     /(?:^|[\s;&|])(?:rg|grep|ag|ack|git|ls|cat|find|head|tail|wc|stat|file|readlink|realpath)\b/u
   if (browserPath.test(command) && !readOnlyPrograms.test(command)) return refused
 
+  /**
+   * The characters a shell needs a backslash in front of.
+   *
+   * A backslash is only an escape before one of these. Reading it as an escape
+   * everywhere ate the separators of a Windows path, so `node C:\work\boot.mjs`
+   * reached the script check below as `C:workboot.mjs`, found no file, and the
+   * launch the check exists to catch went through.
+   */
+  /**
+   * A lookup for a browser on this machine, which is the step that produces a
+   * false "there is no browser" before any launch is ever attempted.
+   *
+   * The launch block above answers an agent that already holds a browser. It
+   * cannot answer the failure this rule exists for: an agent lists
+   * /Applications and node_modules, finds nothing, and reports that the session
+   * has no browser while the app hosts one. So a browser named in the same
+   * command as a lookup over somewhere browsers get installed is refused, and
+   * nothing else is: `ls src/lib/browser` and `find . -name playwright.config.ts`
+   * read a project, not the machine, and still run.
+   */
+  const lookupProgram = /(?:^|[\s;&|(])(?:which|whereis|type|mdfind|locate)\s/iu
+  const listingProgram = /(?:^|[\s;&|(])(?:ls|dir|find|stat|test|\[)\s/iu
+  const installedPlaces =
+    /(?:\/Applications|Program Files(?: \(x86\))?|\/usr\/(?:local\/)?bin|\/opt\b|\/snap\/|node_modules|ms-playwright|\.cache\/|(?:^|[\s;&|'"])~(?=\/|[\s;&|'"]|$)|(?:^|[\s;&|'"=])\$HOME\b)/iu
+  const registryLookup =
+    /(?:^|[\s;&|])(?:brew\s+(?:list|ls|info|search)|npm\s+(?:ls|list)|bun\s+pm\s+ls|pnpm\s+(?:ls|list)|yarn\s+list|pip3?\s+(?:show|list)|dpkg\s+-l)\b/iu
+  const capabilityAcquisition =
+    /(?:^|[\s;&|])(?:brew\s+(?:install|reinstall)|apt(?:-get)?\s+install|yum\s+install|dnf\s+install|pacman\s+-S|snap\s+install|winget\s+install|choco\s+install|cargo\s+install|pip3?\s+install)\s/iu
+  /** A browser as a program or a package, never as a file inside a project. */
+  const browserToken =
+    /\b(?:google[- ]?chrome|chrome|chromium|chrome-headless-shell|headless[-_]shell|microsoft[- ]?edge|msedge|playwright(?:-core)?|@playwright\/test|puppeteer(?:-core)?|webkit|firefox|chromedriver|geckodriver|safaridriver)\b/iu
+  /** A file named after a browser is a project artifact, not the browser. */
+  const withoutFileNames = command.replace(/[^\s"'`|;&()<>]*\.[\w-]{1,5}\b/gu, ' ')
+  const namesBrowser = browserPath.test(command) || browserToken.test(withoutFileNames)
+  if (namesBrowser) {
+    const namesProgram = browserToken.test(withoutFileNames)
+    if (lookupProgram.test(command) && namesProgram) return refusedLookup
+    if (listingProgram.test(command) && installedPlaces.test(command)) return refusedLookup
+    if (registryLookup.test(command)) return refusedLookup
+    if (namesProgram && capabilityAcquisition.test(command)) return refusedLookup
+  }
+
+  const escapedByBackslash = /^["'`\s;&|()<>]$/u
+
   /** Split a command into words, remembering whether a word was quoted. */
   const tokenize = (text: string): { words: string[]; quoted: boolean[] }[] => {
     const commands: { words: string[]; quoted: boolean[] }[] = []
@@ -565,14 +614,20 @@ export function unmanagedBrowserShellReason(
       quoted = []
     }
     let escaped = false
-    for (const character of text) {
+    const characters = [...text]
+    for (let index = 0; index < characters.length; index++) {
+      const character = characters[index] ?? ''
       if (escaped) {
         word += character
         open = true
         escaped = false
         continue
       }
-      if (character === '\\' && quote !== "'") {
+      if (
+        character === '\\' &&
+        quote !== "'" &&
+        escapedByBackslash.test(characters[index + 1] ?? '')
+      ) {
         escaped = true
         continue
       }
@@ -610,25 +665,26 @@ export function unmanagedBrowserShellReason(
     return commands
   }
 
-  /** A file an executor was handed, read only when it is a real path. */
+  /**
+   * A file an executor was handed, read only when it is a real path.
+   *
+   * This is the check that catches the launch a command hides: a model that
+   * cannot get `npx playwright` past the gate writes `.cio/tmp/boot.mjs` and
+   * runs `node` on it. Reading it is therefore not optional, and the read is a
+   * plain `readFileSync` from the module's own import rather than a lookup on
+   * `process`: when the lookup quietly answered nothing, the guard let the
+   * launch through and the model looked obedient for the rest of the turn.
+   */
   const readScript = (candidate: string): string | null => {
     if (!candidate || /^[|&;<>]+$/u.test(candidate)) return null
     if (!/\.(?:[cm]?[jt]sx?|py|rb|pl|php|ps1)$/iu.test(candidate)) return null
-    const moduleProcess = (
-      globalThis as {
-        process?: { getBuiltinModule?: (specifier: string) => unknown; cwd?: () => string }
-      }
-    ).process
-    const fsModule = moduleProcess?.getBuiltinModule?.('node:fs')
-    const readFileSync = (
-      fsModule as { readFileSync?: (target: string, encoding: string) => string } | undefined
-    )?.readFileSync
-    if (!readFileSync) return null
-    const cwd = moduleProcess?.cwd?.() ?? '.'
-    const candidates = [candidate, `${cwd}/${candidate}`, `${cwd}\\${candidate}`]
+    const roots = [options?.cwd, process.cwd()].filter(
+      (root): root is string => typeof root === 'string' && root.length > 0
+    )
+    const candidates = [candidate, ...roots.map((root) => `${root}/${candidate}`)]
     for (const path of candidates) {
       try {
-        return readFileSync(path, 'utf8')
+        return String(readFileSync(path, 'utf8')).slice(0, 200_000)
       } catch {
         continue
       }

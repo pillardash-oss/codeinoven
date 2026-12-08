@@ -216,6 +216,288 @@ describe('permission policy', () => {
     })
   })
 
+  it('follows a literal variable assignment the way the shell does', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    // The staging idiom every agent writes: assign the scratch subdirectory,
+    // then work through it. Proving `.cio/tmp/stage` proves `"$S"`.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          'cd .cio/tmp && S=stage && rm -rf "$S" && mkdir -p "$S"/apps && cp -R ../../apps "$S"/apps ; rm -rf "$S"'
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // `$PWD` is the directory the chain is in at that point, so it cannot leave
+    // scratch by itself.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio/tmp/stage && rm -rf "$PWD"/build']
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // An assignment that points outside scratch proves nothing about the work
+    // that follows it.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio/tmp && S=/Users/me/Documents && rm -rf "$S"']
+      }).approved
+    ).toBe(false)
+    // A variable the chain never assigned, and command substitution, are still
+    // unreadable: those can name anything at the moment they run.
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['cd .cio/tmp && rm -rf "$NOPE"/x'] })
+        .approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['cd .cio/tmp && rm -rf "$(pwd)"/x'] })
+        .approved
+    ).toBe(false)
+  })
+
+  it('treats a package task run as the project’s own work, not a wrapper', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    // Staging a build in scratch and cleaning it up: the task is the project's
+    // own script, which Auto Review already runs without a card on its own.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          'cd .cio/tmp && S=stage && rm -rf "$S" && mkdir -p "$S" && cp -R ../../apps "$S"/ && (cd "$S" && bun run build 2>&1 | tail -8); rm -rf "$S"'
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['bun run build && rm -rf .cio/tmp/stage'] })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // Everything else an interpreter does is still a wrapper that disproves the
+    // chain: inline code, a script file, and a task that deletes outside.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ["cd .cio/tmp && rm -rf stage && bash -c 'rm -rf /'"]
+      }).approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio/tmp && rm -rf stage && bun .cio/tmp/stage/clean.ts']
+      }).approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio/tmp && bun run build && rm -rf /Users/me/Documents']
+      }).approved
+    ).toBe(false)
+  })
+
+  it('reads a destructive flag as belonging to its own command', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    // `--porcelain` on `git status` is not a recursive flag on the plain `rm -f`
+    // earlier in the same line, and a cleanup that cannot be proven is still
+    // not destructive work.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          'rm -f .cio/tmp/scan/* 2>/dev/null; for d in ats co; do rm -f .cio/tmp/scan/$d/* 2>/dev/null; done; git status --porcelain | head -5'
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // The same line with a real recursive delete still asks when the target is
+    // not something the policy can prove.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['rm -rf "$NOPE"/scan; git status --porcelain']
+      }).approved
+    ).toBe(false)
+  })
+
+  it('reads a delete on its own line as a destructive command', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    // A newline ends a command exactly as `;` does, so the delete on the second
+    // line is not part of the first line's arguments and still asks.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['echo start\nrm -rf /Users/me/Documents/notes']
+      })
+    ).toMatchObject({ decision: 'ask', risk: 'critical' })
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['cd /Users/me/Downloads\nrm -rf build'] })
+    ).toMatchObject({ decision: 'ask' })
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['echo start\ngit clean -fdx'] })
+    ).toMatchObject({ decision: 'ask' })
+    // The same delete separated by `;` asks the same way, so neither separator
+    // is a way around the card.
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['echo start; rm -rf build'] }).approved
+    ).toBe(false)
+    // A confined delete written across lines keeps its card too: the proof
+    // reads one command per line, so it proves nothing instead of guessing.
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['cd .cio/tmp\nrm -rf stage'] }).approved
+    ).toBe(false)
+  })
+
+  it('does not read a backtick inside single quotes as a substitution', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    // The backticks name text in a `sed` expression, not a command to run, so a
+    // chain that removes only its own scratch still proves.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ["cd .cio && rm -rf tmp/stage && sed -i 's/`a`/b/' plan.md"]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // Inside double quotes a backtick still substitutes, so nothing is proven.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio && rm -rf tmp/stage && echo "`date`"']
+      }).approved
+    ).toBe(false)
+    // A brace is live outside quotes, so brace expansion still keeps the card:
+    // `tmp/{..,..}` names a directory the static token never shows.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio && rm -rf tmp/{stage,other}']
+      }).approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ['cd .cio && rm -rf tmp/{..,x}']
+      }).approved
+    ).toBe(false)
+    // The same brace inside single quotes is a name, not an expansion.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ["cd .cio && rm -rf tmp/stage && echo '{a,b}'"]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+  })
+
+  it('reads a heredoc body as the data it is, unless the command can run it', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    // A note that quotes a delete as an example writes a file and removes
+    // nothing. Nothing in the chain can run the body, so it is data, absolute
+    // paths in it included.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          "cat > .cio/tmp/notes.md <<'EOF'\n- example: rm -rf /Users/me/Documents\nEOF\ngit status --porcelain"
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // A tab-terminated body (`<<-`) is read the same way.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          "cat > .cio/tmp/notes.md <<-'EOF'\nrm -rf /Users/me/Documents\n\tEOF\ngit status"
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // A delete the chain really runs still asks, body or no body.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ["rm -rf /Users/me/Documents; cat > .cio/tmp/notes.md <<'EOF'\n- one\nEOF"]
+      })
+    ).toMatchObject({ decision: 'ask', risk: 'critical' })
+    // Each way the body itself can become a program keeps the card: an
+    // interpreter, a script run by path, and a script-named operand.
+    for (const tail of ['sh .cio/tmp/notes.sh', './notes.mjs', 'node .cio/tmp/notes.js']) {
+      expect(
+        policy.evaluate({
+          permission: 'bash',
+          commands: [`cat > .cio/tmp/notes.sh <<'EOF'\nrm -rf /Users/me/Documents\nEOF\n${tail}`]
+        })
+      ).toMatchObject({ decision: 'ask' })
+    }
+    // A body piped into an interpreter is code, and an unterminated body is
+    // unreadable, so neither is dropped from the scan.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ["cat <<'EOF' | sh\nrm -rf /Users/me/Documents\nEOF"]
+      })
+    ).toMatchObject({ decision: 'ask' })
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: ["cat > .cio/tmp/notes.md <<'EOF'\nrm -rf /Users/me/Documents"]
+      })
+    ).toMatchObject({ decision: 'ask' })
+  })
+
+  it('proves a delete glob by the directory it enumerates', () => {
+    const scratch = resolve(projectRoot, '.cio')
+    const policy = new PermissionPolicy({
+      projectRoot,
+      mode: 'auto_review',
+      scratchPaths: [scratch]
+    })
+
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['rm -rf .cio/tmp/stage/packages/*/dist'] })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // A glob cannot climb out of the directory its prefix names, but a literal
+    // `..` would, and a pattern rooted outside scratch enumerates there.
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['rm -rf .cio/tmp/stage/*/../../src'] })
+        .approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['rm -rf /Users/me/project/*/dist'] })
+        .approved
+    ).toBe(false)
+  })
+
   it('still asks when a scratch-rooted request can leave scratch', () => {
     const scratch = resolve(projectRoot, '.cio')
     const policy = new PermissionPolicy({

@@ -35,6 +35,11 @@ export interface CioCleanupJob {
   status: JobStatus
   progress: CioCleanupProgress
   minimized: boolean
+  /**
+   * Whether the user sent this run to the background: the panel is closed and
+   * shows no chip while it sweeps, and the chip appears once it settles.
+   */
+  backgrounded: boolean
   startedAt: number
   finishedAt: number | null
 }
@@ -138,11 +143,16 @@ class CioCleanupStore {
   }
 
   minimize(id: string): void {
-    this.#patch(id, { minimized: true })
+    this.#patch(id, { minimized: true, backgrounded: false })
   }
 
   expand(id: string): void {
-    this.#patch(id, { minimized: false })
+    this.#patch(id, { minimized: false, backgrounded: false })
+  }
+
+  /** Close the panel without a chip; the chip appears once the run settles. */
+  background(id: string): void {
+    this.#patch(id, { minimized: false, backgrounded: true })
   }
 
   /** Dismiss a settled job. A running cleanup only ever minimizes. */
@@ -174,6 +184,7 @@ class CioCleanupStore {
           status: settled ? (progress.phase === 'failed' ? 'failed' : 'succeeded') : 'running',
           progress,
           minimized: false,
+          backgrounded: false,
           startedAt: progress.startedAt,
           finishedAt: settled ? (progress.finishedAt ?? Date.now()) : null
         }

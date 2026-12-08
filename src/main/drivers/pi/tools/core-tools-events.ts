@@ -116,29 +116,29 @@ export function piCoreToolsEventsSource(): string {
   // the list becomes truthful again, and reset by the next user prompt. An
   // aborted turn, a stopped session, and a run still waiting on sub-agents are
   // never continued from here.
-  pi.on('agent_before_settle', (event) => {
+  pi.on('agent_before_settle', async (event) => {
     if (!event || event.outcome !== 'completed') return undefined
     if (applyStopRequest()) return undefined
     if (hasRunningCioSubAgents()) return undefined
     if (event.context && event.context.canContinue === false) return undefined
     const unfinished = unfinishedCioTodos()
-    if (unfinished.length === 0) {
-      todoReconcileSpent = false
-      return undefined
+    if (unfinished.length > 0) {
+      if (todoReconcileSpent) return undefined
+      todoReconcileSpent = true
+      return {
+        entries: [
+          {
+            type: 'custom_message',
+            customType: '${CIO_TODO_RECONCILE_MESSAGE_TYPE}',
+            content: cioTodoReconcilePrompt(unfinished),
+            display: false
+          }
+        ],
+        continue: true
+      }
     }
-    if (todoReconcileSpent) return undefined
-    todoReconcileSpent = true
-    return {
-      entries: [
-        {
-          type: 'custom_message',
-          customType: '${CIO_TODO_RECONCILE_MESSAGE_TYPE}',
-          content: cioTodoReconcilePrompt(unfinished),
-          display: false
-        }
-      ],
-      continue: true
-    }
+    todoReconcileSpent = false
+    return undefined
   })
 
   // Turn-end guard: the primary must never finish its work while sub-agents
@@ -172,7 +172,7 @@ export function piCoreToolsEventsSource(): string {
             content:
               'Your turn ended while sub-agents are still running: ' +
               running.join(', ') +
-              '. Do not finish your work yet. Call ${CIO_AGENT_STATUS_TOOL_NAME} with wait:true (or omit agent_id to cover them all) to let them finish, read each finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids), and incorporate every result   successful or failed   before ending your turn. Sub-agents report the files they changed; you are responsible for committing approved work.',
+              '. Do not finish your work yet. Call ${CIO_AGENT_STATUS_TOOL_NAME} with wait:true (or omit agent_id to cover them all) to let them finish, read each finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME} (agent_ids), and incorporate every result   successful or failed   before ending your turn. When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. A worker reports the files it changed as uncommitted. Commit only the paths a worker reported, by name, and never with git add -A or git commit -a.',
             display: false
           },
           { triggerTurn: true }
@@ -187,23 +187,23 @@ export function piCoreToolsEventsSource(): string {
     // above, so a run that guard already nudged is never nudged twice, and an
     // aborted run is never defended with a fresh turn.
     if (event && event.aborted) return
-    if (unfinishedTodos.length === 0) {
-      todoReconcileSpent = false
+    if (unfinishedTodos.length > 0) {
+      if (todoReconcileSpent) return
+      if (!pi || typeof pi.sendMessage !== 'function') return
+      todoReconcileSpent = true
+      try {
+        void pi.sendMessage(
+          {
+            customType: '${CIO_TODO_RECONCILE_MESSAGE_TYPE}',
+            content: cioTodoReconcilePrompt(unfinishedTodos),
+            display: false
+          },
+          { triggerTurn: true }
+        )
+      } catch {}
       return
     }
-    if (todoReconcileSpent) return
-    if (!pi || typeof pi.sendMessage !== 'function') return
-    todoReconcileSpent = true
-    try {
-      void pi.sendMessage(
-        {
-          customType: '${CIO_TODO_RECONCILE_MESSAGE_TYPE}',
-          content: cioTodoReconcilePrompt(unfinishedTodos),
-          display: false
-        },
-        { triggerTurn: true }
-      )
-    } catch {}
+    todoReconcileSpent = false
   })
 
   // A new agent start is a new turn, never a continuation of a stop the user
@@ -215,7 +215,7 @@ export function piCoreToolsEventsSource(): string {
   // Deliver the CodeInOven-composed instructions as a real system-role field
   // instead of duplicating them inside every user turn's text (see
   // loadCioSystemPrompt above for why).
-  pi.on('before_agent_start', (event) => {
+  pi.on('before_agent_start', async (event) => {
     // A genuine user prompt begins a fresh task-list budget: the previous
     // turn's list is gone from the screen, and a reconciliation nudge may be
     // spent again. Pi 1.2 also fires this hook for custom-message runs; those
@@ -285,7 +285,7 @@ export function piCoreToolsEventsSource(): string {
     // A browser the agent launches itself is refused in every form, for the same
     // reason: the in-app browser is the only one that shows the page the app is
     // serving in the tab the user can watch. Never a card, so no tier approves it.
-    const browserBypass = unmanagedBrowserShellReason(event.toolName, input)
+    const browserBypass = unmanagedBrowserShellReason(event.toolName, input, { cwd: ctx.cwd })
     if (browserBypass) return { block: true, reason: browserBypass }
     // Same invariant for processes, in every form: no shell command may stop a
     // process by pid, port, name, pattern, signal, interpreter or script, since

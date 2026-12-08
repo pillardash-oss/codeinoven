@@ -410,8 +410,9 @@ it the same way:
    and `input: <the action's fields>`.
 
 The activation is banked per thread, so later turns can invoke it by id without
-searching again, and `cio_util_docs_lookup` re-lists the contract after
-compaction. Because it is an ordinary registry utility, the Utilities screen
+searching again, and `cio_util_docs_lookup` re-lists the contract after a
+checkpoint or a harness switch (the bank is per thread, not per session, so the
+next window keeps every activation). Because it is an ordinary registry utility, the Utilities screen
 lists it and its contract is editable there, but its availability is locked:
 the Git panel's review flow tells an agent to activate `cio:scope` by id
 (`src/renderer/lib/components/git/git-status-panel-prompts.ts`), so switching it
@@ -453,6 +454,24 @@ the scope board's worktree defaults, and the calling thread moves into the new
 scope by default (`attachThread: false` keeps it where it is). An agent-run
 create, adopt or retry streams the same `scope:worktree:progress` stages a
 user-run one does and lands as a docked job chip labelled as an agent run.
+
+That move is the one place the busy-thread rule does not apply. A person moving
+a thread on the board is refused while it runs (`thread-scope-swap.ts`), because
+the move would strand the run in the root it already opened. An agent asking for
+its own scope arrives in the only shape the request can take: it acts inside a
+turn, and it names the scope that turn's thread is meant to continue in. Refusing
+it left every agent-created scope without its thread while the very turn that
+asked for isolation kept writing into the project directory, and the retry then
+forked a second worktree beside the first. So the scope tool names itself as the
+initiator and the move lands at once; the harness process serving the current
+turn keeps the root it was spawned with either way, which is why the checkout is
+reached by its absolute path for the rest of that turn and every later turn
+starts in it.
+
+A `create` that fails after its checkout landed takes that checkout back: the
+worktree directory, its `cio/` branch and the bucket it had just made. Without
+that rollback a failed create left a worktree-backed scope no thread worked in,
+and the retry forked a second checkout and ran setup again.
 
 Confirmed board changes are pushed to the renderer (`scope:boardChanged`), so a
 scope an agent creates, renames, archives, deletes, syncs or merges appears on

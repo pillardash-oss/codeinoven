@@ -244,16 +244,16 @@ export class ChatEngineUtilities {
     /**
      * Whether this turn belongs to an orchestration session the user opened
      * with `@cio-hey`. `start` is the turn that typed the tag,
-     * `continue` is every later turn of the same thread. Both grant the
-     * workstation tools and add the matching dispatch contract.
+     * `continue` is every later turn of the same thread. Both add the matching
+     * dispatch contract.
      */
     orchestrationSession: 'off' | 'start' | 'continue' = 'off',
     /**
      * Whether this turn may dispatch real work without the orchestration tag.
      * A standing assistant run is the case this exists for: nobody is ever in its
      * thread to type `${CIO_ORCHESTRATE_TAG}`, so its only route to the project the
-     * work belongs to is a dispatch it makes itself. The grant opens the
-     * workstation tools; it never raises the turn's permission level.
+     * work belongs to is a dispatch it makes itself. The grant adds the
+     * delegation contract; it never raises the turn's permission level.
      */
     delegationReach = false,
     /**
@@ -489,12 +489,11 @@ export class ChatEngineUtilities {
           : videoSession === 'continue'
             ? videoSessionContinuation(currentWorkRoot('video', projectId))
             : ''
-      // The orchestration contract is the gate for the workstation tools: it is
-      // what tells the agent the tools exist and how to resolve a request to a
-      // machine, a model and an account before dispatching real work. A thread
-      // running in full access (or Oven Mode, which is above it) reaches the
-      // tools with no tag, so it carries the full-access contract on every turn
-      // the tag did not open.
+      // The orchestration contract is what tells the agent the workstation tools
+      // exist and how to resolve a request to a machine, a model and an account
+      // before dispatching real work. The tools themselves ride every gateway
+      // turn, so the contract is a briefing, not a grant: a full-access thread
+      // carries the matching one on every turn the tag did not open.
       const orchestrationContract =
         orchestrationSession === 'start'
           ? CIO_ORCHESTRATE_START_PROMPT
@@ -697,7 +696,11 @@ export class ChatEngineUtilities {
    * tools are registered at process spawn and work from the handoff file
    * alone   so a steer that lands after the previous turn's cleanup only
    * needs a fresh utility turn + endpoint publish to keep the tools alive.
-   * MCP runtime harnesses keep their live overlay until turn completion.
+   * An MCP-runtime harness has no endpoint to publish: its gateway is a launch
+   * overlay, so re-arming it means materializing and applying that overlay
+   * again. A steer that only rebuilt the gateway used to tear the overlay down
+   * and return, leaving those sessions with no app tools for the rest of the
+   * turn.
    */
   async rearmSteerUtilities(
     driver: HarnessDriver,
@@ -743,7 +746,12 @@ export class ChatEngineUtilities {
       await this.cleanupTurnUtilities(sessionId)
     }
     const publishUtilityEndpoint = driver.publishUtilityGatewayEndpoint?.bind(driver)
-    if (!publishUtilityEndpoint) return
+    const applyRuntime = driver.applyPreparedUtilityRuntime?.bind(driver)
+    // A harness carries the app gateway through a direct endpoint (Pi, codex)
+    // or a runtime overlay its own launch folds in (Claude Code, Cline,
+    // OpenCode, Antigravity). Only a harness with neither can be left alone: it
+    // can never call a gateway tool, so there is nothing to re-arm for it.
+    if (!publishUtilityEndpoint && !applyRuntime) return
     const nativeCapabilities = await this.host.units['utilities-tools'].nativeCapabilitiesFor(
       driver,
       projectPath
@@ -754,6 +762,7 @@ export class ChatEngineUtilities {
       parentTurnId: sessionId
     }
     let gateway: UtilityTurnGateway | undefined
+    let runtime: PreparedUtilityRuntime | undefined
     try {
       gateway = await this.host.state.utilityOrchestration.startTurn({
         harnessId: driver.id,
@@ -830,13 +839,50 @@ export class ChatEngineUtilities {
         attributeReinjectedResult: (attribution) =>
           this.recordReinjectedUtilityResult(threadId, settings, budgetContext, attribution)
       })
-      if (gateway.directEndpoint) {
+      if (gateway.directEndpoint && publishUtilityEndpoint) {
         await publishUtilityEndpoint(projectPath, sessionId, gateway.directEndpoint)
+      } else if (applyRuntime) {
+        // The steer needed a fresh gateway, and the teardown above removed the
+        // runtime overlay this session was launched with. Rebuilding only the
+        // gateway and returning left an MCP-runtime harness with no app tools
+        // at all for the rest of its turn   every `cio_*` call then failed as if
+        // the utility transport had dropped. Materialize the overlay again and
+        // apply it, exactly as a full turn does, so the session's own config is
+        // back on disk and its next launch or reconnect finds the gateway.
+        const request = {
+          projectPath,
+          providerId: settings.providerId,
+          resolvedUtilities: gateway.resolvedUtilities,
+          ...(gateway.directEndpoint
+            ? { gatewayRequestTimeoutMs: gateway.directEndpoint.timeoutMs }
+            : {})
+        }
+        const overlay = (await driver.prepareUtilityRuntime?.(request)) ?? {}
+        if (overlay.gatewayAvailable !== false) {
+          const environment: Record<string, string> = { ...(overlay.env ?? {}) }
+          for (const { utility } of gateway.resolvedUtilities) {
+            for (const credential of utility.credentials) {
+              if (!credential.environmentVariable) continue
+              try {
+                environment[credential.environmentVariable] =
+                  await this.host.state.secretVault.resolve(credential.secretRef)
+              } catch (error) {
+                if (credential.required) throw error
+              }
+            }
+          }
+          runtime = await this.host.state.utilityRuntime.prepare(request, {
+            ...overlay,
+            env: environment
+          })
+          await applyRuntime(projectPath, runtime, sessionId)
+        }
       }
       this.host.state.utilityTurns.set(sessionId, {
         driver,
         projectId,
         projectPath,
+        ...(runtime ? { runtime } : {}),
         gateway,
         threadId
       })
@@ -846,7 +892,11 @@ export class ChatEngineUtilities {
         .materializeSecretFiles(threadId)
         .catch((error: unknown) => Logger.dev('Agent secret files could not be written:', error))
     } catch (error) {
-      await gateway?.cleanup()
+      const cleanups: Array<Promise<unknown>> = []
+      if (gateway) cleanups.push(gateway.cleanup())
+      if (runtime) cleanups.push(runtime.cleanup())
+      if (runtime && applyRuntime) cleanups.push(applyRuntime(projectPath, null, sessionId))
+      await Promise.allSettled(cleanups)
       Logger.error('Steer utility re-arm failed:', error)
       throw error
     }

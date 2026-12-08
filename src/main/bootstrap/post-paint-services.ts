@@ -29,7 +29,6 @@ import { loadProjectWorkRoots } from '../design/work-roots-state'
 import { installAuthoredWorkScopeRoots } from '../design/authored-work'
 import { assistantRunTitle, assistantRunPrompt } from '../../lib/assistant-run'
 import { recruitedAssistantKnowledge } from '../../lib/assistant-recruit'
-import { actionEnvironmentDirectories } from '../../lib/project-env'
 import { createDonExecutor, delegationAuthor, DonDelegations } from '../chat/chat-engine-don'
 import { answerTeammateQuestion, routeTeammateQuestion } from '../chat/don-question-router'
 import { broadcastAssistantsChanged } from '../scheduler/assistant-events'
@@ -65,6 +64,7 @@ import {
 import { setTranscriptChangeListener } from '../../lib/engines/thread-manager-transcripts'
 import { instanceEventBus } from '../system/instance-event-bus'
 import { instanceRegistry } from '../system/instance-registry'
+import { installScreenshotRouting } from '../system/screenshot-service'
 import type { ThreadCreationCoordinator } from '../chat/thread-creation-coordinator'
 import type { ThreadDeletionCoordinator } from '../chat/thread-deletion-coordinator'
 import { ModelPricingService } from '../providers/model-pricing-service'
@@ -193,7 +193,6 @@ async function attachBrowserService(
       )
     )
     .catch(() => {})
-  service.setAgentActionApprover((request) => chatEngine.requestBrowserActionApproval(request))
   chatEngine.setBrowserUtilityExecutor((operation, input, browserContext) =>
     service.executeUtility(operation, input, browserContext)
   )
@@ -274,6 +273,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     { registerSpeechIpc },
     { PrototypePreviewService },
     { DirectoryPreviewService },
+    { ArtifactPreviewService },
     { ForeignRunService },
     { CrossInstanceThreadService },
     { ThreadTransferService },
@@ -312,6 +312,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     import('../ipc/speech-ipc'),
     import('../prototypes/prototype-preview-service'),
     import('../preview/directory-preview-service'),
+    import('../artifacts/artifact-preview-service'),
     import('../chat/foreign-run-service'),
     import('../chat/cross-instance-thread-service'),
     import('../chat/thread-transfer-service'),
@@ -560,7 +561,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
         Logger.dev('Scheduled assistant run skipped   no chat engine', { threadId: task.id })
         return
       }
-      const prompt = assistantRunPrompt(task, assistant?.name)
+      const prompt = assistantRunPrompt(task, assistant?.name, assistant?.scheduleName)
       const runSettings = run.settings ?? task.settings
       if (!runSettings) {
         Logger.error('Assistant run has no bound settings', { taskId: task.id, runId: run.id })
@@ -913,6 +914,16 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   }
   await loadProjectWorkRoots(database)
   state.directoryPreviewService = new DirectoryPreviewService()
+  state.artifactPreviewService = new ArtifactPreviewService()
+  // The in-app browser only navigates http(s), and a chat's own folder has no
+  // server, so a page a chat wrote had no URL to open. The same loopback preview
+  // server design and video already use now also serves a conversation's mount
+  // root, which is what makes `preview` on cio:browser work in a chat.
+  state.browserService?.attachWorkspacePreview({
+    resolveMountRoot: (projectId, scopeBucketId, threadId) =>
+      projectFilesService.resolveMountRoot(projectId, scopeBucketId, threadId),
+    openPreview: (root) => state.directoryPreviewService!.open(root)
+  })
   state.chatEngine.setPrototypePreviewRegistrar(
     (previewSlug, canonicalRoot) =>
       state.prototypePreviewService?.register(previewSlug, canonicalRoot) ?? Promise.resolve()
@@ -961,19 +972,15 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   // to it after a restart) and serves the coordinator's open and thumbnail
   // actions. Both capabilities record every preview through it, so the user's
   // design or composition is not lost when the window that showed it closes.
-  // Twelve modules build the design, media, video and display surfaces below.
+  // Ten modules build the design, media, video and display surfaces below.
   // Their construction is ordered; their module loads are not, so the loads run
-  // as one batch instead of twelve awaited chunk reads threaded through the
-  // graph. The batch is a fixed twelve, so it adds no fan-out risk.
+  // as one batch instead of ten awaited chunk reads threaded through the
+  // graph. The batch is a fixed ten, so it adds no fan-out risk.
   const [
     { DesignService },
     { ScreenBoardService },
-    { ExpertSettingsService },
     { createDesignPreviewExecutor },
     { createDesignMediaExecutor },
-    { MediaGenerationService },
-    { createMediaGenerationExecutor },
-    { registerMediaGenerationIpc },
     { createVideoPreviewExecutor },
     { VideoStudioService },
     { registerDisplayIpc },
@@ -981,12 +988,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   ] = await Promise.all([
     import('../design/design-service'),
     import('../design/screen-board-service'),
-    import('../design/expert-settings-service'),
     import('../preview/design-preview-executor'),
     import('../design/design-media-executor'),
-    import('../media/media-generation-service'),
-    import('../media/media-generation-executor'),
-    import('../media/media-generation-ipc'),
     import('../video/video-preview-executor'),
     import('../video/video-studio-service'),
     import('../display/display-ipc'),
@@ -1071,18 +1074,6 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   ipcMain.handle('design:screenBoardPlace', (_event, projectId, directory, groupId, entries) =>
     screenBoards.place(projectId, directory, groupId, entries)
   )
-  // What each thread decided about the experts its design or video session may
-  // delegate to. One service answers it, because the playbook that names the
-  // experts and the `delegate` operation that would run one have to agree: a
-  // thread the user muted must be neither described as staffed nor allowed to
-  // delegate, and two derivations is how those two answers drift apart.
-  const expertSettings = new ExpertSettingsService({
-    database,
-    config: () => storage.getConfig(),
-    sessionKind: async (_projectId, threadId) => designService.authoredWorkKindFor(threadId)
-  })
-  expertSettings.registerIpc()
-  state.chatEngine.setExpertSettings(expertSettings)
   // A tab is recognised from the page it is showing rather than from a record of who
   // opened it, so a design the agent opened itself and a tab the renderer restored
   // after a restart are designs too, and a tab that navigated away stops being one.
@@ -1113,26 +1104,6 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   // capability can bring a generated image, video or sound file into the project
   // as a file the design references by relative path.
   state.chatEngine.setDesignMediaExecutor(createDesignMediaExecutor({ database }))
-  // The engine the app was missing: it turns the prompt an agent writes into a
-  // picture, a clip or a track, using the model the user assigned to that craft
-  // and the provider token the user stored. The bytes land through the same
-  // saver above, so generated media has one writer and one set of ceilings.
-  const mediaGeneration = new MediaGenerationService({
-    config: () => storage.getConfig(),
-    vault
-  })
-  state.chatEngine.setMediaGenerationExecutor(
-    createMediaGenerationExecutor({
-      database,
-      config: () => storage.getConfig(),
-      service: mediaGeneration,
-      // `generate` is one operation on two capabilities, so which folder a file
-      // lands in when the caller names none follows the thread's session. The
-      // board answers the same question the same way, so the two cannot disagree.
-      sessionKind: async (_projectId, threadId) => designService.authoredWorkKindFor(threadId)
-    })
-  )
-  registerMediaGenerationIpc(mediaGeneration)
   // The video capability composes the same two services: the loopback static
   // host that serves a composition folder and the thread's browser tab that
   // shows it. `capture` adds the frame render and the screenshot on top of the
@@ -1226,6 +1197,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     githubAuthService,
     skillUpdates: skillUpdateService,
     directoryPreviewService: state.directoryPreviewService,
+    artifactPreviewService: state.artifactPreviewService ?? undefined,
     prototypePreviewService: state.prototypePreviewService ?? undefined,
     powerWakeService: state.powerWakeService,
     backgroundLifecycle: state.backgroundLifecycle ?? undefined,
@@ -1271,6 +1243,11 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   // peers so a sibling window renders the same run this one renders. It arms its
   // listener only while the registry proves another instance is running.
   instanceEventBus.start()
+  // The region-screenshot chord is claimed system-wide, so this process may hold
+  // it while the user is working in a sibling. Routing makes the capture follow
+  // the window the user is in, and answering a sibling's request is the other
+  // half of that: it is installed with the bus that carries the requests.
+  installScreenshotRouting()
   // Shared rows and transcripts a sibling writes into: the writer announces the
   // threads it touched, and this instance re-reads and pushes them.
   state.crossInstanceThreads = new CrossInstanceThreadService(database)
@@ -1325,12 +1302,19 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     // IPC the Secrets page edits them through. Built before the terminal service,
     // because every process the app starts for a project resolves its environment
     // here, and a terminal must open whether or not the vault can answer.
-    const [{ ProjectEnvStore }, { ProjectEnvService }, { registerProjectEnvIpc }] =
-      await Promise.all([
-        import('../secrets/project-env-store'),
-        import('../secrets/project-env-service'),
-        import('../secrets/project-env-ipc')
-      ])
+    const [
+      { ProjectEnvStore },
+      { ProjectEnvService },
+      { registerProjectEnvIpc },
+      { projectEnvTerminalHook },
+      { resolveCommandEnvironment }
+    ] = await Promise.all([
+      import('../secrets/project-env-store'),
+      import('../secrets/project-env-service'),
+      import('../secrets/project-env-ipc'),
+      import('../secrets/project-env-terminal-hook'),
+      import('../secrets/project-env-command')
+    ])
     const projectEnvService = new ProjectEnvService({
       store: new ProjectEnvStore(storage),
       secrets: vault,
@@ -1344,13 +1328,30 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     // an action script does, so it sees the root env and then every group's env,
     // deeper groups last so the nearest value wins.
     state.chatEngine?.state.agentSecrets.setProjectEnvironmentSource(
-      async ({ projectId, threadId, projectPath }) => {
+      async ({ projectId, threadId, projectPath, cwd, command, withholdRuled }) => {
+        // A command the agent is about to run is described before it starts, so it
+        // gets the same directory-aware, rule-aware values a terminal line or an
+        // action script gets. The turn-start environment has no command yet and
+        // lives in a process the agent can read for the whole turn, so it carries
+        // only files no rule limits: a ruled value never sits in a session.
+        if (command) {
+          // No `directory` here: the command's own cwd is the directory it runs
+          // in, so a shell that is already inside a package resolves that
+          // package's env file even when the command spells no `cd`.
+          return resolveCommandEnvironment(projectEnvService, {
+            projectId,
+            threadId,
+            cwd: cwd ?? projectPath,
+            command,
+            ...(withholdRuled ? { withholdRuled } : {})
+          })
+        }
         const groups = [
           ...new Set((await projectEnvService.listProjectEnv(projectId)).map((file) => file.group))
         ].sort((left, right) => left.split('/').length - right.split('/').length)
         let environment: Record<string, string> = {}
         for (const directory of ['', ...groups.filter((group) => group !== '')]) {
-          const resolved = await projectEnvService.environmentForLaunch({
+          const resolved = await projectEnvService.agentSessionEnvironment({
             projectId,
             threadId,
             cwd: projectPath,
@@ -1410,32 +1411,37 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
           ovenTerminalLaunch(storage, vault, database, context.threadCreation),
           ovenShellLaunch(storage, vault),
           async ({ projectId, threadId, cwd, directory, script }) => {
+            // An action is one launch whose command is known before it runs, so it
+            // gets the same directory-aware, rule-aware values the agent's own
+            // commands get.
+            if (script) {
+              // An explicit directory still wins, but an action that starts where
+              // its shell already is must resolve that directory instead of
+              // falling back to the project root.
+              return resolveCommandEnvironment(projectEnvService, {
+                projectId,
+                threadId,
+                cwd,
+                ...(directory ? { directory } : {}),
+                command: script,
+                ruleMatch: 'any'
+              })
+            }
             const resolved = await projectEnvService.environmentForLaunch({
               projectId,
               threadId,
               cwd,
               directory
             })
-            if (!script) return resolved.environment
-            // An action starts at the project root and then moves into a package,
-            // so every group its script reaches contributes too. The package applies
-            // after the root, which is the same nearest-first order a process started
-            // in that directory would see.
-            const groups = (await projectEnvService.listProjectEnv(projectId)).map(
-              (file) => file.group
-            )
-            let environment = resolved.environment
-            for (const group of actionEnvironmentDirectories(script, groups)) {
-              const packageEnv = await projectEnvService.environmentForLaunch({
-                projectId,
-                threadId,
-                cwd,
-                directory: group
-              })
-              environment = { ...environment, ...packageEnv.environment }
+            return resolved.environment
+          },
+          projectEnvTerminalHook({
+            service: projectEnvService,
+            resolveProjectPath: async (projectId) => {
+              const project = await projectManager.getProject(projectId)
+              return project?.source === 'local' && project.path ? project.path : null
             }
-            return environment
-          }
+          })
         )
       : null
     // A probe that changes a harness's install state (new install, version
@@ -1550,6 +1556,11 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
         await state.chatEngine?.refreshAcpHarnesses()
         await state.chatEngine?.invalidateProviderCatalogs()
         void state.providerConnection?.checkAll(true).catch(() => undefined)
+      },
+      onAgentSignedIn: async (harnessId) => {
+        // The agent process that served catalogs and turns predates the new
+        // credentials, so it has to be replaced before anything is re-probed.
+        await state.chatEngine?.restartAcpAgent(harnessId)
       },
       ensureDrivers: async () => {
         await state.chatEngine?.refreshAcpHarnesses()

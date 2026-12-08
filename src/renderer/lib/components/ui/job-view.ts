@@ -35,3 +35,22 @@ export interface JobDockEntry {
   statusLabel: string
   status: JobStatus
 }
+
+/** What the dock needs to know about a run to decide whether it gets a chip. */
+export interface JobDockState {
+  minimized: boolean
+  backgrounded: boolean
+  status: JobStatus
+}
+
+/**
+ * Whether a run belongs in the dock row right now.
+ *
+ * Minimizing asks for the chip immediately: the panel collapses into it. Sending
+ * a run to the background is the stronger gesture - no chip while it works, so
+ * nothing of it is left on screen - and the chip appears once it settles, which
+ * is the only way back to what the run left behind.
+ */
+export function showsJobChip(job: JobDockState): boolean {
+  return job.minimized || (job.backgrounded && job.status !== 'running')
+}

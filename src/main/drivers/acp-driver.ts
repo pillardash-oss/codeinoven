@@ -174,6 +174,12 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   private readonly transports = new Map<string, AcpTransport>()
   private readonly bindings = new Map<string, AcpSessionBinding>()
   private readonly activeTurns = new Map<string, AcpActiveTurn>()
+  /**
+   * App sessions whose agent session is being reloaded. `session/load` replays
+   * the whole conversation as `session/update` notifications before it answers;
+   * those are history the transcript already holds, never part of the new turn.
+   */
+  private readonly replayingSessions = new Set<string>()
   private readonly permissions = new AcpPermissionRegistry(HARNESS_NAME)
   private readonly catalogs = new Map<string, ProviderCatalog[]>()
   /** MCP servers this turn's utilities resolved to, handed to the agent at
@@ -225,6 +231,9 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       if (binding) binding.commands = [...typed.availableCommands]
       return
     }
+    // Replayed history from `session/load`: folding it into the live turn
+    // repeated every earlier answer inside the new one.
+    if (this.replayingSessions.has(session.id)) return
     if (typed.sessionUpdate === 'usage_update') {
       this.emit({
         type: 'usage.updated',
@@ -236,6 +245,13 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       return
     }
     turn?.fold.apply(typed)
+    // Remember the model the agent resolved to on this session so a later
+    // auto/free turn can name it in provenance instead of falling back to 'default'.
+    if (typed.sessionUpdate === 'config_option_update') {
+      const binding = this.bindings.get(session.id)
+      const resolved = turn?.fold.resolvedModelId
+      if (typeof resolved === 'string' && resolved && binding) binding.modelId = resolved
+    }
   }
 
   /** One agent request. Permission cards are the only thing we implement. */
@@ -328,11 +344,25 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     try {
       const transport = this.transportFor(projectPath)
       const opened = await transport.newSession()
+      Logger.info('ACP session/new result', {
+        agentId: this.id,
+        sessionId: opened.sessionId,
+        hasModels: !!opened.models,
+        hasModes: !!opened.modes,
+        modelsKeys: opened.models ? Object.keys(opened.models) : [],
+        availableModelsCount: Array.isArray(opened.models?.availableModels)
+          ? opened.models.availableModels.length
+          : 0
+      })
       const catalogs = acpProviderCatalog(opened, agent.name, agent.id)
       this.catalogs.set(projectPath, catalogs)
       await this.discardSession(transport, opened.sessionId)
       return catalogs
     } catch (error) {
+      Logger.info('ACP listProviders error', {
+        agentId: this.id,
+        error: error instanceof Error ? error.message : String(error)
+      })
       return [
         {
           id: this.id,
@@ -424,12 +454,6 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   async sendPrompt(projectPath: string, opts: SendPromptOptions): Promise<void> {
     const session = await this.requireSession(projectPath, opts.sessionId)
     this.appendUserMessage(session, opts)
-    this.setTurnProvenance(
-      session.id,
-      opts.settings.providerId,
-      opts.settings.modelId,
-      opts.settings.thinkingLevel
-    )
     await this.persistSession(session)
 
     const turnIndex = session.messages.filter((message) => message.role === 'user').length
@@ -439,6 +463,19 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       const transport = this.transportFor(projectPath)
       const init = await transport.initialize()
       const binding = await this.bindSession(projectPath, session, opts.settings, transport)
+      // When the thread runs auto/free (modelId starts with 'default'), the agent
+      // picks its own model. Remember what it resolved to so the next turn's
+      // provenance names the model that actually answered instead of 'default'.
+      const modelId =
+        opts.settings.modelId && !opts.settings.modelId.startsWith('default')
+          ? opts.settings.modelId
+          : binding.modelId
+      this.setTurnProvenance(
+        session.id,
+        opts.settings.providerId,
+        modelId,
+        opts.settings.thinkingLevel
+      )
       const capabilities: AcpPromptCapabilities =
         init.agentCapabilities?.promptCapabilities ?? NO_PROMPT_CAPABILITIES
       // ACP has no system-prompt field and its sessions outlive this launch, so
@@ -465,6 +502,9 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     const turn = this.activeTurns.get(sessionId)
     if (turn) turn.cancelledByApp = true
     this.transports.get(projectPath)?.cancel(binding.acpSessionId)
+    // ACP: a client that cancels MUST answer its pending permission requests
+    // with `cancelled`, or the agent waits on them and never ends the turn.
+    this.permissions.cancelSession(binding.acpSessionId)
   }
 
   async replyPermission(
@@ -585,7 +625,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   ): Promise<AcpSessionBinding> {
     let binding = this.bindings.get(session.id)
     if (!binding) {
-      const resumed = await this.resumeSession(transport, session)
+      const resumed = await this.resumeSession(projectPath, transport, session)
       if (resumed) {
         binding = {
           projectPath,
@@ -649,19 +689,26 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
    * one, and the caller then opens a fresh session.
    */
   private async resumeSession(
+    projectPath: string,
     transport: AcpTransport,
     session: PersistentCliSession
   ): Promise<string | undefined> {
     const native = session.nativeSessionId
-    if (!native || transport.agentCapabilities?.loadSession !== true) return undefined
+    const capabilities = transport.agentCapabilities
+    const reattachable =
+      capabilities?.loadSession === true || capabilities?.sessionCapabilities.resume === true
+    if (!native || !reattachable) return undefined
+    this.replayingSessions.add(session.id)
     try {
-      await transport.loadSession(native)
+      await transport.loadSession(native, this.mcpServers.get(projectPath) ?? [])
       return native
     } catch (error) {
       Logger.dev('The ACP agent could not resume its session', error)
       session.nativeSessionId = undefined
       await this.persistSession(session).catch(() => undefined)
       return undefined
+    } finally {
+      this.replayingSessions.delete(session.id)
     }
   }
 

@@ -35,6 +35,16 @@ export interface FileEditorRangeViewportRect {
   bottom: number
 }
 
+/** Where the caret and the scroll position were when the editor was left, so a
+ *  remount can put the reader back on the line they were reading instead of
+ *  at the top of the file. Offsets are document offsets, not line numbers, so
+ *  they survive edits above the caret. */
+export interface FileEditorViewport {
+  anchor: number
+  head: number
+  scrollTop: number
+}
+
 /**
  * The file editor is backed by CodeMirror 6 so selection, scrolling (including
  * native drag-autoscroll) and editing behave exactly like a plain text editor.
@@ -58,6 +68,17 @@ export interface FileEditorController {
   setReadonly(readonly: boolean): void
   setShowLineNumbers(show: boolean): void
   setSpellcheck(enabled: boolean): void
+  /** The caret and scroll position the reader left behind, for a remount to
+   *  restore. `null` when nothing has been saved yet. */
+  getViewport(): FileEditorViewport | null
+  /** Put the caret and scroll position back where a previous mount left them.
+   *  The difference from `setFind` is that none is one-shot: call it whenever
+   *  the editor comes back or a whole-buffer replacement moved the document. */
+  restoreViewport(viewport: FileEditorViewport): void
+  /** Centre the view on the `activeIndex`-th match of `query` and select it.
+   *  This is what Next/Prev in the find bar call; it is never one-shot on its
+   *  own, so a remount with a stale find does not jump to a match. */
+  scrollToFindMatch(activeIndex: number, query: string): void
   setFind(query: string, activeIndex: number): void
   replaceOne(query: string, replacement: string, activeIndex: number): boolean
   replaceAll(query: string, replacement: string): number
@@ -121,6 +142,10 @@ export interface CreateFileEditorOptions {
   onConflictRangesChange?: (ranges: FileEditorConflictRange[]) => void
   onFindMatches?: (count: number) => void
   onScroll?: () => void
+  /** Fires on creation and whenever the caret or scroll position changes, so
+   *  the owner can hand the position back to the next mount. It never fires
+   *  for an unchanged position. */
+  onViewportChange?: (viewport: FileEditorViewport) => void
   /** Fires on creation and whenever the undo/redo depth changes, never for an
    *  unchanged depth, so a toolbar can mirror the editor without polling. */
   onHistoryChange?: (state: FileEditorHistoryState) => void
@@ -275,6 +300,7 @@ export async function createFileEditor(
     onConflictRangesChange,
     onFindMatches,
     onScroll,
+    onViewportChange,
     onHistoryChange,
     onSecretReference
   } = options
@@ -321,6 +347,27 @@ export async function createFileEditor(
   /** Last depth pair handed to `onHistoryChange`, so the toolbar is only told
    *  when something actually changed. `null` forces the creation report. */
   let reportedHistory: FileEditorHistoryState | null = null
+  /** Last viewport reported to `onViewportChange`, so a remount is handed the
+   *  position only when it actually moved. `null` forces the creation report. */
+  let reportedViewport: FileEditorViewport | null = null
+  const reportViewport = (state: EditorState, scrollTop: number): void => {
+    const main = state.selection.main
+    const next: FileEditorViewport = {
+      anchor: main.anchor,
+      head: main.head,
+      scrollTop: Math.max(0, Math.round(scrollTop))
+    }
+    if (
+      reportedViewport !== null &&
+      reportedViewport.anchor === next.anchor &&
+      reportedViewport.head === next.head &&
+      reportedViewport.scrollTop === next.scrollTop
+    ) {
+      return
+    }
+    reportedViewport = next
+    onViewportChange?.(next)
+  }
   const reportHistory = (state: EditorState): void => {
     const next: FileEditorHistoryState = {
       canUndo: api.undoDepth(state) > 0,
@@ -545,6 +592,9 @@ export async function createFileEditor(
       // A moved caret or an edited document invalidates the anchored wait.
       if (update.docChanged || update.selectionSet) hideCompletionLoading()
       reportHistory(update.state)
+      if (onViewportChange && (update.selectionSet || update.docChanged)) {
+        reportViewport(update.state, update.view.scrollDOM.scrollTop)
+      }
       const conflictRangesChanged = update.transactions.some(
         (transaction) =>
           transaction.docChanged ||
@@ -569,7 +619,12 @@ export async function createFileEditor(
       }
       onDocChange(update.state.doc.toString(), changes, userEvent)
     }),
-    api.EditorView.domEventHandlers({ scroll: () => onScroll?.() })
+    api.EditorView.domEventHandlers({
+      scroll: () => {
+        if (onViewportChange) reportViewport(view.state, view.scrollDOM.scrollTop)
+        onScroll?.()
+      }
+    })
   ]
 
   /** Convert an LSP line/character position into a document offset. */
@@ -907,21 +962,16 @@ export async function createFileEditor(
   // because the listener only fires on transactions, and a remount over an
   // earlier file would otherwise leave a toolbar showing a stale history.
   reportHistory(view.state)
+  // The viewport is deliberately not reported here: a fresh mount sits at the
+  // top of the file, and reporting that would overwrite the position a previous
+  // mount saved before the owner gets the chance to restore it.
   void setLanguage(path, languageCompartment, view)
 
-  function setFind(query: string, activeIndex: number): void {
+  function setFind(query: string, _activeIndex: number): void {
     const text = view.state.doc.toString()
     const matches = findMatches(text, query)
     onFindMatches?.(matches.length)
     view.dispatch({ effects: setMatches.of(matches) })
-    if (matches.length === 0) return
-    const active = matches[Math.max(0, Math.min(activeIndex, matches.length - 1))]
-    const from = Math.min(active[0], text.length)
-    const to = Math.min(active[1], text.length)
-    view.dispatch({
-      selection: { anchor: from, head: to },
-      effects: api.EditorView.scrollIntoView(from, { y: 'center' })
-    })
   }
 
   return {
@@ -956,6 +1006,31 @@ export async function createFileEditor(
         effects: spellcheckCompartment.reconfigure(
           api.EditorView.contentAttributes.of({ spellcheck: enabled ? 'true' : 'false' })
         )
+      })
+    },
+    getViewport(): FileEditorViewport | null {
+      if (!onViewportChange) return null
+      const main = view.state.selection.main
+      return {
+        anchor: main.anchor,
+        head: main.head,
+        scrollTop: Math.max(0, Math.round(view.scrollDOM.scrollTop))
+      }
+    },
+    restoreViewport(viewport: FileEditorViewport): void {
+      const length = view.state.doc.length
+      const anchor = Math.max(0, Math.min(viewport.anchor, length))
+      const head = Math.max(0, Math.min(viewport.head, length))
+      const scrollTop = Math.max(0, viewport.scrollTop)
+      view.dispatch({ selection: { anchor, head }, scrollIntoView: false })
+      view.requestMeasure({
+        read(editor) {
+          const max = Math.max(0, editor.contentHeight - editor.scrollDOM.clientHeight)
+          return Math.max(0, Math.min(scrollTop, max))
+        },
+        write(target, editor) {
+          editor.scrollDOM.scrollTop = target
+        }
       })
     },
     setFind,
@@ -1078,6 +1153,18 @@ export async function createFileEditor(
     },
     redo(): boolean {
       return api.redo(view)
+    },
+    scrollToFindMatch(activeIndex: number, query: string): void {
+      const text = view.state.doc.toString()
+      const matches = findMatches(text, query)
+      if (matches.length === 0) return
+      const active = matches[Math.max(0, Math.min(activeIndex, matches.length - 1))]
+      const from = Math.min(active[0], text.length)
+      const to = Math.min(active[1], text.length)
+      view.dispatch({
+        selection: { anchor: from, head: to },
+        effects: api.EditorView.scrollIntoView(from, { y: 'center' })
+      })
     },
     scrollToLine(line: number): void {
       const requested = Math.max(1, Math.floor(line))

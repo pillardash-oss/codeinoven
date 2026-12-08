@@ -7,6 +7,15 @@ import { isWindowsStorePackage, skipsOsKeyring } from '../lib/utils'
 import { isLocalDevelopmentUrl } from '../lib/local-development-url'
 import { hasCaptionOverlay } from '../lib/traffic-light'
 import { Logger } from './system/logger'
+import { perfTrace } from './system/perf-trace'
+import { HEAP_SNAPSHOT_AUTO_TOTAL_BYTES, heapSnapshots } from './system/perf-heap-snapshot'
+import {
+  startMainLoopLagSampling,
+  startPerfMemorySampling,
+  stopMainLoopLagSampling,
+  stopPerfMemorySampling
+} from './system/perf-memory-sampler'
+import { PERF_MEMORY_INTERVAL_FULL_MS, PERF_MEMORY_INTERVAL_PRODUCTION_MS } from '../lib/perf-trace'
 import { installApplicationMenu } from './system/app-menu'
 import { captureScreenshotForAgent } from './system/screenshot-service'
 import { usageAnalytics } from './system/usage-analytics'
@@ -344,12 +353,10 @@ function markWorkspaceReadyIfInteractive(): void {
   // workspace so the first Cmd+K thread search ranks semantically instead of
   // paying the model load inside its answer. No-op unless intent search is on.
   state.searchService?.warm()
-  // The workspace is settled and interactive, which is the second moment the
-  // microphone is allowed to open ahead of a press: a user who reaches for the
-  // dictation shortcut without ever hovering a mic must not lose their first
-  // words to CoreAudio's device open. A press that already came first wins, and
-  // the late arm stands down instead of re-opening the device.
-  state.speechService?.warmCaptureAfterSettle()
+  // Nothing here touches the microphone. A settled workspace is not a gesture:
+  // opening the input device at this point lit the system microphone indicator
+  // on every launch, so the device opens only when the user actually asks to
+  // record (a pointer over a mic, the first tap of the shortcut, or the press).
   void completeStartupIfReady()
 }
 
@@ -490,6 +497,17 @@ const windowBoundaryValidator = new PrivilegedIpcValidator({
 const storage = new StorageEngine()
 const windowStateService = new WindowStateService(storage)
 const database = new Database()
+// The daily whole-file integrity check reads every page of the database. Off the
+// click path is not the same as free, so the database layer is told when a person
+// is actually working and holds the probe back until nobody is: a window on
+// screen that holds focus, or any database traffic, keeps it waiting.
+database.setActivitySignal({
+  isUserActive: () =>
+    BrowserWindow.getAllWindows().some(
+      (window) =>
+        !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()
+    )
+})
 
 const threadCreation = new ThreadCreationCoordinator()
 const threadDeletion = new ThreadDeletionCoordinator()
@@ -642,7 +660,10 @@ const RENDERER_RECOVERY_WINDOW_MS = 60_000
 
 /** Replace the workspace renderer and leave the main process and its work alone. */
 function restartWorkspace(): void {
-  if (state.quitCleanupStarted) return
+  if (state.quitCleanupStarted) {
+    Logger.info('Restart workspace ignored: the app is quitting')
+    return
+  }
   void requestWorkspaceRestart({ window: () => state.mainWindow, openWindow: openMainWindow })
 }
 
@@ -866,7 +887,13 @@ function createWindow(): BrowserWindow {
       park,
       reason: state.backgroundLifecycle?.residencyReason() ?? null
     })
-    requestCloseConfirmation({ state, database, window: state.mainWindow, park })
+    requestCloseConfirmation({
+      state,
+      database,
+      window: state.mainWindow,
+      park,
+      browser: state.browserService
+    })
   })
 
   window.on('closed', () => {
@@ -1259,7 +1286,33 @@ void app
     // must be known before `database.init()` can abort the startup chain. The
     // logger owns the per-day folder under it and creates it on first write.
     mkdirSync(storage.resolve(LOGS_DIRECTORY), { recursive: true })
-    Logger.initialize(storage.resolve(LOGS_DIRECTORY))
+    Logger.initialize(storage.resolve(LOGS_DIRECTORY), {
+      appVersion: __CODEINOVEN_APP_VERSION__,
+      platform: process.platform,
+      platformVersion: process.getSystemVersion(),
+      architecture: process.arch,
+      electronVersion: process.versions.electron
+    })
+    // The performance trace writes beside the durable log, through the same
+    // storage engine, and starts sampling memory immediately: the boot itself is
+    // the first thing worth measuring, and a sampler started after the window
+    // appears has already missed the most expensive minute of the session.
+    perfTrace.initialize(storage)
+    // Snapshots write into the same day folder, so they are pointed at the same
+    // storage root the trace uses.
+    heapSnapshots.initialize(storage)
+    // A shipped build keeps the trace to operations that were actually slow, on a
+    // one-minute memory cadence. A checkout or probe launch records everything:
+    // that is where a regression has to become visible before it ships.
+    const fullTrace = !isShippedBuild()
+    perfTrace.setFullTrace(fullTrace)
+    startPerfMemorySampling(
+      fullTrace ? PERF_MEMORY_INTERVAL_FULL_MS : PERF_MEMORY_INTERVAL_PRODUCTION_MS,
+      // Only a build being investigated snapshots itself when it has grown: the
+      // capture pauses every window for as long as V8 needs to write the file.
+      fullTrace ? HEAP_SNAPSHOT_AUTO_TOTAL_BYTES : undefined
+    )
+    startMainLoopLagSampling()
     logConfiguredDataRoot()
     if (!startHidden && splashOutcome !== 'ready' && splashOutcome !== 'deadline') {
       Logger.error('Splash did not reach visual readiness before startup continued', {
@@ -1594,7 +1647,13 @@ app.on('before-quit', (event) => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
       // The renderer still owns the unsaved-file gate, so the same confirmation
       // round-trip runs   marked as a park, and answered with `app:parkWindow`.
-      requestCloseConfirmation({ state, database, window, park: true })
+      requestCloseConfirmation({
+        state,
+        database,
+        window,
+        park: true,
+        browser: state.browserService
+      })
     }
     return
   }
@@ -1616,7 +1675,8 @@ app.on('before-quit', (event) => {
       state,
       database,
       window: state.mainWindow,
-      install: quitForUpdate
+      install: quitForUpdate,
+      browser: state.browserService
     })
     return
   }
@@ -1647,4 +1707,10 @@ app.on('will-quit', () => {
   // force-exit losing the session's localStorage writes.
   flushSessionStorage()
   setNotificationService(null)
+  // The trace is queued, not immediate: without this the last two hundred
+  // milliseconds of a session   the part where the app was being quit because
+  // it had become unusable   is the part that never reaches disk.
+  stopPerfMemorySampling()
+  stopMainLoopLagSampling()
+  void perfTrace.flush()
 })

@@ -476,11 +476,13 @@ export class RendererRecoveryStore {
 
   /** Whether the thread has any unsent composer content (text, attachments, or references). */
   hasDraftContent(projectId: string, threadId: string): boolean {
-    return (
-      this.hasTypedContent(projectId, threadId) ||
-      this.queuedMessageFor(projectId, threadId) !== null ||
-      this.queuedMessagesFor(projectId, threadId).length > 0
-    )
+    if (this.hasTypedContent(projectId, threadId)) return true
+    if (!isRecoveryIdentifier(projectId) || !isRecoveryIdentifier(threadId)) return false
+    // One key and one lookup for the queue: a question about whether it holds
+    // anything must not allocate an entry to answer, because the callers ask it
+    // once per thread in the sidebar.
+    const queue = this.queuedMessages[recoveryDraftKey(projectId, threadId)]
+    return queue !== undefined && queue.length > 0
   }
 
   /**
@@ -492,9 +494,15 @@ export class RendererRecoveryStore {
    * still working. A row that folded both together could not tell "waiting to
    * send" from "typing now", so it could not say which of the two happened
    * last.
+   *
+   * Reads the stored entry directly rather than through `entryFor`, which mints
+   * an empty draft (six arrays) for a thread that has none: this runs per thread
+   * on every sidebar draft check, and the garbage it made was most of the cost.
    */
   hasTypedContent(projectId: string, threadId: string): boolean {
-    const entry = this.entryFor(projectId, threadId)
+    if (!isRecoveryIdentifier(projectId) || !isRecoveryIdentifier(threadId)) return false
+    const entry = this.composerDrafts[recoveryDraftKey(projectId, threadId)]
+    if (entry === undefined) return false
     return (
       entry.text.length > 0 ||
       entry.attachments.length > 0 ||
@@ -589,8 +597,14 @@ export class RendererRecoveryStore {
     )
       return
 
-    const next = { ...this.composerDrafts }
-    if (
+    // Write the one entry this draft owns instead of replacing the whole record.
+    // Replacing it woke every reader that looks inside `composerDrafts` for any
+    // thread — the sidebar's draft scan, every mounted row, and the composer of
+    // every open thread — on every keystroke. Adding or removing a key still
+    // bumps the record's own version, so `Object.keys` readers such as
+    // `listDraftThreadRefs` keep seeing it, while typing in a draft that is
+    // already stored now only wakes that thread's readers.
+    const emptied =
       draft.length === 0 &&
       nextAttachments.length === 0 &&
       nextProjectReferences.length === 0 &&
@@ -598,14 +612,17 @@ export class RendererRecoveryStore {
       nextPromptReferences.length === 0 &&
       current.startAfterThreads.length === 0 &&
       current.threadReferences.length === 0
-    ) {
-      delete next[key]
+    if (emptied) {
+      delete this.composerDrafts[key]
     } else {
-      if (!(key in next) && Object.keys(next).length >= MAX_RECOVERY_DRAFTS) {
-        const oldestKey = Object.keys(next)[0]
-        if (oldestKey) delete next[oldestKey]
+      if (
+        !(key in this.composerDrafts) &&
+        Object.keys(this.composerDrafts).length >= MAX_RECOVERY_DRAFTS
+      ) {
+        const oldestKey = Object.keys(this.composerDrafts)[0]
+        if (oldestKey) delete this.composerDrafts[oldestKey]
       }
-      next[key] = {
+      this.composerDrafts[key] = {
         text: draft,
         attachments: nextAttachments,
         projectReferences: nextProjectReferences,
@@ -615,9 +632,9 @@ export class RendererRecoveryStore {
         threadReferences: current.threadReferences
       }
     }
-    this.composerDrafts = next
     // Mirror the draft-derived label into its 24h cookie so the sidebar/header
     // can show what the user is typing instead of the "New Thread" placeholder.
+    // That write coalesces a burst inside its own module, so typing is one write.
     setDraftLabelCookie(threadId, draft)
     this.persist()
     publishDraftActivity(projectId, threadId, this.hasDraftContent(projectId, threadId))
@@ -625,12 +642,26 @@ export class RendererRecoveryStore {
     // cleared composer never leaves a stale draft behind; a non-empty draft
     // commits 10s after the last edit (debounced), unless the edit was a
     // deliberate one, which commits now.
-    if (key in next) {
-      const content = JSON.stringify(next[key])
-      if (deliberate) commitDraftStateNow(projectId, threadId, true, content)
-      else {
+    if (!emptied) {
+      if (deliberate) {
+        const entry = this.composerDrafts[key]
+        commitDraftStateNow(projectId, threadId, true, entry ? JSON.stringify(entry) : null)
+      } else {
+        // Serialize when the commit actually fires. Stringifying the entry (its
+        // text plus every attached reference's full element descriptor) on the
+        // keystroke was pure per-key cost, and resolving it late also means the
+        // commit carries the newest state rather than the keystroke that armed it.
         const delay = typingComment ? COMMENT_COMMIT_DEBOUNCE_MS : undefined
-        scheduleDraftCommit(projectId, threadId, true, content, delay)
+        scheduleDraftCommit(
+          projectId,
+          threadId,
+          true,
+          () => {
+            const entry = this.composerDrafts[key]
+            return entry ? JSON.stringify(entry) : null
+          },
+          delay
+        )
       }
     } else {
       commitDraftStateNow(projectId, threadId, false, null)
@@ -933,6 +964,29 @@ export class RendererRecoveryStore {
     const [moved] = next.splice(from, 1)
     next.splice(to, 0, moved)
     this.queuedMessages = { ...this.queuedMessages, [key]: next }
+    this.persistQueuedNow()
+    return true
+  }
+
+  /**
+   * Drop one queued message by its id, leaving the rest of the queue exactly as
+   * it was. This is how a single row is edited or deleted: the queue is not a
+   * stack of one message, so removing a row must never empty it.
+   */
+  removeQueuedMessage(projectId: string, threadId: string, entryId: string): boolean {
+    if (!isRecoveryIdentifier(projectId) || !isRecoveryIdentifier(threadId)) return false
+    const key = recoveryDraftKey(projectId, threadId)
+    const queue = this.queuedMessages[key]
+    if (!queue || queue.length === 0) return false
+    const remaining = queue.filter((entry) => entry.id !== entryId)
+    if (remaining.length === queue.length) return false
+    const next = { ...this.queuedMessages }
+    if (remaining.length > 0) {
+      next[key] = remaining
+    } else {
+      delete next[key]
+    }
+    this.queuedMessages = next
     this.persistQueuedNow()
     return true
   }

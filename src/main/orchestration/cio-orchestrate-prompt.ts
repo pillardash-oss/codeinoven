@@ -9,10 +9,12 @@ import { isQuotedMentionPosition } from '../../lib/mention-context'
  * tag that lets an agent work the whole app on their behalf, from choosing a
  * machine and model to driving the app's own rails.
  *
- * The tag is what makes these tools reachable: the gateway places the
- * orchestrator tools on a turn only when this contract is attached, so an
- * ordinary chat cannot act on the workstation. The tag lives here, beside the
- * contract it grants, the same way `@cio-utility` owns its own.
+ * The tag no longer gates anything: the workstation and app-control tools ride
+ * every turn that carries the gateway, like the pawn and process tools. What the
+ * tag still does is attach this contract, which tells the agent those tools
+ * exist, that the targets result is the only acceptable source of ids, and that
+ * an unresolved field becomes a question rather than a guess. The tag lives
+ * here, beside the contract it attaches, the same way `@cio-utility` owns its own.
  */
 
 /** Stable built-in tag that opens a `@cio-hey` control session on an explicit turn. */

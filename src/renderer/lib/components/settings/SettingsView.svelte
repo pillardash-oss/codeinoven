@@ -1,9 +1,7 @@
 <script lang="ts">
   import { loadCachedPanelModule } from '$lib/lazy-panel'
-  import CioAlertCircle from '@pdslng/cio-icon/CioAlertCircle.svelte'
   import CioAttention from '@pdslng/cio-icon/CioAttention.svelte'
   import CioCheckCircle from '@pdslng/cio-icon/CioCheckCircle.svelte'
-  import CioClock from '@pdslng/cio-icon/CioClock.svelte'
   import CioDisplay from '@pdslng/cio-icon/CioDisplay.svelte'
   import CioDownload from '@pdslng/cio-icon/CioDownload.svelte'
   import CioFolderOpen from '@pdslng/cio-icon/CioFolderOpen.svelte'
@@ -34,7 +32,7 @@
   import { cioCleanupStore } from '$lib/stores/cio-cleanup.svelte'
   import { CIO_CLEANUP_CATEGORIES } from '$shared/cio-cleanup'
   import type { SettingsSection } from '$lib/stores/renderer-recovery.svelte'
-  import { settingsUiState } from '$lib/stores/settings-ui.svelte'
+  import { settingsUiState, type HarnessesTab } from '$lib/stores/settings-ui.svelte'
   import {
     settingsRouteState,
     type UtilitiesRoute,
@@ -42,7 +40,6 @@
   } from '$lib/stores/settings-route.svelte'
   import { navigationHistoryState } from '$lib/stores/navigation-history.svelte'
   import { updaterState } from '$lib/stores/updater.svelte'
-  import { describeWaitingWork } from '$lib/update-waiting-copy'
   import { updateBlockers } from '$lib/stores/update-blockers.svelte'
   import { APP_NAME, APP_SLUG, GITHUB_URL, ORG_SLUG, WEBSITE_URL, X_URL } from '$shared/brand'
   import { formatDateTime } from '$shared/date-time-format'
@@ -54,9 +51,11 @@
     MAX_BACKGROUND_WAKE_LEAD_MS,
     MAX_CIO_CLEANUP_RETENTION_DAYS,
     MAX_MAX_CONFLICT_FILE_BYTES,
+    MAX_STEER_TO_START_WORK_MINUTES,
     MIN_BACKGROUND_WAKE_LEAD_MS,
     MIN_CIO_CLEANUP_RETENTION_DAYS,
     MIN_MAX_CONFLICT_FILE_BYTES,
+    MIN_STEER_TO_START_WORK_MINUTES,
     type AppConfig,
     type AppConfigPatch,
     type CioCleanupCategoryId,
@@ -64,14 +63,13 @@
     type PrMergeMethod,
     type ThemePreference
   } from '$shared/types'
-  import { onMount, tick, type Component } from 'svelte'
+  import { onDestroy, onMount, tick, type Component } from 'svelte'
   import { toast } from 'svelte-sonner'
   import type { ActionDefinition, ActionSelection } from '../../actions/types'
   import VendorIcon from '../../vendor-icons/VendorIcon.svelte'
   import CommandPalette from '../actions/CommandPalette.svelte'
   import CollapsibleSidebar from '../layout/CollapsibleSidebar.svelte'
   import SettingsMemoryTab from '../memory/MemoryPanel.svelte'
-  import DownloadProgress from '../ui/DownloadProgress.svelte'
   import Modal from '../ui/Modal.svelte'
   import UpdateBlockersModal from '../layout/UpdateBlockersModal.svelte'
   import EnumSelect from '../ui/EnumSelect.svelte'
@@ -82,17 +80,16 @@
   import AccountSettingsTab from './AccountSettingsTab.svelte'
   import AboutChangelog from './AboutChangelog.svelte'
   import AboutCommunity from './AboutCommunity.svelte'
+  import AboutUpdates from './AboutUpdates.svelte'
   import AuditSettingsTab from './AuditSettingsTab.svelte'
   import BrowserSettingsTab from './BrowserSettingsTab.svelte'
   import BundledPiFileProtectionSettings from './BundledPiFileProtectionSettings.svelte'
   import CioPromptsSettings from './CioPromptsSettings.svelte'
   import CloudDeploymentsSettingsTab from './CloudDeploymentsSettingsTab.svelte'
   import CuaBridgeSettings from './CuaBridgeSettings.svelte'
-  import DesignAssignmentsSettings from './DesignAssignmentsSettings.svelte'
   import HeartbeatSettingsView from './HeartbeatSettingsView.svelte'
   import IdeModeSettingsTab from './IdeModeSettingsTab.svelte'
   import KeymapSettingsTab from './KeymapSettingsTab.svelte'
-  import MediaGenerationSettings from './MediaGenerationSettings.svelte'
   import OvensSettings from './OvensSettings.svelte'
   import LocalAiSettings from './LocalAiSettings.svelte'
   import ProfileSettingsTab from './ProfileSettingsTab.svelte'
@@ -240,8 +237,11 @@
 
     navigateSection(entry.section)
     // A card inside a tab is not on screen until that tab is selected, so the
-    // tab is chosen before the reveal looks for the block.
-    if (entry.harnessesTab) settingsUiState.harnessesTab = entry.harnessesTab
+    // tab is chosen before the reveal looks for the block. A destination on
+    // Harnesses that names no tab is the Harnesses page itself.
+    if (entry.section === 'harnesses') {
+      settingsUiState.harnessesTab = entry.harnessesTab ?? 'native'
+    }
     await tick()
     // One frame so the freshly swapped section content has laid out.
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
@@ -256,16 +256,27 @@
   // Sidebar tabs come from the settings search registry   the same source the
   // spotlight searches, so a page can never be navigable but not searchable.
   interface SettingsSidebarTab {
-    id: SettingsSection
+    /** Stable entry id, because two entries can share one section page. */
+    id: string
+    /** The section page the entry opens. */
+    section: SettingsSection
+    /** Inner tab the entry selects on that page, when it names one. */
+    harnessesTab?: HarnessesTab
     label: string
     icon: Component
   }
 
-  const tabs: SettingsSidebarTab[] = SETTINGS_PAGE_ENTRIES.map((entry) => ({
-    id: entry.section,
-    label: entry.title,
-    icon: entry.icon
-  }))
+  function sidebarTab(entry: (typeof SETTINGS_PAGE_ENTRIES)[number]): SettingsSidebarTab {
+    return {
+      id: entry.id,
+      section: entry.section,
+      harnessesTab: entry.harnessesTab,
+      label: entry.title,
+      icon: entry.icon
+    }
+  }
+
+  const tabs: SettingsSidebarTab[] = SETTINGS_PAGE_ENTRIES.map(sidebarTab)
 
   // A page names its own category, so these groups are read straight out of the
   // registry: four short lists to scan instead of twenty rows at once. A group
@@ -273,29 +284,42 @@
   const tabGroups = SETTINGS_GROUPS.map((group) => ({
     id: group.id,
     label: group.label,
-    tabs: SETTINGS_PAGE_ENTRIES.filter((entry) => entry.group === group.id).map(
-      (entry): SettingsSidebarTab => ({
-        id: entry.section,
-        label: entry.title,
-        icon: entry.icon
-      })
-    )
+    tabs: SETTINGS_PAGE_ENTRIES.filter((entry) => entry.group === group.id).map(sidebarTab)
   })).filter((group) => group.tabs.length > 0)
+
+  /**
+   * Whether a sidebar entry owns the screen.
+   *
+   * Harnesses and Accounts are one page reached two ways, so the page belongs to
+   * the entry whose tab is showing; every other entry owns its whole section.
+   */
+  function sidebarTabActive(tab: SettingsSidebarTab): boolean {
+    if (tab.section !== section) return false
+    if (tab.section !== 'harnesses') return true
+    return tab.harnessesTab
+      ? settingsUiState.harnessesTab === tab.harnessesTab
+      : settingsUiState.harnessesTab !== 'accounts'
+  }
+
+  /** Opening a sidebar entry also selects the inner tab it names. */
+  function openSidebarTab(tab: SettingsSidebarTab): void {
+    if (tab.harnessesTab) settingsUiState.harnessesTab = tab.harnessesTab
+    else if (tab.section === 'harnesses') settingsUiState.harnessesTab = 'native'
+    navigateSection(tab.section)
+  }
 
   // The header mirrors the section on screen   cleared when Settings closes.
   $effect(() => {
-    let activeLabel: string | null = null
-    for (const tab of tabs) {
-      if (tab.id === section) activeLabel = tab.label
-    }
+    const activeTab = tabs.find(sidebarTabActive)
     settingsUiState.activeTabLabel =
       section === 'utilities'
-        ? (utilitiesPageLabel(settingsRouteState.utilities) ?? activeLabel)
-        : activeLabel
-    return () => {
-      settingsUiState.activeTabLabel = null
-      settingsUiState.harnessesTab = 'native'
-    }
+        ? (utilitiesPageLabel(settingsRouteState.utilities) ?? activeTab?.label ?? null)
+        : (activeTab?.label ?? null)
+  })
+
+  onDestroy(() => {
+    settingsUiState.activeTabLabel = null
+    settingsUiState.harnessesTab = 'native'
   })
 
   const fontWeightOptions = FONT_WEIGHT_OPTIONS.map((option) => ({
@@ -453,6 +477,24 @@
     }
 
     void updateConfig({ agentQuestionCap: value })
+  }
+
+  /** Stall steering is stored in minutes and shown in whole minutes. */
+  function saveSteerToStartWork(event: Event): void {
+    const input = event.currentTarget
+    if (!(input instanceof HTMLInputElement)) return
+
+    const minutes = Number(input.value)
+    if (
+      !Number.isInteger(minutes) ||
+      minutes < MIN_STEER_TO_START_WORK_MINUTES ||
+      minutes > MAX_STEER_TO_START_WORK_MINUTES
+    ) {
+      input.value = String(config.steerToStartWorkMinutes)
+      return
+    }
+
+    void updateConfig({ steerToStartWorkMinutes: minutes })
   }
 
   function saveMaxDiffLines(event: Event): void {
@@ -635,14 +677,14 @@
           <div class="space-y-0.5">
             {#each group.tabs as tab (tab.id)}
               {@const Icon = tab.icon}
-              {@const isActive = section === tab.id}
+              {@const isActive = sidebarTabActive(tab)}
               <button
                 class="flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm transition-colors {isActive
                   ? 'bg-elevated text-foreground'
                   : 'text-muted hover:bg-elevated hover:text-foreground'}"
                 aria-current={isActive ? 'page' : undefined}
                 title="{tab.label} settings"
-                onclick={() => navigateSection(tab.id)}
+                onclick={() => openSidebarTab(tab)}
               >
                 <Icon size={14} class={isActive ? 'text-foreground' : 'text-dimmed'} />
                 {tab.label}
@@ -1003,6 +1045,28 @@
                   aria-label="Toggle auto-resuming threads after a usage reset"
                   disabled={!settingsReady}
                 />
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <div>
+                  <p class="text-sm font-medium">Steer to start work</p>
+                  <p class="text-xs leading-relaxed text-dimmed">
+                    How long cio should wait before steering stalled agents to begin work
+                  </p>
+                </div>
+                <label class="flex shrink-0 items-center gap-2 text-xs text-muted">
+                  <input
+                    class="w-20 border bg-elevated px-2.5 py-1 text-right text-sm font-medium tabular-nums outline-none focus:border-primary disabled:opacity-50"
+                    type="number"
+                    min={MIN_STEER_TO_START_WORK_MINUTES}
+                    max={MAX_STEER_TO_START_WORK_MINUTES}
+                    step="1"
+                    value={config.steerToStartWorkMinutes}
+                    disabled={!settingsReady}
+                    aria-label="Minutes before steering a stalled agent to start work"
+                    onchange={saveSteerToStartWork}
+                  />
+                  minutes
+                </label>
               </div>
             </div>
           </div>
@@ -1415,25 +1479,6 @@
       <BrowserSettingsTab {config} {settingsReady} {updateConfig} />
     {:else if section === 'audits'}
       <AuditSettingsTab {config} {settingsReady} {updateConfig} />
-    {:else if section === 'design'}
-      <div class="p-6 pb-24">
-        <div class="mb-6">
-          <h1 class="text-xl font-bold tracking-tight">Design and video</h1>
-          <p class="mt-0.5 text-sm text-muted">
-            Pick the models that make images, clips, sound and copy for design and video work. Each
-            project sets its own save folders from its design or video board.
-          </p>
-          {#if error}
-            <p class="mt-2 bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">
-              {error}
-            </p>
-          {/if}
-        </div>
-        <div class="mb-6">
-          <MediaGenerationSettings {config} {settingsReady} {updateConfig} />
-        </div>
-        <DesignAssignmentsSettings {config} {settingsReady} {updateConfig} />
-      </div>
     {:else if section === 'cio-prompts'}
       <CioPromptsSettings />
     {:else if section === 'heartbeat'}
@@ -1614,185 +1659,15 @@
           </div>
         </div>
 
-        <div id="settings-block-about-updates" class="mt-4 border bg-surface p-4">
-          <h3
-            class="mb-3 border-b border-border pb-2 text-[0.625rem] font-semibold tracking-wide text-dimmed uppercase"
-          >
-            Updates
-          </h3>
-
-          <!-- Update status -->
-          {#if updaterState.status.state === 'checking'}
-            <div class="mb-3 flex items-center gap-2 text-xs text-muted">
-              <CioSpinner size={13} class="animate-spin" />
-              Checking for updates…
-            </div>
-          {:else if updaterState.status.state === 'available'}
-            <div class="mb-3 flex items-center gap-2 text-xs text-primary">
-              <CioDownload size={13} />
-              <span>
-                Update <strong>{updaterState.status.availableVersion}</strong> available
-              </span>
-            </div>
-          {:else if updaterState.status.state === 'downloading'}
-            <div class="mb-3">
-              <DownloadProgress
-                percent={updaterState.status.downloadProgress}
-                label="Downloading update…"
-                detail={updaterState.status.downloadProgress !== undefined
-                  ? `${updaterState.status.downloadProgress}%`
-                  : undefined}
-                ariaLabel="Update download progress"
-              />
-            </div>
-          {:else if updaterState.status.state === 'downloaded'}
-            <div class="mb-3 flex items-center gap-2 text-xs text-primary">
-              <CioCheckCircle size={13} />
-              <span>
-                Update <strong>{updaterState.status.availableVersion}</strong> ready to install
-              </span>
-            </div>
-            {#if updaterState.status.blockedReason}
-              <div class="mb-3 flex items-center gap-2 text-xs text-dimmed">
-                <CioAlertCircle size={13} class="shrink-0" />
-                <span>{updaterState.status.blockedReason}</span>
-              </div>
-            {/if}
-          {:else if updaterState.status.state === 'waiting'}
-            <div class="mb-3 flex items-center gap-2 text-xs text-accent">
-              <CioClock size={13} class="shrink-0" />
-              <span>
-                Waiting for {describeWaitingWork(updaterState.waitingFor)} to finish before installing…
-              </span>
-              <button
-                type="button"
-                class="shrink-0 whitespace-nowrap border border-accent/40 px-2 py-1 font-medium text-accent transition-colors hover:bg-accent/10"
-                title="Show what the update is waiting on, and offer to stop it and install now"
-                onclick={openUpdateBlockersModal}
-              >
-                Review…
-              </button>
-            </div>
-          {:else if updaterState.status.state === 'error'}
-            <div class="mb-3 flex items-center gap-2 text-xs text-danger">
-              <CioAlertCircle size={13} class="shrink-0" />
-              <span>{updaterState.status.errorMessage ?? 'Update check failed'}</span>
-              {#if updaterState.status.installRetryable}
-                <button
-                  type="button"
-                  class="shrink-0 whitespace-nowrap border border-danger/40 px-2 py-1 font-medium text-danger transition-colors hover:bg-danger/10"
-                  title="Install the cached update again without downloading it"
-                  onclick={() => void updaterState.installUpdate()}
-                >
-                  Retry install
-                </button>
-              {/if}
-            </div>
-          {:else if updaterState.status.state === 'idle' && updaterState.status.canAutoUpdate}
-            <div class="mb-3 flex items-center gap-2 text-xs text-dimmed">
-              <CioCheckCircle size={13} />
-              <span>{APP_NAME} is up to date</span>
-            </div>
-          {/if}
-
-          <!-- Update controls, one row per setting with the control on the right -->
-          <div class="mt-1 divide-y">
-            <!-- Nightly builds enrollment -->
-            <div class="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
-              <div class="min-w-0">
-                <p class="text-sm font-medium">Nightly builds</p>
-                <p class="mt-0.5 text-xs leading-relaxed text-dimmed">
-                  Over-the-air updates from the nightly channel
-                </p>
-              </div>
-              <Switch
-                checked={isNightlyChannel}
-                onchange={onNightlyToggleRequested}
-                aria-label="Toggle nightly builds"
-                disabled={!settingsReady || channelBusy}
-                title="Opt into nightly prerelease builds"
-              />
-            </div>
-
-            <!-- Auto-download toggle -->
-            <div class="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div class="min-w-0">
-                <p class="text-sm font-medium">Auto-download</p>
-                <p class="mt-0.5 text-xs leading-relaxed text-dimmed">
-                  Download updates as soon as they are available
-                </p>
-              </div>
-              <Switch
-                checked={config.autoDownloadUpdates}
-                onchange={() =>
-                  void updateConfig({ autoDownloadUpdates: !config.autoDownloadUpdates })}
-                aria-label="Toggle auto-download"
-                disabled={!settingsReady}
-              />
-            </div>
-
-            <!-- Auto-install toggle -->
-            <div class="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div class="min-w-0">
-                <p class="text-sm font-medium">Auto-install</p>
-                <p class="mt-0.5 text-xs leading-relaxed text-dimmed">
-                  Restart and install after an update downloads
-                </p>
-              </div>
-              <Switch
-                checked={config.autoInstallUpdates}
-                onchange={() =>
-                  void updateConfig({ autoInstallUpdates: !config.autoInstallUpdates })}
-                aria-label="Toggle auto-install"
-                disabled={!settingsReady}
-              />
-            </div>
-
-            <!-- Check for updates -->
-            <div class="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
-              <div class="min-w-0">
-                <p class="text-sm font-medium">Check for updates</p>
-                <p class="mt-0.5 text-xs leading-relaxed text-dimmed">Look for a new release now</p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button
-                  class="flex items-center gap-1.5 border bg-elevated px-3 py-1.5 text-xs font-medium hover:bg-overlay disabled:opacity-50"
-                  disabled={updaterState.status.state === 'checking' || !settingsReady}
-                  title="Check for updates now"
-                  onclick={() => void updaterState.checkForUpdates()}
-                >
-                  <CioRefresh
-                    size={13}
-                    class={updaterState.status.state === 'checking' ? 'animate-spin' : ''}
-                  />
-                  Check
-                </button>
-
-                {#if updaterState.status.state === 'available'}
-                  <button
-                    class="flex items-center gap-1.5 border bg-elevated px-3 py-1.5 text-xs font-medium hover:bg-overlay disabled:opacity-50"
-                    title="Download update"
-                    onclick={() => void updaterState.downloadUpdate()}
-                  >
-                    <CioDownload size={13} />
-                    Download
-                  </button>
-                {/if}
-
-                {#if updaterState.status.state === 'downloaded'}
-                  <button
-                    class="flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-medium text-on-primary hover:opacity-90 disabled:opacity-50"
-                    title="Restart and install update"
-                    onclick={() => void updaterState.installUpdate()}
-                  >
-                    <CioRefresh size={13} />
-                    Restart &amp; install
-                  </button>
-                {/if}
-              </div>
-            </div>
-          </div>
-        </div>
+        <AboutUpdates
+          {config}
+          {settingsReady}
+          {updateConfig}
+          {isNightlyChannel}
+          {onNightlyToggleRequested}
+          {channelBusy}
+          onReviewBlockers={() => void openUpdateBlockersModal()}
+        />
 
         <!-- Storage + Diagnostics sit side by side and stack on narrow screens -->
         <div class="mt-4 grid gap-4 md:grid-cols-2">

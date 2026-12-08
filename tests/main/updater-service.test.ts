@@ -3,7 +3,10 @@ import type { AppConfig } from '../../src/lib/types'
 import type { StorageEngine } from '../../src/main/storage/storage-engine'
 import { DEFAULT_AGENT_BEHAVIOR_PROMPT } from '../../src/lib/agent-behavior'
 import { DEFAULT_SPEECH_SETTINGS } from '../../src/lib/speech/types'
-import { DEFAULT_MAX_CONFLICT_FILE_BYTES } from '../../src/lib/types'
+import {
+  DEFAULT_MAX_CONFLICT_FILE_BYTES,
+  DEFAULT_STEER_TO_START_WORK_MINUTES
+} from '../../src/lib/types'
 import {
   DEFAULT_BACKGROUND_WAKE_LEAD_MS,
   DEFAULT_BROWSER_HIBERNATION_MINUTES,
@@ -14,15 +17,18 @@ import {
 import { DEFAULT_CIO_CLEANUP_EXCLUDED_CATEGORIES } from '../../src/lib/types/cio-cleanup'
 import {
   UpdaterService,
+  type CaptureActivitySource,
   type DownloadActivitySource,
   type SessionActivitySource
 } from '../../src/main/notifications/updater-service'
+import type { CloseConfirmationTab } from '../../src/lib/ipc/notifications'
 import type { BrowserDownload } from '../../src/lib/ipc/browser'
 import {
   baseVersion,
   isRunningNewestBuild,
   selectNightlyChannelRelease
 } from '../../src/main/notifications/updater-install-recovery'
+import { UPDATE_TIMELINE_FILE } from '../../src/main/notifications/updater-timeline'
 
 interface MockAutoUpdater {
   isUpdaterActive: () => boolean
@@ -39,8 +45,11 @@ interface MockAutoUpdater {
   emit: (event: string, ...args: unknown[]) => void
 }
 
-const { autoUpdater, autoUpdaterHandlers, nativeAutoUpdater } = vi.hoisted(() => {
+const { autoUpdater, autoUpdaterHandlers, nativeAutoUpdater, runningVersion } = vi.hoisted(() => {
   const handlers = new Map<string, (...args: unknown[]) => void>()
+  // The version the app reports, mutable so a launch after an update can be
+  // simulated on the update timeline without restarting a process.
+  const runningVersion = { current: '0.1.0' }
   let channel: string | null = null
   const updater = {
     isUpdaterActive: () => true,
@@ -75,7 +84,12 @@ const { autoUpdater, autoUpdaterHandlers, nativeAutoUpdater } = vi.hoisted(() =>
   // Electron's native updater is what Squirrel.Mac itself calls during a
   // dispatched install; the service re-issues a cancelled local transfer there.
   const native = { checkForUpdates: vi.fn(() => Promise.resolve()) }
-  return { autoUpdater: updater, autoUpdaterHandlers: handlers, nativeAutoUpdater: native }
+  return {
+    autoUpdater: updater,
+    autoUpdaterHandlers: handlers,
+    nativeAutoUpdater: native,
+    runningVersion
+  }
 })
 
 vi.mock('electron-updater', () => ({ default: { autoUpdater } }))
@@ -84,7 +98,7 @@ vi.mock('electron', () => ({
   // The updater only runs in a shipped build, so the fixture is one: a
   // development launch (isPackaged without a handed app path) has nothing to
   // update and never reaches these flows.
-  app: { getVersion: () => '0.1.0', isPackaged: true },
+  app: { getVersion: () => runningVersion.current, isPackaged: true },
   autoUpdater: nativeAutoUpdater
 }))
 
@@ -113,11 +127,9 @@ function defaultConfig(): AppConfig {
     prototypeCdnAllowlist: [],
     inAppNotificationSound: { success: true, issue: true },
     memory: { enabled: true, chatEnabled: true, entries: [] },
-    agentDefaults: { syncFromThreadChanges: false },
+    agentDefaults: {},
     auxiliaryAgents: {},
-    design: { assignments: [] },
     modelProfiles: [],
-    mediaGeneration: { providerId: null },
     agentBehaviorPrompt: DEFAULT_AGENT_BEHAVIOR_PROMPT,
     autoDownloadUpdates: true,
     autoInstallUpdates: true,
@@ -126,6 +138,7 @@ function defaultConfig(): AppConfig {
     imageDescriptorAskAgain: false,
     autoRetryAfterReset: true,
     resumeWorkOnRestart: true,
+    steerToStartWorkMinutes: DEFAULT_STEER_TO_START_WORK_MINUTES,
     defaultMergeMethod: 'squash',
     defaultPullStrategy: 'ask',
     maxDiffLines: 100,
@@ -179,6 +192,7 @@ async function flush(): Promise<void> {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  runningVersion.current = '0.1.0'
   autoUpdaterHandlers.clear()
   autoUpdater.quitAndInstall.mockClear()
   autoUpdater.checkForUpdates.mockClear()
@@ -229,6 +243,33 @@ function makeDownloadSource(downloads: BrowserDownload[]): {
   let current = downloads
   return {
     source: { inFlightDownloads: () => current },
+    set: (next) => {
+      current = next
+    }
+  }
+}
+
+function makeCall(overrides: Partial<CloseConfirmationTab> = {}): CloseConfirmationTab {
+  return {
+    tabId: 'browser:one',
+    title: 'Weekly sync',
+    projectId: 'project-1',
+    projectName: 'In-house',
+    microphone: true,
+    camera: false,
+    screen: false,
+    ...overrides
+  }
+}
+
+/** A capture source whose list a test can move, like the browser's own. */
+function makeCaptureSource(tabs: CloseConfirmationTab[]): {
+  source: CaptureActivitySource
+  set: (next: CloseConfirmationTab[]) => void
+} {
+  let current = tabs
+  return {
+    source: { capturingTabs: () => current },
     set: (next) => {
       current = next
     }
@@ -503,6 +544,55 @@ describe('UpdaterService session-safe install', () => {
     expect(blockers.downloads.map((download) => download.id)).toEqual(['download-1'])
     expect(blockers.activeCount).toBe(1)
     expect(blockers.version).toBe('9.9.9')
+  })
+
+  it('waits for a browser tab in a call instead of restarting through the meeting', async () => {
+    const storage = makeStorage()
+    const service = new UpdaterService(storage)
+    service.setChatEngine(makeChatEngine(() => 0))
+    const calls = makeCaptureSource([makeCall()])
+    service.setCaptureActivitySource(calls.source)
+
+    await emitDownloaded()
+
+    // The restart ends the tab's microphone and camera, so the unattended install
+    // waits the call out instead of dropping the user out of the meeting.
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+    expect(service.status.state).toBe('waiting')
+
+    calls.set([])
+    await vi.advanceTimersByTimeAsync(DEFERRED_POLL_MS)
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists the browser tabs in a call for the force-install modal', async () => {
+    const storage = makeStorage()
+    const service = new UpdaterService(storage)
+    service.setChatEngine(makeChatEngine(() => 0))
+    service.setCaptureActivitySource(makeCaptureSource([makeCall()]).source)
+
+    await emitDownloaded()
+
+    const blockers = service.blockers()
+    expect(blockers.tabs.map((tab) => tab.tabId)).toEqual(['browser:one'])
+    expect(blockers.activeCount).toBe(1)
+  })
+
+  it('installs anyway when the user asks for it while a browser tab is in a call', async () => {
+    const config = defaultConfig()
+    config.autoInstallUpdates = false
+    const storage = makeStorage({ getConfig: vi.fn(async () => config) })
+    const service = new UpdaterService(storage)
+    service.setChatEngine(makeChatEngine(() => 0))
+    service.setCaptureActivitySource(makeCaptureSource([makeCall()]).source)
+
+    await emitDownloaded()
+    expect(service.status.state).toBe('downloaded')
+
+    service.quitAndInstall()
+    await flush()
+
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1)
   })
 
   it('goes back to downloaded when the quit prompt is declined', async () => {
@@ -847,5 +937,57 @@ describe('Nightly channel stable crossover', () => {
     expect(isRunningNewestBuild('0.5.65-nightly.2', '0.5.66')).toBe(false)
     expect(isRunningNewestBuild('0.5.66-nightly.5', '0.5.66-nightly.4')).toBe(true)
     expect(isRunningNewestBuild('0.5.66', '0.5.66-nightly.5')).toBe(true)
+  })
+})
+
+describe('UpdaterService update timeline', () => {
+  it('records and persists when a check ran', async () => {
+    const storage = makeStorage()
+    const service = new UpdaterService(storage)
+
+    await service.checkForUpdates(true)
+
+    expect(service.status.lastCheckedAt).toBeTypeOf('number')
+    const stored = storage.files.get(UPDATE_TIMELINE_FILE) as { checkedAt: number } | undefined
+    expect(stored?.checkedAt).toBe(service.status.lastCheckedAt)
+  })
+
+  it('stamps the launch that first runs a new version', async () => {
+    const storage = makeStorage()
+    storage.files.set(UPDATE_TIMELINE_FILE, {
+      version: '0.0.9',
+      checkedAt: null,
+      updatedAt: null,
+      updatedFromVersion: null
+    })
+    const service = new UpdaterService(storage)
+
+    service.start()
+    await flush()
+
+    expect(service.status.lastUpdatedAt).toBeTypeOf('number')
+    expect(service.status.lastUpdatedFromVersion).toBe('0.0.9')
+    const stored = storage.files.get(UPDATE_TIMELINE_FILE) as { version: string }
+    expect(stored.version).toBe('0.1.0')
+    service.stop()
+  })
+
+  it('does not claim an update when the version is unchanged', async () => {
+    const storage = makeStorage()
+    storage.files.set(UPDATE_TIMELINE_FILE, {
+      version: '0.1.0',
+      checkedAt: 1_000,
+      updatedAt: 2_000,
+      updatedFromVersion: '0.0.9'
+    })
+    const service = new UpdaterService(storage)
+
+    service.start()
+    await flush()
+
+    // The earlier stamp is kept, not replaced by this launch.
+    expect(service.status.lastUpdatedAt).toBe(2_000)
+    expect(service.status.lastUpdatedFromVersion).toBe('0.0.9')
+    service.stop()
   })
 })

@@ -8,6 +8,7 @@
    */
   import GitSyncJobPanel from './GitSyncJobPanel.svelte'
   import JobDockRow from '$lib/components/ui/JobDockRow.svelte'
+  import { showsJobChip } from '$lib/components/ui/job-view'
   import { gitSyncJobs } from '$lib/stores/git-sync-jobs.svelte'
   import { gitSyncJobStatusLabel } from './git-sync-copy'
   import { scopeState } from '$lib/stores/scope.svelte'
@@ -18,15 +19,13 @@
   }
 
   const minimized = $derived(
-    gitSyncJobs.jobs
-      .filter((job) => job.minimized)
-      .map((job) => ({
-        id: job.id,
-        project: projectName(job.projectId),
-        title: `Sync ${job.direction === 'from' ? 'from' : 'to'} ${job.peerLabel}`,
-        statusLabel: gitSyncJobStatusLabel(job),
-        status: job.status
-      }))
+    gitSyncJobs.jobs.filter(showsJobChip).map((job) => ({
+      id: job.id,
+      project: projectName(job.projectId),
+      title: `Sync ${job.direction === 'from' ? 'from' : 'to'} ${job.peerLabel}`,
+      statusLabel: gitSyncJobStatusLabel(job),
+      status: job.status
+    }))
   )
 </script>
 
@@ -35,6 +34,7 @@
     {job}
     storageKey={gitSyncJobs.storageKeyFor(job.id)}
     onMinimize={() => gitSyncJobs.minimize(job.id)}
+    onBackground={() => gitSyncJobs.background(job.id)}
     onClose={() => gitSyncJobs.close(job.id)}
   />
 {/each}

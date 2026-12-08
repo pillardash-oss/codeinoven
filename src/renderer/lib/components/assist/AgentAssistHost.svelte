@@ -4,6 +4,7 @@
   import { agentAssistJobs } from './agent-assist-jobs.svelte'
   import AgentAssistJobPanel from './AgentAssistJobPanel.svelte'
   import JobDockRow from '../ui/JobDockRow.svelte'
+  import { showsJobChip } from '../ui/job-view'
   import { APP_SLUG } from '$shared/brand'
 
   /**
@@ -16,24 +17,22 @@
    */
   const request = $derived(agentAssist.request)
   const minimized = $derived(
-    agentAssistJobs.jobs
-      .filter((job) => job.minimized)
-      .map((job) => ({
-        id: job.id,
-        project: '',
-        title: job.title,
-        status: job.status,
-        statusLabel:
-          job.status === 'running'
-            ? job.detail
-            : job.status === 'failed'
-              ? 'Failed'
-              : job.status === 'cancelled'
-                ? 'Cancelled'
-                : job.delivery === 'draft'
-                  ? 'Prompt ready'
-                  : 'Agent finished'
-      }))
+    agentAssistJobs.jobs.filter(showsJobChip).map((job) => ({
+      id: job.id,
+      project: '',
+      title: job.title,
+      status: job.status,
+      statusLabel:
+        job.status === 'running'
+          ? job.detail
+          : job.status === 'failed'
+            ? 'Failed'
+            : job.status === 'cancelled'
+              ? 'Cancelled'
+              : job.delivery === 'draft'
+                ? 'Prompt ready'
+                : 'Agent finished'
+    }))
   )
 </script>
 

@@ -301,6 +301,7 @@ export function installAppIpcSubscriptions(deps: AppIpcSubscriptionDeps): () => 
     if (
       !park &&
       payload.projects.length === 0 &&
+      payload.tabs.length === 0 &&
       files.length === 0 &&
       payload.downloads.length === 0 &&
       payload.localAiDownloads.length === 0
@@ -310,6 +311,7 @@ export function installAppIpcSubscriptions(deps: AppIpcSubscriptionDeps): () => 
     }
     deps.setCloseConfirmation({
       projects: payload.projects,
+      tabs: payload.tabs,
       files,
       downloads: payload.downloads,
       localAiDownloads: payload.localAiDownloads,

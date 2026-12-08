@@ -39,6 +39,20 @@
       ...job.tools
     ]
   })
+  /**
+   * What "Run in background" means for a handoff.
+   *
+   * A run that already has its thread does not need a dock chip: the thread is
+   * on screen showing the same progress, so the panel simply goes away and the
+   * job with it. Until the thread exists the run has no other surface, so it is
+   * sent to the background: no chip while it prepares, and its chip appears once
+   * it settles so the handoff it produced is still within reach.
+   */
+  function background(): void {
+    if (job.threadId && job.started) agentAssistJobs.dismiss(job.id)
+    else agentAssistJobs.background(job.id)
+  }
+
   function openThread(): void {
     if (job.threadId)
       void openAssistThread(job.projectId, job.threadId).then(
@@ -80,7 +94,9 @@
           ? 'The configured prompt is ready for you to edit and send.'
           : 'Open the thread for the full result and any requested answers.'}
   minimized={job.minimized}
+  backgrounded={job.backgrounded}
   onMinimize={() => agentAssistJobs.minimize(job.id)}
+  onBackground={background}
   onClose={() => agentAssistJobs.close(job.id)}
   storageKey={`agent-assist-job-${job.id}`}
   actionWhileRunning

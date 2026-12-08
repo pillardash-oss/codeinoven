@@ -6,6 +6,7 @@ import type {
   BrowserDownload,
   CloseConfirmationLocalAiDownload,
   CloseConfirmationProject,
+  CloseConfirmationTab,
   UpdateBlockerSpeechPhase,
   UpdateBlockers,
   UpdaterChangelog,
@@ -17,6 +18,7 @@ import { isShippedBuild } from '../bootstrap/app-resources'
 import type { StorageEngine } from '../storage/storage-engine'
 import { sendToRenderer } from '../ipc/renderer-delivery'
 import { markBackgroundRelaunch } from './updater-relaunch'
+import { prepareAppImageRelaunch } from './updater-appimage-relaunch'
 import {
   UpdaterReleaseProvider,
   setCachedReleaseFallback,
@@ -43,6 +45,15 @@ import {
   type InstallFailureState,
   type StagingSweepContext
 } from './updater-install-recovery'
+import {
+  UPDATE_TIMELINE_FILE,
+  emptyUpdaterTimeline,
+  parseUpdaterTimeline,
+  reconcileUpdaterTimeline,
+  recordUpdateCheck,
+  sameUpdaterTimeline,
+  type UpdaterTimeline
+} from './updater-timeline'
 import {
   getAppCacheDir,
   resolveUpdaterCacheLocation,
@@ -158,6 +169,20 @@ export interface DictationActivitySource {
   activity(): { recording: number; transcribing: number }
 }
 
+/**
+ * Browser tabs holding a live microphone, camera or screen share, as the install
+ * gate sees them.
+ *
+ * Supply-only, like the downloads: the browser's capture observer owns the
+ * tracks, and the gate asks rather than keeping a second copy of that state. A
+ * restart ends every one of them, which is how an unattended install would drop
+ * a user out of a meeting, so it waits for the call to finish.
+ */
+export interface CaptureActivitySource {
+  /** Tabs in a call right now, with the devices each one holds. */
+  capturingTabs(): CloseConfirmationTab[]
+}
+
 /** A download holds the unattended install back only while its bytes arrive. */
 function activelyDownloading(downloads: readonly BrowserDownload[]): BrowserDownload[] {
   // A download the user paused is not progressing: it keeps its bytes and
@@ -182,6 +207,8 @@ export class UpdaterService {
   private localAiDownloadSource: LocalAiDownloadActivitySource | null = null
   /** The dictation pipeline, or null while speech is unavailable. */
   private dictationSource: DictationActivitySource | null = null
+  /** Browser tabs in a call, or null before the browser graph exists. */
+  private captureSource: CaptureActivitySource | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private _status: UpdaterStatus
   private statusListeners: Set<(status: UpdaterStatus) => void> = new Set()
@@ -237,12 +264,17 @@ export class UpdaterService {
   private localTransferRetryTimer: ReturnType<typeof setTimeout> | null = null
   /** Bounds how long a dispatched install may leave us running; see its arm site. */
   private installQuitWatchdog: ReturnType<typeof setTimeout> | null = null
+  private cancelAppImageRelaunch: (() => void) | null = null
   private installRecoveryPending = false
   /**
    * Runs at the start of every update-check cycle (startup, periodic, explicit).
    * Skill freshness rides this cadence instead of running a timer of its own.
    */
   private checkCycleHook: ((explicit: boolean) => void) | null = null
+  /** Last check time and last applied update, persisted across launches. */
+  private timeline: UpdaterTimeline = emptyUpdaterTimeline()
+  /** True once the timeline was read, so a restart never re-reads it per start(). */
+  private timelineLoaded = false
 
   constructor(storage: StorageEngine) {
     this.storage = storage
@@ -282,6 +314,10 @@ export class UpdaterService {
     if (this._status.canAutoUpdate) {
       autoUpdater.setFeedURL({ provider: 'custom', updateProvider: UpdaterReleaseProvider })
     }
+    // Read the persisted update timeline here rather than in `start()`: About
+    // shows when the app last checked and last updated in every window, including
+    // a development launch or an extra instance that never starts the schedule.
+    void this.loadTimeline()
 
     autoUpdater.on('checking-for-update', () => {
       Logger.dev('Updater: checking for update')
@@ -331,6 +367,7 @@ export class UpdaterService {
       Logger.dev('Updater: no update available')
       this.pendingUpdateInfo = null
       this.forceUpdateInBackground = false
+      this.cancelAppImageRelaunch?.()
       this.updateQuitHooks?.end()
       this.updateState({ state: 'idle', blockedReason: undefined })
     })
@@ -395,6 +432,7 @@ export class UpdaterService {
       }
       // An install that failed before it could quit must not leave the park gate
       // disabled: the app has to stay parkable in the menu bar.
+      this.cancelAppImageRelaunch?.()
       this.updateQuitHooks?.end()
       // An install that had already been handed over is never a background blip:
       // we are still running, the user clicked install, and nothing else is
@@ -619,6 +657,17 @@ export class UpdaterService {
   }
 
   /**
+   * Register the browser's live calls as a gate on the unattended install.
+   *
+   * A restart ends a tab's microphone, camera and screen share, so installing
+   * through one takes the user out of a meeting. Only an install the user asked
+   * for goes through anyway, exactly as it does past a running download.
+   */
+  setCaptureActivitySource(source: CaptureActivitySource | null): void {
+    this.captureSource = source
+  }
+
+  /**
    * Register dictation as a gate on the unattended install.
    *
    * A recording the user is still producing and a transcript the model has not
@@ -679,6 +728,23 @@ export class UpdaterService {
   }
 
   /**
+   * Tabs in a call the unattended install is still waiting on.
+   *
+   * An explicit install and a tray-initiated one proceed, exactly as they do past
+   * a running download: the user asked, and the prompt that would have warned
+   * about the meeting is theirs to skip.
+   */
+  private blockingCaptures(): CloseConfirmationTab[] {
+    if (this.installApproved || this.forceUpdateInBackground) return []
+    try {
+      return this.captureSource?.capturingTabs() ?? []
+    } catch (error: unknown) {
+      Logger.error('Updater: failed to read browser calls', error)
+      return []
+    }
+  }
+
+  /**
    * Describe everything standing between the app and the update it is waiting to
    * install, for the force-install modal.
    *
@@ -698,6 +764,7 @@ export class UpdaterService {
     // modal's wording disagrees with the rows under it.
     const downloads = this.blockingDownloads()
     const localAiDownloads = this.blockingLocalAiDownloads()
+    const tabs = this.blockingCaptures()
     const dictation = this.dictationActivity()
     const speechPhase: UpdateBlockerSpeechPhase | null =
       dictation.recording > 0 ? 'recording' : dictation.transcribing > 0 ? 'transcribing' : null
@@ -708,8 +775,10 @@ export class UpdaterService {
         dictation.recording +
         dictation.transcribing +
         downloads.length +
-        localAiDownloads.length,
+        localAiDownloads.length +
+        tabs.length,
       projects,
+      tabs,
       speech: speechPhase ? { phase: speechPhase } : null,
       downloads,
       localAiDownloads
@@ -848,6 +917,9 @@ export class UpdaterService {
     this.checkInFlight = true
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
+      // Focused here, after the guards, so the stamp means "a check ran" and not
+      // "a check was requested while one was already in flight".
+      this.recordCheck(Date.now())
       await this.applyConfiguredChannel()
       await Promise.race([
         autoUpdater.checkForUpdates(),
@@ -1392,11 +1464,15 @@ export class UpdaterService {
       const downloads = threadCount === 0 && speechCount === 0 ? this.blockingDownloads() : []
       const localAiDownloads =
         threadCount === 0 && speechCount === 0 ? this.blockingLocalAiDownloads() : []
+      // A tab in a call dies with the restart, so it holds the install back the
+      // same way a recording does. Read last, for the same reason as downloads.
+      const tabs = threadCount === 0 && speechCount === 0 ? this.blockingCaptures() : []
       if (
         threadCount === 0 &&
         speechCount === 0 &&
         downloads.length === 0 &&
-        localAiDownloads.length === 0
+        localAiDownloads.length === 0 &&
+        tabs.length === 0
       ) {
         this.quitAndInstallNow()
         return
@@ -1409,7 +1485,8 @@ export class UpdaterService {
       this.broadcastWaitingForWork(
         threadCount,
         downloads.length + localAiDownloads.length,
-        speechCount
+        speechCount,
+        tabs.length
       )
 
       this.clearDeferredInstall()
@@ -1461,10 +1538,22 @@ export class UpdaterService {
     return count
   }
 
-  private broadcastWaitingForWork(threads: number, downloads: number, speech: number): void {
+  private broadcastWaitingForWork(
+    threads: number,
+    downloads: number,
+    speech: number,
+    calls: number
+  ): void {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-        sendToRenderer(win.webContents, 'updater:waiting-for-work', threads, downloads, speech)
+        sendToRenderer(
+          win.webContents,
+          'updater:waiting-for-work',
+          threads,
+          downloads,
+          speech,
+          calls
+        )
       }
     }
   }
@@ -1503,6 +1592,7 @@ export class UpdaterService {
     this.clearInstallQuitWatchdog()
     // The quit this dispatch was driving is not happening, so the park gate goes
     // back to whatever it was before the install began.
+    this.cancelAppImageRelaunch?.()
     this.updateQuitHooks?.end()
     this.localTransferAttempts = 0
     this.clearLocalTransferRetry()
@@ -1569,7 +1659,13 @@ export class UpdaterService {
     // the app.quit() that quitAndInstall triggers, and the update would never be
     // applied; `begin` clears that gate and `end` (on failure) restores it.
     this.updateQuitHooks?.begin()
-    autoUpdater.quitAndInstall(background, background)
+    if (process.platform === 'linux' && process.env['APPIMAGE']) {
+      this.cancelAppImageRelaunch?.()
+      this.cancelAppImageRelaunch = prepareAppImageRelaunch()
+      autoUpdater.quitAndInstall(false, false)
+    } else {
+      autoUpdater.quitAndInstall(background, background)
+    }
     // The install is supposed to take this process down with it. If it does not,
     // nothing else reports back, so bound it here rather than leaving a click
     // that never finishes on screen.
@@ -1594,6 +1690,7 @@ export class UpdaterService {
       if (!this.installDispatched) return
       this.installDispatched = false
       Logger.error(`Updater: install of ${version ?? 'the update'} did not restart the app`)
+      this.cancelAppImageRelaunch?.()
       this.updateQuitHooks?.end()
       // Read before recording the failure, which counts the attempt and may
       // sweep the payload on the final one.
@@ -1621,6 +1718,58 @@ export class UpdaterService {
       clearInterval(this.deferredInstallPoll)
       this.deferredInstallPoll = null
     }
+  }
+
+  private async loadTimeline(): Promise<void> {
+    if (this.timelineLoaded) return
+    this.timelineLoaded = true
+    try {
+      const stored = parseUpdaterTimeline(await this.storage.read<unknown>(UPDATE_TIMELINE_FILE))
+      const running = app.getVersion()
+      const reconciled = reconcileUpdaterTimeline(stored, running, Date.now())
+      // A check can finish before this read resolves (the constructor kicks it
+      // off, the first check starts right after). That in-memory stamp is newer
+      // than the file it raced, so it wins over the read instead of being lost.
+      const merged: UpdaterTimeline = {
+        version: reconciled.version ?? this.timeline.version,
+        checkedAt: this.timeline.checkedAt ?? reconciled.checkedAt,
+        updatedAt: reconciled.updatedAt ?? this.timeline.updatedAt,
+        updatedFromVersion: reconciled.updatedFromVersion ?? this.timeline.updatedFromVersion
+      }
+      this.timeline = merged
+      this.publishTimeline()
+      if (!sameUpdaterTimeline(stored, merged)) await this.saveTimeline()
+    } catch (error: unknown) {
+      Logger.error('Updater: failed to read the update timeline', error)
+    }
+  }
+
+  private async saveTimeline(): Promise<void> {
+    try {
+      await this.storage.write(UPDATE_TIMELINE_FILE, this.timeline)
+    } catch (error: unknown) {
+      Logger.error('Updater: failed to persist the update timeline', error)
+    }
+  }
+
+  /**
+   * Stamp a check that is actually about to run and push it to every window, so
+   * About can answer "when did we last look" without waiting for the result.
+   */
+  private recordCheck(checkedAt: number): void {
+    const next = recordUpdateCheck(this.timeline, app.getVersion(), checkedAt)
+    if (sameUpdaterTimeline(this.timeline, next)) return
+    this.timeline = next
+    this.publishTimeline()
+    void this.saveTimeline()
+  }
+
+  private publishTimeline(): void {
+    this.updateState({
+      lastCheckedAt: this.timeline.checkedAt ?? undefined,
+      lastUpdatedAt: this.timeline.updatedAt ?? undefined,
+      lastUpdatedFromVersion: this.timeline.updatedFromVersion ?? undefined
+    })
   }
 
   private updateState(partial: Partial<UpdaterStatus>): void {

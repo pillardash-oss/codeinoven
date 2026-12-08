@@ -12,9 +12,8 @@ import {
 import { validateBoundedString, validateEntityId } from '../../ipc/ipc-validation'
 import { PermissionRequestGoneError } from '../../drivers/driver.interface'
 import type { HarnessDriver } from '../../drivers/driver.interface'
-import type { AgentEvent, PermissionReply, PermissionRequest } from '../../../lib/types'
-import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID, isAssistantThread } from '../../../lib/types'
-import type { BrowserActionReview } from '../../browser/browser-service/browser-action-policy'
+import type { AgentEvent, PermissionReply, PermissionRequest, Thread } from '../../../lib/types'
+import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID } from '../../../lib/types'
 import { GLOBAL_BROWSER_PROJECT_ID } from '../../../lib/ipc/browser'
 import {
   PROJECT_DATA_DIRECTORY,
@@ -165,14 +164,6 @@ export class ChatEnginePermissions {
     if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
     this.clearPermissionTimer(pending)
 
-    if (pending.settleBrowserAction) {
-      if (reply === 'always' && pending.policy.risk === 'critical') {
-        throw new Error('Critical permissions cannot be approved permanently')
-      }
-      await this.replyPermissionRaw(pending, reply, decidedBy, alternativeInstruction)
-      return
-    }
-
     const driver =
       pending.driver ??
       this.host.units['turns-dispatch'].driverForRuntime(
@@ -242,6 +233,27 @@ export class ChatEnginePermissions {
         pending.session.threadId,
         pending.resumeStatus
       )
+    }
+    // The answer resumes the turn, so the session is working again from this
+    // moment. While the card waited, the persisted `awaiting_approval` status
+    // deliberately cleared the renderer's run state, and no harness reports a
+    // fresh `working` for merely continuing the same turn: without this the
+    // thread looked dead after Allow until the next streamed part arrived or a
+    // remount probed the session. Another card still pending keeps the thread
+    // parked, so only a session with nothing left to answer is marked working.
+    if (!this.host.units['turns-sessions'].sessionAwaitsUserInput(pending.request.sessionId)) {
+      if (sideChat) {
+        // Only the side chat's own session resumes: broadcasting its working
+        // state without the thread reconcile leaves the parent thread untouched.
+        this.host.sessionStatuses.set(pending.request.sessionId, { state: 'working' })
+        this.host.broadcast({
+          type: 'session.status',
+          sessionId: pending.request.sessionId,
+          status: { state: 'working' }
+        })
+      } else {
+        this.host.units['turns-sessions'].markSessionWorking(pending.request.sessionId)
+      }
     }
     if (alternativeInstruction !== undefined) {
       const alternativeMessageId = createMessageId()
@@ -459,11 +471,26 @@ export class ChatEnginePermissions {
     await driver.abort(pending.session.projectPath, sessionId)
   }
 
-  /** List unresolved permission requests for renderer reconnect recovery. */
-  async listPermissions(projectId: string, threadId: string): Promise<PermissionRequest[]> {
+  /**
+   * List unresolved permission requests for renderer reconnect recovery.
+   *
+   * `preloadedThread` is the row an aggregate read already has: a caller that
+   * just read the thread (the open digest) passes it so this never asks the
+   * database worker for the same row again. `undefined` means "read it here",
+   * and `null` means "already known to be absent", so every other call site
+   * keeps answering exactly as before.
+   */
+  async listPermissions(
+    projectId: string,
+    threadId: string,
+    preloadedThread?: Thread | null
+  ): Promise<PermissionRequest[]> {
     projectId = validateEntityId(projectId, 'Project ID')
     threadId = validateEntityId(threadId, 'Thread ID')
-    const ovenThread = await this.host.threadManager.getThread(projectId, threadId)
+    const ovenThread =
+      preloadedThread === undefined
+        ? await this.host.threadManager.getThread(projectId, threadId)
+        : preloadedThread
     if (ovenThread && this.host.state.ovenChat.remote(ovenThread))
       return this.host.state.ovenChat.permissions(ovenThread)
 
@@ -720,9 +747,7 @@ export class ChatEnginePermissions {
   async handlePermissionAsked(
     driverId: string,
     event: Extract<AgentEvent, { type: 'permission.asked' }>,
-    sourceDriver?: HarnessDriver,
-    settleBrowserAction?: PendingPermissionInfo['settleBrowserAction'],
-    browserReview?: BrowserActionReview
+    sourceDriver?: HarnessDriver
   ): Promise<void> {
     const { sessionId, permission: request } = event
     const info = this.host.sessionRegistry.get(sessionId)
@@ -802,7 +827,7 @@ export class ChatEnginePermissions {
       ...(scratchPaths.length > 0 ? { scratchPaths } : {}),
       ...(agentCreatedPaths.length > 0 ? { agentCreatedPaths } : {}),
       ...(workspaceRoots.length > 0 ? { workspaceRoots } : {}),
-      ...(!settleBrowserAction && restrictToAllowed ? { restrictToAllowed } : {})
+      ...(restrictToAllowed ? { restrictToAllowed } : {})
     }).evaluate({
       permission: request.permission,
       paths: request.patterns.filter((pattern) => !commands.includes(pattern)),
@@ -859,37 +884,7 @@ export class ChatEnginePermissions {
         }
       }
     }
-    // Only an app-owned browser call may supply this decision. Harness metadata
-    // cannot turn an unclassified tool into an automatically approved action.
     const sensitiveFileApproval = request.permission === 'bundled-pi-sensitive-files'
-    if (!sensitiveFileApproval && settleBrowserAction && browserReview && level === 'auto_review') {
-      // An assistant runs unattended on the browser pages it opens
-      // itself, so a card it cannot answer would only park the run. The
-      // capability's own effect review still runs and is recorded, but it never
-      // escalates to the user for these threads. The browser assistant in the
-      // global browser's sidebar keeps asking, because it acts on the page the
-      // user is reading and a surprise mutation there is the user's to approve.
-      const unattended = thread !== null && isAssistantThread(thread)
-      const approved = unattended || browserReview.approved
-      const reason = unattended
-        ? 'Auto-approved: an assistant acting on a page it opened itself.'
-        : browserReview.reason
-      const decision = approved ? 'auto_review' : 'ask'
-      policy = {
-        ...policy,
-        approved,
-        decision,
-        risk: browserReview.risk,
-        reason,
-        approval: { required: !approved },
-        ledger: {
-          ...policy.ledger,
-          decision,
-          risk: browserReview.risk,
-          reason
-        }
-      }
-    }
     if (!policy.approved) {
       policy = {
         ...policy,
@@ -921,7 +916,6 @@ export class ChatEnginePermissions {
       session: info,
       request: enrichedRequest,
       policy,
-      settleBrowserAction,
       resumeStatus
     }
     this.host.state.pendingPermissions.set(request.id, pending)
@@ -932,14 +926,21 @@ export class ChatEnginePermissions {
     const refusedCommand = commands.find(
       (command) =>
         unmanagedProcessKillReason('bash', { command }) !== null ||
-        unmanagedBrowserShellReason('bash', { command }, { threadBrowserAvailable }) !== null
+        unmanagedBrowserShellReason(
+          'bash',
+          { command },
+          {
+            threadBrowserAvailable,
+            cwd: info.projectPath
+          }
+        ) !== null
     )
     if (refusedCommand !== undefined) {
       const processReason = unmanagedProcessKillReason('bash', { command: refusedCommand })
       const browserReason = unmanagedBrowserShellReason(
         'bash',
         { command: refusedCommand },
-        { threadBrowserAvailable }
+        { threadBrowserAvailable, cwd: info.projectPath }
       )
       await this.replyPermissionRaw(
         pending,
@@ -979,7 +980,6 @@ export class ChatEnginePermissions {
     if (
       info.projectId === GLOBAL_BROWSER_PROJECT_ID &&
       restrictToAllowed &&
-      !settleBrowserAction &&
       !policy.approved &&
       (commands.length > 0 ||
         /(?:read|edit|write|glob|grep|list|bash|shell|external.directory)/iu.test(
@@ -1038,35 +1038,6 @@ export class ChatEnginePermissions {
       }
       if (reply === 'always') throw new Error('Protected file access can only be approved once')
     }
-    if (pending.settleBrowserAction) {
-      if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
-      await this.recordPermissionDecision(pending, reply, decidedBy)
-      if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
-      const remaining = [...this.host.state.pendingPermissions.values()].some(
-        (other) => other !== pending && other.session.sessionId === pending.session.sessionId
-      )
-      try {
-        await this.host.threadManager.setStatus(
-          pending.session.projectId,
-          pending.session.threadId,
-          remaining ? 'awaiting_approval' : pending.resumeStatus
-        )
-      } catch (error) {
-        this.dropPendingPermission(pending)
-        pending.settleBrowserAction(false)
-        throw error
-      }
-      if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
-      this.dropPendingPermission(pending)
-      this.host.broadcast({
-        type: 'permission.replied',
-        sessionId: pending.request.sessionId,
-        requestId: pending.request.id,
-        reply
-      })
-      pending.settleBrowserAction(reply !== 'reject', alternative)
-      return
-    }
     const driver =
       pending.driver ??
       this.host.units['turns-dispatch'].driverForRuntime(
@@ -1092,7 +1063,6 @@ export class ChatEnginePermissions {
       if (pending.request.sessionId === sessionId) {
         this.clearPermissionTimer(pending)
         this.host.state.pendingPermissions.delete(requestId)
-        pending.settleBrowserAction?.(false)
         this.host.broadcast({ type: 'permission.replied', sessionId, requestId, reply: 'reject' })
       }
     }

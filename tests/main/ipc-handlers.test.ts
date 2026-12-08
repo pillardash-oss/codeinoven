@@ -65,7 +65,10 @@ import type {
   EngineeringSpec,
   EngineeringSpecContent
 } from '../../src/lib/types'
-import { DEFAULT_MAX_CONFLICT_FILE_BYTES } from '../../src/lib/types'
+import {
+  DEFAULT_MAX_CONFLICT_FILE_BYTES,
+  DEFAULT_STEER_TO_START_WORK_MINUTES
+} from '../../src/lib/types'
 import {
   DEFAULT_BACKGROUND_WAKE_LEAD_MS,
   DEFAULT_BROWSER_HIBERNATION_MINUTES,
@@ -125,11 +128,9 @@ const defaultConfig: AppConfig = {
   prototypeCdnAllowlist: [],
   inAppNotificationSound: { success: true, issue: true },
   memory: { enabled: true, chatEnabled: true, entries: [] },
-  agentDefaults: { syncFromThreadChanges: false },
+  agentDefaults: {},
   auxiliaryAgents: {},
-  design: { assignments: [] },
   modelProfiles: [],
-  mediaGeneration: { providerId: null },
   agentBehaviorPrompt: DEFAULT_AGENT_BEHAVIOR_PROMPT,
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
@@ -138,6 +139,7 @@ const defaultConfig: AppConfig = {
   imageDescriptorAskAgain: false,
   autoRetryAfterReset: false,
   resumeWorkOnRestart: true,
+  steerToStartWorkMinutes: DEFAULT_STEER_TO_START_WORK_MINUTES,
   defaultMergeMethod: 'squash',
   defaultPullStrategy: 'ask',
   maxDiffLines: 100,
@@ -194,12 +196,6 @@ describe('validateAppConfigPatch', () => {
         threadLimit: 120,
         preferredEditor: 'ghostty',
         agentDefaults: {
-          syncFromThreadChanges: true,
-          seniorEngineer: {
-            harnessId: 'opencode',
-            providerId: 'openai',
-            modelId: 'gpt-5.6'
-          },
           imageDescriptor: {
             harnessId: 'opencode',
             providerId: 'anthropic',
@@ -210,6 +206,7 @@ describe('validateAppConfigPatch', () => {
         browserAllowSiteKeymapOverride: false,
         autoRetryAfterReset: true,
         resumeWorkOnRestart: false,
+        steerToStartWorkMinutes: 25,
         browserSearchEngine: 'google',
         browserCustomSearchEngines: [
           { id: 'kagi', name: 'Kagi', searchUrlTemplate: 'https://kagi.com/search?q=%s' }
@@ -238,12 +235,6 @@ describe('validateAppConfigPatch', () => {
       threadLimit: 120,
       preferredEditor: 'ghostty',
       agentDefaults: {
-        syncFromThreadChanges: true,
-        seniorEngineer: {
-          harnessId: 'opencode',
-          providerId: 'openai',
-          modelId: 'gpt-5.6'
-        },
         imageDescriptor: {
           harnessId: 'opencode',
           providerId: 'anthropic',
@@ -254,6 +245,7 @@ describe('validateAppConfigPatch', () => {
       browserAllowSiteKeymapOverride: false,
       autoRetryAfterReset: true,
       resumeWorkOnRestart: false,
+      steerToStartWorkMinutes: 25,
       browserSearchEngine: 'google',
       browserCustomSearchEngines: [
         { id: 'kagi', name: 'Kagi', searchUrlTemplate: 'https://kagi.com/search?q=%s' }
@@ -309,8 +301,7 @@ describe('validateAppConfigPatch', () => {
     { maxDiffLines: 5001 },
     { maxDiffLines: '100' },
     { preferredEditor: 'unknown-editor' },
-    { agentDefaults: { syncFromThreadChanges: 'yes' } },
-    { agentDefaults: { syncFromThreadChanges: true, imageDescriptor: { harnessId: 'opencode' } } },
+    { agentDefaults: { imageDescriptor: { harnessId: 'opencode' } } },
     { imageDescriptorAskAgain: 'yes' },
     { imageDescriptorAskAgain: 1 },
     { browserAllowSiteKeymapOverride: 'yes' },
@@ -331,6 +322,10 @@ describe('validateAppConfigPatch', () => {
       ]
     },
     { resumeWorkOnRestart: 1 },
+    { steerToStartWorkMinutes: '10' },
+    { steerToStartWorkMinutes: 0 },
+    { steerToStartWorkMinutes: 121 },
+    { steerToStartWorkMinutes: 1.5 },
     { modelProfiles: 'deep-review' },
     { modelProfiles: [{}] },
     {
@@ -448,10 +443,9 @@ describe('config IPC', () => {
 
     const getHandler = handlers.get('config:get')
     const updateHandler = handlers.get('config:update')
-    const syncAgentRoleHandler = handlers.get('config:syncAgentRole')
     expect(getHandler).toBeDefined()
     expect(updateHandler).toBeDefined()
-    expect(syncAgentRoleHandler).toBeDefined()
+    expect(handlers.get('config:syncAgentRole')).toBeUndefined()
 
     await expect(getHandler?.(trustedEvent())).resolves.toEqual({
       ...defaultConfig,
@@ -470,30 +464,21 @@ describe('config IPC', () => {
       lastFolderDialogPath: '/projects'
     })
 
-    getConfig.mockResolvedValue({
-      ...defaultConfig,
-      agentDefaults: { syncFromThreadChanges: true }
-    })
+    // A config written by an older build still carries the retired role defaults.
+    // An update that hands them back is accepted and they are dropped, so the
+    // install can still save settings instead of being locked out by its own file.
     await expect(
-      syncAgentRoleHandler?.(trustedEvent(), 'worker', {
-        harnessId: 'opencode',
-        providerId: 'openai',
-        modelId: 'gpt-5.6'
-      })
-    ).resolves.toMatchObject({
-      agentDefaults: {
-        syncFromThreadChanges: true,
-        worker: { harnessId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' }
-      }
-    })
-    expect(saveConfig).toHaveBeenLastCalledWith(
-      expect.objectContaining({
+      updateHandler?.(trustedEvent(), {
         agentDefaults: {
-          syncFromThreadChanges: true,
-          worker: { harnessId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' }
+          seniorEngineer: { harnessId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' },
+          worker: { harnessId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' },
+          auditor: { harnessId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' },
+          pawn: { harnessId: 'opencode', providerId: 'openai', modelId: 'gpt-5.6' },
+          syncFromThreadChanges: true
         }
       })
-    )
+    ).resolves.toMatchObject({ agentDefaults: {} })
+    expect(saveConfig).toHaveBeenLastCalledWith(expect.objectContaining({ agentDefaults: {} }))
   })
 
   it('rejects invalid patches before storage is written', async () => {
@@ -504,9 +489,9 @@ describe('config IPC', () => {
     registerIpcHandlers(storage, database)
 
     const updateHandler = handlers.get('config:update')
-    await expect(
-      updateHandler?.(trustedEvent(), { lastFolderDialogPath: '/tmp' })
-    ).rejects.toThrow('Unsupported config field')
+    await expect(updateHandler?.(trustedEvent(), { lastFolderDialogPath: '/tmp' })).rejects.toThrow(
+      'Unsupported config field'
+    )
     expect(saveConfig).not.toHaveBeenCalled()
   })
 

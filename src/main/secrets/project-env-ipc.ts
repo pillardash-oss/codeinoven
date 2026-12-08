@@ -3,12 +3,15 @@ import { validateEntityId } from '../ipc/ipc-validation'
 import {
   type ProjectEnvApplyTextRequest,
   type ProjectEnvEntryRequest,
+  type ProjectEnvEntryToggleRequest,
   type ProjectEnvFileRequest,
   type ProjectEnvImportRequest,
+  type ProjectEnvInjectRuleRequest,
   type ProjectEnvPreviewRequest,
   type ProjectEnvThreadEntryRequest,
   type ProjectEnvThreadValueRequest,
-  type ProjectEnvValueRequest
+  type ProjectEnvValueRequest,
+  ENV_INJECT_RULE_TEXT_LIMIT
 } from '../../lib/project-env'
 import type { ProjectEnvService } from './project-env-service'
 
@@ -62,6 +65,14 @@ function entryRequest(value: unknown): ProjectEnvEntryRequest {
   return { ...fileRequest(input), name: text(input['name'], 'Env key', NAME_LIMIT) }
 }
 
+function entryToggleRequest(value: unknown): ProjectEnvEntryToggleRequest {
+  const input = record(value, 'Env key switch request')
+  if (typeof input['disabled'] !== 'boolean') {
+    throw new TypeError('Env key switch needs disabled to be boolean')
+  }
+  return { ...entryRequest(input), disabled: input['disabled'] }
+}
+
 function applyTextRequest(value: unknown): ProjectEnvApplyTextRequest {
   const input = record(value, 'Env file body')
   const body = input['text']
@@ -73,6 +84,17 @@ function applyTextRequest(value: unknown): ProjectEnvApplyTextRequest {
   }
   const keep = (rawKeep ?? []).map((name) => text(name, 'Env key', NAME_LIMIT))
   return { ...fileRequest(input), text: body, keep }
+}
+
+function injectRuleRequest(value: unknown): ProjectEnvInjectRuleRequest {
+  const input = record(value, 'Env inject rule')
+  const text = input['text']
+  if (typeof text !== 'string') throw new TypeError('Env inject rule must be a string')
+  if (text.length > ENV_INJECT_RULE_TEXT_LIMIT) {
+    throw new TypeError('This inject rule is too large')
+  }
+  // An empty rule is a real value: it clears the limit on the file.
+  return { ...fileRequest(input), text }
 }
 
 function threadValueRequest(value: unknown): ProjectEnvThreadValueRequest {
@@ -136,6 +158,12 @@ export function registerProjectEnvIpc(service: ProjectEnvService): void {
   )
   ipcMain.handle('secrets:envRemoveEntry', (_, request: unknown) =>
     service.removeProjectEnvEntry(entryRequest(request))
+  )
+  ipcMain.handle('secrets:envSetEntryDisabled', (_, request: unknown) =>
+    service.setProjectEnvEntryDisabled(entryToggleRequest(request))
+  )
+  ipcMain.handle('secrets:envSetInjectRule', (_, request: unknown) =>
+    service.setProjectEnvInjectRule(injectRuleRequest(request))
   )
   ipcMain.handle('secrets:envCreateFile', (_, request: unknown) =>
     service.createProjectEnvFile(fileRequest(request))

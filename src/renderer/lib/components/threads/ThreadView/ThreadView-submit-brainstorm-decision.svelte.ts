@@ -1,4 +1,5 @@
 import { invoke } from '$lib/ipc.svelte'
+import { SvelteSet } from 'svelte/reactivity'
 import { classifyProviderIssue } from '$shared/provider-issue'
 import { messageId } from '$shared/id'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
@@ -218,7 +219,18 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
         : null)
   )
 
-  assignmentWorkerRetryingId = $state<string | null>(null)
+  /**
+   * Workers whose retry is in flight, one entry each.
+   *
+   * This was a single id for the whole coordinator, and the guard below returned
+   * silently whenever it was set. One pawn's retry therefore swallowed every
+   * other pawn's click for as long as its own round trip lasted — which includes
+   * starting the worker's run on main, so on a loaded machine the rest of the
+   * board was unclickable and gave no sign why. A set keeps the one thing the
+   * guard was for (no double retry of the same worker) without making one
+   * worker's turn block another's.
+   */
+  assignmentWorkerRetryingIds = $state<SvelteSet<string>>(new SvelteSet<string>())
 
   assignmentWorkerReportingId = $state<string | null>(null)
 
@@ -356,6 +368,18 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
 
   readySpecReconcileInFlight: Promise<void> | null = $state(null)
 
+  /**
+   * One more pass owed because state changed during the pass in flight.
+   *
+   * A read answers the rows as they were when it started, so an event that
+   * arrives while it runs describes state that read cannot carry. Returning the
+   * in-flight promise for it dropped that event's facts until something else
+   * reconciled, which is the panel that kept reporting an idle coordination
+   * while its auditor was working until the window was reloaded. Coalescing one
+   * follow-up pass keeps at most one extra read, however many events land.
+   */
+  readySpecReconcileQueued = false
+
   /** Fast path: settings and the mirrored transcript are plain disk reads. */
   latestUserMessageId(): string | undefined {
     for (let index = this.root.loadOlderMessages.messages.length - 1; index >= 0; index--) {
@@ -398,7 +422,11 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
   composerStackSlots = $derived.by((): ComposerStackSlot[] => {
     const slots: ComposerStackSlot[] = []
     if (this.assignmentWorkerAttentionItems.length > 0) slots.push('worker')
-    if (this.visibleProviderStatus !== null && !this.coordinatorErrorMatchesAssignmentWorker) {
+    if (
+      this.visibleProviderStatus !== null &&
+      !this.coordinatorErrorMatchesAssignmentWorker &&
+      !this.root.currentWorkingTraceAttribution.pawnCardReportsFailure
+    ) {
       slots.push('provider')
     }
     if (this.root.unmirroredTraceStartTime.compactionInterruptedNotice !== '')
@@ -420,7 +448,10 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
   })
 
   async reconcileReadySpec(): Promise<void> {
-    if (this.readySpecReconcileInFlight) return this.readySpecReconcileInFlight
+    if (this.readySpecReconcileInFlight) {
+      this.readySpecReconcileQueued = true
+      return this.readySpecReconcileInFlight
+    }
     const reconcilePromise = this.reconcileReadySpecProvider()
     this.readySpecReconcileInFlight = reconcilePromise
     try {
@@ -428,6 +459,10 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
     } finally {
       if (this.readySpecReconcileInFlight === reconcilePromise) {
         this.readySpecReconcileInFlight = null
+        if (this.readySpecReconcileQueued) {
+          this.readySpecReconcileQueued = false
+          void this.reconcileReadySpec().catch(() => {})
+        }
       }
     }
   }
@@ -798,7 +833,7 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
 
   async retryAssignmentWorker(worker: Thread): Promise<void> {
     const current = this.root.submitSpecDecision.assignment
-    if (!current || this.assignmentWorkerRetryingId) return
+    if (!current || this.assignmentWorkerRetryingIds.has(worker.id)) return
     const task = current.content.tasks.find((candidate) => candidate.threadId === worker.id)
     const clearBubbledCoordinatorError =
       this.visibleProviderStatus?.state === 'error' &&
@@ -806,7 +841,7 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
         this.visibleProviderStatus.issue,
         task?.report?.summary ?? ''
       )
-    this.assignmentWorkerRetryingId = worker.id
+    this.assignmentWorkerRetryingIds.add(worker.id)
     try {
       this.root.submitSpecDecision.assignment = await invoke(
         'agent:retryAssignmentWorker',
@@ -823,7 +858,7 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
       this.root.handleAgentEvent.errorMessage =
         error instanceof Error ? error.message : 'The worker could not be retried.'
     } finally {
-      this.assignmentWorkerRetryingId = null
+      this.assignmentWorkerRetryingIds.delete(worker.id)
     }
   }
 

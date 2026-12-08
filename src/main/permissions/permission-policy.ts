@@ -102,8 +102,117 @@ const SAFE_AUTO_PERMISSIONS = new Set(['read', 'list', 'search'])
  *  but deleting a spec or a worktree destroys authored work, so those stay
  *  gated even though their parent folder never prompts. */
 const SCRATCH_RESERVED_DIRECTORIES = ['specs', 'git'] as const
+/** Package managers whose `run <task>` executes the project's own script, and
+ *  the shape of a task name. */
+const PACKAGE_TASK_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+const PACKAGE_TASK_NAME = /^[A-Za-z0-9:_.-]+$/u
+
+/** Whether one segment runs a package task by name (`bun run build`).
+ *
+ *  That is the project's own script, which Auto Review already runs without a
+ *  card when the task stands alone, so it is read as an ordinary segment when
+ *  deciding what a destructive chain deletes. Everything else an interpreter
+ *  can do is not a task: inline code (`bash -c`, `bun -e`) and a script file
+ *  (`bun ./stage/x.ts`) can reach anywhere without naming a path this module
+ *  can see. */
+function isPackageTaskRun(commandName: string, operands: readonly string[]): boolean {
+  if (!PACKAGE_TASK_RUNNERS.has(commandName)) return false
+  const verb = operands[0]
+  const task = operands[1]
+  if (verb !== 'run' && verb !== 'run-script') return false
+  return task !== undefined && PACKAGE_TASK_NAME.test(task)
+}
+
+/** One `NAME=<literal>` assignment a chain made before using it. Only literal
+ *  text is recorded: a value that evaluates anything stays unresolved, so the
+ *  proofs below keep asking about it. */
+const SHELL_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u
+const SHELL_ASSIGNMENT_VALUE = /^[A-Za-z0-9._~/-]+$/u
+
+function recordShellAssignment(tokens: readonly string[], variables: Map<string, string>): boolean {
+  if (tokens.length !== 1) return false
+  const match = SHELL_ASSIGNMENT.exec(tokens[0] ?? '')
+  const name = match?.[1]
+  const value = match?.[2]
+  if (name === undefined || value === undefined) return false
+  if (!SHELL_ASSIGNMENT_VALUE.test(value)) return false
+  variables.set(name, value)
+  return true
+}
+
+/** One token as the shell hands it to a command, with the positions the shell
+ *  reads literally recorded: single-quoted text, and a character a backslash
+ *  escaped, expand nothing. */
+interface ShellToken {
+  readonly text: string
+  readonly literal: readonly boolean[]
+}
+
+/** One token with the chain's own literal assignments and `$PWD` applied.
+ *
+ *  `$PWD` is the directory the shell is in at that point, which the caller
+ *  tracks through `cd`. A `$` or a backtick the shell would act on is unreadable
+ *  here, so an unknown variable, a substitution, and a `$1` all make the whole
+ *  token undefined. The same characters inside single quotes are plain text, so
+ *  they are kept as written. */
+function expandShellToken(
+  token: ShellToken,
+  variables: ReadonlyMap<string, string>,
+  workingDirectory: string
+): string | undefined {
+  let expanded = ''
+  for (let index = 0; index < token.text.length; index += 1) {
+    const character = token.text[index]!
+    if (token.literal[index] === true) {
+      expanded += character
+      continue
+    }
+    if (character === '`') return undefined
+    if (character !== '$') {
+      expanded += character
+      continue
+    }
+    const rest = token.text.slice(index)
+    const match = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}|^\$([A-Za-z_][A-Za-z0-9_]*)/u.exec(rest)
+    if (match === null) return undefined
+    const name = match[1] ?? match[2] ?? ''
+    if (name === 'PWD') {
+      expanded += workingDirectory
+    } else {
+      const value = variables.get(name)
+      if (value === undefined) return undefined
+      expanded += value
+    }
+    index += match[0].length - 1
+  }
+  return expanded
+}
+
+/** Every token of one segment, expanded. Undefined when any of them is
+ *  unreadable, because a proof that skips one token proves nothing. */
+function expandShellSegment(
+  segment: readonly ShellToken[],
+  variables: ReadonlyMap<string, string>,
+  workingDirectory: string
+): string[] | undefined {
+  const expanded: string[] = []
+  for (const token of segment) {
+    const value = expandShellToken(token, variables, workingDirectory)
+    if (value === undefined) return undefined
+    expanded.push(value)
+  }
+  return expanded
+}
+
 /** Commands that run another command from a string. A scratch-confined call
- *  cannot vouch for what these evaluate, so they always ask. */
+ *  cannot vouch for what these evaluate, so they always ask.
+ *
+ *  This is also where the delete gate stops: detection reads the command text,
+ *  so a delete that is written into a file (`bun run cleanup.ts`) or built from
+ *  a string (`node -e "fs.rmSync(…, { recursive: true })"`) is not seen at all.
+ *  Inspecting what a program does is undecidable, so Auto Review stops only for
+ *  text that names the removal, and a script is trusted the way running the
+ *  project's own task is. */
 const SHELL_INTERPRETERS = new Set([
   'sh',
   'bash',
@@ -170,12 +279,24 @@ const DESTRUCTIVE_SEGMENTS = new Set(['rm', 'rmdir', 'del', 'erase', 'rd', 'remo
 /** Longest shell command the confinement proof will read. Anything longer is
  *  left to the ordinary card instead of being parsed. */
 const MAX_PROVEN_COMMAND_LENGTH = 8192
+/** What each destructive verb looks like. Every lookahead stops at the end of
+ *  the verb's own segment (`;`, `&`, `|`) as well as at a newline: a flag on a
+ *  later command is that command's, so `rm -f scan/*; git status --porcelain`
+ *  is not a recursive delete because `--porcelain` happens to contain an `r`.
+ *
+ *  A newline ends a command exactly as `;` does, so every verb is anchored on
+ *  one too. Without it, `echo start` and a following line `rm -rf /` read as a
+ *  single command with no destructive verb in it, and the delete ran without a
+ *  card.
+ *
+ *  These run over `shellExecutableText`, so a heredoc body full of examples is
+ *  not read as a command. */
 const DESTRUCTIVE_COMMAND_PATTERNS = [
-  /(?:^|[;&|]\s*)rm\s+(?=[^\n]*(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?:\s|$))/u,
-  /(?:^|[;&|]\s*)find\s+[^\n]+\s-delete(?:\s|$)/u,
-  /(?:^|[;&|]\s*)git\s+clean\s+(?=[^\n]*-[a-zA-Z]*f)(?=[^\n]*-[a-zA-Z]*d)/u,
-  /(?:^|[;&|]\s*)Remove-Item\b[^\n]*\s-Recurse\b/iu,
-  /(?:^|[;&|]\s*)(?:rmdir|rd|del)\b[^\n]*\s\/(?:s|S)\b/u
+  /(?:^|[;&|\n]\s*)rm\s+(?=[^\n;&|]*(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?:\s|$))/u,
+  /(?:^|[;&|\n]\s*)find\s+[^\n;&|]+\s-delete(?:\s|$)/u,
+  /(?:^|[;&|\n]\s*)git\s+clean\s+(?=[^\n;&|]*-[a-zA-Z]*f)(?=[^\n;&|]*-[a-zA-Z]*d)/u,
+  /(?:^|[;&|\n]\s*)Remove-Item\b[^\n;&|]*\s-Recurse\b/iu,
+  /(?:^|[;&|\n]\s*)(?:rmdir|rd|del)\b[^\n;&|]*\s\/(?:s|S)\b/u
 ]
 const DEFAULT_PROTECTED_PATTERNS = [
   '.git',
@@ -398,9 +519,10 @@ export class PermissionPolicy {
       return this.createDecision('ask', false, destructiveReason, risk, scope)
     }
 
-    const destructiveCommands = commands.filter((command) =>
-      DESTRUCTIVE_COMMAND_PATTERNS.some((pattern) => pattern.test(command))
-    )
+    const destructiveCommands = commands.filter((command) => {
+      const executable = shellExecutableText(command)
+      return DESTRUCTIVE_COMMAND_PATTERNS.some((pattern) => pattern.test(executable))
+    })
     if (destructiveCommands.length > 0) {
       // The command still runs on the user's machine, but a removal that
       // provably stays inside the folder this session was handed (its own
@@ -587,27 +709,67 @@ export class PermissionPolicy {
     })
   }
 
+  /** Whether a delete target with a glob provably only enumerates inside work
+   *  this session owns.
+   *
+   *  A shell glob expands to names inside the directory its static prefix
+   *  names; it cannot climb out without a literal `..`, and a target that names
+   *  one is refused. So deleting a `packages` glob of build output under the
+   *  stage proves what deleting one package's output proves. A pattern with no
+   *  prefix at all (`rm -rf *`, `rm -rf /*`) still asks: it names no directory
+   *  this module can check. */
+  private isConfinedDeletionGlob(target: string, base: string): boolean {
+    if (!target || target.startsWith('~')) return false
+    if (hasTraversal(target)) return false
+    const prefix = target.split(/[*?[\]]/u)[0] ?? ''
+    if (prefix.length === 0) return false
+    const normalized = normalizeNativePath(prefix)
+    const resolvedPrefix = isAbsolute(normalized) ? resolve(normalized) : resolve(base, normalized)
+    return this.isConfinedDeletionTarget(resolvedPrefix)
+  }
+
   /** Whether a shell command provably removes only files this session owns.
    *
    *  Only the segments that actually delete are proven, and each one is
    *  resolved against the working directory the chain has `cd`ed into so a
-   *  `cd` out of the session's roots rejects. A glob, a variable, a
-   *  substitution, a `~`, or a wrapper that evaluates another command hides
-   *  its targets, so it yields false and the ordinary card still asks. */
+   *  `cd` out of the session's roots rejects. A glob, a substitution, a `~`,
+   *  or a wrapper that evaluates another command hides its targets, so it
+   *  yields false and the ordinary card still asks. A `NAME=<literal>`
+   *  assignment is followed the way the shell follows it, and `$PWD` is the
+   *  directory the chain is in at that point, so `S=.cio/tmp/stage; rm -rf
+   *  "$S"` proves what `rm -rf .cio/tmp/stage` proves. A package task run
+   *  (`bun run build`) is the project's own script, which is trusted on its
+   *  own, so it removes nothing here either.
+   */
   private isConfinedDestructiveCommand(command: string): boolean {
     if (!command.trim() || command.length > MAX_PROVEN_COMMAND_LENGTH) return false
-    if (/[$`\n\r{}]/u.test(command)) return false
+    // A chain written across lines is read one command per line, which the
+    // segment proof below does not do yet, so it keeps its card. A backtick or
+    // a brace outside single quotes can substitute a command or expand into
+    // arguments this module cannot see; the same characters inside single
+    // quotes are plain text the shell hands to the command.
+    if (/\n|\r/u.test(command)) return false
+    if (containsLiveShellCharacter(command, '`{}', '`')) return false
     const segments = shellSegments(command)
     if (!segments) return false
+    const variables = new Map<string, string>()
     let workingDirectory: string | undefined = this.projectRoot
     let removesSomething = false
     for (const segment of segments) {
-      const references = segmentReferences(segment)
+      const expanded = expandShellSegment(segment, variables, workingDirectory ?? this.projectRoot)
+      if (expanded === undefined) return false
+      if (recordShellAssignment(expanded, variables)) continue
+      const references = segmentReferences(expanded)
       if (references === undefined) return false
       const [name, ...operands] = references.tokens
       if (name === undefined) return false
       const commandName = basename(name).toLowerCase()
-      if (SHELL_INTERPRETERS.has(commandName) || commandName === 'bun') return false
+      if (SHELL_INTERPRETERS.has(commandName) || commandName === 'bun') {
+        if (!isPackageTaskRun(commandName, operands)) return false
+        // A task run removes nothing itself; its own deletes are the project's
+        // script, which is trusted on its own.
+        continue
+      }
       if (commandName === 'cd' || commandName === 'pushd') {
         const cdOperands = operands.filter((token) => !token.startsWith('-'))
         if (cdOperands.length !== 1 || !isReadableTarget(cdOperands[0]!)) {
@@ -632,7 +794,13 @@ export class PermissionPolicy {
       }
       if (removal.length === 0) return false
       for (const target of removal) {
-        if (!isReadableTarget(target)) return false
+        if (!isReadableTarget(target)) {
+          // A glob is proven by the directory it enumerates, not by the names
+          // it matches: a pattern cannot leave the directory its static prefix
+          // names without a literal `..`, and that is refused here.
+          if (!this.isConfinedDeletionGlob(target, workingDirectory)) return false
+          continue
+        }
         const normalized = normalizeNativePath(target)
         const resolvedPath = isAbsolute(normalized)
           ? resolve(normalized)
@@ -667,16 +835,27 @@ export class PermissionPolicy {
    * traversal, a heredoc, and anything that evaluates another command reject:
    * those can reach outside without naming a path the policy can see. A
    * redirect to `/dev/null` and a descriptor duplication name no file at all,
-   * so they never disqualify an otherwise confined command.
+   * so they never disqualify an otherwise confined command. A `NAME=<literal>`
+   * assignment is read the way the shell reads it, and `$PWD` is the directory
+   * the chain is in at that point, so staging through `S=.cio/tmp/stage` is
+   * provable instead of asking because a `$` appeared.
    */
   private isScratchCommand(command: string): boolean {
     if (!command.trim() || command.length > 8192) return false
-    if (/[`$]/u.test(command) || /\n|\r/u.test(command)) return false
+    if (/\n|\r/u.test(command)) return false
+    // Brace expansion happens before a path is resolved, so `tmp/{..,..}` names
+    // a directory this module never sees. Only the literal characters inside
+    // quotes are safe.
+    if (containsLiveShellCharacter(command, '`{}', '`')) return false
     const segments = shellSegments(command)
     if (!segments) return false
+    const variables = new Map<string, string>()
     let workingDirectory = this.projectRoot
     for (const segment of segments) {
-      const references = segmentReferences(segment)
+      const expanded = expandShellSegment(segment, variables, workingDirectory)
+      if (expanded === undefined) return false
+      if (recordShellAssignment(expanded, variables)) continue
+      const references = segmentReferences(expanded)
       if (references === undefined) return false
       const [name, ...operands] = references.tokens
       if (name === undefined) return false
@@ -881,27 +1060,57 @@ function containsTerm(terms: readonly string[], candidates: readonly string[]): 
 }
 
 /** Split a shell command into its pipeline/chain segments, honoring quotes so
- *  an operator inside a quoted argument stays part of that argument. Returns
- *  undefined when the quotes do not balance. */
-function shellSegments(command: string): string[][] | undefined {
-  const segments: string[][] = []
-  let segment: string[] = []
+ *  an operator inside a quoted argument stays part of that argument and
+ *  recording which characters the shell reads literally. Returns undefined
+ *  when the quotes do not balance. */
+function shellSegments(command: string): ShellToken[][] | undefined {
+  const segments: ShellToken[][] = []
+  let segment: ShellToken[] = []
   let token = ''
+  let literal: boolean[] = []
   let quote: '"' | "'" | null = null
+  const push = (character: string, isLiteral: boolean): void => {
+    token += character
+    literal.push(isLiteral)
+  }
   const endToken = (): void => {
-    if (token) segment.push(token)
+    if (token) segment.push({ text: token, literal })
     token = ''
+    literal = []
   }
   const endSegment = (): void => {
     endToken()
     if (segment.length > 0) segments.push(segment)
     segment = []
   }
+  /** Drop a descriptor number a redirection operator was written against, so
+   *  `2>&1` leaves no stray `2` token behind. */
+  const trimDescriptors = (): void => {
+    const trimmed = token.replace(/\d+$/u, '')
+    literal = literal.slice(0, trimmed.length)
+    token = trimmed
+  }
   for (let index = 0; index < command.length; index += 1) {
     const character = command[index]!
     if (quote !== null) {
-      if (character === quote) quote = null
-      else token += character
+      if (character === quote) {
+        quote = null
+        continue
+      }
+      const escapes = character === '\\' && quote === '"' && command[index + 1] !== undefined
+      if (escapes) {
+        index += 1
+        push(command[index]!, true)
+        continue
+      }
+      // A backtick and a `$` expand inside double quotes, so only single-quoted
+      // text expands nothing at all.
+      push(character, quote === "'" || (character !== '$' && character !== '`'))
+      continue
+    }
+    if (character === '\\' && command[index + 1] !== undefined) {
+      index += 1
+      push(command[index]!, true)
       continue
     }
     if (character === '"' || character === "'") {
@@ -917,7 +1126,7 @@ function shellSegments(command: string): string[][] | undefined {
       // without touching the file system. Dropping the descriptor digits and
       // the duplication keeps the segment whole; treating the `&` as a
       // separator would split the command and leave an unreadable `2>`.
-      token = token.replace(/\d+$/u, '')
+      trimDescriptors()
       index += 1
       while (/\d/u.test(command[index + 1] ?? '')) index += 1
       continue
@@ -925,7 +1134,7 @@ function shellSegments(command: string): string[][] | undefined {
     if (character === '&' || character === '|' || character === ';') {
       if (character === '&' && command[index + 1] === '>') {
         // `&>file` sends both streams to a file; the target names it below.
-        token = token.replace(/\d+$/u, '')
+        trimDescriptors()
         index += 1
         while (/\d/u.test(command[index + 1] ?? '')) index += 1
         continue
@@ -934,11 +1143,137 @@ function shellSegments(command: string): string[][] | undefined {
       if ((character === '&' || character === '|') && command[index + 1] === character) index += 1
       continue
     }
-    token += character
+    push(character, false)
   }
   if (quote !== null) return undefined
   endSegment()
   return segments
+}
+
+/** Whether `command` contains one of `characters` where the shell acts on it
+ *  instead of reading it as text.
+ *
+ *  Single quotes make the shell read everything literally, and a backslash
+ *  escapes the next character, so `sed -i 's/^- \[ \] (Move the \`x\`)/…/'`
+ *  names no substitution at all. Double quotes only stop some characters:
+ *  `liveInsideDoubleQuotes` names the ones that still expand there, which is a
+ *  backtick and never a brace. */
+function containsLiveShellCharacter(
+  command: string,
+  characters: string,
+  liveInsideDoubleQuotes: string
+): boolean {
+  let quote: '"' | "'" | null = null
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index]!
+    if (quote !== "'" && character === '\\') {
+      index += 1
+      continue
+    }
+    if (quote === "'") {
+      if (character === "'") quote = null
+      continue
+    }
+    if (character === '"') {
+      quote = quote === '"' ? null : '"'
+      continue
+    }
+    if (quote === '"') {
+      if (liveInsideDoubleQuotes.includes(character)) return true
+      continue
+    }
+    if (character === "'") {
+      quote = "'"
+      continue
+    }
+    if (characters.includes(character)) return true
+  }
+  return false
+}
+
+/** Whether anything in a command could run code that a heredoc body holds: an
+ *  interpreter named as a command, a script run by path (`./deploy.sh`,
+ *  `/usr/local/bin/task`, which starts a segment), or a script-named file. */
+const SHELL_EXECUTION_MENTION =
+  /\b(?:sh|bash|zsh|dash|fish|ksh|csh|tcsh|cmd|powershell|pwsh|node|nodejs|deno|python|python3|perl|ruby|eval|source|xargs|bun)\b|\S\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|mts|rb|pl|php|lua|ps1)\b|(?:^|[;&|(\n]\s*)(?:\/|\.\.?\/)/u
+/** One heredoc the scan can read: where its body starts and where its terminator
+ *  line starts. */
+interface HeredocBody {
+  readonly bodyStart: number
+  readonly terminatorStart: number
+}
+const HEREDOC_OPERATOR = /^<<(-?)[ \t]*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;&|<>()]+))/u
+
+/** The body of the heredoc whose `<<` sits at `index`, or undefined when the
+ *  operator or its terminator cannot be read. */
+function heredocBody(command: string, index: number): HeredocBody | undefined {
+  const match = HEREDOC_OPERATOR.exec(command.slice(index))
+  if (match === null) return undefined
+  const delimiter = match[2] ?? match[3] ?? match[4] ?? ''
+  if (match[0].includes('\n') || delimiter === '') return undefined
+  const operatorLineEnd = command.indexOf('\n', index + match[0].length)
+  if (operatorLineEnd === -1) return undefined
+  const tabs = match[1] === '-'
+  let lineStart = operatorLineEnd + 1
+  while (lineStart <= command.length) {
+    const lineEnd = command.indexOf('\n', lineStart)
+    const end = lineEnd === -1 ? command.length : lineEnd
+    const line = command.slice(lineStart, end)
+    if ((tabs ? line.replace(/^\t+/u, '') : line) === delimiter) {
+      return { bodyStart: operatorLineEnd + 1, terminatorStart: lineStart }
+    }
+    if (lineEnd === -1) break
+    lineStart = lineEnd + 1
+  }
+  return undefined
+}
+
+/** The part of a command a destructive verb can appear in: the same text with
+ *  heredoc bodies removed.
+ *
+ *  A body is data written into a file, so `cat > probe.md <<'EOF'` followed by a
+ *  line that quotes `rm -rf` as an example removes nothing and must not raise a
+ *  card. The body is code only when something left in the command can run it,
+ *  so a command that still names an interpreter, a script run by path, or a
+ *  script-named file keeps every body — a body is never dropped on a guess. An
+ *  operator or terminator this module cannot read keeps the text as written. */
+function shellExecutableText(command: string): string {
+  const stripped = stripHeredocBodies(command)
+  if (stripped === command || SHELL_EXECUTION_MENTION.test(stripped)) return command
+  return stripped
+}
+
+/** The command text with every readable heredoc body cut out. */
+function stripHeredocBodies(command: string): string {
+  const pieces: string[] = []
+  let copiedTo = 0
+  let quote: '"' | "'" | null = null
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index]!
+    if (quote !== null) {
+      if (character === '\\' && quote === '"' && command[index + 1] !== undefined) index += 1
+      else if (character === quote) quote = null
+      continue
+    }
+    if (character === '\\' && command[index + 1] !== undefined) {
+      index += 1
+      continue
+    }
+    if (character === '"' || character === "'") {
+      quote = character
+      continue
+    }
+    // `<<<` is a here-string and names no body.
+    if (character !== '<' || command[index + 1] !== '<' || command[index + 2] === '<') continue
+    const body = heredocBody(command, index)
+    if (body === undefined) return command
+    pieces.push(command.slice(copiedTo, body.bodyStart))
+    copiedTo = body.terminatorStart
+    index = body.terminatorStart - 1
+  }
+  if (copiedTo === 0) return command
+  pieces.push(command.slice(copiedTo))
+  return pieces.join('')
 }
 
 function isReadableTarget(operand: string): boolean {

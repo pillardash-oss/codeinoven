@@ -28,6 +28,8 @@
   import Switch from '$lib/components/ui/Switch.svelte'
   import TaskManagerNode from './TaskManagerNode.svelte'
   import TaskManagerSortMenu from './TaskManagerSortMenu.svelte'
+  import { localTaskManagerSource, type TaskManagerSource } from './task-manager-source'
+  import { collapseDuplicateRuntimes } from './task-manager-runtimes'
   import {
     compareSortRows,
     DEFAULT_TASK_SORT,
@@ -59,6 +61,10 @@
   interface Props {
     open: boolean
     onClose: () => void
+    /** Heading; an Oven's task manager names its machine. */
+    title?: string
+    /** Which machine this lists. Defaults to this one. */
+    source?: TaskManagerSource
   }
 
   /** Identity of one foldable owner node: a project, or a thread inside one. */
@@ -84,7 +90,7 @@
     cpuPercent: number
   }
 
-  let { open, onClose }: Props = $props()
+  let { open, onClose, title = 'Task Manager', source = localTaskManagerSource }: Props = $props()
 
   let processes = $state<TaskManagerProcess[]>([])
   let services = $state<TaskManagerService[]>([])
@@ -506,25 +512,39 @@
   const processTotals = $derived(aggregateResources(processes, services))
   const totalRamBytes = $derived(processTotals.memoryBytes)
   const totalCpuPercent = $derived(processTotals.cpuPercent)
+  /** Runtimes backed by an OS process, each counted once: a process row and a
+   *  service row of the same pid are one runtime, not two. */
+  const processRuntimeCount = $derived(
+    new Set([
+      ...processes.map((process) => process.pid),
+      ...services.flatMap((service) => (service.pid === null ? [] : [service.pid]))
+    ]).size
+  )
+  /** Loopback listeners with no process of their own (the utility gateway). */
+  const inProcessServiceCount = $derived(services.filter((service) => service.pid === null).length)
   /** Surfaces arrive sorted by CPU, so the visible slice is already the hot end. */
   const visibleSurfaces = $derived(surfaces.slice(0, SURFACE_ROW_LIMIT))
   const hiddenSurfaceCount = $derived(Math.max(0, surfaces.length - SURFACE_ROW_LIMIT))
+  /** Aggregate use across every renderer surface, not just the visible slice: a
+   *  surface sampling `null` contributes nothing, and an all-unknown total is
+   *  `null` rather than a misleading zero. */
+  const surfaceTotals = $derived.by(() => {
+    let cpuPercent: number | null = null
+    let memoryBytes: number | null = null
+    for (const surface of surfaces) {
+      if (surface.cpuPercent !== null) cpuPercent = (cpuPercent ?? 0) + surface.cpuPercent
+      if (surface.memoryBytes !== null) memoryBytes = (memoryBytes ?? 0) + surface.memoryBytes
+    }
+    return { cpuPercent, memoryBytes }
+  })
 
   async function load(): Promise<void> {
     if (checking) return
     checking = true
     error = ''
     try {
-      const snapshot = await invoke('taskManager:list')
-      processes = snapshot.processes
-      services = snapshot.services
-      // An older main process sends no surfaces at all, which must show as
-      // "none" rather than crash the modal on a missing field.
-      surfaces = snapshot.surfaces ?? []
-      power = snapshot.power
-      sampledAt = snapshot.sampledAt
-      pruneSelection()
-      void ensureProjectIcons(snapshot.processes)
+      const snapshot = await source.list()
+      applySnapshot(snapshot)
     } catch (loadError) {
       error = loadError instanceof Error ? loadError.message : 'Processes could not be loaded.'
     } finally {
@@ -537,19 +557,34 @@
     if (polling || checking) return
     polling = true
     try {
-      const snapshot = await invoke('taskManager:list')
-      processes = snapshot.processes
-      services = snapshot.services
-      surfaces = snapshot.surfaces ?? []
-      power = snapshot.power
-      sampledAt = snapshot.sampledAt
-      pruneSelection()
-      void ensureProjectIcons(snapshot.processes)
+      const snapshot = await source.list()
+      applySnapshot(snapshot)
     } catch {
       // Background poll failed   keep showing the last snapshot, don't spam errors.
     } finally {
       polling = false
     }
+  }
+
+  /**
+   * Adopt one snapshot, with every runtime drawn once.
+   *
+   * A pid the snapshot reports both as a service and as a tracked process is one
+   * runtime, and drawing both put the same memory and CPU under two owner nodes.
+   * The collapse happens here, before grouping, so every branch, every node total
+   * and the footer agree on the same rows.
+   */
+  function applySnapshot(snapshot: TaskManagerSnapshot): void {
+    const collapsed = collapseDuplicateRuntimes(snapshot.processes, snapshot.services)
+    processes = collapsed.processes
+    services = collapsed.services
+    // An older main process sends no surfaces at all, which must show as
+    // "none" rather than crash the modal on a missing field.
+    surfaces = snapshot.surfaces ?? []
+    power = snapshot.power
+    sampledAt = snapshot.sampledAt
+    pruneSelection()
+    void ensureProjectIcons(collapsed.processes)
   }
 
   /** Drop any selected pid or service that no longer exists after a refresh. */
@@ -860,8 +895,8 @@
     dropRows(pids, serviceIds)
     try {
       const results = await Promise.allSettled([
-        ...pids.map((pid) => invoke('taskManager:killProcess', pid, false)),
-        ...serviceIds.map((serviceId) => invoke('taskManager:stopService', serviceId))
+        ...pids.map((pid) => source.killProcess(pid, false)),
+        ...serviceIds.map((serviceId) => source.stopService(serviceId))
       ])
       const failure = results.find((result) => result.status === 'rejected')
       if (failure?.status === 'rejected') {
@@ -912,7 +947,7 @@
     )
     try {
       const results = await Promise.allSettled(
-        targets.map((process) => invoke('taskManager:killProcess', process.pid, true))
+        targets.map((process) => source.killProcess(process.pid, true))
       )
       const failure = results.find((result) => result.status === 'rejected')
       if (failure?.status === 'rejected') {
@@ -956,7 +991,7 @@
     dropRows([], serviceIds)
     try {
       const results = await Promise.allSettled(
-        serviceIds.map((serviceId) => invoke('taskManager:stopService', serviceId))
+        serviceIds.map((serviceId) => source.stopService(serviceId))
       )
       const failure = results.find((result) => result.status === 'rejected')
       if (failure?.status === 'rejected') {
@@ -974,7 +1009,7 @@
 
 <Modal
   {open}
-  title="Task Manager"
+  {title}
   {onClose}
   size="xl"
   fill
@@ -1378,10 +1413,32 @@
         snapshot leaves no empty shell behind. -->
         <section class="mt-2 border-t border-border">
           <div class="flex items-center justify-between gap-3 px-5 py-1.5">
-            <p class="text-[0.625rem] font-semibold tracking-wide text-muted uppercase">Surfaces</p>
-            <p class="text-[0.625rem] text-dimmed tabular-nums">
-              {surfaces.length} live
+            <p class="text-[0.625rem] font-semibold tracking-wide text-muted uppercase">
+              Renderer surfaces
             </p>
+            <div class="flex items-center gap-3">
+              <span
+                class="inline-flex shrink-0 items-center gap-1 text-[0.625rem] text-dimmed tabular-nums"
+                title="Total CPU used by every renderer surface"
+                aria-label="Total CPU used by every renderer surface"
+              >
+                <CioCpu size={11} aria-hidden="true" />
+                {formatSurfaceCpu(surfaceTotals.cpuPercent)}
+              </span>
+              <span
+                class="inline-flex shrink-0 items-center gap-1 text-[0.625rem] text-dimmed tabular-nums"
+                title="Total memory used by every renderer surface"
+                aria-label="Total memory used by every renderer surface"
+              >
+                <CioDisk size={11} aria-hidden="true" />
+                {surfaceTotals.memoryBytes === null
+                  ? 'n/a'
+                  : formatMemory(surfaceTotals.memoryBytes)}
+              </span>
+              <p class="shrink-0 text-[0.625rem] text-dimmed tabular-nums">
+                {surfaces.length} live
+              </p>
+            </div>
           </div>
           <ul class="divide-y divide-border">
             {#each visibleSurfaces as surface (surface.pid)}
@@ -1475,7 +1532,9 @@
             {#if selectionCount > 0}
               {selectionCount} of {processes.length + services.length} selected
             {:else}
-              {processes.length} processes · {services.length} services
+              {processRuntimeCount}
+              {processRuntimeCount === 1 ? 'process' : 'processes'} · {inProcessServiceCount}
+              {inProcessServiceCount === 1 ? 'service' : 'services'}
             {/if}
           </p>
           {#if pollPaused}
@@ -1531,26 +1590,6 @@
         <TaskManagerSortMenu {sort} onSortChange={(next) => (sort = next)} />
         <button
           type="button"
-          class="flex h-7 w-7 shrink-0 items-center justify-center border border-border transition-colors {searchOpen
-            ? 'bg-overlay text-foreground'
-            : 'bg-elevated text-dimmed hover:bg-overlay hover:text-foreground'}"
-          aria-pressed={searchOpen}
-          title={searchOpen
-            ? 'Close search and clear the query'
-            : 'Search running processes by pid, port, path, thread, or app name'}
-          aria-label={searchOpen
-            ? 'Close search and clear the query'
-            : 'Search running processes by pid, port, path, thread, or app name'}
-          onclick={toggleSearch}
-        >
-          {#if searchOpen}
-            <CioClose size={13} />
-          {:else}
-            <CioSearch size={13} />
-          {/if}
-        </button>
-        <button
-          type="button"
           class="flex h-7 w-7 shrink-0 items-center justify-center border border-border transition-colors {pollPaused
             ? 'bg-overlay text-foreground'
             : 'bg-elevated text-dimmed hover:bg-overlay hover:text-foreground'}"
@@ -1567,6 +1606,31 @@
             <CioPlay size={13} />
           {:else}
             <CioPause size={13} />
+          {/if}
+        </button>
+        <!-- Search is the panel's default action on purpose: the footer's last
+        enabled button becomes the modal's primary action, so search is what
+        the task manager focuses (and highlights) when it opens. Marking it
+        explicitly keeps that true while a refresh has the toggle disarmed. -->
+        <button
+          type="button"
+          data-modal-primary
+          class="flex h-7 w-7 shrink-0 items-center justify-center border border-border transition-colors {searchOpen
+            ? 'bg-overlay text-foreground'
+            : 'bg-elevated text-dimmed hover:bg-overlay hover:text-foreground'}"
+          aria-pressed={searchOpen}
+          title={searchOpen
+            ? 'Close search and clear the query'
+            : 'Search running processes by pid, port, path, thread, or app name'}
+          aria-label={searchOpen
+            ? 'Close search and clear the query'
+            : 'Search running processes by pid, port, path, thread, or app name'}
+          onclick={toggleSearch}
+        >
+          {#if searchOpen}
+            <CioClose size={13} />
+          {:else}
+            <CioSearch size={13} />
           {/if}
         </button>
       </div>

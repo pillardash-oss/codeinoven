@@ -11,6 +11,7 @@ import { app, session } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { Worker } from 'node:worker_threads'
 import type { BrowserDownloadManager } from '../browser/browser-service/browser-downloads'
+import { getCapturingTabsReport, type CapturingTabSource } from '../browser/browser-capture-report'
 import { getActiveThreadProjects } from '../database/active-thread-report'
 import type { Database } from '../database/database'
 import { sendToRenderer } from '../ipc/renderer-delivery'
@@ -175,6 +176,13 @@ export interface CloseConfirmationDeps {
   database: Database
   window: BrowserWindow | null
   /**
+   * The browser whose tabs may still be in a call, or null before the browser
+   * graph exists. A tab holding a microphone, camera or screen share is listed
+   * on the prompt beside the working threads: closing ends the meeting, so it
+   * has to be the user's decision rather than a silent side effect.
+   */
+  browser?: CapturingTabSource | null
+  /**
    * Park the window (destroy it, keep the backend alive) instead of quitting.
    * The renderer still answers the unsaved-file question, then calls
    * `app:parkWindow` rather than `app:confirmClose`.
@@ -236,8 +244,16 @@ export function requestCloseConfirmation(deps: CloseConfirmationDeps): void {
     install || park || !state.ptyService
       ? []
       : localAiDownloadsInFlight(state.ptyService.runningCommands())
+  // A tab in a call is worth the same warning as a working thread: a quit ends
+  // the page's stream and takes the user out of a meeting. A park does too, so
+  // it is listed there as well   the backend survives, the window's browser does
+  // not. An install lists it for the same reason the update gate waits on it: a
+  // restart ends the call, so the user gets the warning even when they approved
+  // the install by hand.
+  const tabs = getCapturingTabsReport(deps.browser)
   sendToRenderer(window.webContents, 'window:confirmClose', {
     projects: working,
+    tabs,
     files: [],
     downloads,
     localAiDownloads,

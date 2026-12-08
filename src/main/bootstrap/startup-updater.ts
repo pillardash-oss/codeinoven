@@ -8,6 +8,7 @@ import { getAppCacheDir, resolveUpdaterCacheLocation } from '../notifications/up
 import { purgeAbandonedInstallStaging } from '../notifications/updater-install-recovery'
 import { isExtraInstanceLaunch } from '../system/instance-slots'
 import { localAiDownloadsInFlight } from '../local-ai/local-ai-downloads'
+import { getCapturingTabsReport } from '../browser/browser-capture-report'
 
 const starting = new WeakMap<BootstrapState, Promise<void>>()
 
@@ -58,6 +59,13 @@ export function startStartupUpdater(state: BootstrapState, storage: StorageEngin
       state.updaterService.setLocalAiDownloadActivitySource({
         inFlightDownloads: () =>
           state.ptyService ? localAiDownloadsInFlight(state.ptyService.runningCommands()) : []
+      })
+      // A browser tab in a call is the same kind of gate again: the restart ends
+      // its microphone, camera or screen share, which is a meeting the user was
+      // in. The browser is built after paint, so it is read through the bootstrap
+      // state and reports nothing until it exists.
+      state.updaterService.setCaptureActivitySource({
+        capturingTabs: () => getCapturingTabsReport(state.browserService)
       })
     }
     // Sweep before checks/downloads can acquire a cache file. Newer pending

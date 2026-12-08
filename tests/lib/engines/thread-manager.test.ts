@@ -10,6 +10,7 @@ import type { AgentMessage, ThreadSettings, ScopeBucket } from '../../../src/lib
 import { AllThreadsProtectedError, ThreadManager } from '../../../src/lib/engines/thread-manager'
 import { ensureFeatureSlug } from '../../../src/lib/project-artifacts'
 import { AgentMessageRepo } from '../../../src/main/database/repositories/agent-message-repo'
+import { ThreadCheckpointRepo } from '../../../src/main/database/repositories/thread-checkpoint-repo'
 import { removeTempRoot } from '../../helpers/temp-root'
 
 const temporaryDatabases: Database[] = []
@@ -283,6 +284,126 @@ describe('ThreadManager', () => {
     })
   })
 
+  it('never evicts a working thread, even when it is the oldest candidate', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-07-26T13:00:00.000Z'))
+    const { manager } = await createManager(2)
+    const working = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Running now'
+    })
+    await manager.setStatus('project1', working.id, 'executing')
+
+    vi.setSystemTime(new Date('2026-07-26T13:01:00.000Z'))
+    const idle = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Idle'
+    })
+
+    // The bucket is full and the running thread is the oldest row, so eviction
+    // must skip it and take the idle thread instead of killing live work.
+    vi.setSystemTime(new Date('2026-07-26T13:02:00.000Z'))
+    const created = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Created'
+    })
+    expect(await manager.getThread('project1', working.id)).not.toBeNull()
+    expect(await manager.getThread('project1', idle.id)).toBeNull()
+    expect(await manager.getThread('project1', created.id)).not.toBeNull()
+  })
+
+  it('never evicts a thread parked on the user for an answer', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-07-26T13:30:00.000Z'))
+    const { manager } = await createManager(2)
+    const parked = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Waiting on a permission card'
+    })
+    await manager.setStatus('project1', parked.id, 'awaiting_approval')
+
+    vi.setSystemTime(new Date('2026-07-26T13:31:00.000Z'))
+    const idle = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Idle'
+    })
+
+    vi.setSystemTime(new Date('2026-07-26T13:32:00.000Z'))
+    await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Created'
+    })
+    expect(await manager.getThread('project1', parked.id)).not.toBeNull()
+    expect(await manager.getThread('project1', idle.id)).toBeNull()
+  })
+
+  it('never evicts an unread thread', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-07-26T14:00:00.000Z'))
+    const { manager } = await createManager(2)
+    const finished = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Finished, never opened'
+    })
+    await manager.setStatus('project1', finished.id, 'completed')
+    await manager.markUnread('project1', finished.id)
+
+    vi.setSystemTime(new Date('2026-07-26T14:01:00.000Z'))
+    const idle = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Idle'
+    })
+
+    // The unread result is the oldest candidate and still survives: the dot the
+    // user was promised must not disappear before they opened the thread.
+    vi.setSystemTime(new Date('2026-07-26T14:02:00.000Z'))
+    await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Created'
+    })
+    expect(await manager.getThread('project1', finished.id)).not.toBeNull()
+    expect(await manager.getThread('project1', idle.id)).toBeNull()
+  })
+
+  it('refuses to exceed the limit when every thread is unread or working', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-07-26T14:30:00.000Z'))
+    const { manager } = await createManager(2)
+    const running = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Running'
+    })
+    await manager.setStatus('project1', running.id, 'planning')
+    const unread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Unread'
+    })
+    await manager.setStatus('project1', unread.id, 'completed')
+    await manager.markUnread('project1', unread.id)
+
+    await expect(
+      manager.createThread({
+        projectId: 'project1',
+        providerId: 'openai',
+        title: 'Cannot fit'
+      })
+    ).rejects.toThrow(AllThreadsProtectedError)
+
+    expect(await manager.getThread('project1', running.id)).not.toBeNull()
+    expect(await manager.getThread('project1', unread.id)).not.toBeNull()
+  })
+
   it('keeps a stable feature slug across renames and forks', async () => {
     const { manager, db } = await createManager()
     const parent = await manager.createThread({
@@ -298,6 +419,153 @@ describe('ThreadManager', () => {
     expect(featureSlug).toBe('markdown-rendering')
     expect(fork.featureSlug).toBe(featureSlug)
     expect((await manager.getThread('project1', parent.id))?.featureSlug).toBe(featureSlug)
+  })
+
+  it("records a fork's lineage instead of copying the parent transcript", async () => {
+    const { manager, db } = await createManager()
+    const settings: ThreadSettings = {
+      harnessId: 'opencode',
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      thinkingLevel: 'medium',
+      permissionLevel: 'auto_review'
+    }
+    const parent = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Parent history',
+      settings
+    })
+    await manager.setSessionId('project1', parent.id, 'session-parent', 'opencode')
+    const boundaryAt = 1_700_000_000_000
+    const history: AgentMessage[] = [
+      {
+        id: 'history-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'before the fork' }],
+        createdAt: boundaryAt
+      } as AgentMessage,
+      {
+        id: 'history-2',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'the answer before the fork' }],
+        createdAt: boundaryAt + 1
+      } as AgentMessage
+    ]
+    await manager.saveMessages('project1', parent.id, history)
+
+    const fork = await manager.forkThread(
+      'project1',
+      parent.id,
+      'Parent history (fork)',
+      undefined,
+      'history-1'
+    )
+
+    // The parent keeps its transcript and the fork holds none of it: the history
+    // lives in one place, and the fork points at it.
+    const messages = new AgentMessageRepo(db)
+    expect(messages.countConversationByThread(parent.id)).toBe(2)
+    expect(messages.countByThread(fork.id)).toBe(0)
+    expect(messages.countConversationByThread(fork.id)).toBe(0)
+
+    const checkpoints = await new ThreadCheckpointRepo(db).listViaWorker(fork.id)
+    expect(checkpoints).toHaveLength(1)
+    expect(checkpoints[0]).toMatchObject({
+      threadId: fork.id,
+      kind: 'fork',
+      parentThreadId: parent.id,
+      sessionId: 'session-parent',
+      harnessId: 'opencode',
+      projectPath: '/tmp/project1',
+      boundaryMessageId: 'history-1',
+      boundaryCreatedAt: boundaryAt
+    })
+  })
+
+  it("shows a fork's inherited transcript, and a fork of a fork reaches the grandparent", async () => {
+    const { manager, db } = await createManager()
+    const parent = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Grandparent history'
+    })
+    const base = 1_700_000_000_000
+    await manager.saveMessages('project1', parent.id, [
+      {
+        id: 'history-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'the first request' }],
+        createdAt: base
+      } as AgentMessage,
+      {
+        id: 'history-2',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'the first answer' }],
+        createdAt: base + 1
+      } as AgentMessage,
+      {
+        id: 'history-3',
+        role: 'user',
+        parts: [{ type: 'text', text: 'a later request after the fork point' }],
+        createdAt: base + 2
+      } as AgentMessage
+    ])
+
+    // Fork cut at the second message: the conversation screen must open on the
+    // parent's history up to that point, not on a blank thread.
+    const fork = await manager.forkThread(
+      'project1',
+      parent.id,
+      'First fork',
+      undefined,
+      'history-2'
+    )
+    const firstPage = await manager.loadMessagePage('project1', fork.id, undefined, 50)
+    expect(firstPage.messages.map((message) => message.id)).toEqual(['history-1', 'history-2'])
+
+    // The fork's own turn reads on after the inherited history.
+    await manager.saveMessages('project1', fork.id, [
+      {
+        id: 'fork-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'continue from here' }],
+        createdAt: base + 10
+      } as AgentMessage
+    ])
+    const withOwn = await manager.loadMessagePage('project1', fork.id, undefined, 50)
+    expect(withOwn.messages.map((message) => message.id)).toEqual([
+      'history-1',
+      'history-2',
+      'fork-1'
+    ])
+
+    // A fork of the fork can be cut at an inherited message (the grandparent's),
+    // and shows exactly what that point covered.
+    const grandchild = await manager.forkThread(
+      'project1',
+      fork.id,
+      'Second fork',
+      undefined,
+      'history-1'
+    )
+    const grandchildPage = await manager.loadMessagePage('project1', grandchild.id, undefined, 50)
+    expect(grandchildPage.messages.map((message) => message.id)).toEqual(['history-1'])
+
+    // Cut at the fork's own message: inherited history plus that turn.
+    const sibling = await manager.forkThread('project1', fork.id, 'Third fork', undefined, 'fork-1')
+    const siblingPage = await manager.loadMessagePage('project1', sibling.id, undefined, 50)
+    expect(siblingPage.messages.map((message) => message.id)).toEqual([
+      'history-1',
+      'history-2',
+      'fork-1'
+    ])
+
+    // Still no copies: every row lives in the thread that wrote it.
+    const messages = new AgentMessageRepo(db)
+    expect(messages.countConversationByThread(fork.id)).toBe(1)
+    expect(messages.countConversationByThread(grandchild.id)).toBe(0)
+    expect(messages.countConversationByThread(sibling.id)).toBe(0)
   })
 
   it('uses readable suffixes when unrelated features have the same title', async () => {
@@ -830,5 +1098,139 @@ describe('archived threads are invincible', () => {
     expect(await manager.getThread('project1', otherA.id)).toBeNull()
     expect(await manager.getThread('project1', otherB.id)).not.toBeNull()
     expect(await manager.getThread('project1', created.id)).not.toBeNull()
+  })
+})
+
+describe('ThreadManager settled outcome rewrite', () => {
+  async function settledThread(
+    manager: ThreadManager,
+    status: 'completed' | 'failed' | 'interrupted'
+  ) {
+    const thread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: `Settled ${status}`
+    })
+    return manager.setStatus('project1', thread.id, status)
+  }
+
+  it('pushes a read, done thread back to unread', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-10T10:00:00.000Z'))
+    const { manager } = await createManager()
+    const done = await settledThread(manager, 'completed')
+    await manager.setStatus('project1', done.id, 'completed', { read: true })
+
+    vi.setSystemTime(new Date('2026-09-10T10:05:00.000Z'))
+    const unread = await manager.setSettledOutcome('project1', done.id, 'unread')
+
+    expect(unread.status).toBe('completed')
+    expect(unread.read).toBe(false)
+    expect(unread.lastActivity).toBe(new Date('2026-09-10T10:05:00.000Z').getTime())
+    expect(await manager.getThread('project1', done.id)).toMatchObject({
+      status: 'completed',
+      read: false
+    })
+  })
+
+  it('turns an errored thread into a read, done one and clears its failure', async () => {
+    const { manager } = await createManager()
+    const failed = await settledThread(manager, 'failed')
+
+    const done = await manager.setSettledOutcome('project1', failed.id, 'done')
+
+    expect(done.status).toBe('completed')
+    expect(done.read).toBe(true)
+    expect(done.lastError).toBeUndefined()
+    expect(done.lastOutcome).toBe('completed')
+  })
+
+  it('can settle an errored thread as unread', async () => {
+    const { manager } = await createManager()
+    const failed = await settledThread(manager, 'failed')
+
+    const unread = await manager.setSettledOutcome('project1', failed.id, 'unread')
+
+    expect(unread.status).toBe('completed')
+    expect(unread.read).toBe(false)
+  })
+
+  it('marks a done thread as errored', async () => {
+    const { manager } = await createManager()
+    const done = await settledThread(manager, 'completed')
+    await manager.setStatus('project1', done.id, 'completed', { read: true })
+
+    const failed = await manager.setSettledOutcome('project1', done.id, 'error')
+
+    expect(failed.status).toBe('failed')
+    expect(failed.read).toBe(true)
+    expect(failed.lastOutcome).toBe('failed')
+  })
+
+  it('treats a stopped run as done, so Done is a no-op and Unread still applies', async () => {
+    const { manager } = await createManager()
+    const stopped = await settledThread(manager, 'interrupted')
+
+    expect((await manager.setSettledOutcome('project1', stopped.id, 'done')).status).toBe(
+      'interrupted'
+    )
+    const unread = await manager.setSettledOutcome('project1', stopped.id, 'unread')
+    expect(unread.status).toBe('completed')
+    expect(unread.read).toBe(false)
+  })
+
+  it('refuses to rewrite a thread the app is still driving', async () => {
+    const { manager } = await createManager()
+    const thread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Executing'
+    })
+    await manager.setStatus('project1', thread.id, 'executing')
+
+    await expect(manager.setSettledOutcome('project1', thread.id, 'error')).rejects.toThrow(
+      /cannot be marked error/
+    )
+    expect(await manager.getThread('project1', thread.id)).toMatchObject({ status: 'executing' })
+  })
+
+  it('leaves a thread that already reads as the requested outcome untouched', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-10T12:00:00.000Z'))
+    const { manager } = await createManager()
+    const done = await settledThread(manager, 'completed')
+
+    vi.setSystemTime(new Date('2026-09-10T12:30:00.000Z'))
+    const same = await manager.setSettledOutcome('project1', done.id, 'done')
+
+    expect(same.lastActivity).toBe(done.lastActivity)
+  })
+
+  it('settles a pawn row, and refuses to promise it an unread state it never shows', async () => {
+    const { manager } = await createManager()
+    const spawner = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Spawner'
+    })
+    const pawn = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Pawn',
+      coordinatorThreadId: spawner.id,
+      userInputLocked: true
+    })
+    await manager.setStatus('project1', pawn.id, 'failed')
+
+    const done = await manager.setSettledOutcome('project1', pawn.id, 'done')
+    expect(done.status).toBe('completed')
+
+    await expect(manager.setSettledOutcome('project1', pawn.id, 'unread')).rejects.toThrow(
+      /never presents an unread state/
+    )
+    expect(await manager.getThread('project1', pawn.id)).toMatchObject({
+      status: 'completed',
+      read: true
+    })
   })
 })

@@ -1,4 +1,4 @@
-import { isThreadBusyStatus } from '../thread-status-policy'
+import { isThreadBusyStatus, type ThreadSettledOutcome } from '../thread-status-policy'
 import { ProjectRepo } from '../../main/database/repositories/project-repo'
 import { GLOBAL_BROWSER_PROJECT_ID, GLOBAL_BROWSER_THREAD_ID } from '../ipc/browser'
 import { broadcastThreadDraftUpdated } from '../../main/chat/thread-events'
@@ -46,6 +46,7 @@ import {
   type ThreadListOptions
 } from './thread-manager-capacity'
 import { assertScopeSwapAllowed } from './thread-manager-scope-swap'
+import type { ScopeSwapInitiator } from '../thread-scope-swap'
 import { orchestrationDescendants } from './thread-manager-lineage'
 import { ThreadForkService } from './thread-manager-fork'
 import { ThreadSearchService, type IntentSearchProvider } from './thread-manager-search'
@@ -75,6 +76,18 @@ export type { ThreadDeletionProject, ThreadSweepSummary } from './thread-manager
 
 /** Sidebar quota for the inbox (Chats) project: show all of its recent threads. */
 const INBOX_PROJECT_ID = 'inbox'
+
+/**
+ * Who asks for a thread write, when that write can change the thread's scope.
+ *
+ * The scope-swap rule refuses a busy thread when a person moves it on the board.
+ * `agent` names the one caller allowed through: the scope tool handing its own
+ * thread the worktree it just created, inside the turn that asked for it. Every
+ * other caller leaves it out and is treated as a person acting on the board.
+ */
+export interface ThreadUpdateOptions {
+  initiator?: ScopeSwapInitiator
+}
 
 /**
  * How deep the assistant space hydrates.
@@ -418,7 +431,8 @@ export class ThreadManager {
         | 'scheduleOverride'
         | 'scheduled'
       >
-    >
+    >,
+    options: ThreadUpdateOptions = {}
   ): Promise<Thread> {
     const existing = this.requireOwnedThread(projectId, threadId)
 
@@ -470,6 +484,7 @@ export class ThreadManager {
       await assertScopeSwapAllowed({
         thread: existing,
         targetBucketId: input.scopeBucketId,
+        ...(options.initiator === undefined ? {} : { initiator: options.initiator }),
         boardFor: (projectId) => this.scopeManager.getBoardSnapshot(projectId)
       })
     }
@@ -574,8 +589,8 @@ export class ThreadManager {
    * Record that a thread has entered an authored-work session.
    *
    * One method, because the two columns have to agree. `authoredWorkKind` is the
-   * session the thread is in now, which is what a preview, the expert card and
-   * media generation resolve against. `authoredWorkKinds` is every session it has
+   * session the thread is in now, which is what a preview and media generation
+   * resolve against. `authoredWorkKinds` is every session it has
    * entered, which is what the row's markers draw. The set only grows, so a
    * thread that designed something and later cut a video about it keeps both
    * marks for the rest of its life. A turn that names the kind the thread already
@@ -747,6 +762,14 @@ export class ThreadManager {
     }
   ): Promise<Thread> {
     return this.status.setStatus(projectId, threadId, status, opts)
+  }
+
+  async setSettledOutcome(
+    projectId: string,
+    threadId: string,
+    outcome: ThreadSettledOutcome
+  ): Promise<Thread> {
+    return this.status.setSettledOutcome(projectId, threadId, outcome)
   }
 
   async dismissSpecReview(

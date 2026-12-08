@@ -1,5 +1,6 @@
 <script lang="ts">
   import CioClose from '@pdslng/cio-icon/CioClose.svelte'
+  import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import CioPaperclip from '@pdslng/cio-icon/CioPaperclip.svelte'
   import CioSend from '@pdslng/cio-icon/CioSend.svelte'
   import TriangleQuestionMark from '$lib/components/icons/cio/TriangleQuestionMark.svelte'
@@ -151,6 +152,24 @@
   let currentAnswers = $derived(answers[currentIndex] ?? [])
   let currentCustomAnswer = $derived(customAnswers[currentIndex] ?? '')
   let allAnswered = $derived(answers.every((answer) => answer.length > 0))
+  // A walkthrough of several questions only ends on the last one, so the card's
+  // one truthy action is the step forward until then. It is disabled on an
+  // unanswered entry and lights up as soon as the entry has anything to carry
+  // on with: a picked option, an attached file, or text typed into the custom
+  // answer. On the last question it borrows nothing from the walkthrough and
+  // goes back to being the submit it always was, gated on every entry answered.
+  let lastQuestion = $derived(currentIndex >= total - 1)
+  let stepsForward = $derived(total > 1 && !lastQuestion)
+  let footActionLabel = $derived(
+    stepsForward ? 'Next question' : `Submit ${total > 1 ? 'answers' : 'answer'}`
+  )
+  let footActionTitle = $derived(
+    stepsForward ? 'Go to the next question' : 'Send your answer to the agent'
+  )
+  let footActionIcon = $derived(stepsForward ? CioForward : CioSend)
+  let footActionDisabled = $derived(
+    working || (stepsForward ? currentAnswers.length === 0 : !allAnswered)
+  )
   // The send key resolved through the user's keymap overrides, so the stepper's
   // forward arrow advertises whichever combination advances the walkthrough.
   let advanceShortcutLabel = $derived(formatKeyCombo(keymapState.keysFor('chat-send')))
@@ -394,6 +413,11 @@
   }
 
   function handleCustomInput(value: string): void {
+    // The editor reports on every keystroke, including the empty echo it emits
+    // while it mounts. An empty value that leaves the answer empty changes
+    // nothing on screen, so leaving right here keeps a keystroke in an empty
+    // field from re-deriving the whole card.
+    if (!value && !currentCustomAnswer) return
     setCustomAnswer(value)
     const index = currentIndex
     if (!interactedIndexes.has(index)) markInteracted(index)
@@ -426,6 +450,19 @@
    */
   function handleEditorSubmit(): void {
     if (currentIndex < total - 1) {
+      goNext()
+      return
+    }
+    void handleSubmit()
+  }
+
+  /**
+   * The foot's one truthy action: step forward while questions remain, submit
+   * the answer set on the last one. Both are disabled through the same derived
+   * reading, so the button returns to exactly the state its new role has.
+   */
+  function handleFootAction(): void {
+    if (stepsForward) {
       goNext()
       return
     }
@@ -742,13 +779,13 @@
             {onReorderFavorite}
           />
           <CardButton
-            label={working ? 'Sending…' : `Submit ${total > 1 ? 'answers' : 'answer'}`}
-            title="Send your answer to the agent"
-            icon={CioSend}
+            label={working ? 'Sending…' : footActionLabel}
+            title={footActionTitle}
+            icon={footActionIcon}
             variant="primary"
             loading={working}
-            disabled={!allAnswered || working}
-            onclick={() => void handleSubmit()}
+            disabled={footActionDisabled}
+            onclick={handleFootAction}
           />
         {/snippet}
       </CardFoot>

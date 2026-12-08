@@ -52,7 +52,11 @@
     /** Called after a successful sign-in instead of the generic retry. */
     onSignedIn?: () => void
     onDismiss?: () => void
+    /** What the card's failure is attributed to, when it is not this thread's
+     *  own provider connection. A delegated worker names itself; the thread's
+     *  own Assignment draft is a run of this thread, not a worker on it. */
     sourceLabel?: string
+    sourceKind?: 'worker' | 'draft'
     sourceDetail?: string
     retryLabel?: string
     retrying?: boolean
@@ -87,6 +91,7 @@
     onSignedIn,
     onDismiss,
     sourceLabel,
+    sourceKind = 'worker',
     sourceDetail,
     retryLabel = 'Retry',
     retrying = false,
@@ -118,6 +123,9 @@
     return () => window.clearInterval(timer)
   })
   const issue = $derived(status.issue)
+  /** A delegated worker's failure reads as that worker's output; the thread's own
+   *  draft run keeps the issue's own name and only tags its source. */
+  const isWorkerSource = $derived(sourceLabel !== undefined && sourceKind === 'worker')
   const now = $derived.by(() => {
     if (issue.retryAt !== undefined || issue.autoResumeAt !== undefined) subscribeToClock()
     return Date.now()
@@ -192,6 +200,18 @@
   }
 
   /**
+   * The card's retry reading. A provider reset counts down as "Retry in …";
+   * the app's own rate-limit backoff says what it actually is, so the user can
+   * tell a deliberate short cooldown apart from a provider window.
+   */
+  function retryCountdown(at: number): string {
+    if (issue.retryCooldown === true) {
+      return `Retry cooldown: ${Math.max(0, Math.ceil((at - now) / 1_000))}`
+    }
+    return `Retry in ${relativeRetryTime(at)}`
+  }
+
+  /**
    * The head's reading is the state the card is honestly in. A scheduled resume
    * shows the real deadline the card already computes; otherwise the state gets
    * its own word, urgent when it is a failure the user has to act on.
@@ -200,14 +220,14 @@
     if (queued) return { text: 'Queued', tone: 'paused' }
     if (waiting) {
       return autoRetryEnabled && resumeAt !== undefined
-        ? { text: `Retry in ${relativeRetryTime(resumeAt)}` }
+        ? { text: retryCountdown(resumeAt) }
         : { text: 'Waiting', tone: 'paused' }
     }
     if (issue.kind === 'authentication') return { text: 'Authentication', tone: 'urgent' }
     if (issue.kind === 'network') return { text: 'Network', tone: 'urgent' }
     if (issue.retryAt !== undefined) {
       const at = autoRetryEnabled && resumeAt !== undefined ? resumeAt : issue.retryAt
-      if (now < at) return { text: `Retry in ${relativeRetryTime(at)}`, tone: 'urgent' }
+      if (now < at) return { text: retryCountdown(at), tone: 'urgent' }
     }
     return { text: 'Stopped', tone: 'urgent' }
   })
@@ -303,7 +323,7 @@
   label="Provider status"
   placement="top"
   icon={waiting || autoResume ? CioClock : CioAttention}
-  title={sourceLabel ? 'Worker output error' : title}
+  title={isWorkerSource ? 'Worker output error' : title}
   tone={providerIssueTone(issue.kind, waiting)}
   {chip}
   bind:folded={foldState.folded}
@@ -317,7 +337,7 @@
   {#snippet meta()}
     <CardTag text={providerName} />
     {#if sourceLabel}
-      <CardTag text={`Worker · ${sourceLabel}`} tone="err" />
+      <CardTag text={isWorkerSource ? `Worker · ${sourceLabel}` : sourceLabel} tone="err" />
     {/if}
   {/snippet}
 

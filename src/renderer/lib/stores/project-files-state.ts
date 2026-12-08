@@ -42,6 +42,15 @@ export interface ProjectFileTab {
   focusCharacter?: number
   focusLine: number | null
   focusLineRequest: number
+  /** The caret and scroll position the editor last reported for this tab, so a
+   *  remount (file-tab switch, view change, fullscreen hand-over) restores the
+   *  line the reader was on instead of the top of the file. Offsets, not line
+   *  numbers, so edits above the caret keep it pointing at the same text. */
+  viewport: { anchor: number; head: number; scrollTop: number } | null
+  /** The highest `focusLineRequest` nonce a mount already revealed. Handed to
+   *  every mount so a stale one-shot reveal never re-centres a remounted
+   *  editor on a line it already showed. */
+  handledFocusLineRequest: number
   error: string | null
 }
 

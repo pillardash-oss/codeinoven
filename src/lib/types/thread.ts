@@ -493,13 +493,16 @@ export function isThreadAwaitingUser(thread: Thread): boolean {
 }
 
 /**
- * Whether a thread participates in read/unread tracking. Every regular thread
- * does. Among orchestration children only a worker whose reporting the user
- * switched off does: a reporting worker hands its finished task back to the
- * Sr. Engineer, so the Assignment lifecycle (reported, auditing, rework) is its
- * indicator and it never carries a read state. Auditors are silent the same
- * way. The coordinator panel chip and the aggregated coordinator row read a
- * non-reporting worker's read state from here.
+ * Whether a thread participates in read/unread tracking.
+ *
+ * Every regular thread does. Among orchestration children only a worker whose
+ * reporting the user switched off does: that worker is the one the user works
+ * with directly, so its finished work is theirs to read, and the mark rolls up
+ * onto the Sr. Engineer's row (see {@link coordinatorHasUnreadWorkers}) rather
+ * than staying a rail icon. A reporting worker hands its finished task back to
+ * the Sr. Engineer, so the Assignment lifecycle (reported, auditing, rework) is
+ * its indicator and it never carries a read state. Auditors and pawns report into
+ * the cycle or run that owns them and stay silent the same way.
  */
 export function threadTracksReadStatus(thread: Thread): boolean {
   if (!isOrchestrationChildThread(thread)) return true
@@ -580,6 +583,29 @@ export function coordinatorHasActiveDelegates(
 }
 
 /**
+ * Whether one of the threads this one owns is parked on the user.
+ *
+ * A worker, auditor or pawn is a real thread with a gate of its own, but nobody
+ * ever sees it as a row: the rail folds it into the row that owns it. A gate
+ * there is the user's to answer and nothing else can clear it, so the owner's
+ * row is the one that has to say so   and it says so whether its own turn is
+ * running or idle, because the work it started is standing still. This is that
+ * one rule; the renderer answers it from an index of the same thread list (see
+ * `delegatesAwaitingUser`) and a guard test holds the two together.
+ */
+export function coordinatorHasParkedDelegates(
+  coordinator: Thread,
+  threads: readonly Thread[]
+): boolean {
+  return threads.some(
+    (candidate) =>
+      candidate.id !== coordinator.id &&
+      candidate.coordinatorThreadId === coordinator.id &&
+      isThreadAwaitingUser(candidate)
+  )
+}
+
+/**
  * The thread whose row stands for the open thread. A worker or auditor child
  * never appears in the sidebar, so its coordinator (the Sr. Engineer) row
  * represents it: the parent stays visible and reads as the active row while
@@ -591,6 +617,28 @@ export function activeThreadRowId(thread: Thread | null | undefined): string | n
     return thread.coordinatorThreadId
   }
   return thread.id
+}
+
+/**
+ * The thread that created this one, as the row a delegation board belongs to.
+ *
+ * A pawn names its spawner in `coordinatorThreadId` and lives in the spawner's
+ * own project. A dispatched run records the thread that asked for it in
+ * `dispatchOrigin`, and that thread is usually in another project. A thread the
+ * user started was created by nobody, so it answers null.
+ *
+ * This is the row, not the view: a spawned thread's board lists its siblings, and
+ * the board must stay that row's board wherever the reader opened it from.
+ */
+export function delegationSpawnerRow(
+  thread: Thread | null | undefined
+): { projectId: string; threadId: string } | null {
+  if (!thread) return null
+  const spawner = thread.coordinatorThreadId
+  if (spawner !== undefined) return { projectId: thread.projectId, threadId: spawner }
+  const origin = thread.dispatchOrigin
+  if (!origin?.initiatorProjectId || !origin.initiatorThreadId) return null
+  return { projectId: origin.initiatorProjectId, threadId: origin.initiatorThreadId }
 }
 
 export interface CreateThreadInput {

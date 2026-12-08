@@ -35,9 +35,13 @@
 import {
   ASK_SECRET_TOOL_NAME,
   SESSION_ENVIRONMENT_ROUTE,
+  ENV_PROBE_ROUTE,
   GATEWAY_TOOLS,
   CORE_GATEWAY_TOOL_NAMES,
   gatewayToolForModel,
+  PROCESS_LIST_TOOL_NAME,
+  PROCESS_START_TOOL_NAME,
+  PROCESS_STOP_TOOL_NAME,
   UTILITY_ACTIVATE_TOOL_NAME,
   UTILITY_DIAGNOSTICS_TOOL_NAME,
   UTILITY_DOCS_TOOL_NAME,
@@ -98,6 +102,18 @@ const createBrainstormTool = gatewayTool(CREATE_BRAINSTORM_TOOL_NAME)
 const createPrdTool = gatewayTool(CREATE_PRD_TOOL_NAME)
 const createSpecTool = gatewayTool(CREATE_SPEC_TOOL_NAME)
 const createAssignmentTool = gatewayTool(CREATE_ASSIGNMENT_TOOL_NAME)
+/**
+ * The process-lifecycle tools, which a pi thread reached only through a refusal.
+ *
+ * The gateway granted these three routes on every turn and the shell-kill block
+ * pointed at them by name, but this extension never registered them, so a
+ * pi-hosted thread was refused every form of process stop and had no sanctioned
+ * tool to stop what it had started: the probe instances stayed up and the user
+ * was asked to kill them by hand. Registered here, the refusal leads somewhere.
+ */
+const processListTool = gatewayTool(PROCESS_LIST_TOOL_NAME)
+const processStartTool = gatewayTool(PROCESS_START_TOOL_NAME)
+const processStopTool = gatewayTool(PROCESS_STOP_TOOL_NAME)
 
 export function piUtilityGatewayExtension(): string {
   return `import { readFile } from 'node:fs/promises'
@@ -142,7 +158,9 @@ async function loadHandoff(): Promise<GatewayHandoff> {
     // broken transport, and costs a turn of pointless retries.
     const reason = error instanceof Error ? error.message : String(error)
     throw fail(
-      'The CodeInOven utility gateway is not active for this turn: its handoff file is unavailable (' + reason + '). The application must refresh the utility transport before continuing utility work; retrying this tool will not help.',
+      'The app’s own tool transport is not armed for this turn (its handoff file is unavailable: ' +
+        reason +
+        '). This is not a network or connection problem, nothing you can fix by retrying, and the app is not offline: it arms a fresh transport on the next turn. Carry on with the work your own tools can do. If the app tool was essential, stop and say what you could not do because this turn had no transport, and that a new turn is needed.',
       'gatewayInactive'
     )
   }
@@ -152,7 +170,7 @@ async function loadHandoff(): Promise<GatewayHandoff> {
   // the "gateway not active this turn" case, never an opaque crash.
   if (!handoff.url || !handoff.token) {
     throw fail(
-      'The CodeInOven utility gateway is not active for this turn: no gateway credentials were published (this happens on queued or steer turns, or before the first utility turn). The application must refresh the utility transport before continuing utility work.',
+      'The app’s own tool transport is not armed for this turn: no credentials were published for it (this happens on queued or steer turns, and before the first turn that carries app tools). This is not a network or connection problem and the app is not offline: it arms a fresh transport on the next turn, so retrying inside this one will not help. Carry on with the work your own tools can do, and if the app tool was essential, stop and say what you could not do and that a new turn is needed.',
       'gatewayInactive'
     )
   }
@@ -193,7 +211,7 @@ function postJson(base: string, token: string, route: string, body: Record<strin
               // help: the credentials are gone, only a fresh turn re-arms them.
               reject(
                 fail(
-                  'The CodeInOven utility gateway is not active for this turn: the turn credentials were already cleaned up (this happens on queued or steer turns). The application must refresh the utility transport before continuing utility work.',
+                  'The app’s own tool transport is not armed for this turn: the credentials of the turn that is running this tool were already cleaned up (this happens on queued or steer turns). This is not a network or connection problem and the app is not offline: the next turn arms a fresh transport, so retrying inside this one will not help. Carry on with the work your own tools can do, and if the app tool was essential, stop and say what you could not do and that a new turn is needed.',
                   'gatewayInactive'
                 )
               )
@@ -353,19 +371,11 @@ function applySecretEnvironment(result) {
 const appliedSessionNames = new Set()
 
 /**
- * Apply the project's ENV files and this thread's secrets to the pi process
- * before the agent runs, so every shell it starts sees them. The process
- * outlives a turn, so a name that left the project env is unset again. A
- * gateway that cannot answer leaves the environment as it was.
+ * Apply one resolved environment to the pi process, replacing whatever the
+ * previous refresh put there: a name the new answer no longer admits is unset,
+ * so a package's secret cannot survive into a command in another directory.
  */
-async function refreshSessionEnvironment() {
-  let result
-  try {
-    result = await callGateway(${JSON.stringify(SESSION_ENVIRONMENT_ROUTE)}, {})
-  } catch {
-    return
-  }
-  const environment = result && typeof result === 'object' ? result.environment : null
+function applySessionEnvironment(environment) {
   if (!environment || typeof environment !== 'object') return
   for (const name of appliedSessionNames) {
     if (!(name in environment)) delete process.env[name]
@@ -379,11 +389,74 @@ async function refreshSessionEnvironment() {
   }
 }
 
+/**
+ * The project's ENV files and this thread's secrets, applied to the pi process
+ * so every shell it starts sees them. With no arguments this is the turn-start
+ * refresh; with a command the gateway resolves the directory it runs in, so an
+ * agent's 'cd backend && …' sees the env files of 'backend'. A value from a ruled
+ * env file never arrives here, because the agent can read this process: a command
+ * whose rule admits one is rewritten into the app's launcher instead. A gateway
+ * that cannot answer leaves the environment as it was.
+ */
+async function refreshSessionEnvironment(cwd, command) {
+  let result
+  try {
+    result = await callGateway(
+      ${JSON.stringify(SESSION_ENVIRONMENT_ROUTE)},
+      command ? { cwd, command } : {}
+    )
+  } catch {
+    return
+  }
+  applySessionEnvironment(result && typeof result === 'object' ? result.environment : null)
+}
+
+/**
+ * Rewrite one bash call into the app's env launcher when its rule needs it.
+ *
+ * The gateway answers only whether the app must run the command and the line to
+ * run instead, never a value. Any failure leaves the command as typed, so it runs
+ * without the values rather than with them exposed.
+ */
+async function routeThroughEnvLauncher(input, cwd) {
+  if (!input || typeof input.command !== 'string' || input.command.length === 0) return
+  try {
+    const answer = await callGateway(${JSON.stringify(ENV_PROBE_ROUTE)}, {
+      command: input.command,
+      ...(cwd ? { cwd } : {})
+    })
+    if (answer && answer.inject === true && typeof answer.command === 'string') {
+      input.command = answer.command
+    }
+  } catch {
+    // The command keeps its own text and runs without the ruled values.
+  }
+}
+
 export default function codeInOvenUtilityGatewayExtension(pi) {
   // A host without run events (a tool-only loader) still registers the tools.
   if (typeof pi.on === 'function') {
     pi.on('agent_start', async () => {
       await refreshSessionEnvironment()
+    })
+    // The turn-start refresh cannot know which directories the run will enter or
+    // which rule a command matches. Pi announces each shell command first, so the
+    // environment is resolved again for that exact command before it runs.
+    pi.on('tool_call', async (event, ctx) => {
+      if (event.toolName !== 'bash' && event.toolName !== 'powershell') return
+      const command = event.input && event.input.command
+      if (typeof command !== 'string' || command.length === 0) return
+      await refreshSessionEnvironment(ctx && ctx.cwd ? ctx.cwd : undefined, command)
+      // The refresh never carries a ruled value: this process is one the agent can
+      // read. A command whose rule admits one is rewritten into the app's launcher,
+      // which runs it with those values and prints its output redacted.
+      if (event.toolName === 'bash') {
+        await routeThroughEnvLauncher(event.input, ctx && ctx.cwd ? ctx.cwd : undefined)
+      }
+    })
+    pi.on('user_bash', async (event, ctx) => {
+      if (!event.command) return
+      await refreshSessionEnvironment(ctx && ctx.cwd ? ctx.cwd : undefined, event.command)
     })
   }
 
@@ -659,7 +732,7 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     promptSnippet: 'Search conversation threads for context, or look up an app, thread, assistant or log problem yourself with read-only CodeInOven diagnostics',
     promptGuidelines: [
       'When the user reports a problem with the app, a thread, an assistant, or a log line, look it up with ${JSON.stringify(diagnosticsTool.name)} instead of asking them to re-send their request with a tag: it reads threads across projects, mirrored conversation pages, log tails, the app schema, and read-only SELECTs.',
-      'When the task needs context that lives in another conversation, search for it with action search_threads: it ranks threads across every project by keyword and by meaning, includes matching passages for content hits, and action read_messages then reads that thread. Narrow it with project_id, scope_id, assistant_id or family when the work belongs to one project, scope, or assistant; action list_groups returns those ids when you do not know them. Search before asking the user to explain something their own history already holds.',
+      'When the task needs context that lives in another conversation, search for it with action search_threads: it ranks threads across every project by keyword and by meaning, includes matching passages for content hits, and action read_messages then reads that thread. Each read_messages page carries the turn’s tool calls and their results, and its nextBeforeId pages back through older history, so a long thread can be read to its beginning one page at a time. Narrow searches with project_id, scope_id, assistant_id or family when the work belongs to one project, scope, or assistant; action list_groups returns those ids when you do not know them. Search before asking the user to explain something their own history already holds.',
       'Diagnostics output is redacted and bounded and the capability never writes, deletes, or reconfigures anything. Report the evidence you actually read, and say plainly when it is insufficient instead of guessing.'
     ],
     parameters: Type.Object({
@@ -674,6 +747,8 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
       ]),
       query: Type.Optional(Type.String()),
       thread_id: Type.Optional(Type.String()),
+      before_id: Type.Optional(Type.String()),
+      checkpoint_id: Type.Optional(Type.String()),
       project_id: Type.Optional(Type.String()),
       scope_id: Type.Optional(Type.String()),
       assistant_id: Type.Optional(Type.String()),
@@ -695,6 +770,8 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
       const body = { action: params.action }
       if (params.query !== undefined) body.query = params.query
       if (params.thread_id !== undefined) body.thread_id = params.thread_id
+      if (params.before_id !== undefined) body.before_id = params.before_id
+      if (params.checkpoint_id !== undefined) body.checkpoint_id = params.checkpoint_id
       if (params.project_id !== undefined) body.project_id = params.project_id
       if (params.scope_id !== undefined) body.scope_id = params.scope_id
       if (params.assistant_id !== undefined) body.assistant_id = params.assistant_id
@@ -710,10 +787,89 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     }
   })
 
+  // Process lifecycle: granted on every turn that carries the gateway, because
+  // the shell kill is refused in every form and these are the only sanctioned
+  // replacement. Starting a server and stopping it must not depend on the
+  // permission tier, so no snippet and no gated route: the tools are simply
+  // there whenever an agent needs to end something it started.
+  registerCioGatewayTool(pi, {
+    name: ${JSON.stringify(processListTool.name)},
+    label: "List this thread's processes",
+    description: ${JSON.stringify(processListTool.description)},
+    promptSnippet:
+      "List the processes this thread owns, with pid, command, working directory and ports, before stopping anything or to check whether a server you started is still running",
+    promptGuidelines: [
+      'Stopping a process from a shell command is refused in every form (by pid, port, name, signal or pattern, and through an interpreter, a script or a nested shell), so ${JSON.stringify(processStopTool.name)} is the only way to end a process you started. Read ${JSON.stringify(processListTool.name)} first: it reports what this thread owns, and anything it does not own is left running and reported by pid and port instead of guessed at.',
+      'When a process has to outlive the tool call — a dev server, a probe instance, a watcher, a long conversion — start it with ${JSON.stringify(processStartTool.name)} instead of backgrounding it in the shell, and undo it with ${JSON.stringify(processStopTool.name)}; a probe instance or dev server you started is never left running.'
+    ],
+    parameters: Type.Object({}),
+    async execute(_toolCallId, params) {
+      const result = await callGateway(${JSON.stringify(processListTool.route)}, {})
+      return textResult(result)
+    }
+  })
+
+  registerCioGatewayTool(pi, {
+    name: ${JSON.stringify(processStartTool.name)},
+    label: 'Start a long-running process',
+    description: ${JSON.stringify(processStartTool.description)},
+    parameters: Type.Object({
+      command: Type.String({
+        description:
+          'Shell command to run in the background, for example "bun run dev:probe" or "bun run dev:fast". Run through the platform shell in the working directory below.'
+      }),
+      cwd: Type.Optional(
+        Type.String({
+          description:
+            "Working directory. Defaults to this thread's project root; must stay inside the project."
+        })
+      ),
+      label: Type.Optional(
+        Type.String({
+          description: 'Short human label for the process row, for example "probe instance".'
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const body = { command: params.command }
+      if (params.cwd !== undefined) body.cwd = params.cwd
+      if (params.label !== undefined) body.label = params.label
+      const result = await callGateway(${JSON.stringify(processStartTool.route)}, body)
+      return textResult(result)
+    }
+  })
+
+  registerCioGatewayTool(pi, {
+    name: ${JSON.stringify(processStopTool.name)},
+    label: 'Stop one process this thread owns',
+    description: ${JSON.stringify(processStopTool.description)},
+    parameters: Type.Object({
+      pid: Type.Number({
+        description:
+          'Process id to stop, as returned by ' +
+          ${JSON.stringify(processListTool.name)} +
+          ' or ' +
+          ${JSON.stringify(processStartTool.name)} +
+          '.'
+      }),
+      force: Type.Optional(
+        Type.Boolean({
+          description:
+            'Skip the graceful stop and terminate immediately. Use it only when the process ignored a normal stop.'
+        })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const body = { pid: params.pid }
+      if (params.force !== undefined) body.force = params.force
+      const result = await callGateway(${JSON.stringify(processStopTool.route)}, body)
+      return textResult(result)
+    }
+  })
+
   // Workstation tools: registered without a promptSnippet so they stay out of
-  // the always-on system prompt, and callable only on a turn that carries the
-  // @cio-hey contract, which is also what places their routes on the
-  // gateway. The gateway refuses a route the turn never received.
+  // the always-on system prompt. Their routes ride the gateway like every other
+  // app-owned tool, and the gateway refuses a route the turn never received.
   registerCioGatewayTool(pi, {
     name: ${JSON.stringify(orchestrationTargetsTool.name)},
     label: 'Read the CodeInOven workstation',
@@ -852,9 +1008,9 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     }
   })
 
-  // App-control tools: the same tag gates them, so an agent on an @cio-hey turn
-  // can operate the app itself   the real IPC surface and the renderer's own
-  // navigation and panel actions   instead of reaching for screen control.
+  // App-control tools: an agent can operate the app itself   the real IPC
+  // surface and the renderer's own navigation and panel actions   instead of
+  // reaching for screen control.
   registerCioGatewayTool(pi, {
     name: ${JSON.stringify(appCatalogTool.name)},
     label: 'Read the CodeInOven app surface',

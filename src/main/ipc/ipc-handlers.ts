@@ -180,7 +180,7 @@ export function registerIpcHandlers(
   // store initializes once and only a broadcast refreshes it. So whatever the
   // seed created is pushed the moment the seed finishes, instead of leaving Don
   // invisible until the next launch.
-  void ensureDonOrchestrator({ assistantManager, threadManager, storage }).then((result) => {
+  void ensureDonOrchestrator({ assistantManager, threadManager }).then((result) => {
     if (result.assistantCreated) {
       broadcastAssistantsChanged(assistantManager.listAssistants())
     }
@@ -216,8 +216,13 @@ export function registerIpcHandlers(
       threadManager.deleteThreadsInScope(projectId, bucketId),
     moveThreadsOutOfScope: (projectId, fromBucketId) =>
       threadManager.moveThreadsOutOfScope(projectId, fromBucketId),
-    moveThreadIntoScope: async (projectId, threadId, bucketId) => {
-      await threadManager.updateThread(projectId, threadId, { scopeBucketId: bucketId })
+    moveThreadIntoScope: async (projectId, threadId, bucketId, initiator) => {
+      await threadManager.updateThread(
+        projectId,
+        threadId,
+        { scopeBucketId: bucketId },
+        { initiator }
+      )
     }
   }
   scopeWorktreeService.attachThreadLifecycle(scopeThreadLifecycle)

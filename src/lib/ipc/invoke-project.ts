@@ -237,6 +237,13 @@ export const invokeProjectContract = {
     [projectId: string, relativePath: string, scopeBucketId?: string, threadId?: string],
     ProjectDirectorySize
   >,
+  /** Serve one inline artifact as a page of its own on a loopback origin,
+   *  exactly as its author wrote it, and return the URL to open in the thread
+   *  browser. */
+  'artifactPreview:open': {} as Contract<
+    [kind: import('../artifact-preview-page').ArtifactPreviewKind, code: string],
+    { url: string }
+  >,
   /** Serve one project directory (or the directory holding one HTML file) on a
    *  loopback origin and return the URL to open in the in-app browser. */
   'directoryPreview:open': {} as Contract<

@@ -32,7 +32,7 @@ import { scopeJobs } from '$lib/stores/scope-jobs.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { sectionNavigationState } from '$lib/stores/section-navigation.svelte'
 import { reportError } from '$lib/stores/app-errors.svelte'
-import { WORKING_TRACE_PAGE_SIZE, isGroupThread } from '$shared/types'
+import { WORKING_TRACE_PAGE_SIZE, delegationSpawnerRow, isGroupThread } from '$shared/types'
 import type { Thread, AgentEvent, RemoteAgentEventPayload, AgentMessage } from '$shared/types'
 import { releaseAnnotationHighlights } from '$lib/selection-anchors'
 import { registerSelectionAnnotationClaim, trackLiveSelection } from '$lib/selection-menu'
@@ -57,6 +57,14 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
 
   constructor(root: ThreadView) {
     super(root)
+  }
+
+  /** Whether one thread row has spawned agents of either kind to list. */
+  private hasDelegatedWork(row: { projectId: string; threadId: string }): boolean {
+    return (
+      pawnAgentsState.hasWorkers(row.threadId) ||
+      orchestrationCoordinatorState.hasDispatches(row.projectId, row.threadId)
+    )
   }
 
   /**
@@ -354,6 +362,11 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
         thread.projectId,
         this.root.currentWorkingTraceAttribution.coordinatorDockThreadId
       )
+      // A spawned thread shows the board of the row that created it, and that
+      // row's dispatch ledger is keyed by the row, not by the thread on screen.
+      const spawner = delegationSpawnerRow(thread)
+      if (spawner !== null)
+        void orchestrationCoordinatorState.refresh(spawner.projectId, spawner.threadId)
     })
 
     $effect(() => {
@@ -400,13 +413,21 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
     })
 
     /**
-     * Keep the delegation board docked on the row that started real work.
+     * Keep the delegation board docked on the row that started real work, and on
+     * that row alone, wherever in the chain the reader is.
      *
      * The board lists threads this one created, and only threads: a pawn it spawned
      * for itself, which is hidden from the thread list, and a run it dispatched into
      * any project. A nested sub-agent is not one of them, so it neither docks this
      * board nor appears in it: a sub-agent has no thread of its own and is reached
      * from the trace of the turn that spawned it.
+     *
+     * A thread that was itself created (a pawn, a dispatched run) opens the board of
+     * the thread that created it when it has started no work of its own. Those
+     * threads appear in no list of their own, so that board is the only way to move
+     * between siblings, and it must not cost a walk back up to the parent first.
+     * The spawner may live in another project: the board is still published under
+     * that row, and the tab points at the row rather than at the project on screen.
      *
      * Both kinds are published from data the row already holds, which is what makes
      * the board appear the moment the work exists and survive a reopen without a
@@ -420,27 +441,40 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
       // reply, so a board of spawned threads beside it would duplicate what the
       // transcript already says. The reply carries the link to the work instead.
       if (isGroupThread(thread)) return
-      const rowThreadId = this.root.currentWorkingTraceAttribution.coordinatorDockThreadId
-      const hasPawns = pawnAgentsState.hasWorkers(rowThreadId)
-      if (!hasPawns && !orchestrationCoordinatorState.hasDispatches(thread.projectId, rowThreadId))
-        return
-      coordinatorDockState.register({
+      // The sidebar's own row for this view: a worker/auditor child stands for its
+      // coordinator, every other thread for itself.
+      const anchor = {
         projectId: thread.projectId,
-        threadId: rowThreadId,
+        threadId: this.root.currentWorkingTraceAttribution.coordinatorDockThreadId
+      }
+      // The row whose board this view publishes: the thread's own work first, then
+      // the row that created it.
+      const row = this.hasDelegatedWork(anchor) ? anchor : (delegationSpawnerRow(thread) ?? null)
+      if (row === null || !this.hasDelegatedWork(row)) return
+      coordinatorDockState.register({
+        projectId: row.projectId,
+        threadId: row.threadId,
         label: 'Spawned agents',
         icon: CioSubagent,
         panel: {
           component: 'delegation',
-          props: { projectId: thread.projectId, threadId: rowThreadId }
+          props: { projectId: row.projectId, threadId: row.threadId }
         }
       })
-      // Docks itself the first time a thread starts work of its own, unless the user
-      // closed it before; later work is a no-op because the tab already exists.
+      // Docks itself the first time a thread starts work of its own, or the first
+      // time one of its threads is opened, unless the user closed it before; later
+      // work is a no-op because the tab already exists.
       if (
-        coordinatorDockState.canAutoOpen(thread.projectId, rowThreadId) &&
-        !contextSidebarState.hasCoordinator(thread.projectId, rowThreadId)
+        coordinatorDockState.canAutoOpen(row.projectId, row.threadId) &&
+        !contextSidebarState.hasCoordinator(anchor.projectId, anchor.threadId)
       ) {
-        contextSidebarState.openCoordinator(thread.projectId, rowThreadId, 'Spawned agents')
+        contextSidebarState.openCoordinatorRow(
+          anchor.projectId,
+          anchor.threadId,
+          row.projectId,
+          row.threadId,
+          'Spawned agents'
+        )
       }
     })
 
@@ -465,22 +499,34 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
       // from here dropped the board the moment the user stepped into the auditor,
       // leaving the sidebar saying "Coordinator unavailable".
       if (this.root.currentWorkingTraceAttribution.orchestrationChild) return
+      const thread = this.root.handleAgentEvent.thread
       // A row that started real work has a coordinator of its own: the delegation
       // board. A nested sub-agent does not dock one, so it does not hold it open.
-      const ownedRowId = this.root.currentWorkingTraceAttribution.coordinatorDockThreadId
-      if (
-        pawnAgentsState.hasWorkers(ownedRowId) ||
-        orchestrationCoordinatorState.hasDispatches(
-          this.root.handleAgentEvent.thread.projectId,
-          ownedRowId
+      const anchorRowId = this.root.currentWorkingTraceAttribution.coordinatorDockThreadId
+      const anchor = { projectId: thread.projectId, threadId: anchorRowId }
+      if (this.hasDelegatedWork(anchor)) return
+      // A spawned thread publishes the board of the row that created it, and that
+      // board is withdrawn here too once neither row has anything left to list.
+      const spawner = delegationSpawnerRow(thread)
+      if (spawner === null) {
+        coordinatorDockState.withdraw(
+          anchor.projectId,
+          anchor.threadId,
+          ORCHESTRATION_COORDINATOR_COMPONENTS
         )
-      )
         return
+      }
+      if (this.hasDelegatedWork(spawner)) return
       // Only the orchestration boards this view publishes. An authored-work board on
       // the same row belongs to the design store and must survive this cleanup.
       coordinatorDockState.withdraw(
-        this.root.handleAgentEvent.thread.projectId,
-        this.root.currentWorkingTraceAttribution.coordinatorDockThreadId,
+        anchor.projectId,
+        anchor.threadId,
+        ORCHESTRATION_COORDINATOR_COMPONENTS
+      )
+      coordinatorDockState.withdraw(
+        spawner.projectId,
+        spawner.threadId,
         ORCHESTRATION_COORDINATOR_COMPONENTS
       )
     })
@@ -730,21 +776,27 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
       }
     })
 
-    // A thread opens where the reader needs to start reading.
+    // A thread opens at the tail   the live bottom, which is where the
+    // conversation actually is.
     //
-    // A live turn opens at the live bottom, which is where its output is
-    // arriving. A settled one opens at its newest prompt: the message the user
-    // sent and the answer it produced are what the screen is for, and dropping
-    // them above the fold so the first thing on screen is the turn's
-    // file-changes card inverts the whole conversation. A saved pixel offset is
+    // It used to open on the newest prompt instead, so that the message the
+    // reader sent stayed on screen. That traded one bad first frame for a worse
+    // one: a settled turn's answer is routinely many screens long, so the prompt
+    // at the top of the viewport put the FIRST lines of the final output on
+    // screen and left the rest of it   and everything after it   below the fold.
+    // Every open meant scrolling to the end of the answer to see what it said.
+    //
+    // The tail keeps the reader where the conversation left off: the end of the
+    // newest answer is on screen whatever its length, and a run's own cards and
+    // receipt stay under it where they already were. A saved pixel offset is
     // stale the moment the conversation grows, so it is never restored. This
     // runs once per thread (the view is remounted per thread switch); later
     // arrivals are followed by the resize observer below.
     $effect(() => {
       // Reading the mounted window here is the dependency that re-runs this
       // effect as the reveal publishes batches; the restore must wait for the
-      // whole window, otherwise it anchors on a partial tail and the prompt
-      // arrives above the viewport a few frames later.
+      // whole window, otherwise it settles on a partial tail and the newest
+      // messages land above the viewport a few frames later.
       void this.root.composerScope.visibleMessages.length
       if (
         !this.root.sources.loaded ||
@@ -760,55 +812,23 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
         )
       )
         return
-      const scrollToTurnPrompt = (attempt: number): void => {
+      const settleAtTail = (): void => {
         const el = this.root.loadOlderMessages.scrollEl
         if (!el || this.root.unmirroredTraceStartTime.scrollRestored) return
-        // Anchor on the message that opens the newest turn, by id. The first
-        // mounted message is normally the same element, but only while the
-        // window still starts there: a history page that mounted above it puts
-        // an OLD message first in the document, and anchoring on that one is
-        // how a thread opened in the middle of its history instead of at the
-        // prompt the reader came to read.
-        const startIndex = this.root.buildSpecActionPrompt.latestTurnInfo.startIndex
-        const newestPromptId =
-          startIndex >= 0 ? this.root.loadOlderMessages.messages[startIndex]?.id : undefined
-        const newestPrompt = newestPromptId
-          ? document.getElementById(`msg-${newestPromptId}`)
-          : null
-        const prompt = newestPrompt ?? el.querySelector<HTMLElement>('[id^="msg-"]')
-        if (prompt) {
-          const top =
-            prompt.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
-          el.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
-          // Pin the viewport to the prompt. Content below keeps growing (a
-          // settling trace, markdown, images, a live turn), and the tail
-          // follower would otherwise drag the reader to the newest pixel and
-          // hide the message they opened the thread to read. A send releases
-          // this pin by calling `scrollToLatest`.
-          this.root.loadOlderMessages.userScrolledAway = true
-          this.root.unmirroredTraceStartTime.scrollRestored = true
-          return
-        }
-        // The transcript mounts its window on the frame after the load flag
-        // flips; a short bounded retry anchors it instead of falling back to
-        // the tail and hiding the prompt.
-        if (attempt < 4) {
-          requestAnimationFrame(() => scrollToTurnPrompt(attempt + 1))
-          return
-        }
         el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
+        // Attached, not pinned: what is still finding its height below (markdown,
+        // pictures, a settling trace, a live turn) keeps the tail, so the reader
+        // lands on the end of the answer and stays there instead of being left
+        // part way up it. A send re-takes the tail through `scrollToLatest`, and
+        // the reader's first upward scroll detaches them as usual.
         this.root.loadOlderMessages.userScrolledAway = false
         // Flag the restore *after* the scroll actually ran: setting it in the
         // effect body would poison this callback's own `scrollRestored` guard
         // (the body runs synchronously, before `tick()` resolves) and the
-        // snap-to-bottom would never fire.
+        // settle would never fire.
         this.root.unmirroredTraceStartTime.scrollRestored = true
       }
-      void tick().then(() => {
-        const el = this.root.loadOlderMessages.scrollEl
-        if (!el || this.root.unmirroredTraceStartTime.scrollRestored) return
-        scrollToTurnPrompt(0)
-      })
+      void tick().then(settleAtTail)
     })
 
     // Follow the live tail without ever fighting the reader. Whenever the

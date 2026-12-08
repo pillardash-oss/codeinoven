@@ -1,4 +1,4 @@
-import { isQuestionToolName, isTodoToolName } from './agent-interactions'
+import { isCodeModeToolName, isQuestionToolName, isTodoToolName } from './agent-interactions'
 import type { AgentPart } from './types'
 
 /**
@@ -13,6 +13,9 @@ import type { AgentPart } from './types'
  * Two readers share this list: the trace row label a tool part carries, and the
  * harness-agnostic recap a resumed session is handed.
  */
+/** The action a code-mode script call performed. */
+const CODE_MODE_ACTION = 'ran a code-mode script'
+
 export const TOOL_ACTION_PATTERNS: Array<{ match: RegExp; label: string }> = [
   { match: /todo/i, label: 'updated the task list' },
   { match: /task|spawn.?agent|subagent|agent.?status/i, label: 'delegated to a sub-agent' },
@@ -282,6 +285,39 @@ export interface ResolvedToolCall {
   input: Record<string, unknown>
 }
 
+/** Longest tool-input subject a caller shows before it is cut. */
+export const TOOL_CALL_INPUT_PARAM_CAP = 150
+
+/**
+ * First present, truthy input field a reader can show as the call's subject.
+ *
+ * A recap, a diagnostics page and an audit progress line all describe a call the
+ * same way, so the field order lives here rather than in each reader.
+ */
+export function summarizeToolInput(input: Record<string, unknown>): string {
+  const candidateKeys = [
+    'command',
+    'path',
+    'file_path',
+    'filePath',
+    'pattern',
+    'query',
+    'url',
+    'purpose',
+    'description',
+    'prompt'
+  ]
+  for (const key of candidateKeys) {
+    const value = input[key]
+    if (typeof value === 'string' && value.trim()) {
+      return value.length > TOOL_CALL_INPUT_PARAM_CAP
+        ? `${value.slice(0, TOOL_CALL_INPUT_PARAM_CAP)}…`
+        : value
+    }
+  }
+  return ''
+}
+
 /**
  * The tool a call actually reached.
  *
@@ -455,7 +491,7 @@ function modelLabel(input: Record<string, unknown>): string | undefined {
 
 /** The app's own action-summary field, which a model fills only to label a call. */
 function actionSummaryLabel(input: Record<string, unknown>): string | undefined {
-  const value = input[ACTION_SUMMARY_INPUT_KEY] ?? input['actionSummary']
+  const value = input[ACTION_SUMMARY_INPUT_KEY] ?? input['actionSummary'] ?? input['toolSummary']
   if (typeof value !== 'string') return undefined
   const label = value.trim().replace(/\s+/gu, ' ')
   if (!label) return undefined
@@ -469,6 +505,48 @@ export function capitalizeActionPhrase(phrase: string): string {
   return phrase.charAt(0).toUpperCase() + phrase.slice(1)
 }
 
+/** How much of the model's own lead-in a call label may carry before it stops
+ *  reading as an action and starts reading as a paragraph. */
+const NARRATION_LABEL_MAX_CHARACTERS = 110
+
+/**
+ * The action a call performs, as the model stated it in the sentence it wrote
+ * just before the call.
+ *
+ * Harnesses that carry no action summary of their own (OpenCode V2 reports no
+ * tool title, Antigravity's arguments are the command alone) send the tool's
+ * mechanics and nothing else, so this lead-in is the only statement of intent a
+ * trace ever receives. Only the last paragraph's last sentence describes the
+ * call that follows: everything above it was said about work already done.
+ */
+export function narrationActionLabel(text: string | undefined): string | undefined {
+  const prose = text?.trim()
+  if (!prose) return undefined
+  const paragraph =
+    prose
+      .split(/\n{2,}/u)
+      .map((block) => block.trim())
+      .filter(Boolean)
+      .at(-1) ?? ''
+  const sentences = paragraph.split(/(?<=[.!?])\s+/u).filter(Boolean)
+  // Markdown a lead-in often wears: a list marker, an emphasis around the verb.
+  const spoken = (sentences.at(-1) ?? '')
+    .replace(/^[>*_#\s-]+/u, '')
+    .replace(/[*_`]+/gu, '')
+    .replace(/[:\s]+$/u, '')
+    .trim()
+  // A question is a decision the user still owns, never what the call does.
+  if (spoken.length < 3 || spoken.endsWith('?')) return undefined
+  const label =
+    spoken.length > NARRATION_LABEL_MAX_CHARACTERS
+      ? `${spoken
+          .slice(0, NARRATION_LABEL_MAX_CHARACTERS - 1)
+          .replace(/\s+\S*$/u, '')
+          .trimEnd()}…`
+      : spoken
+  return capitalizeActionPhrase(label)
+}
+
 /**
  * The canonical action phrase for a tool name, without any per-call detail.
  * Used where only the name is available, and by the resume recap, which must
@@ -477,6 +555,9 @@ export function capitalizeActionPhrase(phrase: string): string {
 export function patternActionPhrase(tool: string): string | undefined {
   const appKey = appToolKey(tool)
   if (appKey && APP_TOOL_ACTIONS[appKey]) return APP_TOOL_ACTIONS[appKey]
+  // A code-mode tool (`execute`, `exec`) runs a model-written script, not a
+  // shell command, so the shell pattern would misname it.
+  if (isCodeModeToolName(tool)) return CODE_MODE_ACTION
   return TOOL_ACTION_PATTERNS.find(({ match }) => match.test(tool))?.label
 }
 
@@ -502,6 +583,9 @@ export interface ToolActionLabelSource {
   output?: string
   /** True when the call ran model-written code or was made from inside it. */
   codeMode?: boolean
+  /** The last sentence the model wrote before the call. Harnesses that send no
+   *  action summary of their own state their intent only in that lead-in. */
+  narration?: string
 }
 
 /**
@@ -553,7 +637,15 @@ export function toolActionLabel(source: ToolActionLabelSource): string | undefin
   if (appKey && APP_TOOL_ACTIONS[appKey]) {
     return capitalizeActionPhrase(APP_TOOL_ACTIONS[appKey])
   }
-  if (source.codeMode === true) return undefined
+  // The sentence the model wrote just before the call is its stated intent, so
+  // it outranks every name-shaped guess below it. It is checked here rather than
+  // first because an app tool's explicit summary and the app's own vocabulary
+  // say more than a lead-in that may also describe the step around the call.
+  const narrated = narrationActionLabel(source.narration)
+  if (narrated) return narrated
+  if (source.codeMode === true) {
+    return isCodeModeToolName(tool) ? capitalizeActionPhrase(CODE_MODE_ACTION) : undefined
+  }
   // A skill call is the agent loading instructions for how to do the work, and
   // the skill's own name is the only label that says which work it loaded for.
   if (isSkillToolName(tool)) {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ThreadView as ThreadViewBoard } from './ThreadView-board.svelte'
+  import { perfSpan } from '$lib/perf-trace'
   import CioAudioLines from '@pdslng/cio-icon/CioAudioLines.svelte'
   import CioCheck from '@pdslng/cio-icon/CioCheck.svelte'
   import CioClapper from '@pdslng/cio-icon/CioClapper.svelte'
@@ -46,7 +47,6 @@
   import InlineImageFigure from '../InlineImageFigure.svelte'
   import CitedEntryCard from '../CitedEntryCard.svelte'
   import type { CitedEntry } from '$shared/cited-work'
-  import RunChangesCard from '../RunChangesCard.svelte'
   import AuditGeneratedCard from '../AuditGeneratedCard.svelte'
   import DeferredMarkdownView from '../../markdown/DeferredMarkdownView.svelte'
   import FileCitationContextMenu from '../../markdown/FileCitationContextMenu.svelte'
@@ -62,7 +62,8 @@
   import ThreadMessageSpeaker from '../ThreadMessageSpeaker.svelte'
   import DelegatedAttentionStack from '../DelegatedAttentionStack.svelte'
   import CioReplyMark from '$lib/components/icons/cio/CioReplyMark.svelte'
-  import { isGroupThread } from '$shared/types'
+  import ThreadContainerMark from '../ThreadContainerMark.svelte'
+  import { ASSISTANT_SPACE_ID, isGroupThread } from '$shared/types'
   import { openThreadById } from '$lib/threads/open-thread-by-id'
   import {
     conversationAnswerText,
@@ -101,6 +102,20 @@
 
   /** The board the surface built, and the few values only it can build. */
   let { board }: { board: ThreadViewBoard } = $props()
+
+  /**
+   * What the transcript costs to build.
+   *
+   * It sits inside the thread's shell (`thread.shell`), and on its own it is the
+   * difference between a thread that appears and a thread that appears with its
+   * conversation in it. Timed to the moment its scroller is in the tree.
+   */
+  const buildSpan = perfSpan('thread.conversation')
+
+  /** The transcript's scroller is in the tree: its build is done. */
+  function conversationBuilt(): void {
+    buildSpan.end('ok', { threadId: board.handleAgentEvent.thread.id })
+  }
 
   /**
    * The run thread a receipt belongs to, when this conversation is one.
@@ -441,6 +456,7 @@
   role="log"
   aria-label="Conversation"
   data-region={board.submitSpecDecision.showSpecStudio ? undefined : 'conversation'}
+  {@attach conversationBuilt}
 >
   <div
     class="mx-auto flex min-h-full w-full min-w-0 max-w-3xl flex-col justify-end gap-4 pt-6"
@@ -787,19 +803,31 @@
                         {:else}
                           <!-- A whole conversation attached as context: the chip
                                names it and opens it in its own thread page, which
-                               is where the reader checks what the turn was given. -->
+                               is where the reader checks what the turn was given.
+                               It wears its container's mark, the same one the
+                               composer drew for it before the send. -->
+                          {@const attachedThreadId = reference.threadId ?? reference.id}
+                          {@const attachedProjectId =
+                            reference.projectId ?? board.handleAgentEvent.thread.projectId}
+                          {@const attachedAssistantId =
+                            attachedProjectId === ASSISTANT_SPACE_ID
+                              ? (board.props.assistantSpaceThreads?.find(
+                                  (thread) => thread.id === attachedThreadId
+                                )?.assistantId ?? null)
+                              : null}
                           <button
                             type="button"
                             class="inline-flex max-w-full cursor-pointer items-center gap-1.5 border border-info/30 bg-info/10 px-2 py-1 text-left text-[0.75rem] transition-colors hover:bg-info/20"
                             title={`Open ${reference.label}`}
                             aria-label={`Open ${reference.label}`}
-                            onclick={() =>
-                              void openThreadById(
-                                reference.projectId ?? board.handleAgentEvent.thread.projectId,
-                                reference.threadId ?? reference.id
-                              )}
+                            onclick={() => void openThreadById(attachedProjectId, attachedThreadId)}
                           >
-                            <CioMessage size={11} class="shrink-0 text-info" />
+                            <ThreadContainerMark
+                              projectId={attachedProjectId}
+                              assistantId={attachedAssistantId}
+                              size={11}
+                              class="text-info"
+                            />
                             <span class="max-w-56 truncate font-medium text-foreground">
                               {reference.label}
                             </span>
@@ -1284,26 +1312,31 @@
                   {/if}
                   {#if !board.props.chatMode && turnCheckpoint && turnCheckpoint.changes.length > 0 && (board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false)}
                     <div class="mt-3">
-                      <RunChangesCard
-                        checkpoint={turnCheckpoint}
-                        projectId={board.handleAgentEvent.thread.projectId}
-                        threadId={board.handleAgentEvent.thread.id}
-                        cited={citedForCard(absIndex)}
-                        onRevealFile={(path) =>
-                          board.unmirroredTraceStartTime.revealCheckpointFile(
-                            turnCheckpoint.id,
-                            path
-                          )}
-                        onOpenFile={(path) =>
-                          void board.unmirroredTraceStartTime.openCheckpointFile(
-                            turnCheckpoint.id,
-                            path
-                          )}
-                        onReview={() =>
-                          board.unmirroredTraceStartTime.reviewCheckpoint(turnCheckpoint.id)}
-                        onUndo={() => board.abortRun.undoCheckpoint(turnCheckpoint)}
-                        onRedo={() => board.abortRun.redoCheckpoint(turnCheckpoint)}
-                      />
+                      <!-- The run's change card only exists once a run has settled
+                           with changes to show, so it loads when that happens
+                           instead of riding the first screen. -->
+                      {#await loadCachedPanelModule('module:lib/components/threads/RunChangesCard.svelte', () => import('../RunChangesCard.svelte')) then { default: RunChangesCard }}
+                        <RunChangesCard
+                          checkpoint={turnCheckpoint}
+                          projectId={board.handleAgentEvent.thread.projectId}
+                          threadId={board.handleAgentEvent.thread.id}
+                          cited={citedForCard(absIndex)}
+                          onRevealFile={(path) =>
+                            board.unmirroredTraceStartTime.revealCheckpointFile(
+                              turnCheckpoint.id,
+                              path
+                            )}
+                          onOpenFile={(path) =>
+                            void board.unmirroredTraceStartTime.openCheckpointFile(
+                              turnCheckpoint.id,
+                              path
+                            )}
+                          onReview={() =>
+                            board.unmirroredTraceStartTime.reviewCheckpoint(turnCheckpoint.id)}
+                          onUndo={() => board.abortRun.undoCheckpoint(turnCheckpoint)}
+                          onRedo={() => board.abortRun.redoCheckpoint(turnCheckpoint)}
+                        />
+                      {/await}
                     </div>
                   {/if}
 
@@ -1324,26 +1357,28 @@
                         changes: steeredChanges
                       }}
                       <div class="mt-3">
-                        <RunChangesCard
-                          checkpoint={steeredCheckpoint}
-                          projectId={board.handleAgentEvent.thread.projectId}
-                          threadId={board.handleAgentEvent.thread.id}
-                          steered
-                          onRevealFile={(path) =>
-                            board.unmirroredTraceStartTime.revealCheckpointFile(
-                              turnCheckpoint.id,
-                              path
-                            )}
-                          onOpenFile={(path) =>
-                            void board.unmirroredTraceStartTime.openCheckpointFile(
-                              turnCheckpoint.id,
-                              path
-                            )}
-                          onReview={() =>
-                            board.unmirroredTraceStartTime.reviewCheckpoint(turnCheckpoint.id)}
-                          onUndo={() => board.abortRun.undoCheckpoint(turnCheckpoint)}
-                          onRedo={() => board.abortRun.redoCheckpoint(turnCheckpoint)}
-                        />
+                        {#await loadCachedPanelModule('module:lib/components/threads/RunChangesCard.svelte', () => import('../RunChangesCard.svelte')) then { default: RunChangesCard }}
+                          <RunChangesCard
+                            checkpoint={steeredCheckpoint}
+                            projectId={board.handleAgentEvent.thread.projectId}
+                            threadId={board.handleAgentEvent.thread.id}
+                            steered
+                            onRevealFile={(path) =>
+                              board.unmirroredTraceStartTime.revealCheckpointFile(
+                                turnCheckpoint.id,
+                                path
+                              )}
+                            onOpenFile={(path) =>
+                              void board.unmirroredTraceStartTime.openCheckpointFile(
+                                turnCheckpoint.id,
+                                path
+                              )}
+                            onReview={() =>
+                              board.unmirroredTraceStartTime.reviewCheckpoint(turnCheckpoint.id)}
+                            onUndo={() => board.abortRun.undoCheckpoint(turnCheckpoint)}
+                            onRedo={() => board.abortRun.redoCheckpoint(turnCheckpoint)}
+                          />
+                        {/await}
                       </div>
                     {/if}
                   {/if}
@@ -1696,7 +1731,7 @@
         />
       {/if}
 
-      {#if board.unmirroredTraceStartTime.brainstormReportRefreshing || board.buildSpecActionPrompt.delegatedWorkBusy || board.composerScope.assignmentFormulating || (board.buildSpecActionPrompt.heldSteerAbsIndex === -1 && !board.buildSpecActionPrompt.pendingLiveTurn && !board.submitBrainstormDecision.activePlanningEntry && !board.harnessUsage.specFormulating && board.switchProject.busy && board.pollStreamParts.latestTurnRenderableParts.length === 0)}
+      {#if board.unmirroredTraceStartTime.brainstormReportRefreshing || (board.buildSpecActionPrompt.delegatedWorkBusy && !board.pollStreamParts.conversationBusy) || board.composerScope.assignmentFormulating || (board.buildSpecActionPrompt.heldSteerAbsIndex === -1 && !board.buildSpecActionPrompt.pendingLiveTurn && !board.submitBrainstormDecision.activePlanningEntry && !board.harnessUsage.specFormulating && board.switchProject.busy && board.pollStreamParts.latestTurnRenderableParts.length === 0)}
         <div class="flex items-center gap-2 text-sm text-dimmed">
           <ThinkingOrb size={20} label={board.submitBrainstormDecision.activityLabel} />
           <span>

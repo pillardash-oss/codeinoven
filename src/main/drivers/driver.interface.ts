@@ -45,6 +45,30 @@ export class InactiveQuestionTurnError extends Error {
 }
 
 /**
+ * A turn's input pipe cannot carry a tool interaction any more.
+ *
+ * Every permission reply, question answer and tool result travels that one
+ * pipe. Once the harness stopped reading it, a write is not delayed   it is
+ * lost, and the harness reports it later as "AbortError: Stream closed" with
+ * no context at all. Naming the state lets every caller fail its tool right
+ * away with a reason the user can act on, instead of leaving a spinner behind
+ * a call that can never come back.
+ */
+export class TurnInputClosedError extends Error {
+  constructor(
+    readonly sessionId: string,
+    harnessName: string,
+    options?: ErrorOptions
+  ) {
+    super(
+      `The ${harnessName} turn is no longer accepting input, so this request could not be delivered to it`,
+      options
+    )
+    this.name = 'TurnInputClosedError'
+  }
+}
+
+/**
  * The chat engine still tracks a question as pending, but the driver's own
  * bookkeeping already dropped it (the harness answered/cancelled it through
  * another path, or the driver instance was reset). Retrying the same reject
@@ -384,7 +408,7 @@ export interface GenerateTitleOptions extends AuxiliaryCandidateOverride {
 /**
  * One self-contained auxiliary completion run against the harness's cheapest
  * available model, shared by every disposable cheap-model scenario (title
- * generation, turn grading, speech lessons, memory proposals, …).
+ * generation, speech lessons, memory proposals, search summaries, …).
  */
 export interface CheapModelRequest extends AuxiliaryCandidateOverride {
   /** Optional model-specific input budget and response validation for specialized tasks. */
@@ -620,6 +644,18 @@ export interface HarnessDriver {
    *  watchdog to distinguish a driver that lost its turn registration (e.g.
    *  pi's auto-compaction gap) from one still streaming. */
   hasActiveTurn?(sessionId: string): boolean
+
+  /**
+   * Whether a running turn can absorb new user input right now.
+   *
+   * A live process is not enough: a turn whose input pipe is already closed
+   * has nothing left to stream into, so a steer sent there is dropped by the
+   * pipe and lost. Callers use this to decide between steering the running
+   * turn and dispatching the message as a new turn, and a new turn always
+   * rebuilds the harness environment from scratch. Drivers without a
+   * streaming input omit it, and callers fall back to `hasActiveTurn`.
+   */
+  acceptsSteer?(sessionId: string): boolean
 
   /** Load the full message history for a session. */
   loadMessages(projectPath: string, sessionId: string): Promise<AgentMessage[]>

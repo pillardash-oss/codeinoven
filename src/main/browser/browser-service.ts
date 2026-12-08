@@ -110,7 +110,6 @@ import { type BrowserExtensionPageTab } from './extensions/browser-extension-pag
 import { BrowserFindSessions } from './browser-service/browser-find'
 import { BrowserLoadWaits } from './browser-service/browser-load-wait'
 import type { BrowserMenuPage } from './browser-service/browser-service-common'
-import type { BrowserAgentActionApprover } from './browser-service/browser-service-agent-approval'
 import type { BrowserExtensionTabInfo } from './browser-service/browser-service-extension-runtime'
 import { BrowserServiceTabHistory } from './browser-service/browser-service-tab-history'
 import { BrowserServiceLifecycle } from './browser-service/browser-service-lifecycle'
@@ -145,12 +144,12 @@ import { BrowserServiceViewLifecycle } from './browser-service/browser-service-v
 import { BrowserServiceStatusOverlay } from './browser-service/browser-service-status-overlay'
 import { BrowserServiceJars } from './browser-service/browser-service-jars'
 import { BrowserServiceConversationPages } from './browser-service/browser-service-conversation-pages'
-
-export type {
-  BrowserAgentActionApproval,
-  BrowserAgentActionDecision,
-  BrowserAgentActionApprover
-} from './browser-service/browser-service-agent-approval'
+import {
+  BrowserServiceWorkspacePreview,
+  type WorkspacePreviewDeps,
+  type WorkspacePreviewRequest,
+  type WorkspacePreviewResult
+} from './browser-service/browser-service-workspace-preview'
 
 /** Owns sandboxed page content while the renderer owns the browser chrome. */
 export class BrowserService {
@@ -538,13 +537,6 @@ export class BrowserService {
    * the feature is per live jar, not per app launch.
    */
   public readonly extensions: BrowserExtensionService
-  /**
-   * Permission-card approver for attached-page mutations, supplied by the app
-   * at boot. When present, Auto Review routes through the thread's permission
-   * card instead of the native dialog, so the request sets `awaiting_approval`,
-   * notifies attention, and stays covered by policy automation.
-   */
-  public agentActionApprover: BrowserAgentActionApprover | null = null
   // ─── The preload that lands in time ────────────────────────────────────────
 
   /** Where the page-tabs preload was written, or null before it has been, or if
@@ -583,6 +575,7 @@ export class BrowserService {
   private readonly statusOverlayUnit: BrowserServiceStatusOverlay
   private readonly jarsUnit: BrowserServiceJars
   private readonly conversationPagesUnit: BrowserServiceConversationPages
+  private readonly workspacePreviewUnit = new BrowserServiceWorkspacePreview()
 
   constructor(
     public readonly window: BrowserWindow,
@@ -819,10 +812,6 @@ export class BrowserService {
     this.configurationUnit.setTabMarkRecogniser(recogniser)
   }
 
-  setAgentActionApprover(approver: BrowserAgentActionApprover | null): void {
-    this.configurationUnit.setAgentActionApprover(approver)
-  }
-
   setSearchEngine(engine: BrowserSearchEngine): void {
     this.configurationUnit.setSearchEngine(engine)
   }
@@ -873,6 +862,23 @@ export class BrowserService {
     }
   ): Promise<unknown> {
     return this.agentUtilityUnit.executeUtility(operation, input, context)
+  }
+
+  /**
+   * Serve this conversation's own folder so the browser can open its files.
+   *
+   * The browser only navigates http(s), and a chat's workspace has no server, so
+   * a page the chat wrote was unopenable in the very browser it has. The loopback
+   * preview server the app already runs for design and video is handed the
+   * conversation's mount root here; the agent gets a URL it can `open`.
+   */
+  attachWorkspacePreview(deps: WorkspacePreviewDeps): void {
+    this.workspacePreviewUnit.attach(deps)
+  }
+
+  /** The unit's answer for one preview request. See `attachWorkspacePreview`. */
+  serveWorkspacePreview(request: WorkspacePreviewRequest): Promise<WorkspacePreviewResult> {
+    return this.workspacePreviewUnit.serve(request)
   }
 
   // ---------------------------------------------------------------------------

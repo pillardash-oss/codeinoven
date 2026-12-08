@@ -227,6 +227,17 @@
   }
   let sidebarHistory = $state<EditorHistoryReport | null>(null)
   let fullscreenHistory = $state<EditorHistoryReport | null>(null)
+  /** Handlers the two editor surfaces share. The viewport rides on the tab,
+   *  not the surface, so a caret saved in the sidebar comes back in
+   *  fullscreen and vice versa. */
+  const editorViewportHandlers = (tabId: string) => ({
+    onViewportChange: (viewport: { anchor: number; head: number; scrollTop: number }) => {
+      projectFilesWorkspace.setViewport(projectId, tabId, viewport)
+    },
+    onFocusLineHandled: (request: number) => {
+      projectFilesWorkspace.markFocusLineHandled(projectId, tabId, request)
+    }
+  })
   const reportsHistory = (report: EditorHistoryReport, tabId: string | undefined): boolean =>
     tabId !== undefined && report.tabId === tabId
   /** Paths still carrying merge/rebase conflicts, straight from the git store. */
@@ -1480,11 +1491,16 @@
             findQuery={findNavState.editorFindOpen && !fullscreenOpen ? editorFind.value : ''}
             findActiveIndex={editorFind.active}
             findNonce={editorFind.nonce}
+            findVisitNonce={editorFind.visit}
             replaceRequest={editorFind.replaceRequest}
             {editRequest}
             focusCharacter={activeTab.focusCharacter}
             focusLine={activeTab.focusLine}
             focusLineRequest={activeTab.focusLineRequest}
+            handledFocusLineRequest={activeTab.handledFocusLineRequest}
+            initialViewport={activeTab.viewport}
+            onViewportChange={editorViewportHandlers(activeTab.id).onViewportChange}
+            onFocusLineHandled={editorViewportHandlers(activeTab.id).onFocusLineHandled}
             onFindMatches={fullscreenOpen ? undefined : (matches) => editorFind.setMatches(matches)}
             onReplaceDone={(replaced) => editorFind.handleReplaceDone(replaced)}
             onHistoryChange={(history) => {
@@ -1874,11 +1890,16 @@
                 findQuery={findNavState.editorFindOpen ? editorFind.value : ''}
                 findActiveIndex={editorFind.active}
                 findNonce={editorFind.nonce}
+                findVisitNonce={editorFind.visit}
                 replaceRequest={editorFind.replaceRequest}
                 {editRequest}
                 focusCharacter={activeTab.focusCharacter}
                 focusLine={activeTab.focusLine}
                 focusLineRequest={activeTab.focusLineRequest}
+                handledFocusLineRequest={activeTab.handledFocusLineRequest}
+                initialViewport={activeTab.viewport}
+                onViewportChange={editorViewportHandlers(activeTab.id).onViewportChange}
+                onFocusLineHandled={editorViewportHandlers(activeTab.id).onFocusLineHandled}
                 onFindMatches={(matches) => editorFind.setMatches(matches)}
                 onReplaceDone={(replaced) => editorFind.handleReplaceDone(replaced)}
                 onHistoryChange={(history) => {

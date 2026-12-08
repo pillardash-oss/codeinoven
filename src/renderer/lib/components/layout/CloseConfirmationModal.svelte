@@ -3,6 +3,7 @@
   import ProjectIdentity from '$lib/components/shared/ProjectIdentity.svelte'
   import StatusPill from '$lib/components/ui/StatusPill.svelte'
   import WorkingThreadList from '$lib/components/shared/WorkingThreadList.svelte'
+  import CapturingTabList from '$lib/components/shared/CapturingTabList.svelte'
   import BrowserDownloadProgress from '$lib/components/browser/BrowserDownloadProgress.svelte'
   import {
     browserDownloadDetail,
@@ -58,6 +59,8 @@
   let remainingFileCount = $derived(Math.max(0, (payload?.files.length ?? 0) - VISIBLE_FILES))
   let hasFiles = $derived((payload?.files.length ?? 0) > 0)
   let hasThreads = $derived((payload?.projects.length ?? 0) > 0)
+  let tabs = $derived(payload?.tabs ?? [])
+  let hasTabs = $derived(tabs.length > 0)
   let downloads = $derived(payload?.downloads ?? [])
   let visibleDownloads = $derived(downloads.slice(0, VISIBLE_DOWNLOADS))
   let remainingDownloadCount = $derived(Math.max(0, downloads.length - VISIBLE_DOWNLOADS))
@@ -80,6 +83,13 @@
   let closeCosts = $derived.by(() => {
     const costs: string[] = []
     if (hasThreads) costs.push('working threads will be interrupted')
+    if (hasTabs) {
+      costs.push(
+        tabs.length === 1
+          ? 'the browser tab in a call will be closed, ending the meeting'
+          : 'the browser tabs in a call will be closed, ending the meetings'
+      )
+    }
     if (hasFiles) costs.push('unsaved changes will be lost')
     if (hasDownloads) {
       costs.push(
@@ -176,6 +186,10 @@
 
       {#if hasThreads}
         <WorkingThreadList projects={payload.projects} />
+      {/if}
+
+      {#if hasTabs}
+        <CapturingTabList {tabs} />
       {/if}
 
       {#if hasFiles}

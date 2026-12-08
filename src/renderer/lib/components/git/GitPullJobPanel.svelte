@@ -16,10 +16,11 @@
     job: GitPullJob
     storageKey: string
     onMinimize: () => void
+    onBackground: () => void
     onClose: () => void
   }
 
-  let { job, storageKey, onMinimize, onClose }: Props = $props()
+  let { job, storageKey, onMinimize, onBackground, onClose }: Props = $props()
 
   const running = $derived(job.status === 'running')
   const done = $derived(job.status === 'succeeded')
@@ -81,7 +82,9 @@
   error={blocker}
   {note}
   minimized={job.minimized}
+  backgrounded={job.backgrounded}
   {onMinimize}
+  {onBackground}
   {onClose}
   {storageKey}
   dragLabel="Drag to move the pull"

@@ -6,6 +6,7 @@ import type { StorageEngine } from '../storage/storage-engine'
 import { validateEntityId } from './ipc-validation'
 import type { HarnessAuthAccount, HarnessAuthStatus } from '../drivers/driver.interface'
 import { ProviderAccountOrchestrator } from '../providers/provider-account-orchestrator'
+import { reconcileAntigravityLoginCredential } from '../drivers/antigravity/antigravity-keychain'
 import {
   HarnessAccountRegistry,
   legacyHarnessAccountId
@@ -108,16 +109,27 @@ export function registerProviderAccountIpc(
       rawProviderId === undefined ? undefined : validateEntityId(rawProviderId, 'Provider ID', 256)
     )
   )
-  ipcMain.handle('providerAccounts:inspectPending', async (_, rawPendingAccountId: unknown) => {
-    const pending = accounts.pendingAccountById(
-      validateEntityId(rawPendingAccountId, 'Pending account ID', 256)
-    )
-    const capabilities = await auth.capabilities(pending.harnessId)
-    return {
-      capabilities,
-      ...(await auth.getStatus(pending.harnessId, undefined, accounts.environment(pending)))
+  ipcMain.handle(
+    'providerAccounts:inspectPending',
+    async (_, rawPendingAccountId: unknown, rawSettleLogin?: unknown) => {
+      const pending = accounts.pendingAccountById(
+        validateEntityId(rawPendingAccountId, 'Pending account ID', 256)
+      )
+      // The login terminal just closed: before asking the CLI whether it is
+      // signed in, move a sign-in that landed in the user's login keychain into
+      // the keychain this account owns, or the probe reports "signed out" for a
+      // sign-in that actually succeeded.
+      if (rawSettleLogin === true && pending.harnessId === 'antigravity') {
+        const home = accounts.environment(pending)['HOME']
+        if (home) await reconcileAntigravityLoginCredential(home)
+      }
+      const capabilities = await auth.capabilities(pending.harnessId)
+      return {
+        capabilities,
+        ...(await auth.getStatus(pending.harnessId, undefined, accounts.environment(pending)))
+      }
     }
-  })
+  )
   ipcMain.handle(
     'providerAccounts:finalizePending',
     async (_, rawPendingAccountId: unknown, rawProviderId: unknown, rawLabel?: unknown) => {
@@ -217,13 +229,33 @@ export function registerProviderAccountIpc(
     const mergedAccounts: HarnessAuthAccount[] = [...status.accounts]
     let authenticated = status.state === 'authenticated'
     for (const account of managed) {
-      const containerStatus = await auth.getStatus(
+      let containerStatus = await auth.getStatus(
         harnessId,
         projectPath,
         accounts.environment(account)
       )
+      if (containerStatus.state === 'error' || containerStatus.state === 'unknown') {
+        // A cold CLI or a busy machine can blow the probe's bound once. An
+        // account the app holds must not disappear from the connected list
+        // because of one unreadable answer, so it is asked again.
+        containerStatus = await auth.getStatus(
+          harnessId,
+          projectPath,
+          accounts.environment(account)
+        )
+      }
       if (containerStatus.state === 'authenticated') authenticated = true
-      if (containerStatus.state === 'error' || containerStatus.state === 'unknown') continue
+      if (containerStatus.state === 'error' || containerStatus.state === 'unknown') {
+        // Still unreadable, but the account is in the registry: list it under
+        // the provider it was connected with instead of dropping it silently.
+        mergedAccounts.push({
+          id: `registry.${account.id}`,
+          providerId: account.providerId,
+          label: `${account.label} (status unreadable)`,
+          active: true
+        })
+        continue
+      }
       for (const entry of containerStatus.accounts) {
         if (entry.active === false) continue
         // Two accounts may legitimately hold the same provider; keep both, but
@@ -334,13 +366,16 @@ export function registerProviderAccountIpc(
       // so a row naming one is still only a stale record: there is no credential
       // here to remove, and dropping the row is the whole operation.
       if (!capabilities || isAcpAgentId(harnessId)) {
-        if (accountId) await accounts.remove(accountId)
+        if (accountId) {
+          const removed = await accounts.remove(accountId)
+          if (removed) notifyProvidersChanged()
+        }
         return
       }
       const account = accountId
         ? await resolveCredentialAccount(accounts, harnessId, accountId)
         : undefined
-      return auth.logout(
+      await auth.logout(
         harnessId,
         rawProviderId === undefined
           ? undefined
@@ -351,6 +386,10 @@ export function registerProviderAccountIpc(
         // the selector its CLI logout needs non-interactively.
         account?.sourceId
       )
+      // Dropping a credential can remove the provider from the harness catalog,
+      // so pickers refresh at the moment the sign-out lands rather than keeping
+      // the stale provider until the next manual refresh.
+      notifyProvidersChanged()
     }
   )
   ipcMain.handle(

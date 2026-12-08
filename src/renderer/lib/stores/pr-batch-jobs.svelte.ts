@@ -49,6 +49,11 @@ export interface PrBatchJob {
   /** What the batch actually did, once it is over. */
   result: PrBatchResult | null
   minimized: boolean
+  /**
+   * Whether the user sent this batch to the background: the panel is closed and
+   * shows no chip while the batch works, and the chip appears once it settles.
+   */
+  backgrounded: boolean
   startedAt: number
   finishedAt: number | null
 }
@@ -124,6 +129,7 @@ class PrBatchJobStore {
       error: null,
       result: null,
       minimized: false,
+      backgrounded: false,
       startedAt: Date.now(),
       finishedAt: null
     }
@@ -133,11 +139,16 @@ class PrBatchJobStore {
   }
 
   minimize(id: string): void {
-    this.#patch(id, { minimized: true })
+    this.#patch(id, { minimized: true, backgrounded: false })
   }
 
   expand(id: string): void {
-    this.#patch(id, { minimized: false })
+    this.#patch(id, { minimized: false, backgrounded: false })
+  }
+
+  /** Close the panel without a chip; the chip appears once the batch settles. */
+  background(id: string): void {
+    this.#patch(id, { minimized: false, backgrounded: true })
   }
 
   /** Dismiss a finished job. A running one only ever minimizes. */

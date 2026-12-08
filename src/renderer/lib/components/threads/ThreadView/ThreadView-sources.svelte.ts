@@ -17,6 +17,7 @@ import { visionModels } from '$lib/stores/vision-models.svelte'
 import { collectAgentSources, type AgentSource } from '$lib/agent-sources'
 import { isAbsoluteCitationPath, normalizeCitationPath } from '$lib/agent-source-citations'
 import { toPosixPath } from '$shared/paths'
+import { failedAssignmentDraftError } from '$shared/assignment/assignment-draft'
 import { revealFileInAppTree } from '$lib/reveal-file'
 import { openPassageInNewThread } from '$lib/quoted-passage'
 import { citationPathsState } from '$lib/stores/citation-paths.svelte'
@@ -28,7 +29,6 @@ import type {
   AgentPart,
   AgentDefaultsConfig,
   AgentModelSelection,
-  AgentRole,
   AgentQuestion,
   SpecGenerationTraceUpdate,
   AssignmentGenerationTraceUpdate,
@@ -89,7 +89,7 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
     return this.root.props.chatMode ? normalizeChatSettings(next) : next
   }
 
-  agentDefaults = $state<AgentDefaultsConfig>({ syncFromThreadChanges: false })
+  agentDefaults = $state<AgentDefaultsConfig>({})
 
   /** Commit to the model memory of this conversation's family, so a model picked
    *  for a chat or an assistant task never changes what another kind starts on. */
@@ -311,6 +311,63 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
    */
   assignmentDraftError = $state('')
 
+  /**
+   * The failure a failed Assignment draft left on the thread row, recovered from
+   * the persisted row so the card survives a reload.
+   *
+   * The draft's own card and the thread's `failed` status are both durable, so a
+   * rebuilt view has to derive the same failure instead of falling back to the
+   * spec-less entry, which asked the user to send work the thread already holds.
+   */
+  private assignmentDraftFailureDurable = $derived.by((): string => {
+    const thread = this.root.handleAgentEvent.thread
+    if (thread.status !== 'failed' || !thread.lastError) return ''
+    // A coordinated thread (a pawn, worker or auditor) is never an Assignment
+    // draft: its own card carries its failure, and this card's Retry continues a
+    // draft session it does not have.
+    if (thread.userInputLocked === true) return ''
+    if (this.root.loadOlderMessages.settings.loopMode === true) return ''
+    if (this.root.submitBrainstormDecision.spec !== null) return ''
+    if (this.root.submitSpecDecision.assignment !== null) return ''
+    // The failed row is not proof a draft ran: every failed turn writes one. A
+    // failed draft leaves its own errored worker card in the transcript, and
+    // only that card makes this a draft failure instead of a provider one.
+    return failedAssignmentDraftError({
+      messages: this.root.buildSpecActionPrompt.structureMessages,
+      projectId: thread.projectId,
+      threadId: thread.id,
+      lastError: thread.lastError
+    })
+  })
+
+  /** The user closed the failed-draft card for this view. */
+  assignmentDraftFailureDismissed = $state(false)
+
+  /** The one failure the composer shows for a failed Assignment draft. */
+  assignmentDraftFailure = $derived(
+    this.assignmentDraftFailureDismissed
+      ? ''
+      : this.assignmentDraftError || this.assignmentDraftFailureDurable
+  )
+
+  /**
+   * Close the failed-draft card.
+   *
+   * The card stands for the thread's `failed` status, so dismissing it has to
+   * clear that status too. Hiding the card in this view alone left the thread row
+   * wearing an error the user had just acknowledged, until another run settled
+   * over it. `dismissSessionError` is the same reset the provider error card uses:
+   * it drops the cached session error and returns the thread to `completed`.
+   *
+   * Hiding the card locally is unconditional. A backend reset that fails must not
+   * leave the user trapped behind a card they already dismissed.
+   */
+  dismissAssignmentDraftFailure(): void {
+    this.assignmentDraftFailureDismissed = true
+    this.assignmentDraftError = ''
+    void this.root.composerScope.dismissSessionError()
+  }
+
   /** True while the retry of a failed draft is being started. */
   assignmentDraftRetrying = $state(false)
 
@@ -325,6 +382,7 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
   async retryAssignmentDraft(): Promise<void> {
     if (this.assignmentDraftRetrying) return
     this.assignmentDraftRetrying = true
+    this.assignmentDraftFailureDismissed = false
     try {
       await invoke(
         'agent:retryAssignmentDraft',
@@ -471,25 +529,22 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
         loopMode: false
       }
     }
-    return this.agentDefaults.auditor
-      ? { ...this.root.loadOlderMessages.settings, ...this.agentDefaults.auditor }
-      : { ...this.root.loadOlderMessages.settings }
+    return { ...this.root.loadOlderMessages.settings }
   }
 
   /**
    * The model a worker dispatched from this thread right now would run on.
    *
    * It must resolve exactly like `AssignmentWorkerSelection.workerSettings`:
-   * the configured worker default laid over the thread settings, so an account
-   * pinned on either one survives. Dropping `accountId` here made every
-   * inherited phase/task model render the provider's default account (leo-1)
-   * while the worker was actually dispatched on the thread's account (cio-5).
+   * the thread's own settings, since a worker inherits the harness, account and
+   * model of the thread that created it and an explicit task or phase model is
+   * the only thing that replaces it. Keeping `accountId` here matters: dropping
+   * it made every inherited phase/task model render the provider's default
+   * account (leo-1) while the worker was actually dispatched on the thread's
+   * account (cio-5).
    */
   workerModelForThread(): AssignmentModelSelection {
-    const settings = this.root.loadOlderMessages.settings
-    const selected = this.agentDefaults.worker
-      ? { ...settings, ...this.agentDefaults.worker }
-      : settings
+    const selected = this.root.loadOlderMessages.settings
     return {
       harnessId: selected.harnessId,
       providerId: selected.providerId,
@@ -499,15 +554,6 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
       inferenceMode: selected.inferenceMode,
       contextWindow: selected.contextWindow
     }
-  }
-
-  syncAgentRole(role: AgentRole, selection: AgentModelSelection): void {
-    void invoke('config:syncAgentRole', role, selection)
-      .then((config) => {
-        if (!this.root.loadOlderMessages.alive) return
-        this.agentDefaults = config.agentDefaults
-      })
-      .catch(() => undefined)
   }
 
   /**
@@ -657,7 +703,6 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
       this.root.contextUsage.contextUsageDisplay = undefined
       this.root.contextUsage.accountUsageCache.markStale()
     }
-    this.syncAgentRole('seniorEngineer', selection)
     this.commitSettings(updated)
 
     this.assignmentSeniorSettingsPersistence = this.assignmentSeniorSettingsPersistence

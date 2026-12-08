@@ -5,21 +5,30 @@
  * boot, the extension load and a provider registry read per thread. This
  * supervisor starts a single host instead, hands it every session, and keeps the
  * mapping the rest of main needs: which host owns which session, and how to move
- * one when a host fills up or dies.
+ * one when a host dies.
  *
  * The transport is injected so the supervisor can be driven by a real utility
  * process in the app and by a test double everywhere else. It owns four rules
  * and nothing else: one session on one host at a time, a crash loses no session
  * (the transcript is on disk and the session resumes on the replacement), a host
- * that has no sessions is stopped rather than left resident, and a busy CPU may
- * open a temporary host whose sessions are drained back into the primary once
- * the device has room again.
+ * that has no sessions is stopped rather than left resident, and a host that is
+ * spending a whole core on its own sessions may open a temporary host whose
+ * sessions are drained back into the primary once that host has room again.
  *
- * One host stays the goal, because it is the cheapest arrangement in RAM. A
- * second host is a loan taken against CPU pressure, never a second home.
+ * One host stays the goal, because it is the cheapest arrangement in RAM, and
+ * nothing in that arrangement is capped: the primary carries every session the
+ * app has, however many that is. A second host is a loan taken against the
+ * primary host's own CPU, never the machine's (another process cannot free a CPU
+ * some other program is using) and never the session count (a session costs one
+ * heap either way, and the host it runs on is the one already loaded).
  */
 import { SessionOwnership, resumeRequest, type TransferableSession } from './pi-session-transfer'
-import type { AdmissionDecision } from '../../lib/resource-admission'
+import {
+  hostHasRoom,
+  hostIsSaturated,
+  holdsAdmission,
+  type AdmissionDecision
+} from '../../lib/resource-admission'
 import { Logger } from '../system/logger'
 import type {
   HostCommand,
@@ -58,18 +67,24 @@ export interface SupervisorOptions {
   /** Requests that never answer are failed instead of hanging a caller forever. */
   requestTimeoutMs?: number
   /**
-   * Sessions one host may hold before the next one lands on a second host.
+   * The primary host's own CPU use, as a percentage of one core, over a short
+   * window. This is what decides whether new work lands on a second process.
    *
-   * This is the app's soft cap: the device decides how many sessions one process
-   * carries, and past it the supervisor scales out instead of refusing work.
-   */
-  maxSessionsPerHost?: number
-  /**
-   * The device reading that decides where new work lands.
+   * Null means no reading: nothing is known to be saturated, so new work stays
+   * on the primary and a borrowed host's sessions go home. A sampler that
+   * cannot answer must never cost the user another process.
    *
    * Injected rather than imported so the supervisor has no dependency on the
-   * sampler and a test drives the placement arithmetic directly. Null means the
-   * device is never consulted, and then only the session cap opens a second host.
+   * process metrics and a test drives the placement arithmetic directly.
+   */
+  readHostCpu?: (pid: number) => number | null
+  /**
+   * The device reading that may only ever refuse a second process.
+   *
+   * A saturated host is a reason to open one, but a machine short on memory is
+   * the case where another process makes the machine worse instead of better,
+   * so the work stays on the saturated primary. It is never a reason to open a
+   * host, and it is never consulted again for a session that has a home.
    */
   readPressure?: () => Promise<AdmissionDecision>
   /**
@@ -104,7 +119,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
 export class PiHostSupervisor {
   readonly #spawn: HostSpawner
   readonly #timeoutMs: number
-  readonly #maxSessionsPerHost: number
+  readonly #readHostCpu: ((pid: number) => number | null) | null
   readonly #readPressure: (() => Promise<AdmissionDecision>) | null
   readonly #rebalanceIntervalMs: number
   /** The rejoin check, alive only while a temporary host is. */
@@ -143,7 +158,7 @@ export class PiHostSupervisor {
   constructor(spawn: HostSpawner, options: SupervisorOptions = {}) {
     this.#spawn = spawn
     this.#timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
-    this.#maxSessionsPerHost = Math.max(1, options.maxSessionsPerHost ?? 8)
+    this.#readHostCpu = options.readHostCpu ?? null
     this.#readPressure = options.readPressure ?? null
     this.#rebalanceIntervalMs = Math.max(250, options.rebalanceIntervalMs ?? 5_000)
   }
@@ -218,13 +233,13 @@ export class PiHostSupervisor {
   }
 
   /**
-   * Create a session, on the primary host while the device has room and on a
-   * temporary host of its own while the CPU cannot carry more work.
+   * Create a session, on the primary host unless that host is saturated and a
+   * temporary one is warranted.
    *
-   * One host keeps RAM low, so a second process is opened only for a real reason:
-   * the reading says the CPU is busy, or the primary is already at its session
-   * cap. A full host never refuses a session and never grows past the cap, which
-   * is what keeps one process from carrying the whole machine.
+   * One host keeps RAM low, so a second process is opened only for the one
+   * reason a second process can fix: this host's own CPU is a whole core busy.
+   * Neither how many sessions it carries nor how busy the machine is decides
+   * that.
    */
   async createSession(request: HostCreateRequest): Promise<HostSessionState> {
     const primary = this.#ensurePrimary()
@@ -250,12 +265,13 @@ export class PiHostSupervisor {
           ...(parentSessionId === undefined ? {} : { parentSessionId })
         })
       )
-      // A session that landed off the primary is a loan against CPU pressure, so
-      // the rejoin check starts now and stops when the loan is repaid.
-      if (host.id !== primary.id) this.#armRebalance()
       return state
     } catch (error) {
       this.#ownership.release(request.sessionId, host.id)
+      // The host this create asked for holds nothing now: a process started for
+      // a session that never landed is one more Pi host in the task manager,
+      // and no other path ever stops an empty one.
+      this.#stopHostIfEmpty(host.id)
       throw error
     }
   }
@@ -284,7 +300,10 @@ export class PiHostSupervisor {
    * it, so two hosts never write one transcript. The target is always a new
    * process, because a move that stays on the same process is not a move. A
    * temporary host drains the other way, into the primary, through the same
-   * release-then-claim pair (see {@link rebalance}).
+   * release-then-claim pair (see {@link rebalance}), but a move never hands a
+   * session back out of the host it was moved to: the target is that session's
+   * home, and the supervisor adopts it as the primary rather than opening yet
+   * another process beside it.
    */
   async moveToNewHost(sessionId: string): Promise<HostSessionState> {
     const known = this.#sessions.get(sessionId)
@@ -297,7 +316,13 @@ export class PiHostSupervisor {
     await this.#releaseFrom(source, sessionId)
     const target = this.#spawnHost()
     try {
-      return await this.#resumeOn(target, sessionId, record)
+      const state = await this.#resumeOn(target, sessionId, record)
+      // The move empties its source first, so the spawn above may have seen no
+      // primary at all and armed nothing. The process it just made is the app's
+      // only host in that case, and the check has to exist for it: the tick
+      // adopts it as the primary rather than leaving the app without one.
+      if (target.id !== this.#primaryId) this.#armRebalance()
+      return state
     } catch (error) {
       // This process exists only for the move, so a failed resume leaves nothing
       // worth keeping. The primary is not this move's to stop, and rebalance
@@ -310,33 +335,39 @@ export class PiHostSupervisor {
   /**
    * Drain the sessions a temporary host borrowed back into the primary.
    *
-   * A temporary host is a loan, not a home: once a fresh reading says the device
-   * has room, its sessions resume on the primary and the emptied process stops,
-   * which returns the app to the one-host arrangement that costs the least RAM.
+   * A temporary host is a loan, not a home: once the primary host is no longer
+   * loaded with its own work, its borrowed sessions resume here and the emptied
+   * process stops, which returns the app to the one-host arrangement that costs
+   * the least RAM.
    *
-   * Three things hold a session where it is. The reading can refuse on its own —
-   * a busy CPU is what opened the temporary host, and a short memory is exactly
-   * when churn would hurt. A session with a turn or a checkpoint in flight stays,
-   * because a move is a resume and the answer would lose its process midway. And
-   * a session with no transcript cannot be resumed anywhere, so it is left alone.
-   * A move that fails leaves that one session on its temporary host and the rest
-   * still rejoin on the next tick.
+   * Only the primary host's own CPU decides when that is. A device reading is
+   * never consulted: moving sessions home removes a process, so the machine
+   * being busy elsewhere is neither a reason to wait nor a reason to move.
+   *
+   * Three things hold a session where it is. The primary host can still be
+   * loaded with its own sessions, in which case the loan is still earning its
+   * place. A session with a turn or a checkpoint in flight stays, because a move
+   * is a resume and the answer would lose its process midway. And a session with
+   * no transcript cannot be resumed anywhere, so it is left alone. A move that
+   * fails leaves that one session on its temporary host and the rest still
+   * rejoin on the next tick.
    */
   async rebalance(): Promise<void> {
     if (this.#rebalancing) return
-    const primary = this.#primary()
-    const donors = this.#secondaries()
-    if (primary === null || donors.length === 0) {
+    if (this.#secondaries().length === 0) {
       this.#disarmRebalance()
       return
     }
     this.#rebalancing = true
     try {
-      const decision = await this.#readDevice()
-      if (decision !== null && decision.action !== 'proceed') return
-      for (const donor of donors) {
+      // A primary that exited took its sessions with it, and the hosts left are
+      // the app's only home: the oldest is adopted instead of a third process
+      // being opened beside it, which turns the rest of this tick into a plain
+      // drain into that host.
+      const primary = this.#ensurePrimary()
+      if (!hostHasRoom(this.#hostCpu(primary))) return
+      for (const donor of this.#secondaries()) {
         for (const sessionId of this.#sessionsOn(donor.id)) {
-          if (this.#sessionsOn(primary.id).length >= this.#maxSessionsPerHost) return
           if (!this.#hosts.has(donor.id)) break
           const record = this.#sessions.get(sessionId)
           if (record === undefined) continue
@@ -356,6 +387,9 @@ export class PiHostSupervisor {
       }
     } finally {
       this.#rebalancing = false
+      // A drain is also the moment a host with nothing left on it goes: the loan
+      // is repaid, and an empty process is a Pi host the app has no work for.
+      this.#stopEmptySecondaries()
       if (this.#secondaries().length === 0) this.#disarmRebalance()
     }
   }
@@ -474,24 +508,53 @@ export class PiHostSupervisor {
   /**
    * Where a new session lands.
    *
-   * A reading that says the CPU is busy places the work off the primary so it is
-   * not queued behind whatever is pinning the CPU, and the reading is not taken
-   * again until the session is already running. An unreadable device fails open:
-   * a sampler that cannot answer must never hold work back.
+   * The primary carries every session the app has; how many that is never moves
+   * a session off it. A second process is opened for one reason alone: this host
+   * is spending a whole core on its own sessions, so its event loop is what new
+   * work would queue behind. The machine's CPU is not a reason, because
+   * offloading a session from a host that is idle moves no work off whatever is
+   * pinning the machine; it only adds a second process to it. The device reading
+   * is allowed to refuse the spawn when memory cannot carry one, and to nothing
+   * else.
    */
   async #hostForNewSession(primary: LiveHost): Promise<LiveHost> {
-    const decision = await this.#readDevice()
-    if (decision?.action === 'offload') return this.#temporaryWithRoom()
-    if (this.#sessionsOn(primary.id).length < this.#maxSessionsPerHost) return primary
-    return this.#temporaryWithRoom()
+    if (!hostIsSaturated(this.#hostCpu(primary))) return primary
+    if (await this.#deviceRefusesNewProcess()) return primary
+    return this.#temporary()
   }
 
-  /** A temporary host with room, started only when none has any. */
-  #temporaryWithRoom(): LiveHost {
-    for (const host of this.#secondaries()) {
-      if (this.#sessionsOn(host.id).length < this.#maxSessionsPerHost) return host
+  /**
+   * The primary host's own CPU, or null when it was never read.
+   *
+   * A reader that throws costs a placement decision, never the session: an
+   * unreadable host is an unsaturation host, and the work stays where it is.
+   */
+  #hostCpu(host: LiveHost): number | null {
+    if (this.#readHostCpu === null) return null
+    const pid = host.transport.pid
+    if (pid <= 0) return null
+    try {
+      return this.#readHostCpu(pid)
+    } catch (error) {
+      Logger.dev('Host placement: the host CPU reading failed', error)
+      return null
     }
-    return this.#spawnHost()
+  }
+
+  /** Whether the machine is too short on memory to carry one more process. */
+  async #deviceRefusesNewProcess(): Promise<boolean> {
+    const decision = await this.#readDevice()
+    return decision !== null && holdsAdmission(decision)
+  }
+
+  /**
+   * The one temporary host, started only when none is running.
+   *
+   * A loan is a single process: another one relieves nothing the first already
+   * relieved, and every extra host is another heap for the same machine.
+   */
+  #temporary(): LiveHost {
+    return this.#secondaries()[0] ?? this.#spawnHost()
   }
 
   /** The device reading, or null when no sampler is wired or it cannot answer. */
@@ -500,7 +563,7 @@ export class PiHostSupervisor {
     try {
       return await this.#readPressure()
     } catch (error) {
-      Logger.dev('Host placement: device reading failed, placing on the primary', error)
+      Logger.dev('Host placement: device reading failed, so nothing refuses the host', error)
       return null
     }
   }
@@ -609,9 +672,25 @@ export class PiHostSupervisor {
     return sessionIds
   }
 
+  /**
+   * The primary host, adopted when one already runs and started only when none
+   * does.
+   *
+   * A process that is already up is always the cheaper home. After a move the
+   * session's new host is the only one left, and spawning a second process
+   * beside it left the app carrying two hosts for good, one of them holding a
+   * session nothing would ever drain. Adopting the oldest live host keeps the
+   * app at one process whatever order the moves arrived in.
+   */
   #ensurePrimary(): LiveHost {
     const primary = this.#primary()
     if (primary !== null) return primary
+    const oldest = this.#hosts.values().next().value
+    if (oldest !== undefined) {
+      this.#primaryId = oldest.id
+      this.#hostsChanged()
+      return oldest
+    }
     const host = this.#spawnHost()
     this.#primaryId = host.id
     return host
@@ -628,6 +707,12 @@ export class PiHostSupervisor {
     transport.onLine((line) => this.#consume(host, line))
     transport.onExit(() => this.#onExit(host))
     this.#hosts.set(host.id, host)
+    // Every host that is not the primary is a loan in one form or another, and a
+    // loan is only safe while something watches to take it back. Arming at the
+    // spawn rather than at the call sites is what keeps a host opened by a move
+    // supervised: the drain used to exist only for hosts a session had already
+    // landed on, so a move's process was never drained by anything.
+    if (this.#primaryId !== null && this.#primaryId !== host.id) this.#armRebalance()
     this.#hostsChanged()
     return host
   }
@@ -751,6 +836,26 @@ export class PiHostSupervisor {
     if (waiting === undefined) return
     host.waiting.delete(response.id)
     waiting.resolve(response)
+  }
+
+  /**
+   * Stop a host that holds nothing and that no session is being landed on.
+   *
+   * Empty is both halves: no mounted session, and no claimed one, because a
+   * create claims its host before the session is mounted and stopping that host
+   * would kill the create in flight. Nothing else in the supervisor stops an
+   * empty host: a drain empties a host by moving its sessions out, so a host
+   * that started empty stays resident for the life of the app.
+   */
+  #stopHostIfEmpty(hostId: string): void {
+    if (this.#sessionsOn(hostId).length > 0) return
+    if (this.#ownership.ownedBy(hostId).length > 0) return
+    this.#stopHost(hostId)
+  }
+
+  /** Stop every temporary host that came up empty, leaving the primary alone. */
+  #stopEmptySecondaries(): void {
+    for (const host of this.#secondaries()) this.#stopHostIfEmpty(host.id)
   }
 
   /** Stop one host, answering with the sessions it had to drop. */

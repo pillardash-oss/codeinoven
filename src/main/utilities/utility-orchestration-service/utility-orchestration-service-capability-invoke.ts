@@ -18,6 +18,8 @@ import {
   APP_VIDEO_UTILITY_ID
 } from '../../../lib/utility-ids'
 import { FOLLOW_UP_OPERATIONS } from '../../../lib/follow-up'
+import { processDirectToolsForQuery } from '../../../lib/gateway-tools'
+import { browserSearchEntry, matchesBrowserSearchIntent } from '../../../lib/browser-discovery'
 import type { ThreadSearchOptions } from '../../database/repositories/thread-repo'
 import {
   APP_BROWSER_UTILITY_ID,
@@ -395,7 +397,13 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
     // Lexical mismatch is not proof of semantic irrelevance. Candidate results
     // are intentionally left for the calling agent to evaluate against the
     // user's task; only an empty eligible set is an unambiguous absence verdict.
-    const notFound = ranked.length === 0
+    const directTools = processDirectToolsForQuery(query ?? '')
+    // A page question always names the in-app browser, even when the lexical
+    // ranking would answer with something else: a model that could not find it
+    // once opened its own chromium and a second dev server instead.
+    const browserEntry = query && matchesBrowserSearchIntent(query) ? browserSearchEntry() : null
+    // A process question is never "not found": the app owns those tools itself.
+    const notFound = ranked.length === 0 && directTools.length === 0 && browserEntry === null
     const matchType = notFound ? 'none' : fallback ? 'candidates' : 'direct'
     state.searched = true
     await this.host.units['orchestration'].audit(state, 'utility.searched', {
@@ -403,11 +411,15 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
       fallback,
       notFound,
       matchType,
-      resultIds: utilities.map(({ id }) => id)
+      resultIds: [...utilities.map(({ id }) => id), ...directTools.map(({ id }) => id)]
     })
     return {
       utilities,
-      fallback,
+      ...(directTools.length > 0 ? { directTools } : {}),
+      ...(browserEntry
+        ? { browser: { ...browserEntry, active: state.activated.has(browserEntry.id) } }
+        : {}),
+      fallback: directTools.length > 0 ? false : fallback,
       notFound,
       matchType,
       ...(fallback
@@ -932,9 +944,9 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
     } else if (resolved.utility.id === APP_DESIGN_UTILITY_ID) {
       // One capability, operation groups with different owners: `preview`
       // serves the design folder, `checkpoint` saves a named step, `history` and
-      // `restore` read the folder's timeline and rewind it, `delegate` runs
-      // the model the user assigned to text work, `generate` produces media with the model assigned to a media
-      // craft, and `save-media` brings a generated asset in as a file.
+      // `restore` read the folder's timeline and rewind it, `generate` produces
+      // media with the model configured for its kind, and `save-media` brings a
+      // generated asset in as a file.
       const executors = new Map<string, DesignCapabilityExecutor | null>([
         ['preview', this.host.designPreviewExecutor],
         ['checkpoint', this.host.designPreviewExecutor],
@@ -953,8 +965,6 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
             this.host.designPreviewExecutor
           ]
         ),
-        ['delegate', this.host.designAssignmentExecutor],
-        ['generate', this.host.mediaGenerationExecutor],
         ['save-media', this.host.designMediaExecutor]
       ])
       const executor = executors.get(operation)
@@ -970,15 +980,14 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
         threadId: state.request.threadId
       })
     } else if (resolved.utility.id === APP_VIDEO_UTILITY_ID) {
-      // Preview serves the composition, checkpoint saves an edit step, generate
-      // makes media, and capture renders and pictures one frame.
+      // Preview serves the composition, checkpoint saves an edit step, and
+      // capture renders and pictures one frame.
       const executors = new Map<string, VideoCapabilityExecutor | null>([
         ['preview', this.host.videoPreviewExecutor],
         ['critique', this.host.videoPreviewExecutor],
         ['checkpoint', this.host.videoPreviewExecutor],
         ['history', this.host.videoPreviewExecutor],
         ['restore', this.host.videoPreviewExecutor],
-        ['generate', this.host.mediaGenerationExecutor],
         ...[
           'probe',
           'filmstrip',

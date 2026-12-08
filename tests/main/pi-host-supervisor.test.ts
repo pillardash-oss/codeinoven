@@ -16,6 +16,8 @@ class FakeHost {
   /** Leave `compact` in flight, so a checkpoint's timeout behaviour is testable. */
   holdCompactions = false
   /** Sessions that report a turn in flight, so a rejoin cannot pick them up. */
+  /** Refuse a create, the way a host that cannot open the session answers. */
+  refuseCreates = false
   readonly streaming = new Set<string>()
   readonly transport: HostTransport
   #listeners: ((line: string) => void)[] = []
@@ -63,12 +65,16 @@ class FakeHost {
   }
 
   #answer(request: HostRequestEnvelope): void {
-    const reply = (data: unknown): void => {
-      const line = JSON.stringify({ type: 'response', id: request.id, ok: true, data })
+    const reply = (data: unknown, ok = true, error?: string): void => {
+      const line = JSON.stringify({ type: 'response', id: request.id, ok, error, data })
       for (const listener of this.#listeners) listener(line)
     }
     switch (request.command.type) {
       case 'create_session':
+        if (this.refuseCreates) {
+          reply(undefined, false, 'create refused')
+          return
+        }
         this.#sessions.add(String(request.sessionId))
         reply(this.state(String(request.sessionId)))
         return
@@ -415,13 +421,16 @@ describe('PiHostSupervisor', () => {
    */
   it('stops one host by pid and reports only its sessions as lost', async () => {
     const hosts: FakeHost[] = []
+    // Two populated hosts: the session on the primary first, then a saturated
+    // reading opens the loan the second one runs on.
+    let cpu = 1.2
     const supervisor = new PiHostSupervisor(
       () => {
         const host = new FakeHost(500 + hosts.length)
         hosts.push(host)
         return host.transport
       },
-      { maxSessionsPerHost: 1 }
+      { readHostCpu: () => cpu }
     )
     const lost: string[] = []
     supervisor.onSessionLost((sessionId) => lost.push(sessionId))
@@ -429,11 +438,14 @@ describe('PiHostSupervisor', () => {
       sessionId: 'atlas',
       command: { type: 'create_session', cwd: '/work/atlas', agentDir: '/agent' }
     })
+    cpu = 98
     await supervisor.createSession({
       sessionId: 'ledger',
       command: { type: 'create_session', cwd: '/work/ledger', agentDir: '/agent' }
     })
     expect(hosts).toHaveLength(2)
+    expect(supervisor.hostOf('atlas')).toBe(500)
+    expect(supervisor.hostOf('ledger')).toBe(501)
     expect(supervisor.pids()).toEqual(hosts.map((host) => host.transport.pid))
 
     supervisor.stopHost(hosts[0].transport.pid)
@@ -476,38 +488,62 @@ describe('PiHostSupervisor', () => {
  * Where a new session lands, and how it gets home again.
  *
  * One host is the app's cheapest arrangement in RAM, so a second host is only
- * ever a loan against CPU pressure: it opens for new work while the CPU is busy,
- * and every session it borrowed resumes on the primary as soon as the same
- * reading says there is room.
+ * ever a loan against the primary host's own CPU: it opens while that process is
+ * spending a whole core on its sessions, and every session it borrowed resumes
+ * on the primary once the host has room again. The machine being busy is never
+ * the reason, because a second process cannot free a CPU that some other program
+ * is holding: it only adds one more process to the machine.
  */
 describe('PiHostSupervisor placement and rejoin', () => {
-  /** A reading that says the CPU is busy, so new work needs a process of its own. */
-  function busyCpu(): AdmissionDecision {
+  const GIGABYTE = 1024 ** 3
+
+  /** A host spending a whole core on its own sessions. */
+  const SATURATED = 98
+  /** What a hosted Pi session normally looks like. */
+  const IDLE_HOST = 1.2
+  /** A loaded host, still below the gate that opens another process. */
+  const BUSY_HOST = 70
+
+  /** A device short enough on memory that one more process would make it worse. */
+  function shortDevice(): AdmissionDecision {
     return decideAdmission({
       cpuAvailablePercent: 1,
-      memoryAvailableBytes: 6 * 1024 ** 3,
-      totalMemoryBytes: 32 * 1024 ** 3
+      memoryAvailableBytes: 0.2 * GIGABYTE,
+      totalMemoryBytes: 32 * GIGABYTE
     })
   }
 
-  /** A reading that says the device has room, so one host can carry everything. */
-  function roomy(): AdmissionDecision {
+  /** A device with memory to spare, so it never refuses a process of its own. */
+  function roomyDevice(): AdmissionDecision {
     return decideAdmission({
-      cpuAvailablePercent: 55,
-      memoryAvailableBytes: 6 * 1024 ** 3,
-      totalMemoryBytes: 32 * 1024 ** 3
+      cpuAvailablePercent: 1,
+      memoryAvailableBytes: 6 * GIGABYTE,
+      totalMemoryBytes: 32 * GIGABYTE
     })
   }
 
-  function harness(read: () => AdmissionDecision, rebalanceIntervalMs = 60_000) {
+  function harness(
+    readHostCpu: (pid: number) => number | null,
+    options: {
+      rebalanceIntervalMs?: number
+      readPressure?: () => Promise<AdmissionDecision>
+      /** Configure each host the moment the supervisor starts it. */
+      configure?: (host: FakeHost) => void
+    } = {}
+  ) {
     const hosts: FakeHost[] = []
     const supervisor = new PiHostSupervisor(
       () => {
         const host = new FakeHost(500 + hosts.length)
         hosts.push(host)
+        options.configure?.(host)
         return host.transport
       },
-      { readPressure: async () => read(), rebalanceIntervalMs }
+      {
+        readHostCpu,
+        readPressure: options.readPressure ?? (async () => roomyDevice()),
+        rebalanceIntervalMs: options.rebalanceIntervalMs ?? 60_000
+      }
     )
     return { supervisor, hosts }
   }
@@ -519,21 +555,70 @@ describe('PiHostSupervisor placement and rejoin', () => {
     })
   }
 
-  it('opens one temporary host for new work while the CPU is busy', async () => {
-    const { supervisor, hosts } = harness(busyCpu)
+  /**
+   * How many sessions a host carries never opens another process.
+   *
+   * Eight resident sessions opening a second host, sixteen a third and so on is
+   * what made a busy window read as a leak: every one of those processes held
+   * one heap for the same machine, and none of them fixed anything. A session
+   * costs the host it runs on nothing extra, so every one of them shares the one
+   * host, however many the window has.
+   */
+  it('keeps every session on one host however many there are', async () => {
+    const { supervisor, hosts } = harness(() => IDLE_HOST)
+    for (let index = 0; index < 20; index += 1) await create(supervisor, `thread-${index}`)
+
+    expect(hosts).toHaveLength(1)
+    expect(supervisor.sessionsOn(500)).toBe(20)
+    supervisor.stop()
+  })
+
+  it('drains a loan back into a primary that carries many sessions', async () => {
+    let cpu = IDLE_HOST
+    const { supervisor, hosts } = harness(() => cpu)
+    for (let index = 0; index < 12; index += 1) await create(supervisor, `thread-${index}`)
+
+    cpu = SATURATED
+    await create(supervisor, 'borrowed')
+    expect(supervisor.hostOf('borrowed')).toBe(501)
+
+    // The count the primary carries is not a reason to hold the loan: only its
+    // own CPU is, and it has room now.
+    cpu = IDLE_HOST
+    await supervisor.rebalance()
+
+    expect(supervisor.hostOf('borrowed')).toBe(500)
+    expect(hosts[1].stopped).toBe(true)
+    expect(supervisor.pids()).toEqual([500])
+  })
+
+  it('opens one temporary host while the primary host is saturated', async () => {
+    const asked: number[] = []
+    const { supervisor, hosts } = harness((pid) => {
+      asked.push(pid)
+      return SATURATED
+    })
     await create(supervisor, 'atlas')
     await create(supervisor, 'ledger')
-    // Both landed on the same temporary process: a loan against the CPU, not a
+    // Both landed on the same temporary process: a loan against the host, not a
     // host per thread, which is what would spend the RAM a single host saves.
     expect(hosts).toHaveLength(2)
     expect(supervisor.hostOf('atlas')).toBe(501)
     expect(supervisor.hostOf('ledger')).toBe(501)
     expect(supervisor.pid()).toBe(500)
+    // The reading is always about the process that would carry the work.
+    expect(asked[0]).toBe(500)
     supervisor.stop()
   })
 
-  it('keeps new work on the primary while the device has room', async () => {
-    const { supervisor, hosts } = harness(roomy)
+  /**
+   * The regression this arrangement exists for: a machine pegged by something
+   * else, with a host that is idle, opened a second host anyway and kept it. A
+   * session that is not spending a core of its own has nothing to gain from
+   * another process, and the machine has a process more to carry.
+   */
+  it('keeps new work on the primary while the machine is busy elsewhere', async () => {
+    const { supervisor, hosts } = harness(() => IDLE_HOST)
     await create(supervisor, 'atlas')
     await create(supervisor, 'ledger')
     expect(hosts).toHaveLength(1)
@@ -541,14 +626,40 @@ describe('PiHostSupervisor placement and rejoin', () => {
     expect(supervisor.hostOf('ledger')).toBe(500)
   })
 
-  it('rejoins both sessions into the primary once the device has room', async () => {
-    let reading = busyCpu
-    const { supervisor, hosts } = harness(() => reading())
+  it('keeps new work on the primary while the host is loaded but not saturated', async () => {
+    const { supervisor, hosts } = harness(() => BUSY_HOST)
+    await create(supervisor, 'atlas')
+    await create(supervisor, 'ledger')
+    expect(hosts).toHaveLength(1)
+  })
+
+  it('stays on the primary when no host reading arrives', async () => {
+    const { supervisor, hosts } = harness(() => null)
+    await create(supervisor, 'atlas')
+    await create(supervisor, 'ledger')
+    expect(hosts).toHaveLength(1)
+  })
+
+  it('refuses to open a host on a machine short on memory', async () => {
+    const { supervisor, hosts } = harness(() => SATURATED, {
+      readPressure: async () => shortDevice()
+    })
+    await create(supervisor, 'atlas')
+    await create(supervisor, 'ledger')
+    // A saturated host is a reason to open one, and a machine that cannot carry
+    // another process is the one thing that outranks it.
+    expect(hosts).toHaveLength(1)
+    expect(supervisor.hostOf('ledger')).toBe(500)
+  })
+
+  it('rejoins both sessions into the primary once the host has room', async () => {
+    let cpu = SATURATED
+    const { supervisor, hosts } = harness(() => cpu)
     await create(supervisor, 'atlas')
     await create(supervisor, 'ledger')
     expect(supervisor.hostOf('atlas')).toBe(501)
 
-    reading = roomy
+    cpu = IDLE_HOST
     await supervisor.rebalance()
 
     expect(supervisor.hostOf('atlas')).toBe(500)
@@ -565,14 +676,14 @@ describe('PiHostSupervisor placement and rejoin', () => {
   })
 
   it('leaves a session with a turn in flight on its temporary host', async () => {
-    let reading = busyCpu
-    const { supervisor, hosts } = harness(() => reading())
+    let cpu = SATURATED
+    const { supervisor, hosts } = harness(() => cpu)
     await create(supervisor, 'atlas')
     await create(supervisor, 'ledger')
     // A move is a resume, so picking up a session mid-answer would lose the turn.
     hosts[1]?.streaming.add('atlas')
 
-    reading = roomy
+    cpu = IDLE_HOST
     await supervisor.rebalance()
 
     expect(supervisor.hostOf('atlas')).toBe(501)
@@ -580,9 +691,14 @@ describe('PiHostSupervisor placement and rejoin', () => {
     expect(hosts[1]?.stopped).toBe(false)
   })
 
-  it('holds the temporary host while the CPU is still busy', async () => {
-    const { supervisor } = harness(busyCpu)
+  it('holds the temporary host while the primary host is still loaded', async () => {
+    let cpu = SATURATED
+    const { supervisor } = harness(() => cpu)
     await create(supervisor, 'atlas')
+
+    // Below the gate that opened it, but not roomy enough to hand back: draining
+    // here would only saturate the primary and open a host again next turn.
+    cpu = BUSY_HOST
     await supervisor.rebalance()
     expect(supervisor.hostOf('atlas')).toBe(501)
     supervisor.stop()
@@ -591,12 +707,12 @@ describe('PiHostSupervisor placement and rejoin', () => {
   it('drains the temporary host on its own once the reading clears', async () => {
     vi.useFakeTimers()
     try {
-      let reading = busyCpu
-      const { supervisor } = harness(() => reading(), 1000)
+      let cpu = SATURATED
+      const { supervisor } = harness(() => cpu, { rebalanceIntervalMs: 1000 })
       await create(supervisor, 'atlas')
       expect(supervisor.hostOf('atlas')).toBe(501)
 
-      reading = roomy
+      cpu = IDLE_HOST
       await vi.advanceTimersByTimeAsync(1000)
 
       expect(supervisor.hostOf('atlas')).toBe(500)
@@ -604,5 +720,99 @@ describe('PiHostSupervisor placement and rejoin', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  /**
+   * A move is a home, and a process that is already up is always the cheaper
+   * one.
+   *
+   * The move empties and stops the source host, so the session's new process is
+   * all the app has left. The next session used to be sent to a freshly spawned
+   * primary instead, which left two hosts running for good: the new primary, and
+   * the moved session's host that nothing would ever drain.
+   */
+  it('adopts the host a move left running instead of opening a second one', async () => {
+    const { supervisor, hosts } = harness(() => IDLE_HOST)
+    await create(supervisor, 'atlas')
+    await supervisor.moveToNewHost('atlas')
+    expect(hosts).toHaveLength(2)
+    expect(hosts[0].stopped).toBe(true)
+
+    await create(supervisor, 'ledger')
+
+    expect(hosts).toHaveLength(2)
+    expect(supervisor.pid()).toBe(501)
+    expect(supervisor.hostOf('atlas')).toBe(501)
+    expect(supervisor.hostOf('ledger')).toBe(501)
+    supervisor.stop()
+  })
+
+  /**
+   * The drain check belongs to the process, not to one entry that fills it.
+   *
+   * A host opened by a move never had a session land on it through the create
+   * path, so arming the check there left the moved host unsupervised until the
+   * app restarted. It is armed at the spawn now, and the host with no primary
+   * left over it takes the primary home on that tick.
+   */
+  it('watches a host a move opened, so it never arrives without a primary', async () => {
+    vi.useFakeTimers()
+    try {
+      const { supervisor } = harness(() => IDLE_HOST, { rebalanceIntervalMs: 1000 })
+      await create(supervisor, 'atlas')
+      await supervisor.moveToNewHost('atlas')
+      expect(supervisor.pid()).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(1000)
+
+      expect(supervisor.pid()).toBe(501)
+      expect(supervisor.pids()).toEqual([501])
+      expect(supervisor.hostOf('atlas')).toBe(501)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops a host whose session never arrived', async () => {
+    // The primary takes the first session with an idle reading, then a saturated
+    // one opens the loan this create is meant to fail on.
+    let cpu = IDLE_HOST
+    const { supervisor, hosts } = harness(() => cpu, {
+      // Every process the supervisor opens after the first one refuses the create
+      // it was started for, which is what a host that cannot open the session
+      // does.
+      configure: (host) => {
+        if (host.transport.pid > 500) host.refuseCreates = true
+      }
+    })
+    await create(supervisor, 'atlas')
+    expect(hosts).toHaveLength(1)
+    expect(supervisor.hostOf('atlas')).toBe(500)
+
+    cpu = SATURATED
+    await expect(create(supervisor, 'ledger')).rejects.toThrow(/create refused/)
+
+    expect(hosts).toHaveLength(2)
+    expect(hosts[1].stopped).toBe(true)
+    expect(supervisor.pids()).toEqual([500])
+    expect(supervisor.sessions()).toEqual(['atlas'])
+  })
+
+  it('adopts the surviving host after the primary exits, never a third process', async () => {
+    let cpu = SATURATED
+    const { supervisor, hosts } = harness(() => cpu)
+    await create(supervisor, 'atlas')
+    await create(supervisor, 'ledger')
+    expect(supervisor.pid()).toBe(500)
+
+    hosts[0].exit()
+    cpu = IDLE_HOST
+    await create(supervisor, 'memo')
+
+    expect(hosts).toHaveLength(2)
+    expect(supervisor.pid()).toBe(501)
+    expect(supervisor.hostOf('memo')).toBe(501)
+    expect(supervisor.sessions().sort()).toEqual(['atlas', 'ledger', 'memo'])
+    supervisor.stop()
   })
 })

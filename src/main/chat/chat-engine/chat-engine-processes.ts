@@ -9,10 +9,6 @@ import { OWNED_SESSION_MARKER } from '../../system/process-ownership'
 import { validateEntityId } from '../../ipc/ipc-validation'
 import type { ReapOrphansOptions, ReapOrphansResult } from '../../agents/agent-process-service'
 import type { SecretRequestContext } from '../../utilities/utility-orchestration-service'
-import {
-  projectDirectories,
-  projectIdForWorkingDirectory
-} from '../../agents/process-project-attribution'
 import { appServiceRegistry } from '../../system/app-service-registry'
 import { collectSurfaceMetrics } from '../../system/surface-metrics'
 import type { AgentRunningProcess, TaskManagerSnapshot } from '../../../lib/types'
@@ -147,7 +143,10 @@ export class ChatEngineProcesses {
     const projectId = validateEntityId(context.projectId, 'Project ID')
     const threadId = validateEntityId(context.threadId, 'Thread ID')
     if (action === 'list') {
-      return { processes: await this.listProcesses(projectId, threadId) }
+      return {
+        processes: await this.listProcesses(projectId, threadId),
+        appOwned: await this.appOwnedProcessesInProject(context)
+      }
     }
     if (action === 'start') {
       const command = typeof input['command'] === 'string' ? input['command'] : ''
@@ -169,13 +168,45 @@ export class ChatEngineProcesses {
         () => [] as AgentRunningProcess[]
       )
       const pids = stoppable.map((entry) => entry.pid).join(', ')
+      const parked = await this.appOwnedProcessesInProject(context).catch(() => [])
+      const match = parked.find((entry) => entry.pid === pid)
       const reason = error instanceof Error ? error.message : String(error)
+      // A process the app owns but no live session of this thread claims is not
+      // a dead end for the agent: naming the row and its port is what lets it
+      // report the collision instead of guessing, and the task manager is where
+      // a person ends it.
+      const parkedNotice = match
+        ? ` pid ${pid} is app-owned (${match.command} in ${match.cwd ?? 'an unknown directory'}, ports ${match.ports.join(', ') || 'none'}); it holds no live session of this thread, so the app lists it under App in the task manager for the user to end.`
+        : ' A process started outside this thread is never stopped by the app.'
       throw new Error(
-        `${reason}. This thread can stop these pids: ${pids || 'none'}. A process started outside this thread is never stopped by the app.`,
+        `${reason}. This thread can stop these pids: ${pids || 'none'}.${parkedNotice}`,
         { cause: error }
       )
     }
     return { pid, stopped: true, force }
+  }
+
+  /**
+   * App-owned processes whose working directory is inside this project but
+   * whose start no live session of this thread claims.
+   *
+   * The app proves too little to let one thread stop these (another thread in
+   * the same project may still be serving from that port), so they are reported
+   * as read-only context: an agent that hits a busy port can name the pid and
+   * port that hold it, and point the user at the task manager, instead of
+   * guessing or reporting nothing at all.
+   */
+  private async appOwnedProcessesInProject(
+    context: SecretRequestContext
+  ): Promise<Array<{ pid: number; command: string; cwd: string | null; ports: number[] }>> {
+    const projectPath = resolve(context.projectPath)
+    const rows = await this.host.state.agentProcesses.listAll()
+    return rows.flatMap((row) => {
+      if (row.scope !== 'app' || !row.cwd) return []
+      const inside = relative(projectPath, row.cwd)
+      if (inside.startsWith('..') || isAbsolute(inside)) return []
+      return [{ pid: row.pid, command: row.command, cwd: row.cwd, ports: row.ports }]
+    })
   }
 
   /**
@@ -257,23 +288,11 @@ export class ChatEngineProcesses {
     const services = appServiceRegistry.list()
     const projectNames = new Map<string, string>()
     const threadTitles = new Map<string, string>()
-    // A row with no session owner can still belong to a project: its working
-    // directory names the project whose files it is working in. That is how a
-    // re-parented daemon (the adb fork-server) and an app-wide shared runtime
-    // keep their project once their session, or their session marker, is gone,
-    // instead of listing under the app-wide node with a project path showing
-    // underneath.
-    const directories = await projectDirectories(
-      await this.host.state.projectManager.listProjects()
-    )
-    const attributedProjectIds = new Map<number, string>()
-    for (const process of processes) {
-      if (process.projectId || !process.cwd) continue
-      const projectId = await projectIdForWorkingDirectory(process.cwd, directories)
-      if (projectId) attributedProjectIds.set(process.pid, projectId)
-    }
-    const ownerProjectId = (row: { pid: number; projectId: string | null }): string | null =>
-      row.projectId ?? attributedProjectIds.get(row.pid) ?? null
+    // Ownership decides the group, and only ownership: a runtime a thread ran
+    // belongs to that thread, and everything else (the pooled Pi host, an
+    // adopted daemon, a listener) belongs to the app-wide node. Working
+    // directory is not an owner, so a shared runtime that happens to run inside
+    // a project's checkout is never dragged into that project's branch.
     // One resolution pass across both lists, so a project or thread that owns a
     // process and a service is read from the database once.
     const resolveOwner = async (projectId: string | null, threadId: string | null) => {
@@ -286,13 +305,13 @@ export class ChatEngineProcesses {
         threadTitles.set(threadId, thread?.title ?? threadId)
       }
     }
-    for (const process of processes) await resolveOwner(ownerProjectId(process), process.threadId)
+    for (const process of processes) await resolveOwner(process.projectId, process.threadId)
     for (const service of services) await resolveOwner(service.projectId, service.threadId)
     const resolvedProcesses = processes.map((process) => {
-      const projectId = ownerProjectId(process)
+      const projectId = process.projectId
       return {
         ...process,
-        ...(projectId ? { projectId, projectName: projectNames.get(projectId) ?? null } : {}),
+        ...(projectId ? { projectName: projectNames.get(projectId) ?? null } : {}),
         ...(process.threadId ? { threadTitle: threadTitles.get(process.threadId) ?? null } : {})
       }
     })

@@ -1,8 +1,8 @@
 import { DEFAULT_APP_FONT_FAMILY } from '$shared/app-fonts'
 import { DEFAULT_AGENT_BEHAVIOR_PROMPT } from '$shared/agent-behavior'
 import { DEFAULT_BROWSER_SEARCH_ENGINE_ID } from '$shared/browser-search-engines'
-import { DEFAULT_PROTOTYPE_CDN_ENABLED } from '$shared/prototypes/prototype-cdn'
-import { DEFAULT_LOCAL_AI_UNLOAD_OPTION } from '$shared/llama-cpp'
+import { DEFAULT_PROTOTYPE_CDN_ENABLED } from '$shared/prototypes/prototype-cdn-defaults'
+import { DEFAULT_LOCAL_AI_UNLOAD_OPTION } from '$shared/llama-cpp-unload'
 import { DEFAULT_SPEECH_SETTINGS } from '$shared/speech/types'
 import {
   DEFAULT_BACKGROUND_WAKE_LEAD_MS,
@@ -12,6 +12,7 @@ import {
   DEFAULT_CIO_CLEANUP_RETENTION_DAYS,
   DEFAULT_MAX_BACKGROUND_WAKE_HOLD_MS,
   DEFAULT_MAX_CONFLICT_FILE_BYTES,
+  DEFAULT_STEER_TO_START_WORK_MINUTES,
   DEFAULT_IN_APP_NOTIFICATION_SOUND,
   DEFAULT_CONTRAST_LEVEL,
   type AppConfig
@@ -36,11 +37,9 @@ export const defaultConfig: AppConfig = {
   keybindings: {},
   preferredEditor: 'system',
   memory: { enabled: true, chatEnabled: true, entries: [] },
-  agentDefaults: { syncFromThreadChanges: false },
+  agentDefaults: {},
   auxiliaryAgents: {},
-  design: { assignments: [] },
   modelProfiles: [],
-  mediaGeneration: { providerId: null },
   agentBehaviorPrompt: DEFAULT_AGENT_BEHAVIOR_PROMPT,
   autoDownloadUpdates: true,
   autoInstallUpdates: true,
@@ -49,6 +48,7 @@ export const defaultConfig: AppConfig = {
   imageDescriptorAskAgain: false,
   autoRetryAfterReset: true,
   resumeWorkOnRestart: true,
+  steerToStartWorkMinutes: DEFAULT_STEER_TO_START_WORK_MINUTES,
   defaultMergeMethod: 'squash',
   defaultPullStrategy: 'ask',
   maxDiffLines: 100,

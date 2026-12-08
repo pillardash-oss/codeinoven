@@ -54,6 +54,10 @@ export interface AcpInitializeParams {
 export interface AcpAgentCapabilities {
   loadSession: boolean
   promptCapabilities: AcpPromptCapabilities
+  /** Remote MCP transports the agent accepts; stdio is always supported. */
+  mcpCapabilities: { http: boolean; sse: boolean }
+  /** Optional session methods, each advertised by its presence in `sessionCapabilities`. */
+  sessionCapabilities: { close: boolean; resume: boolean }
 }
 
 /** Binary prompt blocks the agent accepts, from its `initialize` capabilities. */

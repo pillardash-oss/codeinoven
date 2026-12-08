@@ -76,7 +76,12 @@ import {
   AUXILIARY_VERDICT_FILE,
   AuxiliaryVerdictStore
 } from './persistent-cli/auxiliary-verdict-store'
-import { hasProcessExited, waitForProcessExit } from './persistent-cli/persistent-cli-process'
+import {
+  hasProcessExited,
+  turnInputClosedError,
+  waitForProcessExit,
+  writeTurnInputWithin
+} from './persistent-cli/persistent-cli-process'
 import { buildUserMessage } from './persistent-cli/persistent-cli-user-message'
 
 export type {
@@ -360,7 +365,7 @@ export abstract class PersistentCliDriver implements HarnessDriver {
    * One self-contained cheap-model completion, cheapest candidate first.
    * Subclasses expose their cheapest models through `cheapCandidateModels`;
    * without any, the active thread model is used as the sole candidate.
-   * Every cheap-model scenario (title, grading, lessons, proposals) routes
+   * Every cheap-model scenario (title, summary, lessons, proposals) routes
    * through this single entry point.
    */
   async provideCheapModel(
@@ -877,6 +882,25 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     return !!child && !hasProcessExited(child)
   }
 
+  /**
+   * Whether this session has a turn whose process is still alive.
+   *
+   * The chat engine asks this before it hands a message to `steerPrompt`. A
+   * one-process-per-turn harness removes the child the instant the turn's
+   * process exits, while the idle event that moves the thread's row follows a
+   * beat later. A message landing in that gap used to be steered into a turn
+   * that no longer existed, which failed the whole dispatch with "no active
+   * turn to steer" and left the words unanswered   including a finished pawn's
+   * report to the agent that spawned it. A restart already under way (a steer
+   * stopping the old process to resume the turn) still counts as live, so a
+   * second message queues behind it instead of starting a rival turn.
+   */
+  hasActiveTurn(sessionId: string): boolean {
+    if (this.steeringSessions.has(sessionId)) return true
+    const child = this.activeProcesses.get(sessionId)
+    return Boolean(child && !child.killed && !hasProcessExited(child))
+  }
+
   async listProviders(_projectPath: string): Promise<ProviderCatalog[]> {
     void _projectPath
     return []
@@ -992,13 +1016,36 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     return this.utilityRuntimes.get(sessionId)
   }
 
+  /** The turn process that owns this session, or an error saying it is gone. */
+  protected requireTurnProcess(sessionId: string): ChildProcess {
+    const child = this.activeProcesses.get(sessionId)
+    if (!child || child.killed || hasProcessExited(child)) {
+      throw turnInputClosedError(sessionId, this.name)()
+    }
+    return child
+  }
+
   /** Write provider-native streaming input to the running turn. */
   protected writeActiveInput(sessionId: string, input: string): void {
-    const child = this.activeProcesses.get(sessionId)
-    if (!child || child.killed || !child.stdin) {
-      throw new Error(`No active ${this.name} turn is available to steer for session ${sessionId}`)
+    const child = this.requireTurnProcess(sessionId)
+    if (!child.stdin || !this.activeInputOpen(sessionId)) {
+      throw turnInputClosedError(sessionId, this.name)()
     }
     child.stdin.write(input)
+  }
+
+  /**
+   * Write a control payload to the running turn and wait for the pipe to take it.
+   *
+   * Every tool interaction goes through here (permission replies, question
+   * answers, tool results): a closed pipe fails at once, and a pipe that stops
+   * draining fails within `TURN_INPUT_WRITE_TIMEOUT_MS`. Both surface as
+   * `TurnInputClosedError`, so a tool call the turn can no longer answer fails
+   * with a reason instead of hanging until the harness reports a closed stream.
+   */
+  protected async writeActiveInputWithin(sessionId: string, input: string): Promise<void> {
+    const child = this.requireTurnProcess(sessionId)
+    await writeTurnInputWithin(child, input, turnInputClosedError(sessionId, this.name))
   }
 
   /**
@@ -1056,6 +1103,18 @@ export abstract class PersistentCliDriver implements HarnessDriver {
   /** True for the disposable sessions owned by automatic title generation. */
   protected isTitleSession(sessionId: string): boolean {
     return this.titleTurns.isTitleSession(sessionId)
+  }
+
+  /**
+   * Whether a running turn can still absorb new user input.
+   *
+   * Steering is not process liveness: a process whose input the harness already
+   * ended has nothing left to stream into, so a steer written there is dropped.
+   * Callers that see `false` dispatch the message as a fresh turn instead, which
+   * respawns the harness and rebuilds its whole environment.
+   */
+  acceptsSteer(sessionId: string): boolean {
+    return this.hasActiveTurn(sessionId)
   }
 
   /**
@@ -1163,7 +1222,14 @@ export abstract class PersistentCliDriver implements HarnessDriver {
         } else if (event.type === 'session.status') {
           if (event.status.state === 'waiting' || event.status.state === 'error') {
             this.structuredProcessIssues.add(session.id)
-          } else {
+          } else if (event.status.state === 'idle') {
+            // Only a turn that actually ended clears the marker. Every plain
+            // `assistant` record reports `working`, including the record that
+            // carries a usage-cap notice, so clearing on `working` erased the
+            // marker a `rate_limit_event` had just set. The process then exited
+            // non-zero (the CLI's normal ending for a refused turn) and the
+            // generic "Harness process exited with code N" replaced the real
+            // limit in the failure the user was shown.
             this.structuredProcessIssues.delete(session.id)
           }
         }

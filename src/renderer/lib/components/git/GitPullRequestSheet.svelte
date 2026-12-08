@@ -157,12 +157,6 @@
    * docked. Null whenever nothing is in flight.
    */
   let submitPhase = $state<'commit' | 'push' | 'recover' | 'create' | null>(null)
-  /**
-   * Set when ⌘/Ctrl+Enter docked this sheet for a creation attempt, so a failed
-   * attempt can bring the panel back with its error instead of leaving it
-   * silently docked.
-   */
-  let dockedForShortcut = false
   /** Set when the push was rejected: shows the pull/rebase recovery panel. */
   let pushRejected = $state(false)
   /** Git's output for the latest rejected push, available on demand in the recovery panel. */
@@ -445,15 +439,10 @@
     void runCompare()
   }
 
-  async function createPullRequest(options: { dock?: boolean } = {}): Promise<void> {
+  async function createPullRequest(): Promise<void> {
     if (!originIdentity || !head || !base || !canCreate || submitting) return
-    // The ⌘/Ctrl+Enter chord docks the sheet for the duration of the sequence,
-    // so the work stays visible in the dock chip while the user moves on. A
-    // click on "Create pull request" keeps the panel open with its own progress.
-    if (options.dock) {
-      dockedForShortcut = !minimized
-      handleMinimize()
-    }
+    // Both a click on "Create pull request" and the ⌘/Ctrl+Enter chord keep the
+    // panel open with its own progress; minimizing stays the user's choice.
     // Submission owns the status area from this point. Invalidate an in-flight
     // comparison so a slow response cannot leave its spinner over a push error.
     compareSequence++
@@ -503,25 +492,17 @@
           createError = pushed.message
           return
         }
+        // A push the user stopped never reached the remote, so there is nothing
+        // for GitHub to build the pull request from: end the attempt here
+        // instead of creating one from the wrong commits.
+        if (pushed.status === 'stopped') return
       }
       // 3. Create the pull request.
       await finishCreate()
     } finally {
       submitting = false
       submitPhase = null
-      restoreAfterDockedShortcut()
     }
-  }
-
-  /**
-   * A creation attempt the ⌘/Ctrl+Enter chord docked comes back on failure: the
-   * error is actionable, so showing it beats leaving the user with a chip. A
-   * created pull request stays docked and is one click away in the chip.
-   */
-  function restoreAfterDockedShortcut(): void {
-    if (!dockedForShortcut) return
-    dockedForShortcut = false
-    if (!result && minimized) handleExpand()
   }
 
   /**
@@ -537,7 +518,7 @@
     if (result) return false
     if (submitting || creating) return true
     if (!canCreate) return true
-    void createPullRequest({ dock: true })
+    void createPullRequest()
     return true
   }
 
@@ -618,6 +599,9 @@
         createError = pushed.message
         return
       }
+      // Stopped before it reached the remote: the pull request would describe
+      // commits GitHub has never seen.
+      if (pushed.status === 'stopped') return
       await finishCreate()
     } finally {
       recoverMode = null
@@ -816,15 +800,22 @@
   }
 
   onMount(() => {
-    gitState.activate(projectId, scopeBucketId)
+    // Hold the checkout for as long as the sheet is open: it fills its branch
+    // pickers from the shared Git state, and the header releases that target
+    // whenever the selected thread stops having Git context.
+    const releaseTarget = gitState.holdTarget(projectId, scopeBucketId)
     void loadOrigin().then(() => void initializeBranchSelection())
     // Signing in is what re-arms a compare this sheet was refused, and the token
     // it replaces does not change the panel's own connected state, so nothing
     // else would retry it: the form would sit on the sign-in message after the
     // user had already done what it asked.
-    return githubSignIn.onAuthorized(() => {
+    const unsubscribe = githubSignIn.onAuthorized(() => {
       if (loginRequired) void runCompare()
     })
+    return () => {
+      unsubscribe()
+      releaseTarget()
+    }
   })
 </script>
 
