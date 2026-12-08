@@ -58,7 +58,7 @@ import {
 import { buildOpenCodeV2FormReply, mapOpenCodeV2PendingForms } from './opencode-v2/v2-forms'
 import { isOpenCodeV2AbortError, openCodeV2Issue } from './opencode-v2/v2-issues'
 import { mapOpenCodeV2Messages } from './opencode-v2/v2-messages'
-import { narrationActionLabel } from '../../lib/tool-action-label'
+import { narrationActionLabel, toolInputActionLabel } from '../../lib/tool-action-label'
 import {
   buildOpenCodeV2ModelRef,
   buildOpenCodeV2PermissionRuleset,
@@ -1694,6 +1694,12 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private withCallLabel(event: AgentEvent, sessionId: string | undefined): AgentEvent {
     if (event.type !== 'message.part.updated' || event.part.type !== 'tool') return event
     if (event.part.actionLabel) return event
+    // The call's own description says what it does. Stamping the lead-in first
+    // blocked it, so every bash row repeated the sentence before it.
+    const input = event.part.state.input ?? {}
+    if (toolInputActionLabel(input)) return event
+    // Arguments still streaming: wait for them before falling back to prose.
+    if (Object.keys(input).length === 0) return event
     const label = this.callLabelFor(sessionId, event.part.callID)
     if (!label) return event
     return { ...event, part: { ...event.part, actionLabel: label } }
@@ -1710,7 +1716,9 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     const next = labels ?? new Map<string, string>()
     next.set(callID, narration)
     this.callLabels.set(sessionId, next)
-    // Keep the narration for the other calls of this step; the step's end drops it.
+    // A lead-in introduces one call. Reusing it labelled every call of the step
+    // with the same sentence, so the next call falls back to its own name.
+    this.narrations.delete(sessionId)
     return narration
   }
 

@@ -18,6 +18,7 @@
   import {
     ACTION_SUMMARY_INPUT_KEY,
     isOpaqueId,
+    summarizeToolInput,
     resolveToolCall,
     toolActionLabel,
     toolTitleLabelsCall
@@ -285,13 +286,23 @@
   function formatInput(input: Record<string, unknown>): string {
     // The label field IS the row's label, so repeating it as the subject would
     // make the row say the same words twice.
+    // A known subject field (path, command, pattern, query) names the call
+    // whatever order the harness listed its arguments in.
+    const known = summarizeToolInput(input)
+    const knownKey = known.toLowerCase().replace(/[^a-z0-9]/gu, '')
+    if (known && !isOpaqueId(known) && !(knownKey.length >= 3 && labelKey.includes(knownKey))) {
+      return `: ${known}`
+    }
     const entries = Object.entries(input).filter(([name]) => name !== ACTION_SUMMARY_INPUT_KEY)
-    // A bare number names nothing beside the label: antigravity lists a read's
-    // line range before its path, and `Read : 100` is not the file that was
-    // read. Numbers are only the subject when the call has nothing else.
+    // A bare number or flag names nothing beside the label: antigravity lists a
+    // read's line range before its path, and Claude Code's edit can list
+    // `replace_all` first, so `Edit : false` hid the file. Scalars are only the
+    // subject when the call has nothing else.
+    const isScalar = (value: unknown): boolean =>
+      typeof value === 'number' || typeof value === 'boolean'
     const ordered = [
-      ...entries.filter(([, value]) => typeof value !== 'number'),
-      ...entries.filter(([, value]) => typeof value === 'number')
+      ...entries.filter(([, value]) => !isScalar(value)),
+      ...entries.filter(([, value]) => isScalar(value))
     ]
     for (const [, value] of ordered) {
       const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
