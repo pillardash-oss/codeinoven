@@ -546,7 +546,7 @@ export interface ThreadMessagePage {
  * running thread must open instantly, and while the reader stays on the thread
  * nothing already mounted is ever evicted.
  */
-export const WORKING_TRACE_PAGE_SIZE = 40
+export const WORKING_TRACE_PAGE_SIZE = 15
 
 /**
  * Trace entries one completed turn ships per page.
