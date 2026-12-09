@@ -149,6 +149,26 @@
     if (keymapState.matches('palette-close', event)) onClose()
   }
 
+  /**
+   * A blur is not always the reader leaving this window.
+   *
+   * While the projection draws this menu over a page, the overlay window
+   * borrows the keyboard the moment the pointer rests on an interactive dock,
+   * because macOS only delivers native hover and cursor changes to a key window
+   * (`main/browser/browser-overlay-window.ts`, `syncDockHoverFocus`). That
+   * handover blurs this window with the pointer already on the menu the reader
+   * is reaching for, and closing on it took the menu away exactly as it was
+   * reached and cleared the highlight it had been opened for.
+   *
+   * So while the projection is responsible for the menu, this window's blur says
+   * nothing about the reader's intent: the menu closes on the press outside it,
+   * on Escape, on a scroll and on a resize, as it always has.
+   */
+  function handleBlur(): void {
+    if (nativeEnabled) return
+    onClose()
+  }
+
   /** Copy the highlighted text, so the same menu that comments on a passage can
    *  also take it away. */
   async function copySelection(): Promise<void> {
@@ -168,13 +188,13 @@
     window.addEventListener('keydown', handleKeydown, true)
     window.addEventListener('scroll', onClose, true)
     window.addEventListener('resize', onClose)
-    window.addEventListener('blur', onClose)
+    window.addEventListener('blur', handleBlur)
     return () => {
       window.removeEventListener('pointerdown', dismiss, true)
       window.removeEventListener('keydown', handleKeydown, true)
       window.removeEventListener('scroll', onClose, true)
       window.removeEventListener('resize', onClose)
-      window.removeEventListener('blur', onClose)
+      window.removeEventListener('blur', handleBlur)
     }
   })
 </script>
