@@ -8,7 +8,12 @@
   import { ElapsedTimer } from '$lib/elapsed.svelte'
   import { formatDurationMs } from '$lib/format/duration'
   import type { FileBlobUrlManager } from '$lib/media-urls.svelte'
-  import { traceChainMarkers, traceChainSpan, type TraceChain } from '$lib/working-trace-parts'
+  import {
+    traceChainMarkers,
+    traceChainShowsOutput,
+    traceChainSpan,
+    type TraceChain
+  } from '$lib/working-trace-parts'
   import type { AgentPart } from '$shared/types'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import WorkingTraceRow from './WorkingTraceRow.svelte'
@@ -92,7 +97,22 @@
   const holdsExpandedStep = $derived(
     chain.steps.some((step) => traceStepExpansion.isOpen(scope, step.id))
   )
-  const open = $derived(userChoice ?? ((active && chain.output === null) || holdsExpandedStep))
+  /**
+   * Whether this chain's text is drawn as prose.
+   *
+   * Never while the turn is still working. The words an agent writes mid-run are
+   * a report on work in flight, and drawing them in the trace body put a
+   * finished-looking answer under a trace that was demonstrably still running:
+   * a long analysis paragraph sat below the live step list while the clock
+   * counted, reading as the answer to a turn that had not answered yet. While a
+   * turn runs, the trace shows its work; the running turn's newest paragraph is
+   * the folded trace's writing line, and the answer appears in the transcript
+   * when the turn actually hands it over.
+   */
+  const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
+  const open = $derived(
+    (userChoice ?? (!outputVisible && (active || chain.output !== null))) || holdsExpandedStep
+  )
 
   function keepOpenForReader(): void {
     if (userChoice === null) userChoice = true
@@ -227,7 +247,7 @@
       {@render stepList()}
     {/if}
   {/if}
-  {#if chain.output}
+  {#if chain.output && outputVisible}
     {@const outputText = formatOutput ? formatOutput(chain.output.text) : chain.output.text}
     {#if outputText.trim() !== ''}
       <div class="min-w-0 text-[0.8125rem] text-foreground">
