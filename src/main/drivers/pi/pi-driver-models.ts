@@ -7,6 +7,7 @@ import type {
   ProviderModel
 } from '../../../lib/types'
 import { PI_THINKING_PRESETS } from '../../../lib/pi-thinking-presets'
+import { isFreeModelCost } from '../../../lib/model-cost'
 import { buildProcessEnvironmentAsync } from '../cli-environment'
 import {
   piNativeProviderIds,
@@ -137,7 +138,7 @@ export class PiModelCatalog {
         // Pi publishes the provider's own price for every model it lists, so a
         // zero input price is the authoritative "free" signal the picker needs.
         // An absent or non-numeric cost stays unknown rather than free.
-        const free = numberValue(record(model['cost'])?.['input']) === 0
+        const free = isFreeModelCost(model['cost'])
         const list = byProvider.get(providerId) ?? []
         list.push({
           id: modelId,
