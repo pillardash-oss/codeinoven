@@ -14,8 +14,10 @@ function account(id: string, label: string, harnessId = HARNESS): HarnessAccount
     providerId: 'openai',
     providerName: 'OpenAI',
     label,
-    active: true
-  } as HarnessAccount
+    containerKind: 'managed',
+    createdAt: 1,
+    updatedAt: 1
+  }
 }
 
 /** One `harnessAccountCache.list` request the mocked invoke answered. */
