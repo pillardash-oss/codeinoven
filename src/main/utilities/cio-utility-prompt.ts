@@ -64,6 +64,7 @@ Rules (both roles):
 
 Diagnostics role - ${UTILITY_DIAGNOSTICS_TOOL_NAME} actions:
 - lookup_thread: {"action":"lookup_thread","query":"<thread id or exact title>"}
+  thread_id works in place of query, so an id already in hand needs no second field.
   Returns the matched thread (with projectId and projectName) or candidate
   threads. Ask the user for the thread id when nothing matches.
 - read_messages: {"action":"read_messages","thread_id":"<id>","limit":40}

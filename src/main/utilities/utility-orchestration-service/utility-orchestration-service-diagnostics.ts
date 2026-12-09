@@ -8,6 +8,20 @@ import type { ThreadSearchOptions } from '../../database/repositories/thread-rep
 import type { TurnState } from '../utility-orchestration-service'
 import type { UtilityOrchestrationService } from '../utility-orchestration-service'
 
+/**
+ * The identifier a `lookup_thread` call asks about.
+ *
+ * `query` is the field the tool documents for this action, but `thread_id` is the
+ * field `read_messages` takes, so a model that already holds an id reaches for it
+ * on both. Refusing that costs a whole round trip per attempt (three in one
+ * conversation) and teaches nothing about the thread, and the id is the same
+ * lookup either way, so both fields name it.
+ */
+export function lookupThreadQuery(input: Record<string, unknown>): string {
+  const identifier = input['query'] === undefined ? input['thread_id'] : input['query']
+  return requiredString(identifier, 'query', 300)
+}
+
 /** The narrowing a `search_threads` call may carry, validated before use. */
 function searchScope(input: Record<string, unknown>): ThreadSearchOptions {
   const options: ThreadSearchOptions = {}
@@ -41,8 +55,7 @@ export class UtilityOrchestrationServiceDiagnostics {
     const diagnostics = state.diagnostics
     const action = input['action']
     if (action === 'lookup_thread') {
-      const query = requiredString(input['query'], 'query', 300)
-      return diagnostics.lookupThread(query)
+      return diagnostics.lookupThread(lookupThreadQuery(input))
     }
     if (action === 'search_threads') {
       const query = requiredString(input['query'], 'query', 300)

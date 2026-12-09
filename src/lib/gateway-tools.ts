@@ -534,7 +534,11 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
           description:
             'For lookup_thread: thread id or exact thread title. For search_threads: what the conversation was about, in words; it ranks titles and content, including by meaning.'
         },
-        thread_id: { type: 'string', description: 'For read_messages: the thread id to inspect.' },
+        thread_id: {
+          type: 'string',
+          description:
+            'For read_messages: the thread id to inspect. For lookup_thread: the same thread id, accepted in place of query, because an id already in hand is what lookup_thread asks about.'
+        },
         before_id: {
           type: 'string',
           description:
