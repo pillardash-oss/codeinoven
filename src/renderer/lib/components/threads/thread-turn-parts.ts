@@ -1136,7 +1136,6 @@ export function hasRenderableWorkingParts(parts: readonly AgentPart[]): boolean 
       part.type === 'subagent' ||
       part.type === 'compaction' ||
       part.type === 'compaction-summary' ||
-      part.type === 'step-finish' ||
       part.type === 'file'
   )
 }
