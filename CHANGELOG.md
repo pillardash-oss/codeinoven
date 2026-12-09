@@ -53,30 +53,41 @@ All notable changes to CodeInOven are documented here. This project follows
   fall back to the theme foreground on a light fill, and the unused `chokidar`
   dependency is gone.
 
-- **The runtime moved to Electron 45.3.2 (Chromium 156.0.8078.100), and the
-  embedded browser's extension surface was re-measured rather than assumed.** The
-  permission list that is stripped from an installed manifest was recorded on
-  Chromium 152, so it was re-taken against the shipped runtime: all 103 names
-  are still unknown to the loader, and no name warned on the new runtime that
-  did not already warn on Electron 44, so no extension gains a warning and none
-  loses a permission it had. The other v45 changes were checked against the code
-  they would touch: sandboxed preloads keep no removed `events`/`timers`/`url`
-  shims, no `Buffer` or `setImmediate`, and `out/preload/index.cjs` requires
-  only `electron`; every browser view, popup, side panel and extension page is
-  already `sandbox: true`, so the new `window.open` child sandbox rule changes
+- **The runtime moved to Electron 45.6.2 (Chromium 156.0.8078.129), staying on
+  the Electron 45 track, and the embedded browser's extension surface stands
+  as measured for this track.** The permission list that is stripped from an
+  installed manifest was recorded on Chromium 152, so it was re-taken against
+  the shipped 45 runtime: all 103 names are still unknown to the loader, and
+  no name warned on the new runtime that did not already warn on Electron 44,
+  so no extension gains a warning and none loses a permission it had. The
+  other v45 changes were checked against the code they would touch: sandboxed
+  preloads keep no removed `events`/`timers`/`url` shims, no `Buffer` or
+  `setImmediate`, and `out/preload/index.cjs` requires only `electron`; every
+  browser view, popup, side panel and extension page is already
+  `sandbox: true`, so the new `window.open` child sandbox rule changes
   nothing; screen capture already answers the new `display-capture` permission
   (`src/lib/browser/site-permissions.ts`), and no code reads an ASAR file
-  descriptor across a process boundary. The two 45.3.x patches changed no API
-  this app uses, so none of that had to be taken again. Their fixes arrive where
-  this app would have felt them: 45.3.1 stops a macOS notification observer leak
-  when a notification is unsubscribed before it is closed (the detach-then-close
-  path in `src/main/notifications/notification-service.ts`) and rejects
-  certificates from eMudhra's revoked RSA intermediates, which the embedded
-  browser inherits from Chromium's root store without a code change; 45.3.2
-  saves cookies set shortly before quitting, which is the same race the
-  embedded browser's own flush closes (`src/main/browser/browser-service/
-browser-session-cookies.ts`), plus upstream ANGLE, Skia and V8 backports and
-  the Chromium patch above.
+  descriptor across a process boundary. The releases from 45.3.3 to 45.6.2
+  stay on the same Chromium 156 branch and change no API this app uses, so
+  none of that had to be taken again: 45.3.3 updated the bundled Node to
+  24.22.3 and fixed a race where a DevTools extension's `devtools_page` could
+  run before `chrome.devtools` was available; 45.3.4 fixed a leak where
+  right-clicked elements stayed alive after removal; 45.4.1 backported
+  upstream ANGLE, Chromium, Dawn, FFmpeg, PDFium and V8 fixes; 45.5.0 took
+  Chromium to 156.0.8078.109, added `prefersAnimatedImagesStartPaused` to
+  `systemPreferences.getAnimationSettings()` (which this app does not read),
+  and fixed `dialog.showMessageBox()` omitting `response` with an aborted
+  signal (this app passes no signal), a renderer crash in
+  `webFrame.setSpellCheckProvider`, and `prefers-contrast` ignoring the system
+  setting; 45.6.0 took Chromium to 156.0.8078.114 and the bundled Node to
+  24.23.0, and fixed `<webview>`, DevTools and dialogs using a moved
+  `WebContentsView`'s old window plus Node timers in the renderer stopping
+  after a page reload; 45.6.1 took Chromium to 156.0.8078.129 with further
+  upstream ANGLE, Chromium, Dawn, Skia and V8 backports; 45.6.2 fixes slow
+  loading of scripts from the V8 code cache and, on Windows, child console
+  processes ignoring Ctrl+C when the app was launched detached. The package's
+  own dependencies are unchanged from 45.3.2, so the native modules keep the
+  same ABI and were not rebuilt for this move.
 
 ### Fixed
 
