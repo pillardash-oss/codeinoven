@@ -104,6 +104,13 @@ export interface AcpModelOption {
   modelId: string
   name: string
   description?: string
+  /**
+   * Price an agent chose to publish alongside the model.
+   *
+   * Not part of core ACP, which requires no pricing at all, so it is read as an
+   * unknown payload and only a real, complete zero makes the model free.
+   */
+  cost?: unknown
 }
 
 export interface AcpSessionModels {
@@ -127,6 +134,8 @@ export interface AcpConfigSelectOption {
   name: string
   value: string
   description?: string
+  /** Price an agent chose to publish on the value; not part of core ACP. */
+  cost?: unknown
 }
 
 export interface AcpConfigOption {

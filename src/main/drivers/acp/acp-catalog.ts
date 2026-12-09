@@ -1,4 +1,5 @@
 import type { ProviderCatalog, ProviderModel } from '../../../lib/types'
+import { isFreeModelCost } from '../../../lib/model-cost'
 import {
   acpArray,
   acpRecord,
@@ -35,26 +36,35 @@ export function acpProviderCatalog(
   // `models.availableModels` list; read that first so their models show up.
   for (const option of acpModelConfigValues(result)) {
     if (models.some((model) => model.id === option.value)) continue
+    // Agents that report their models through a config select may publish a
+    // price on the value too; read it the same way as the list form below.
+    const free = isFreeModelCost(option.cost)
     models.push({
       id: option.value,
       providerId,
       name: option.name,
       reasoning: false,
       attachment: false,
-      toolcall: true
+      toolcall: true,
+      ...(free ? { free: true } : {})
     })
   }
   for (const entry of reported) {
     const record = acpRecord(entry)
     const modelId = acpString(record?.['modelId'])
     if (!modelId || models.some((model) => model.id === modelId)) continue
+    // ACP does not require a price, but agents that publish one (in any of the
+    // shapes `isFreeModelCost` reads) get the same free badge the harnesses
+    // that always report a price do. Anything else stays unknown, not free.
+    const free = isFreeModelCost(record?.['cost'])
     models.push({
       id: modelId,
       providerId,
       name: acpString(record?.['name']) ?? modelId,
       reasoning: false,
       attachment: false,
-      toolcall: true
+      toolcall: true,
+      ...(free ? { free: true } : {})
     })
   }
   if (models.length === 0) {
@@ -113,9 +123,11 @@ export function acpModelConfigOption(
 }
 
 /** Flattened values of the model config option; ACP allows grouped select options. */
-function acpModelConfigValues(result: AcpNewSessionResult): { value: string; name: string }[] {
+function acpModelConfigValues(
+  result: AcpNewSessionResult
+): { value: string; name: string; cost?: unknown }[] {
   const option = acpModelConfigOption(result)
-  const values: { value: string; name: string }[] = []
+  const values: { value: string; name: string; cost?: unknown }[] = []
   const visit = (entries: readonly unknown[]): void => {
     for (const entry of entries) {
       const record = acpRecord(entry)
@@ -126,7 +138,13 @@ function acpModelConfigValues(result: AcpNewSessionResult): { value: string; nam
         continue
       }
       const value = acpString(record['value'])
-      if (value) values.push({ value, name: acpString(record['name']) ?? value })
+      if (!value) continue
+      const cost = record['cost']
+      values.push({
+        value,
+        name: acpString(record['name']) ?? value,
+        ...(cost === undefined ? {} : { cost })
+      })
     }
   }
   visit(acpArray(option?.options))

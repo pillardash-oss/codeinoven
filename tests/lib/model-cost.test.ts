@@ -29,7 +29,7 @@ describe('modelCostTiers', () => {
 })
 
 describe('isFreeModelCost', () => {
-  it('accepts a zero input price', () => {
+  it('accepts a zero input and output price', () => {
     expect(isFreeModelCost({ input: 0, output: 0, cache: { read: 0, write: 0 } })).toBe(true)
   })
 
@@ -41,9 +41,17 @@ describe('isFreeModelCost', () => {
     expect(
       isFreeModelCost([
         { input: 0, output: 0 },
-        { input: 0, output: 0.75 }
+        { input: 0, output: 0 }
       ])
     ).toBe(true)
+  })
+
+  it('rejects a model that bills its output', () => {
+    expect(isFreeModelCost({ input: 0, output: 15 })).toBe(false)
+  })
+
+  it('rejects a model with no published output rate', () => {
+    expect(isFreeModelCost({ input: 0 })).toBe(false)
   })
 
   it('rejects a priced model', () => {
@@ -59,6 +67,15 @@ describe('isFreeModelCost', () => {
     ).toBe(false)
   })
 
+  it('rejects a tier that only bills output', () => {
+    expect(
+      isFreeModelCost([
+        { input: 0, output: 0 },
+        { input: 0, output: 0.75 }
+      ])
+    ).toBe(false)
+  })
+
   it('rejects an unknown price', () => {
     expect(isFreeModelCost(undefined)).toBe(false)
     expect(isFreeModelCost(null)).toBe(false)
@@ -66,5 +83,6 @@ describe('isFreeModelCost', () => {
     expect(isFreeModelCost({})).toBe(false)
     expect(isFreeModelCost({ input: null })).toBe(false)
     expect(isFreeModelCost({ input: '0' })).toBe(false)
+    expect(isFreeModelCost({ output: 0 })).toBe(false)
   })
 })
