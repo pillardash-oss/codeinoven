@@ -29,9 +29,11 @@
     filterEntries,
     harnessName,
     harnessOrder,
+    hasFreeModels,
     isTypeableKey,
     modelEntryKey,
     modelHaystack,
+    passesFreeFilter,
     passesVisionFilter,
     pickerIndexForSelectedModel,
     PICKER_ROW_HEIGHT,
@@ -229,6 +231,7 @@
   const filteredProviders = $derived.by(() => {
     const words = searchWords(search)
     const view = effectiveView
+    const freeOnly = view.kind === 'free'
     return modelPickerProviderOrder.orderProviders(
       displayProviders
         .filter((provider) => passesPropHarnessFilter(provider.harnessId))
@@ -237,10 +240,14 @@
           ...provider,
           models:
             words.length === 0
-              ? provider.models.filter((model) => passesVisionFilter(model, visionOnly))
+              ? provider.models.filter(
+                  (model) =>
+                    passesVisionFilter(model, visionOnly) && passesFreeFilter(model, freeOnly)
+                )
               : provider.models.filter(
                   (model) =>
                     passesVisionFilter(model, visionOnly) &&
+                    passesFreeFilter(model, freeOnly) &&
                     words.every((word) => modelHaystack(provider, model).includes(word))
                 )
         }))
@@ -277,6 +284,12 @@
    * it.
    */
   const hasFavorites = $derived(favoriteEntries.length > 0)
+  /** True while this picker has a free model to show, which decides the tag rail item. */
+  const hasFree = $derived(
+    hasFreeModels(
+      displayProviders.filter((provider) => passesPropHarnessFilter(provider.harnessId))
+    )
+  )
   /** True while this picker can apply profiles, which decides the profiles rail item. */
   const showProfilesRail = $derived(profiles !== null)
   /**
@@ -299,7 +312,7 @@
   // this, so do not remove the floor.
   const PICKER_MIN_HEIGHT_REM = 16
   const railHeight = $derived.by(() => {
-    const fixed = 1 + Number(hasFavorites) + Number(showProfilesRail)
+    const fixed = 1 + Number(hasFavorites) + Number(showProfilesRail) + Number(hasFree)
     const harnesses = showHarnessesRail ? Math.min(harnessOptions.length, 7) : 0
     const outerGaps = harnesses ? fixed + 1 : fixed - 1
     const harnessGaps = Math.max(0, harnesses - 1)
@@ -317,6 +330,7 @@
     const current: PickerRailView = railView
     if (current.kind === 'favorites' && !hasFavorites) return { kind: 'all' }
     if (current.kind === 'profiles' && !showProfilesRail) return { kind: 'all' }
+    if (current.kind === 'free' && !hasFree) return { kind: 'all' }
     if (
       current.kind === 'harness' &&
       !harnessOptions.some((option) => option.id === current.harnessId)
@@ -356,7 +370,11 @@
           ? unavailableFavoriteModels
           : [],
       filteredProviders:
-        effectiveView.kind === 'all' || effectiveView.kind === 'harness' ? filteredProviders : [],
+        effectiveView.kind === 'all' ||
+        effectiveView.kind === 'harness' ||
+        effectiveView.kind === 'free'
+          ? filteredProviders
+          : [],
       collapsedGroups,
       search,
       canReorderFavorites: Boolean(onReorderFavorite)
@@ -727,6 +745,7 @@
     view={effectiveView}
     showFavorites={hasFavorites}
     showProfiles={showProfilesRail}
+    showFree={hasFree}
     {harnessOptions}
     showHarnesses={showHarnessesRail}
     onSelect={selectRailView}
@@ -753,12 +772,16 @@
             ? 'Search favorites...'
             : effectiveView.kind === 'harness'
               ? `Search ${harnessName(effectiveView.harnessId)} models...`
-              : 'Search models...'}
+              : effectiveView.kind === 'free'
+                ? 'Search free models...'
+                : 'Search models...'}
           aria-label={effectiveView.kind === 'favorites'
             ? 'Search favorite models'
             : effectiveView.kind === 'harness'
               ? `Search ${harnessName(effectiveView.harnessId)} models`
-              : 'Search models'}
+              : effectiveView.kind === 'free'
+                ? 'Search free models'
+                : 'Search models'}
           onkeydown={(event: KeyboardEvent) => {
             if (keymapState.matches('palette-model-nav', event)) {
               event.preventDefault()
@@ -846,6 +869,8 @@
           <p class="px-2 py-2 text-[0.6875rem] text-dimmed">
             {#if effectiveView.kind === 'favorites'}
               {search ? `No favorite models match “${search}”` : 'No favorite models yet'}
+            {:else if effectiveView.kind === 'free'}
+              {search ? `No free models match “${search}”` : 'No free models from your providers'}
             {:else if effectiveView.kind === 'harness'}
               {search
                 ? `No ${harnessName(effectiveView.harnessId)} models match “${search}”`
@@ -1135,6 +1160,17 @@
       >
         {entry.model.name}
       </span>
+      {#if entry.model.free}
+        <!-- The provider bills nothing for this model; the tag is what makes a
+             free entry findable among a long group of paid ones. -->
+        <span
+          class="shrink-0 bg-green-500/15 px-1 py-px text-[0.4375rem] font-semibold uppercase leading-none text-green-500"
+          title={`${entry.model.name} is free on ${providerLabel}`}
+          aria-label="Free model"
+        >
+          Free
+        </span>
+      {/if}
       {#if peak}
         <span
           class={`shrink-0 px-1 py-px text-[0.4375rem] font-semibold uppercase leading-none ${

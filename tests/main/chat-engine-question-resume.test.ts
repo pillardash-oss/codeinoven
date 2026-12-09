@@ -282,6 +282,49 @@ describe('ChatEngine question reply after the owning turn ended', () => {
     expect(args?.[11]).toEqual({ action: 'Dismissed agent question' })
     expect(internals(engine).pendingQuestions.has(REQUEST_ID)).toBe(false)
   })
+
+  it('marks the session working again when the answer resumes its live turn', async () => {
+    const { engine, threadId } = await setup()
+    setDriver(engine, 'pi', { replyToQuestion: async () => undefined })
+    registerQuestion(engine, threadId)
+    // The card paused the run: this is the status the renderer clears its live
+    // run state from, and no harness re-announces `working` for continuing a
+    // turn it paused. Without the resume the answer's trace read as settled.
+    engine.sessionStatuses.set(SESSION_ID, { state: 'idle' })
+    const broadcast = vi.spyOn(engine, 'broadcast')
+
+    await engine.answerQuestion(PROJECT_ID, threadId, REQUEST_ID, [['#general']])
+
+    expect(engine.sessionStatuses.get(SESSION_ID)?.state).toBe('working')
+    expect(broadcast).toHaveBeenCalledWith({
+      type: 'session.status',
+      sessionId: SESSION_ID,
+      status: { state: 'working' }
+    })
+  })
+
+  it('leaves the session parked while another card still waits', async () => {
+    const { engine, threadId } = await setup()
+    setDriver(engine, 'pi', { replyToQuestion: async () => undefined })
+    registerQuestion(engine, threadId)
+    internals(engine).registerPendingQuestion(
+      'pi',
+      PROJECT_ID,
+      threadId,
+      PROJECT_PATH,
+      {
+        requestId: 'req-2',
+        sessionId: SESSION_ID,
+        questions: [{ prompt: 'And the topic?', header: 'Topic', options: ['#rails'] }]
+      },
+      60_000
+    )
+    engine.sessionStatuses.set(SESSION_ID, { state: 'idle' })
+
+    await engine.answerQuestion(PROJECT_ID, threadId, REQUEST_ID, [['#general']])
+
+    expect(engine.sessionStatuses.get(SESSION_ID)?.state).toBe('idle')
+  })
 })
 
 describe('ChatEngine turn attribution', () => {

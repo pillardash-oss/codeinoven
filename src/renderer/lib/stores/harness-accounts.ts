@@ -5,6 +5,12 @@ import { SvelteMap } from 'svelte/reactivity'
 
 const ACCOUNT_CACHE_MS = 5 * 60 * 1000
 const ACCOUNT_REFRESH_BATCH_SIZE = 4
+/**
+ * Coalescing window for the re-read that follows an invalidation. A sign-in
+ * finalizes an account and invalidates, and one user gesture can hide, default
+ * and reconnect in the same second; one read per burst answers all of them.
+ */
+const ACCOUNT_RESEED_COALESCE_MS = 150
 
 interface CachedAccounts {
   accounts: HarnessAccount[]
@@ -15,6 +21,9 @@ class HarnessAccountCache {
   private readonly cache = new SvelteMap<string, CachedAccounts>()
   private readonly inflight = new Map<string, Promise<HarnessAccount[]>>()
   private warmInflight: Promise<HarnessAccount[]> | null = null
+  /** Harnesses waiting for the coalesced re-read an invalidation scheduled. */
+  private readonly reseedPending = new Set<string>()
+  private reseedTimer: ReturnType<typeof setTimeout> | null = null
 
   cached(harnessId: string): HarnessAccount[] | undefined {
     return this.cache.get(harnessId)?.accounts
@@ -104,9 +113,34 @@ class HarnessAccountCache {
     }
   }
 
+  /**
+   * Drop the cached list and read it back on its own.
+   *
+   * Invalidating means the registry changed   an account was added, renamed,
+   * hidden, made default or removed   not that the harness has no accounts. A
+   * plain delete left every account picker reading an empty list until its own
+   * open refetched, so the picker was the first to learn what the app already
+   * knew. The affected harnesses are re-read in the background instead, and a
+   * failed read simply leaves the cache cold for the next open, as before.
+   */
   invalidate(harnessId?: string): void {
+    const targets = harnessId ? [harnessId] : [...this.cache.keys()]
     if (harnessId) this.cache.delete(harnessId)
     else this.cache.clear()
+    this.scheduleReseed(targets)
+  }
+
+  private scheduleReseed(harnessIds: readonly string[]): void {
+    for (const harnessId of harnessIds) this.reseedPending.add(harnessId)
+    if (this.reseedTimer !== null || this.reseedPending.size === 0) return
+    this.reseedTimer = setTimeout(() => {
+      this.reseedTimer = null
+      const targets = [...this.reseedPending]
+      this.reseedPending.clear()
+      // Unforced: main reconciles a harness at most every 30s on its own, so a
+      // burst of invalidations never turns into a burst of authentication probes.
+      for (const harnessId of targets) void this.list(harnessId).catch(() => undefined)
+    }, ACCOUNT_RESEED_COALESCE_MS)
   }
 }
 

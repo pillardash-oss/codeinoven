@@ -18,6 +18,7 @@ import type {
 import {
   buildTraceSegmentLayout,
   buildTranscriptIndex,
+  closingStatementSurfaces,
   getTurnFinalText,
   getTurnWorkingParts,
   hasRenderableWorkingParts,
@@ -32,6 +33,12 @@ import {
   type TraceSegmentLayout,
   type TranscriptIndex
 } from '../thread-turn-parts'
+import {
+  closingTextSurfaced,
+  rememberSurfacedClosingText,
+  trimSurfacedClosingText
+} from '../surfaced-closing-text'
+import { isThreadBusyStatus } from '$shared/thread-status-policy'
 import type { ThreadView } from './ThreadView-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
 /** One concern of the ThreadView board. */
@@ -267,46 +274,54 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *
    * A turn that is over always may, and so does every turn older than the
    * newest one. The newest turn may only once the agent has handed the floor
-   * back: it closed on a Codex `final_answer`, or it asked the reader a question
-   * and is sitting on the answer. Until then the newest text is the agent
-   * talking about work still in flight, so it stays in the trace with that work
-   * rather than flashing through the reading position and jumping back out.
+   * back: it declared a `final_answer`, or it asked the reader a question and is
+   * sitting on the answer. Until then the newest text is the agent talking about
+   * work still in flight, so it stays in the trace with that work rather than
+   * flashing through the reading position and jumping back out.
+   *
+   * A statement this transcript already drew is never taken back out of it, and
+   * that memory lives outside the view (see `surfaced-closing-text`): a run that
+   * writes its answer and then keeps working must not lose it across a remount.
    */
   closingStatementVisible(endIndex: number, isLastTurnEnd: boolean): boolean {
     const messages = this.root.loadOlderMessages.messages
     const closing = getTurnFinalText(messages, endIndex, this.isTransparentTurnMessage)
     if (!closing) return false
-    // Once a statement has been read in the transcript it is never taken back
-    // out of it. A run can write its answer and then keep working (one more
-    // call, an automatic retry, a follow-up step), and the busy flag flipping
-    // on again used to hand that text back to the trace: the answer appeared
-    // under the trace and was pulled back into it, leaving the reader on empty
-    // space while the trace kept growing. This set is the memory that stops it.
-    if (this.surfacedClosingTextIds[closing.id]) return true
-    const visible =
-      closing.phase === 'final_answer' ||
-      // A turn whose answer is already recorded as delivered keeps it on screen.
-      Boolean(messages[endIndex]?.completedAt) ||
-      !this.conversationBusy ||
-      !isLastTurnEnd ||
-      turnEndsOnQuestion(messages, endIndex, this.isTransparentTurnMessage)
-    if (!visible) return false
-    const surfaced = Object.keys(this.surfacedClosingTextIds)
-    if (surfaced.length > 200) {
-      for (const id of surfaced) delete this.surfacedClosingTextIds[id]
+    const conversationId = this.conversationId
+    const alreadySurfaced = closingTextSurfaced(conversationId, closing.id)
+    const surfaces = closingStatementSurfaces({
+      closing,
+      isLastTurnEnd,
+      runIsWorking: this.turnRunIsWorking(),
+      endsOnQuestion: turnEndsOnQuestion(messages, endIndex, this.isTransparentTurnMessage),
+      alreadySurfaced
+    })
+    if (surfaces && !alreadySurfaced) {
+      rememberSurfacedClosingText(conversationId, closing.id)
+      trimSurfacedClosingText(conversationId)
     }
-    this.surfacedClosingTextIds[closing.id] = true
-    return true
+    return surfaces
   }
 
   /**
-   * Closing statements this view already drew in the transcript, by part id.
-   * A retry that writes a new statement has a new id, so it still starts from
-   * the rule above instead of inheriting the old one's place. A plain record,
-   * never a reactive Set: this is memory written while the transcript is being
-   * derived, and nothing on screen subscribes to it.
+   * Whether the turn on screen is still being worked on.
+   *
+   * The live run is the primary answer, and a run this window restored from
+   * persisted state counts too: opening a working thread paints its saved trace
+   * before any live session confirms the turn, and reading that window as idle is
+   * what let a running turn's newest paragraph be promoted into the transcript.
+   *
+   * Before the mount's live session probe answers, the persisted row is the only
+   * evidence there is, so it counts for the frames in between: a row that still
+   * says the run is executing keeps its text where the work is. Once the probe has
+   * answered it is the authority, including when it answers "no live session",
+   * which is what keeps a run that died mid-turn from hiding its own answer forever.
    */
-  private surfacedClosingTextIds: Record<string, true> = {}
+  private turnRunIsWorking(): boolean {
+    if (this.conversationBusy || this.root.buildSpecActionPrompt.restoredBusy) return true
+    if (this.root.unmirroredTraceStartTime.liveStatusKnown) return false
+    return isThreadBusyStatus(this.root.handleAgentEvent.thread.status)
+  }
 
   /** Older backing entries one inner-scroll page pulls in, and the top-up an
    *  opened trace gets when it only holds its first page. Bigger than the render

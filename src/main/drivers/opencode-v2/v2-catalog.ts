@@ -1,4 +1,5 @@
 import type { ProviderCatalog, ProviderModel, ThinkingPreset } from '../../../lib/types'
+import { isFreeModelCost } from '../../../lib/model-cost'
 import { arrayValue, booleanValue, numberValue, recordValue, stringValue } from './v2-values'
 
 /** The harness id every V2 catalog entry is attributed to. */
@@ -42,12 +43,16 @@ export function mapOpenCodeV2Model(value: unknown): ProviderModel | null {
   )
   const presets = thinkingPresets(record)
   const contextWindow = numberValue(limit?.['context'])
+  // The V2 server publishes `cost` as a list of tiers; a model whose every
+  // tier prices input at zero is a free model, anything else stays unknown.
+  const free = isFreeModelCost(record['cost'])
   return {
     id: modelId,
     providerId,
     name: stringValue(record['name']) ?? modelId,
     reasoning: booleanValue(capabilities?.['reasoning']) ?? presets !== undefined,
     ...(presets ? { thinkingPresets: presets } : {}),
+    ...(free ? { free: true } : {}),
     // An unknown capability set stays vision-capable so a model is never hidden
     // or gated by a missing field.
     attachment: inputs.length === 0 ? true : inputs.includes('image'),

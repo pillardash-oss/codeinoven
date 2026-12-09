@@ -171,6 +171,14 @@ export interface ProviderModel {
    *  reports it. A provider bills this completion against the same context
    *  window, so the app reserves it when budgeting a turn. */
   maxOutputTokens?: number
+  /**
+   * True when the provider bills nothing for this model.
+   *
+   * Only set where the harness reports a real zero price (OpenCode's free
+   * entries, Cline's free tier), never guessed: a model whose price the harness
+   * does not publish stays `undefined` so the picker cannot claim it is free.
+   */
+  free?: boolean
   /** True when the harness exposes a fast-inference tier for this model. */
   fastSupported?: boolean
   /** True when the catalog exposes the ultrafast service tier. */

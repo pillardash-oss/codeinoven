@@ -187,3 +187,90 @@ describe('provider catalog store   stale mirror isolation', () => {
     ])
   })
 })
+
+describe('provider catalog store   warming without a picker open', () => {
+  /** How many driver probes the mocked invoke has answered. */
+  function providerProbes(): number {
+    return invoke.mock.calls.filter(([channel]) => channel === 'agent:refreshProviderCatalog')
+      .length
+  }
+
+  it('an invalidation re-warms the projects this session validated', async () => {
+    const { providerCatalog } = await loadStore({})
+    const refreshed = [catalog('anthropic', 'pi', ['claude-new'])]
+    invoke.mockImplementation(async (channel: string, projectId: string) => {
+      if (channel === 'agent:listProviderSnapshot') {
+        return projectId === ACTIVE_PROJECT ? cleanSnapshot : []
+      }
+      if (channel === 'agent:refreshProviderCatalog') return refreshed
+      return undefined
+    })
+
+    await providerCatalog.init([ACTIVE_PROJECT, INBOX_PROJECT], { refresh: false })
+    expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual([
+      'cloudflare-ai-gateway'
+    ])
+
+    // A sign-in, a hidden provider or a harness becoming available invalidates
+    // from a surface the picker may not be rendering.
+    providerCatalog.invalidateAll()
+    expect(providerCatalog.cached(ACTIVE_PROJECT)).toBeUndefined()
+
+    // The catalog comes back on its own, without anything opening the picker.
+    await vi.waitFor(() =>
+      expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual(['anthropic'])
+    )
+  })
+
+  it('a probe that started before an invalidation cannot repopulate the cache', async () => {
+    const { providerCatalog } = await loadStore({})
+    let resolveSuperseded: (catalogs: ProviderCatalog[]) => void = () => undefined
+    const superseded = new Promise<ProviderCatalog[]>((resolve) => {
+      resolveSuperseded = resolve
+    })
+    const afterInvalidation = [catalog('openrouter', 'pi', ['or-fresh'])]
+    let probes = 0
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'agent:listProviderSnapshot') return []
+      if (channel === 'agent:refreshProviderCatalog') {
+        probes++
+        return probes === 1 ? superseded : afterInvalidation
+      }
+      return undefined
+    })
+
+    providerCatalog.warm(ACTIVE_PROJECT)
+    providerCatalog.invalidateAll()
+    // The re-warm is coalesced, so it has not probed yet.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(providerCatalog.cached(ACTIVE_PROJECT)).toBeUndefined()
+
+    // The superseded probe answers with the state the invalidation rejected; it
+    // must not reach the cache, and the re-warm must probe again.
+    resolveSuperseded([catalog('stale-openai', 'pi', ['gpt-stale'])])
+    await vi.waitFor(() =>
+      expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual(['openrouter'])
+    )
+    expect(probes).toBe(2)
+  })
+
+  it('warming reuses a catalog that is already inside the picker window', async () => {
+    const { providerCatalog } = await loadStore({})
+    invoke.mockImplementation(async (channel: string, projectId: string) => {
+      if (channel === 'agent:listProviderSnapshot') {
+        return projectId === ACTIVE_PROJECT ? cleanSnapshot : []
+      }
+      return [catalog('anthropic', 'pi', ['claude-new'])]
+    })
+
+    await providerCatalog.init([ACTIVE_PROJECT, INBOX_PROJECT], { refresh: false })
+    providerCatalog.warm(ACTIVE_PROJECT)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    // Opening the picker on a warm catalog costs nothing.
+    expect(providerProbes()).toBe(0)
+    expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual([
+      'cloudflare-ai-gateway'
+    ])
+  })
+})

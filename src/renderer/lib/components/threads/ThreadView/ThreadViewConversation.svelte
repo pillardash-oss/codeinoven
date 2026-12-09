@@ -1038,11 +1038,22 @@
               {/if}
             </div>
           {/if}
-          <!-- A slice of group work that the answer unblocked has no assistant
-               row of its own until the harness mirrors one. It reads directly
-               under the answer instead of waiting, so the resumed work appears
-               where it happened rather than at the end of the turn. -->
-          {#if groupThread}
+          <!-- The work an answer unblocked owns this record as its mount point
+               until the harness mirrors an assistant row after it, so it reads
+               directly under the answer instead of waiting for one. Dropping
+               this for an ordinary thread is what left the answer card with
+               nothing under it: the resumed steps painted only once a later
+               row existed, and a harness that mirrors at turn end never made
+               one at all. -->
+          {#if !groupThread}
+            {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
+              <ThreadViewConversationTurnTrace
+                {board}
+                {segment}
+                traceMsg={board.loadOlderMessages.messages[segment.turnStart] ?? msg}
+              />
+            {/each}
+          {:else}
             {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
               {#if groupSliceDraws(segment)}
                 <ThreadViewConversationGroupTraceBubble

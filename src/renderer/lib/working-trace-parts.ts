@@ -64,14 +64,19 @@ function subagentIsSettled(part: SubagentPart): boolean {
  * advances, and keyed Svelte lists require those lifecycle IDs to be unique.
  *
  * Parts that render as nothing — empty text placeholders emitted at each step
- * start and step markers without a reason — are dropped first so the header
+ * start, and the step markers themselves — are dropped first so the header
  * count always matches the number of visible trace entries.
+ *
+ * A `step-finish` part is bookkeeping, not work: it carries the step's token and
+ * cost accounting, which usage readers consume, but it draws no row of its own.
+ * Rendering it printed the harness's own `reason` as a line of the trace
+ * (`Step complete · tool-calls`), which told the reader nothing the steps above
+ * it had not already shown.
  */
 export function latestWorkingTraceParts(parts: AgentPart[]): AgentPart[] {
   const renderable = parts.filter((part) => {
     if (part.type === 'text') return part.text.trim().length > 0
-    if (part.type === 'step-start') return false
-    if (part.type === 'step-finish') return Boolean(part.reason)
+    if (part.type === 'step-start' || part.type === 'step-finish') return false
     return true
   })
   const latestParts: AgentPart[] = []

@@ -1,4 +1,5 @@
 import type { ProviderCatalog, ProviderModel, ThinkingPreset } from '../../../lib/types'
+import { isFreeModelCost } from '../../../lib/model-cost'
 import type { SendPromptOptions } from '../driver.interface'
 import { isUnrestrictedLevel } from '../../../lib/permission-level'
 import { numberValue, recordValue, stringValue } from './opencode-values'
@@ -107,12 +108,16 @@ export function mapOpenCodeProvider(raw: Record<string, unknown>): ProviderCatal
       const limit = recordValue(m['limit'])
       const reasoning = capabilities['reasoning'] === true
       const modelId = (m['id'] as string | undefined) ?? ''
+      // `opencode models --verbose` publishes the provider's own price object;
+      // a zero input price there is the harness saying the model is free.
+      const free = isFreeModelCost(m['cost'])
       return {
         id: modelId,
         providerId: id,
         name: (m['name'] as string | undefined) ?? modelId,
         reasoning,
         thinkingPresets: modelThinkingPresets(m),
+        ...(free ? { free: true } : {}),
         // opencode reports `capabilities.attachment` (false for text-only
         // models). Unknown state stays vision-capable so models are never
         // hidden incorrectly.

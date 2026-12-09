@@ -793,6 +793,47 @@ export function pendingTurnAnchorIndex(messages: readonly AgentMessage[]): numbe
 type TurnTextPart = Extract<AgentPart, { type: 'text' }>
 
 /**
+ * Whether a turn's closing statement may leave the working trace and be drawn
+ * as the transcript's answer.
+ *
+ * The text inside a running turn is commentary on work still in flight. It is
+ * drawn inside the trace at its stream position, and the live line under a
+ * folded trace reports the newest paragraph of it, so a reader never has to
+ * open the trace to know what the agent just said. The transcript only carries
+ * the answer the agent leaves behind, which it has only written once it stops:
+ *
+ * - a harness that declares the text final (`phase: 'final_answer'`) said so;
+ * - a run that is not working any more has stopped, so its last text is the
+ *   answer (the retry it may arm afterwards is a new run, and a statement drawn
+ *   once is remembered by the caller so it is never pulled back in);
+ * - an older turn on screen is history: its text is what it answered;
+ * - a turn that handed the floor back with a question is waiting on the reader,
+ *   and whatever it said last is what it is saying now.
+ *
+ * A turn that is still working, and every fact it carries, must not surface:
+ * the newest mirrored row completing is not the turn closing, because a live
+ * run mirrors a completed row per step, and treating that as the answer is how
+ * "Now the rail component:" ended up in the transcript as the reply.
+ */
+export function closingStatementSurfaces(options: {
+  closing: TurnTextPart
+  /** Whether this statement belongs to the turn the transcript ends on. */
+  isLastTurnEnd: boolean
+  /** Whether the run owning this turn is still producing work. */
+  runIsWorking: boolean
+  /** Whether the turn handed the floor back with a question. */
+  endsOnQuestion: boolean
+  /** Whether this window already drew the statement in the transcript. */
+  alreadySurfaced: boolean
+}): boolean {
+  if (options.alreadySurfaced) return true
+  if (options.closing.phase === 'final_answer') return true
+  if (!options.runIsWorking) return true
+  if (!options.isLastTurnEnd) return true
+  return options.endsOnQuestion
+}
+
+/**
  * The agent's closing statement for the turn ending at `endMsgIndex`: the last
  * non-empty text part of the turn.
  *
@@ -1095,7 +1136,6 @@ export function hasRenderableWorkingParts(parts: readonly AgentPart[]): boolean 
       part.type === 'subagent' ||
       part.type === 'compaction' ||
       part.type === 'compaction-summary' ||
-      part.type === 'step-finish' ||
       part.type === 'file'
   )
 }
