@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isFreeModelCost, modelCostTiers } from '../../src/lib/model-cost'
+import { isFreeModelCost, isFreeModelId, modelCostTiers } from '../../src/lib/model-cost'
 
 /**
  * A model is free only when the provider priced its input at zero.
@@ -84,5 +84,25 @@ describe('isFreeModelCost', () => {
     expect(isFreeModelCost({ input: null })).toBe(false)
     expect(isFreeModelCost({ input: '0' })).toBe(false)
     expect(isFreeModelCost({ output: 0 })).toBe(false)
+  })
+})
+
+describe('isFreeModelId', () => {
+  it('reads a gateway free variant suffix', () => {
+    expect(isFreeModelId('kilo/google/gemma-4-31b-it:free')).toBe(true)
+    expect(isFreeModelId('openrouter/meta/muse-ember-1.1:free')).toBe(true)
+  })
+
+  it('reads a dedicated free route', () => {
+    expect(isFreeModelId('kilo/kilo-auto/free')).toBe(true)
+    expect(isFreeModelId('kilo/openrouter/free')).toBe(true)
+    expect(isFreeModelId('free')).toBe(true)
+  })
+
+  it('ignores a product name that merely contains free', () => {
+    expect(isFreeModelId('deepseek-v4.1-flash-free')).toBe(false)
+    expect(isFreeModelId('kilo/vendor/freeform')).toBe(false)
+    expect(isFreeModelId('kilo/vendor/free-tier')).toBe(false)
+    expect(isFreeModelId('')).toBe(false)
   })
 })

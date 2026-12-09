@@ -48,3 +48,21 @@ export function isFreeModelCost(value: unknown): boolean {
 function pricedAtZero(rate: unknown): boolean {
   return typeof rate === 'number' && Number.isFinite(rate) && rate === 0
 }
+
+/**
+ * True when a model id names a gateway's own zero-price variant.
+ *
+ * OpenRouter-lineage gateways (Kilo, OpenRouter, and routers built the same way)
+ * publish the free variant of a model as a route of its own: `...:free` after
+ * the id, or a `free` path segment (`kilo/kilo-auto/free`,
+ * `kilo/openrouter/free`). That suffix is a price statement in id form — the
+ * gateway's marker for the variant it bills nothing for — not a marketing name,
+ * which is why it is read here and not by matching display names.
+ *
+ * A segment has to be exactly `free`: an id like `flash-free` or `freeform`
+ * names a product, not this gateway convention, and stays unknown.
+ */
+export function isFreeModelId(modelId: string): boolean {
+  const segments = modelId.toLowerCase().split(/[:/]/u)
+  return segments[segments.length - 1] === 'free'
+}

@@ -111,6 +111,8 @@ export interface AcpModelOption {
    * unknown payload and only a real, complete zero makes the model free.
    */
   cost?: unknown
+  /** Vendor metadata an agent attaches to a model; Kiro publishes its credit rate here. */
+  _meta?: unknown
 }
 
 export interface AcpSessionModels {
@@ -136,6 +138,8 @@ export interface AcpConfigSelectOption {
   description?: string
   /** Price an agent chose to publish on the value; not part of core ACP. */
   cost?: unknown
+  /** Vendor metadata on the value; Kiro publishes its credit rate here. */
+  _meta?: unknown
 }
 
 export interface AcpConfigOption {
