@@ -47,6 +47,7 @@ import {
 import { turnStreamPath } from './chat-engine-pure'
 import { toolActionLabelForPart } from '../../../lib/tool-action-label'
 import { ToolCallNarration } from '../tool-call-narration'
+import { ToolCallSnapshots } from '../tool-call-snapshots'
 import { displayDeviceAttention } from '../../display/display-device-attention'
 import { ChatEngine, isTurnBoundaryPrompt } from '../chat-engine'
 import { IdleSignalParking, type ParkedIdle } from './chat-engine-turns-idle-parking'
@@ -62,6 +63,9 @@ export class ChatEngineTurns {
   private readonly parkedIdles: IdleSignalParking
   /** The agent's lead-in sentence, handed to the one call that follows it. */
   private readonly toolNarration = new ToolCallNarration()
+  /** Each call's last snapshot, so a settling event that drops the arguments
+   *  still lands as the whole call rather than a nameless row. */
+  private readonly toolCallSnapshots = new ToolCallSnapshots()
 
   constructor(private readonly host: ChatEngine) {
     this.parkedIdles = new IdleSignalParking({
@@ -581,12 +585,20 @@ export class ChatEngineTurns {
       this.toolNarration.noteText(event.sessionId, event.part)
     }
     if (event.type === 'message.part.updated' && event.part.type === 'tool') {
+      // Carried before the label is stamped: a harness's progress and success
+      // events repeat the call with no arguments, and a label derived from that
+      // empty argument list would overwrite the one the running snapshot earned
+      // and write the nameless row into the stream log.
+      event.part = this.toolCallSnapshots.carry(event.sessionId, event.part)
       event.part = toolActionLabelForPart(
         event.part,
         this.toolNarration.take(event.sessionId, event.part)
       )
     }
-    if (event.type === 'session.idle') this.toolNarration.clear(event.sessionId)
+    if (event.type === 'session.idle') {
+      this.toolNarration.clear(event.sessionId)
+      this.toolCallSnapshots.clear(event.sessionId)
+    }
     if (!isIdleSignalEvent(event)) this.parkedIdles.cancel(event.sessionId)
     // Any live harness activity means the session's project is doing work
     // keep its idle-server clock reset until the stream goes quiet.
