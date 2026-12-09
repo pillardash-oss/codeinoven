@@ -43,6 +43,12 @@ const RETRY_BASE_DELAY_MS = 20 * 1000
 const RETRY_MAX_DELAY_MS = 5 * 60 * 1000
 /** Minimum pause before a picker-open revalidation can re-probe a failing harness. */
 const RETRY_MIN_INTERVAL_MS = 20 * 1000
+/**
+ * Coalescing window for the re-warm that follows an invalidation. Availability,
+ * a sign-in, a hidden provider and a saved custom provider can all land in the
+ * same second, and each one invalidates: one probe round per burst is enough.
+ */
+const REWARM_COALESCE_MS = 150
 /** localStorage key under which the last-known catalogs are mirrored. */
 const CATALOG_MIRROR_KEY = `${APP_SLUG}.providerCatalog.mirror.v2`
 
@@ -93,6 +99,12 @@ class ProviderCatalogStore {
   private upstreamRefreshes = new Set<string>()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private retrySweeping = false
+  /** Projects waiting for the coalesced re-warm an invalidation scheduled. */
+  private readonly rewarmPending = new Set<string>()
+  private rewarmTimer: ReturnType<typeof setTimeout> | null = null
+  /** Bumped by every invalidation, so a probe that started before it cannot
+   *  write an answer the invalidation already rejected. */
+  private invalidationEpoch = 0
   /** Timer for the background staleness sweep (re-hydrates stale caches alone). */
   private stalenessTimer: ReturnType<typeof setTimeout> | null = null
   private stalenessSweeping = false
@@ -394,6 +406,7 @@ class ProviderCatalogStore {
    * retry so a transient start-up hiccup recovers without user action.
    */
   private async probe(projectId: string, refreshModelCatalogs = false): Promise<void> {
+    const epoch = this.invalidationEpoch
     try {
       const cachedHarnessIds = (this.cache.get(projectId) ?? []).map((catalog) => catalog.harnessId)
       // Keep account discovery on the same refresh lifecycle as model discovery.
@@ -404,6 +417,11 @@ class ProviderCatalogStore {
         force: true,
         refreshModelCatalogs
       })
+      // An invalidation landed while this probe ran, so its answer describes the
+      // state the invalidation already rejected. Writing it would repopulate the
+      // cache with the exact data the invalidation was about, and the re-warm it
+      // scheduled is the probe that should answer.
+      if (epoch !== this.invalidationEpoch) return
       this.cache.set(projectId, catalogs)
       void harnessAccountCache.refreshHarnesses(
         catalogs.map((catalog) => catalog.harnessId),
@@ -503,10 +521,69 @@ class ProviderCatalogStore {
     }
   }
 
-  /** Force-invalidate the cache for all projects. Use when provider availability changes. */
+  /**
+   * Warm one project's catalog without waiting on it.
+   *
+   * Called from a surface that is about to render models   the picker on mount,
+   * the project switch   so the list is already populated when the user opens
+   * it. Reuses a copy inside the picker window and never throws: a failure is
+   * recorded for the retry sweep exactly like a probe the picker asked for.
+   */
+  warm(projectId: string): void {
+    // Register the project before its first probe lands, so an invalidation
+    // that arrives mid-probe still knows to re-warm it.
+    this.knownProjects.add(projectId)
+    void this.refresh(projectId).catch(() => undefined)
+  }
+
+  /**
+   * Mark every cached catalog stale and re-warm the projects on its own.
+   *
+   * Invalidation marks the answers wrong, not the catalog worthless: provider
+   * availability, a completed sign-in, a hidden provider and a removed ACP
+   * agent all invalidate from a surface the picker may not even be rendering.
+   * Clearing alone left the cache empty until the user opened the picker, which
+   * turned every one of those events into a cold spinner. The projects this
+   * session already validated are therefore probed again in the background, so
+   * the picker is warm before it is ever opened.
+   */
   invalidateAll(): void {
+    for (const projectId of this.knownProjects) this.rewarmPending.add(projectId)
+    this.invalidationEpoch++
     this.cache.clear()
     this.refreshedAt.clear()
+    this.failedAt.clear()
+    this.retryAttempts.clear()
+    this.unionParts = null
+    this.union = null
+    this.scheduleRewarm()
+  }
+
+  /**
+   * Probe every invalidated project once, after the burst settles.
+   *
+   * The pause matters as much as the probe: several invalidation call sites
+   * invalidate and then finish a main-side write of their own (a status check, a
+   * sign-in probe), and re-probing beneath that write would cache the answer the
+   * call site just made wrong.
+   */
+  private scheduleRewarm(): void {
+    if (this.rewarmTimer !== null || this.rewarmPending.size === 0) return
+    this.rewarmTimer = setTimeout(() => {
+      this.rewarmTimer = null
+      const targets = [...this.rewarmPending]
+      this.rewarmPending.clear()
+      for (const projectId of targets) void this.rewarm(projectId)
+    }, REWARM_COALESCE_MS)
+  }
+
+  /** Probe one invalidated project, after any superseded probe has settled. */
+  private async rewarm(projectId: string): Promise<void> {
+    // A probe already in flight began before the invalidation, so it answers
+    // with the state that was just rejected: wait for it rather than share it.
+    const pending = this.inflight.get(projectId)
+    if (pending) await pending.catch(() => undefined)
+    await this.refresh(projectId, true).catch(() => undefined)
   }
 
   /** Overlay a saved custom provider onto every cached project immediately. */

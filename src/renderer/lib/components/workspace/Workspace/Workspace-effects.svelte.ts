@@ -19,6 +19,7 @@ import { designCoordinatorState } from '$lib/stores/design-coordinator.svelte'
 import { projectDeletionState } from '$lib/stores/project-deletion.svelte'
 import { projectWorkState } from '$lib/stores/project-work.svelte'
 import { notificationPanelState } from '$lib/stores/notification-panel.svelte'
+import { providerCatalog } from '$lib/stores/provider-catalog.svelte'
 import { ovens } from '$lib/stores/ovens.svelte'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
 import { scopeState, STAGE_ORDER } from '$lib/stores/scope.svelte'
@@ -1185,6 +1186,16 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       )
       const working = projectThreads.filter((thread) => threadHasVisibleWork(thread)).length
       workspaceState.setActiveProjectStats(projectThreads.length, working)
+    })
+
+    // Warm the project the user just landed on, without waiting for the model
+    // picker to be opened. Startup only seeds the active project and inbox, so
+    // without this a project switch left the picker cold and the first open paid
+    // for full harness discovery. `warm` reuses whatever is already fresh and
+    // runs in the background, so a thread switch costs nothing.
+    $effect(() => {
+      const projectId = workspaceState.activeProject?.id
+      if (projectId) providerCatalog.warm(projectId)
     })
 
     // Open the edit modal when AppHeader signals it.
