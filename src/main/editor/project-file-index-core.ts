@@ -46,8 +46,15 @@ const INDEX_EXCLUDED_DIRECTORY_NAMES = [
   'vendor'
 ] as const
 const INDEX_EXCLUDED_DIRECTORIES = new Set<string>(INDEX_EXCLUDED_DIRECTORY_NAMES)
+/** Agent scratch and staged attachments: app-owned, swept, never indexed. */
+function isAgentScratchPath(path: string): boolean {
+  return ['.cio/tmp', '.cio/attachments'].some(
+    (root) => path === root || path.startsWith(`${root}/`)
+  )
+}
 const GIT_EXCLUDED_DIRECTORY_PATHS = [
   ':(exclude,glob).cio/tmp/**',
+  ':(exclude,glob).cio/attachments/**',
   ...INDEX_EXCLUDED_DIRECTORY_NAMES.flatMap((directory) => [
     `:(exclude,glob)${directory}/**`,
     `:(exclude,glob)**/${directory}/**`
@@ -572,7 +579,7 @@ export class ProjectFileIndexService {
         if (isDirectory && INDEX_EXCLUDED_DIRECTORIES.has(child.name)) continue
         if (!isDirectory && !isFile) continue
         const path = directory.relativePath ? `${directory.relativePath}/${child.name}` : child.name
-        if (path === '.cio/tmp' || path.startsWith('.cio/tmp/')) continue
+        if (isAgentScratchPath(path)) continue
         entries.push({
           name: child.name,
           path,
@@ -653,8 +660,7 @@ export class ProjectFileIndexService {
     }
     const path = toPosixPath(relativePath)
     return (
-      path === '.cio/tmp' ||
-      path.startsWith('.cio/tmp/') ||
+      isAgentScratchPath(path) ||
       path.split('/').some((segment) => INDEX_EXCLUDED_DIRECTORIES.has(segment))
     )
   }
