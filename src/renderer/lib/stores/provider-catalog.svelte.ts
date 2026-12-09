@@ -542,20 +542,19 @@ class ProviderCatalogStore {
    * Invalidation marks the answers wrong, not the catalog worthless: provider
    * availability, a completed sign-in, a hidden provider and a removed ACP
    * agent all invalidate from a surface the picker may not even be rendering.
-   * Clearing alone left the cache empty until the user opened the picker, which
-   * turned every one of those events into a cold spinner. The projects this
-   * session already validated are therefore probed again in the background, so
-   * the picker is warm before it is ever opened.
+   * The last catalogs therefore stay in the cache: an open picker keeps drawing
+   * the models the user saw a moment ago, and a picker opened mid-re-warm is
+   * never empty. The cleared freshness stamps are what force the re-probe that
+   * replaces them, so what an invalidation does is hydrate optimistically, never
+   * blank the list and wait.
    */
   invalidateAll(): void {
     for (const projectId of this.knownProjects) this.rewarmPending.add(projectId)
     this.invalidationEpoch++
-    this.cache.clear()
     this.refreshedAt.clear()
     this.failedAt.clear()
     this.retryAttempts.clear()
     this.unionParts = null
-    this.union = null
     this.scheduleRewarm()
   }
 
