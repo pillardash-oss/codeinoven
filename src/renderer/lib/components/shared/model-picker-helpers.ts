@@ -91,6 +91,7 @@ export type PickerRailView =
   | { kind: 'all' }
   | { kind: 'favorites' }
   | { kind: 'profiles' }
+  | { kind: 'free' }
   | { kind: 'harness'; harnessId: string }
 
 /** Cap the trigger label at this length, suffixing an ellipsis when exceeded. */
@@ -232,6 +233,8 @@ export function passesVisionFilter(model: ProviderModel, visionOnly: boolean): b
   if (!visionOnly) return true
   return model.attachment !== false || visionModels.has(model.id)
 }
+
+export { hasFreeModels, passesFreeFilter } from './model-picker-free'
 
 export function filterEntries(entries: ModelEntry[], value: string): ModelEntry[] {
   const words = searchWords(value)

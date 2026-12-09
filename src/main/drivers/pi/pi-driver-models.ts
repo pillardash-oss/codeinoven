@@ -134,6 +134,10 @@ export class PiModelCatalog {
         const modelId = stringValue(model['id'])
         if (!providerId || !modelId) continue
         const reasoning = model['reasoning'] === true
+        // Pi publishes the provider's own price for every model it lists, so a
+        // zero input price is the authoritative "free" signal the picker needs.
+        // An absent or non-numeric cost stays unknown rather than free.
+        const free = numberValue(record(model['cost'])?.['input']) === 0
         const list = byProvider.get(providerId) ?? []
         list.push({
           id: modelId,
@@ -141,6 +145,7 @@ export class PiModelCatalog {
           name: stringValue(model['name']) ?? modelId,
           reasoning,
           ...(reasoning ? { thinkingPresets: THINKING_PRESETS } : {}),
+          ...(free ? { free: true } : {}),
           attachment: Array.isArray(model['input']) ? model['input'].includes('image') : true,
           toolcall: true,
           ...(numberValue(model['contextWindow'])

@@ -2,6 +2,7 @@
   import CioLayers from '@pdslng/cio-icon/CioLayers.svelte'
   import CioStar from '@pdslng/cio-icon/CioStar.svelte'
   import CioTabUtilities from '@pdslng/cio-icon/CioTabUtilities.svelte'
+  import CioTag from '@pdslng/cio-icon/CioTag.svelte'
   import RailHighlight from '../layout/RailHighlight.svelte'
   import ModelPickerHarnessIcon from './ModelPickerHarnessIcon.svelte'
   import type { PickerHarnessOption, PickerRailView } from './model-picker-helpers'
@@ -10,13 +11,21 @@
     view: PickerRailView
     showFavorites: boolean
     showProfiles: boolean
+    showFree: boolean
     harnessOptions: readonly PickerHarnessOption[]
     showHarnesses: boolean
     onSelect: (view: PickerRailView) => void
   }
 
-  let { view, showFavorites, showProfiles, harnessOptions, showHarnesses, onSelect }: Props =
-    $props()
+  let {
+    view,
+    showFavorites,
+    showProfiles,
+    showFree,
+    harnessOptions,
+    showHarnesses,
+    onSelect
+  }: Props = $props()
 
   function isActive(kind: PickerRailView['kind'], harnessId?: string): boolean {
     if (view.kind !== kind) return false
@@ -26,7 +35,7 @@
 
   function revisionKey(): string {
     const harnessPart = view.kind === 'harness' ? `harness:${view.harnessId}` : view.kind
-    return `${harnessPart}|${showFavorites}|${showProfiles}|${harnessOptions.map((option) => option.id).join(',')}`
+    return `${harnessPart}|${showFavorites}|${showProfiles}|${showFree}|${harnessOptions.map((option) => option.id).join(',')}`
   }
 
   function buttonClass(active: boolean, disabled = false): string {
@@ -82,6 +91,19 @@
       onclick={() => onSelect({ kind: 'profiles' })}
     >
       <CioLayers size={16} strokeWidth={1.8} />
+    </button>
+  {/if}
+
+  {#if showFree}
+    <button
+      type="button"
+      class={buttonClass(isActive('free'))}
+      aria-label="Show free models only"
+      title="Show free models only"
+      aria-current={isActive('free') ? 'true' : undefined}
+      onclick={() => onSelect({ kind: 'free' })}
+    >
+      <CioTag size={16} strokeWidth={1.8} />
     </button>
   {/if}
 

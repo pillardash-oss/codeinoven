@@ -214,9 +214,14 @@ function mapRemoteClineCatalog(value: unknown): ProviderCatalog[] {
   }
 
   const catalogs: ProviderCatalog[] = []
+  // Cline splits its catalog into tiers; the `free` tier is the one it bills
+  // nothing for, so those ids carry the flag the picker badges.
   const freeModels = mapModels('free', 'cline')
-  clineFreeModelIds = freeModels.map((model) => model.id)
-  const clineModels = uniqueModels([...mapModels('recommended', 'cline'), ...freeModels])
+  const freeIds = new Set(freeModels.map((model) => model.id))
+  clineFreeModelIds = [...freeIds]
+  const clineModels = uniqueModels([...mapModels('recommended', 'cline'), ...freeModels]).map(
+    (model) => (freeIds.has(model.id) ? { ...model, free: true } : model)
+  )
   if (clineModels.length > 0) {
     catalogs.push({ id: 'cline', name: 'Cline', harnessId: 'cline', models: clineModels })
   }
