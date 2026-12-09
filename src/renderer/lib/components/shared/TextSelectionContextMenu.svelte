@@ -103,8 +103,11 @@
    * the browser's own rectangle, which is a native view the compositor paints
    * above every DOM node, so this menu was drawn underneath the page and
    * never seen. No `z-index` reaches it. While the page would cover the menu
-   * it is instead drawn by the overlay window floating above the page, as a
-   * tooltip is (`ui/TooltipHost.svelte`): presses on its projected rows are
+   * it is instead drawn by the overlay window floating above the page, in
+   * the bounded panel form a modal panel uses without the backdrop
+   * (`panel: true`): the projection carries this menu's own root element, so
+   * the container and every row cross into the overlay document with the
+   * same classes they have here, and presses on the projected rows are
    * reported back and re-dispatched to these buttons, so the handlers, the
    * clipboard writes and the external opens stay here.
    *
@@ -120,7 +123,15 @@
   const native = new NativeDockController(
     `text-selection-menu-${crypto.randomUUID()}`,
     () => {},
-    (width, height) => ({ x: menuLeft, y: menuTop, width, height })
+    (width, height) => ({ x: menuLeft, y: menuTop, width, height }),
+    false,
+    {
+      panel: true,
+      onHover: () => {},
+      onDismiss: () => close(),
+      onCommit: () => {},
+      requireCompleteProjection: true
+    }
   )
   const nativeEnabled = $derived(
     target !== null &&
@@ -557,204 +568,136 @@
     `lib/layer-above-modal.ts` keeps a press on it from dismissing the modal
     underneath.
   -->
+  <!--
+    The wrapper positions the menu in this window only. It is not part of
+    the projection: the menu element inside it is the projected root, and
+    the overlay window's own wrapper places that copy at the same bounds,
+    so the menu the user sees over a page is this same element and shape.
+  -->
   <div
-    {@attach captureMenu}
-    {@attach mountNative}
-    bind:clientWidth={menuWidth}
-    bind:clientHeight={menuHeight}
-    class="fixed z-90 min-w-44 border border-border bg-surface p-1 shadow-xl"
+    class="fixed z-90"
     style={positionStyle}
     style:opacity={native.ready ? 0 : 1}
     style:pointer-events={native.ready ? 'none' : 'auto'}
-    role="menu"
     data-layer-above-modal
   >
-    {#each target.ideActions ?? [] as action (action.label)}
-      <button
-        type="button"
-        role="menuitem"
-        class={itemClass}
-        onclick={() => {
-          close()
-          action.run()
-        }}>{action.label}</button
-      >
-    {/each}
-    {#if target.kind === 'editable'}
-      {#if spelling}
-        {#each spelling.suggestions as suggestion (suggestion)}
-          <button
-            type="button"
-            class={itemClass}
-            role="menuitem"
-            onclick={() => {
-              spelling?.replace(suggestion)
-              close()
-            }}
-          >
-            {suggestion}
+    <div
+      {@attach captureMenu}
+      {@attach mountNative}
+      bind:clientWidth={menuWidth}
+      bind:clientHeight={menuHeight}
+      class="min-w-44 border border-border bg-surface p-1 shadow-xl"
+      role="menu"
+    >
+      {#each target.ideActions ?? [] as action (action.label)}
+        <button
+          type="button"
+          role="menuitem"
+          class={itemClass}
+          onclick={() => {
+            close()
+            action.run()
+          }}>{action.label}</button
+        >
+      {/each}
+      {#if target.kind === 'editable'}
+        {#if spelling}
+          {#each spelling.suggestions as suggestion (suggestion)}
+            <button
+              type="button"
+              class={itemClass}
+              role="menuitem"
+              onclick={() => {
+                spelling?.replace(suggestion)
+                close()
+              }}
+            >
+              {suggestion}
+            </button>
+          {/each}
+          {#if spelling.ignore}
+            <button
+              type="button"
+              class={itemClass}
+              role="menuitem"
+              onclick={() => {
+                spelling?.ignore?.()
+                close()
+              }}>Ignore</button
+            >
+          {/if}
+          <button type="button" class={itemClass} role="menuitem" onclick={addSpellingWord}>
+            Add to Dictionary
           </button>
-        {/each}
-        {#if spelling.ignore}
-          <button
-            type="button"
-            class={itemClass}
-            role="menuitem"
-            onclick={() => {
-              spelling?.ignore?.()
-              close()
-            }}>Ignore</button
-          >
+          <div role="separator" class="my-1 h-px bg-border"></div>
         {/if}
-        <button type="button" class={itemClass} role="menuitem" onclick={addSpellingWord}>
-          Add to Dictionary
-        </button>
-        <div role="separator" class="my-1 h-px bg-border"></div>
-      {/if}
-      <button
-        type="button"
-        class={itemClass}
-        role="menuitem"
-        disabled={!target.text}
-        onclick={() => cut(target!)}
-      >
-        <CioScissors class="size-3.5 shrink-0 text-text-muted" />
-        Cut
-      </button>
-      <button
-        type="button"
-        class={itemClass}
-        role="menuitem"
-        disabled={!target.text}
-        onclick={() => copy(target!.text, 'text')}
-      >
-        <CioCopy class="size-3.5 shrink-0 text-text-muted" />
-        Copy
-      </button>
-      <button type="button" class={itemClass} role="menuitem" onclick={() => paste(target!)}>
-        <CioClipboardPaste class="size-3.5 shrink-0 text-text-muted" />
-        Paste
-      </button>
-      <button type="button" class={itemClass} role="menuitem" onclick={() => selectAll(target!)}>
-        <CioSelectAll class="size-3.5 shrink-0 text-text-muted" />
-        Select All
-      </button>
-    {:else if target.kind === 'terminal'}
-      <button
-        type="button"
-        class={itemClass}
-        role="menuitem"
-        disabled={!target.text}
-        onclick={() => copy(target!.text, 'text')}
-      >
-        <CioCopy class="size-3.5 shrink-0 text-text-muted" />
-        Copy
-      </button>
-      <button
-        type="button"
-        class={itemClass}
-        role="menuitem"
-        onclick={() => pasteIntoTerminal(target!)}
-      >
-        <CioClipboardPaste class="size-3.5 shrink-0 text-text-muted" />
-        Paste
-      </button>
-      <button
-        type="button"
-        class={itemClass}
-        role="menuitem"
-        onclick={() => selectAllInTerminal(target!)}
-      >
-        <CioSelectAll class="size-3.5 shrink-0 text-text-muted" />
-        Select All
-      </button>
-      <button
-        type="button"
-        class={itemClass}
-        role="menuitem"
-        onclick={() => clearTerminal(target!)}
-      >
-        <CioEraser class="size-3.5 shrink-0 text-text-muted" />
-        Clear
-      </button>
-    {:else}
-      {#if target.text}
         <button
           type="button"
           class={itemClass}
           role="menuitem"
+          disabled={!target.text}
+          onclick={() => cut(target!)}
+        >
+          <CioScissors class="size-3.5 shrink-0 text-text-muted" />
+          Cut
+        </button>
+        <button
+          type="button"
+          class={itemClass}
+          role="menuitem"
+          disabled={!target.text}
           onclick={() => copy(target!.text, 'text')}
         >
           <CioCopy class="size-3.5 shrink-0 text-text-muted" />
           Copy
         </button>
-      {/if}
-      {#if target.linkHref}
+        <button type="button" class={itemClass} role="menuitem" onclick={() => paste(target!)}>
+          <CioClipboardPaste class="size-3.5 shrink-0 text-text-muted" />
+          Paste
+        </button>
+        <button type="button" class={itemClass} role="menuitem" onclick={() => selectAll(target!)}>
+          <CioSelectAll class="size-3.5 shrink-0 text-text-muted" />
+          Select All
+        </button>
+      {:else if target.kind === 'terminal'}
         <button
           type="button"
           class={itemClass}
           role="menuitem"
-          onclick={() => openInBrowser(target!.linkHref!)}
+          disabled={!target.text}
+          onclick={() => copy(target!.text, 'text')}
         >
-          <CioExternalLink class="size-3.5 shrink-0 text-text-muted" />
-          {target.linkHref.startsWith('mailto:') ? 'Open in Email App' : 'Open in Default Browser'}
+          <CioCopy class="size-3.5 shrink-0 text-text-muted" />
+          Copy
         </button>
-        {#if !target.linkHref.startsWith('mailto:')}
-          {#if browsingInApp}
-            <button
-              type="button"
-              class={itemClass}
-              role="menuitem"
-              title="Open in a new tab of the app-wide browser"
-              onclick={() => openLinkInGlobalCioBrowser(target!.linkHref!)}
-            >
-              <CioBrowser class="size-3.5 shrink-0 text-text-muted" />
-              Open in New Tab
-            </button>
-            <button
-              type="button"
-              class={itemClass}
-              role="menuitem"
-              title="Open in the browser tab already on screen"
-              onclick={() => openLinkInActiveBrowserTab(target!.linkHref!)}
-            >
-              <CioBrowser class="size-3.5 shrink-0 text-text-muted" />
-              Open in Current Tab
-            </button>
-          {:else}
-            <button
-              type="button"
-              class={itemClass}
-              role="menuitem"
-              title="Open in the app-wide global browser"
-              onclick={() => openLinkInGlobalCioBrowser(target!.linkHref!)}
-            >
-              <CioBrowser class="size-3.5 shrink-0 text-text-muted" />
-              Open in Global CIO Browser
-            </button>
-            {#if cioBrowserAvailable}
-              <button
-                type="button"
-                class={itemClass}
-                role="menuitem"
-                title="Open in the CIO browser tab for this project"
-                onclick={() => openLinkInCioBrowser(target!.linkHref!)}
-              >
-                <CioThreadBrowser class="size-3.5 shrink-0 text-text-muted" />
-                Open in Thread Browser
-              </button>
-            {/if}
-          {/if}
-        {/if}
         <button
           type="button"
           class={itemClass}
           role="menuitem"
-          onclick={() => copy(target!.linkHref!, 'link')}
+          onclick={() => pasteIntoTerminal(target!)}
         >
-          <CioLink class="size-3.5 shrink-0 text-text-muted" />
-          Copy Link
+          <CioClipboardPaste class="size-3.5 shrink-0 text-text-muted" />
+          Paste
         </button>
+        <button
+          type="button"
+          class={itemClass}
+          role="menuitem"
+          onclick={() => selectAllInTerminal(target!)}
+        >
+          <CioSelectAll class="size-3.5 shrink-0 text-text-muted" />
+          Select All
+        </button>
+        <button
+          type="button"
+          class={itemClass}
+          role="menuitem"
+          onclick={() => clearTerminal(target!)}
+        >
+          <CioEraser class="size-3.5 shrink-0 text-text-muted" />
+          Clear
+        </button>
+      {:else}
         {#if target.text}
           <button
             type="button"
@@ -763,10 +706,90 @@
             onclick={() => copy(target!.text, 'text')}
           >
             <CioCopy class="size-3.5 shrink-0 text-text-muted" />
-            Copy Text
+            Copy
           </button>
         {/if}
+        {#if target.linkHref}
+          <button
+            type="button"
+            class={itemClass}
+            role="menuitem"
+            onclick={() => openInBrowser(target!.linkHref!)}
+          >
+            <CioExternalLink class="size-3.5 shrink-0 text-text-muted" />
+            {target.linkHref.startsWith('mailto:')
+              ? 'Open in Email App'
+              : 'Open in Default Browser'}
+          </button>
+          {#if !target.linkHref.startsWith('mailto:')}
+            {#if browsingInApp}
+              <button
+                type="button"
+                class={itemClass}
+                role="menuitem"
+                title="Open in a new tab of the app-wide browser"
+                onclick={() => openLinkInGlobalCioBrowser(target!.linkHref!)}
+              >
+                <CioBrowser class="size-3.5 shrink-0 text-text-muted" />
+                Open in New Tab
+              </button>
+              <button
+                type="button"
+                class={itemClass}
+                role="menuitem"
+                title="Open in the browser tab already on screen"
+                onclick={() => openLinkInActiveBrowserTab(target!.linkHref!)}
+              >
+                <CioBrowser class="size-3.5 shrink-0 text-text-muted" />
+                Open in Current Tab
+              </button>
+            {:else}
+              <button
+                type="button"
+                class={itemClass}
+                role="menuitem"
+                title="Open in the app-wide global browser"
+                onclick={() => openLinkInGlobalCioBrowser(target!.linkHref!)}
+              >
+                <CioBrowser class="size-3.5 shrink-0 text-text-muted" />
+                Open in Global CIO Browser
+              </button>
+              {#if cioBrowserAvailable}
+                <button
+                  type="button"
+                  class={itemClass}
+                  role="menuitem"
+                  title="Open in the CIO browser tab for this project"
+                  onclick={() => openLinkInCioBrowser(target!.linkHref!)}
+                >
+                  <CioThreadBrowser class="size-3.5 shrink-0 text-text-muted" />
+                  Open in Thread Browser
+                </button>
+              {/if}
+            {/if}
+          {/if}
+          <button
+            type="button"
+            class={itemClass}
+            role="menuitem"
+            onclick={() => copy(target!.linkHref!, 'link')}
+          >
+            <CioLink class="size-3.5 shrink-0 text-text-muted" />
+            Copy Link
+          </button>
+          {#if target.text}
+            <button
+              type="button"
+              class={itemClass}
+              role="menuitem"
+              onclick={() => copy(target!.text, 'text')}
+            >
+              <CioCopy class="size-3.5 shrink-0 text-text-muted" />
+              Copy Text
+            </button>
+          {/if}
+        {/if}
       {/if}
-    {/if}
+    </div>
   </div>
 {/if}

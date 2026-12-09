@@ -84,9 +84,12 @@
    * native view the compositor paints above every DOM node, so the menu was
    * drawn underneath the page and never seen at all. No `z-index` reaches it.
    * While the page would cover the menu, the menu is instead drawn by the
-   * overlay window that floats above the page, exactly as a tooltip is
-   * (`ui/TooltipHost.svelte`): presses on its projected rows are reported back
-   * and re-dispatched to these buttons, so the handlers stay here.
+   * overlay window that floats above the page, in the bounded panel form a
+   * modal panel uses without the backdrop (`panel: true`): the projection
+   * carries this menu's own root element, so the container, its layout and
+   * every row cross into the overlay document with the same classes they have
+   * here, and presses on the projected rows are reported back and
+   * re-dispatched to these buttons, so the handlers stay here.
    *
    * Arming is confined to the cover itself. A menu the page does not reach
    * stays in this window, where it is instant and faithful, and the projection
@@ -101,7 +104,15 @@
   const native = new NativeDockController(
     `selection-menu-${crypto.randomUUID()}`,
     () => {},
-    (width, height) => ({ x: placement.left, y: placement.top, width, height })
+    (width, height) => ({ x: placement.left, y: placement.top, width, height }),
+    false,
+    {
+      panel: true,
+      onHover: () => {},
+      onDismiss: () => onClose(),
+      onCommit: () => {},
+      requireCompleteProjection: true
+    }
   )
   const nativeEnabled = $derived(
     browserVisibility.canUseNativeDock &&
@@ -168,65 +179,75 @@
   })
 </script>
 
+<!--
+  The wrapper positions the menu in this window only. It is not part of the
+  projection: the menu element inside it is the projected root, and the
+  overlay window's own wrapper places that copy at the same bounds, so the
+  menu the user sees over a page is this same element and shape.
+-->
 <div
-  bind:this={menuEl}
-  bind:clientWidth={menuWidth}
-  bind:clientHeight={menuHeight}
-  {@attach mountNative}
-  class="fixed z-50 flex min-w-44 flex-col border border-border bg-surface p-1 shadow-xl"
+  class="fixed z-50"
   style:left={`${placement.left}px`}
   style:top={`${placement.top}px`}
   style:opacity={native.ready ? 0 : 1}
   style:pointer-events={native.ready ? 'none' : 'auto'}
-  role="menu"
-  aria-label={`Actions for the selected ${selectionLabel}: ${text}`}
 >
-  <button type="button" class={itemClass} role="menuitem" onclick={onComment}>
-    {#if annotated}
-      <CioNote class="size-3.5 shrink-0 text-text-muted" />
-    {:else}
-      <CioMessagePlus size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
+  <div
+    bind:this={menuEl}
+    bind:clientWidth={menuWidth}
+    bind:clientHeight={menuHeight}
+    {@attach mountNative}
+    class="flex min-w-44 flex-col border border-border bg-surface p-1 shadow-xl"
+    role="menu"
+    aria-label={`Actions for the selected ${selectionLabel}: ${text}`}
+  >
+    <button type="button" class={itemClass} role="menuitem" onclick={onComment}>
+      {#if annotated}
+        <CioNote class="size-3.5 shrink-0 text-text-muted" />
+      {:else}
+        <CioMessagePlus size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
+      {/if}
+      {annotated ? 'Edit comment' : 'Comment'}
+    </button>
+    {#if onElaborate}
+      <button
+        type="button"
+        class={itemClass}
+        role="menuitem"
+        title="Explain this selection in a temporary read-only chat"
+        onclick={onElaborate}
+      >
+        <CioTemporaryChat size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
+        Explain
+      </button>
     {/if}
-    {annotated ? 'Edit comment' : 'Comment'}
-  </button>
-  {#if onElaborate}
-    <button
-      type="button"
-      class={itemClass}
-      role="menuitem"
-      title="Explain this selection in a temporary read-only chat"
-      onclick={onElaborate}
-    >
-      <CioTemporaryChat size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
-      Explain
+    {#if onQuickChat}
+      <button
+        type="button"
+        class={itemClass}
+        role="menuitem"
+        title="Start a temporary read-only chat with this selection"
+        onclick={onQuickChat}
+      >
+        <CioTemporaryChat size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
+        Quick chat
+      </button>
+    {/if}
+    {#if onNewThread}
+      <button
+        type="button"
+        class={itemClass}
+        role="menuitem"
+        title="Start a new thread with this selection already in the composer"
+        onclick={onNewThread}
+      >
+        <CioFork size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
+        New thread
+      </button>
+    {/if}
+    <button type="button" class={itemClass} role="menuitem" onclick={copySelection}>
+      <CioCopy size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
+      Copy
     </button>
-  {/if}
-  {#if onQuickChat}
-    <button
-      type="button"
-      class={itemClass}
-      role="menuitem"
-      title="Start a temporary read-only chat with this selection"
-      onclick={onQuickChat}
-    >
-      <CioTemporaryChat size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
-      Quick chat
-    </button>
-  {/if}
-  {#if onNewThread}
-    <button
-      type="button"
-      class={itemClass}
-      role="menuitem"
-      title="Start a new thread with this selection already in the composer"
-      onclick={onNewThread}
-    >
-      <CioFork size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
-      New thread
-    </button>
-  {/if}
-  <button type="button" class={itemClass} role="menuitem" onclick={copySelection}>
-    <CioCopy size={ICON_SIZE.inline} class="shrink-0 text-text-muted" />
-    Copy
-  </button>
+  </div>
 </div>
