@@ -908,7 +908,7 @@ export class OvenChat {
       await this.service.workspace(ovenId, {
         operation: 'mkdir',
         root,
-        path: '.cio/tmp/attachments'
+        path: '.cio/attachments'
       })
     for (const attachment of attachments) {
       const { localAttachmentPath } = await import('../drivers/codex/codex-prompts')
@@ -920,7 +920,7 @@ export class OvenChat {
       const filename = (attachment.filename ?? 'attachment')
         .replace(/[^a-zA-Z0-9._-]/gu, '_')
         .slice(-120)
-      const path = `.cio/tmp/attachments/${randomUUID()}-${filename}`
+      const path = `.cio/attachments/${randomUUID()}-${filename}`
       await this.service.putFile(ovenId, root, path, await readFile(local))
       result.push(`${root}/${path}`)
     }

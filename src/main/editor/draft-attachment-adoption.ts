@@ -10,7 +10,7 @@ import { DRAFT_CHAT_THREAD_ID } from '../../lib/types'
  * That composer has no thread while the draft is only a draft, so it stages
  * attachments into a transient scope; the moment the chat exists, everything in
  * that scope belongs to the chat and is moved into the chat's own scratch path
- * (`chats-cwd/<threadId>/.cio/tmp/attachments`). The moves are answered so the
+ * (`chats-cwd/<threadId>/.cio/attachments`). The moves are answered so the
  * composer can repoint the attachment chips it still holds at the files' new
  * homes.
  *
@@ -34,7 +34,6 @@ export async function adoptDraftAttachments(
     getConfigRoot(),
     chatThreadWorkspaceDirectory(threadId),
     PROJECT_DATA_DIRECTORY,
-    'tmp',
     'attachments'
   )
   await mkdir(destination, { recursive: true })
@@ -62,7 +61,6 @@ function draftAttachmentDirectory(): string {
     getConfigRoot(),
     chatThreadWorkspaceDirectory(DRAFT_CHAT_THREAD_ID),
     PROJECT_DATA_DIRECTORY,
-    'tmp',
     'attachments'
   )
 }

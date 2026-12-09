@@ -45,7 +45,12 @@ export const CIO_CLEANUP_CATEGORIES: readonly CioCleanupCategoryDefinition[] = [
   {
     id: 'scratch',
     label: 'Scratch',
-    description: 'Temporary files, staged attachments, and probe output, in .cio/tmp.'
+    description: 'Temporary files and probe output, in .cio/tmp.'
+  },
+  {
+    id: 'attachments',
+    label: 'Attachments',
+    description: 'Files attached to conversations, in .cio/attachments.'
   },
   {
     id: 'work',
@@ -104,6 +109,8 @@ export function cioCleanupCategoryPaths(
   switch (category) {
     case 'scratch':
       return [`${CIO_SCRATCH_DIRECTORY}/tmp`]
+    case 'attachments':
+      return [`${CIO_SCRATCH_DIRECTORY}/attachments`]
     case 'work':
       return [`${CIO_SCRATCH_DIRECTORY}/work`]
     case 'specs':
