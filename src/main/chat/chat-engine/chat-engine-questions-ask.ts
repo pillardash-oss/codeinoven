@@ -23,6 +23,7 @@ import type { HandedOffQuestion } from '../thread-transfer-service/thread-transf
 import type { PendingQuestionInfo } from './chat-engine-types'
 import { QUESTION_ANSWER_MESSAGE_PREFIX } from './chat-engine-message-text'
 import { DEFAULT_QUESTION_TIMEOUT_MS } from './chat-engine-constants'
+import { broadcastThreadMessagesChanged } from '../thread-events'
 import {
   assertQuestionIndex,
   recommendedQuestionAnswer,
@@ -226,6 +227,12 @@ export class ChatEngineQuestionsAsk {
       [message],
       pending.request.sessionId
     )
+    // This row is app-owned and lands mid-turn, where no provider event carries
+    // it. A conversation already open on this thread learns about its mirror only
+    // through `thread:messagesChanged`, and nothing else is guaranteed to fire
+    // here: the record has to reach the screen before the answer's work does, or
+    // the resumed trace paints above a decision the reader can no longer see.
+    broadcastThreadMessagesChanged(pending.request.projectId, pending.request.threadId)
   }
 
   /** Reject a pending question and let the provider continue the active turn. */
