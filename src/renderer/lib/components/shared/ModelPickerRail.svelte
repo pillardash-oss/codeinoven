@@ -199,7 +199,7 @@
       {#if harnessCanScrollUp}
         <button
           type="button"
-          class="pointer-events-none absolute inset-x-0 top-0 flex h-4 items-center justify-center bg-gradient-to-b from-surface to-transparent text-dimmed opacity-0 transition-opacity duration-150 group-hover/rail:pointer-events-auto group-hover/rail:opacity-100 group-focus-within/rail:pointer-events-auto group-focus-within/rail:opacity-100 hover:text-foreground"
+          class="pointer-events-none absolute inset-x-0 top-0 flex h-5 items-center justify-center border-b border-border bg-surface text-muted opacity-0 transition-opacity duration-150 group-hover/rail:pointer-events-auto group-hover/rail:opacity-100 group-focus-within/rail:pointer-events-auto group-focus-within/rail:opacity-100 hover:text-foreground"
           title="Scroll harnesses up"
           aria-label="Scroll harnesses up"
           onclick={() => scrollHarnesses(-1)}
@@ -210,7 +210,7 @@
       {#if harnessCanScrollDown}
         <button
           type="button"
-          class="pointer-events-none absolute inset-x-0 bottom-0 flex h-4 items-center justify-center bg-gradient-to-t from-surface to-transparent text-dimmed opacity-0 transition-opacity duration-150 group-hover/rail:pointer-events-auto group-hover/rail:opacity-100 group-focus-within/rail:pointer-events-auto group-focus-within/rail:opacity-100 hover:text-foreground"
+          class="pointer-events-none absolute inset-x-0 bottom-0 flex h-5 items-center justify-center border-t border-border bg-surface text-muted opacity-0 transition-opacity duration-150 group-hover/rail:pointer-events-auto group-hover/rail:opacity-100 group-focus-within/rail:pointer-events-auto group-focus-within/rail:opacity-100 hover:text-foreground"
           title="Scroll harnesses down"
           aria-label="Scroll harnesses down"
           onclick={() => scrollHarnesses(1)}
