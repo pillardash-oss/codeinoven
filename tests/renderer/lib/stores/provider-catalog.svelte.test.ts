@@ -212,11 +212,50 @@ describe('provider catalog store   warming without a picker open', () => {
     ])
 
     // A sign-in, a hidden provider or a harness becoming available invalidates
-    // from a surface the picker may not be rendering.
+    // from a surface the picker may not be rendering. The invalidation hydrates
+    // optimistically: the last catalog keeps rendering until the re-probe lands,
+    // so an open picker never blanks out.
     providerCatalog.invalidateAll()
-    expect(providerCatalog.cached(ACTIVE_PROJECT)).toBeUndefined()
+    expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual([
+      'cloudflare-ai-gateway'
+    ])
+    expect(providerIds(providerCatalog.allCached())).toEqual(['cloudflare-ai-gateway'])
 
     // The catalog comes back on its own, without anything opening the picker.
+    await vi.waitFor(() =>
+      expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual(['anthropic'])
+    )
+  })
+
+  it('an invalidation keeps serving the last catalog until the re-probe lands', async () => {
+    const { providerCatalog } = await loadStore({})
+    const refreshed = [catalog('anthropic', 'pi', ['claude-new'])]
+    let resolveProbe: (catalogs: ProviderCatalog[]) => void = () => undefined
+    const lateProbe = new Promise<ProviderCatalog[]>((resolve) => {
+      resolveProbe = resolve
+    })
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'agent:listProviderSnapshot') return cleanSnapshot
+      if (channel === 'agent:refreshProviderCatalog') return lateProbe
+      return undefined
+    })
+
+    await providerCatalog.init([ACTIVE_PROJECT], { refresh: false })
+    expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual([
+      'cloudflare-ai-gateway'
+    ])
+
+    providerCatalog.invalidateAll()
+    // Nothing was cleared: both the project list and the cross-project union
+    // still answer with the catalog the user is looking at while the re-probe
+    // is in flight.
+    expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual([
+      'cloudflare-ai-gateway'
+    ])
+    expect(providerIds(providerCatalog.allCached())).toEqual(['cloudflare-ai-gateway'])
+
+    // The fresh answer replaces it once it arrives.
+    resolveProbe(refreshed)
     await vi.waitFor(() =>
       expect(providerIds(providerCatalog.cached(ACTIVE_PROJECT) ?? [])).toEqual(['anthropic'])
     )

@@ -48,9 +48,21 @@ export class BrowserServiceConversationPages {
    * page to read instead of failing a turn over a tab the user closed.
    */
   attachedPageTab(threadId: string): BrowserTab | null {
+    return this.boundConversationPage(threadId)?.tab ?? null
+  }
+
+  /**
+   * The live page a browser tab's own assistant conversation is bound to.
+   *
+   * A browser conversation is opened about a tab, so the app binds the two in
+   * `assistantPageTabIds` instead of filing a thread-browser assignment: there is
+   * no strip assignment to file, because the conversation *is* that tab's page.
+   */
+  private boundConversationPage(threadId: string): { tabId: string; tab: BrowserTab } | null {
     const tabId = this.host.assistantPageTabIds.get(threadId)
     if (!tabId) return null
-    return this.host.tabs.get(tabId) ?? null
+    const tab = this.host.tabs.get(tabId)
+    return tab ? { tabId, tab } : null
   }
 
   /**
@@ -130,14 +142,19 @@ export class BrowserServiceConversationPages {
       // A page the agent opened may itself be the page assigned to this
       // conversation, and then it is still the agent's own page: nothing changes
       // about who may edit it.
-      return assigned ? { ...assigned, attached: assigned.tabId !== ownedTabId } : null
+      if (assigned) return { ...assigned, attached: assigned.tabId !== ownedTabId }
+      // A browser conversation is handed its page through
+      // `browser:bindAssistantPage`, not through a thread-browser assignment, so
+      // an explicit `page "user"` has to read that binding too. Without it the
+      // page the user was looking at read as no page at all, and the agent opened
+      // a second tab beside the very page it was asked to navigate.
+      const bound = this.boundConversationPage(input.threadId)
+      return bound ? { ...bound, attached: bound.tabId !== ownedTabId } : null
     }
     if (ownedTarget) return ownedTarget
     if (assigned) return { ...assigned, attached: true }
-    const pageTabId = this.host.assistantPageTabIds.get(input.threadId)
-    if (!pageTabId) return null
-    const page = this.host.tabs.get(pageTabId)
-    return page ? { tabId: pageTabId, tab: page, attached: true } : null
+    const bound = this.boundConversationPage(input.threadId)
+    return bound ? { ...bound, attached: true } : null
   }
 
   /**

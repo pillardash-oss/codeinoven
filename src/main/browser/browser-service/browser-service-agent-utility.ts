@@ -1,4 +1,5 @@
 import type { PermissionLevel } from '../../../lib/types'
+import { GLOBAL_BROWSER_PROJECT_ID } from '../../../lib/ipc-contract'
 import { browserActionTargetScript, type BrowserActionTarget } from './browser-action-policy'
 import {
   agentCheckScript,
@@ -218,6 +219,13 @@ export class BrowserServiceAgentUtility {
       if (!reused && input['fresh'] !== true) {
         const adopted = this.adoptOpenPage(projectId, threadId, contextKey, url, attention)
         if (adopted) return adopted
+        // A browser conversation is the page it is about: the user opened that tab
+        // and asked this conversation about it, so reaching for an address there
+        // means pointing that page at it, exactly as typing an address in the tab
+        // does. Minting a page of the agent's own left the page the user was
+        // looking at untouched and put a second copy in the same box.
+        const navigated = this.openConversationPage(projectId, threadId, contextKey, url, attention)
+        if (navigated) return navigated
       }
       const tabId = reused && existing ? existing : agentTabIdFor(projectId, threadId)
       // A tab this conversation has no box for joins the page the user is on,
@@ -660,6 +668,54 @@ export class BrowserServiceAgentUtility {
       relaxed,
       detail:
         'This conversation is already on that page, so no second tab was opened: this is the page shown here, and it stays the target of every later operation. Operations that change it are reviewed. Open a different address, or navigate, to move it elsewhere.'
+    }
+  }
+
+  /**
+   * Point a browser conversation's own page at an address instead of opening a
+   * second tab for it.
+   *
+   * Only a browser conversation qualifies: in an ordinary thread the page the agent
+   * opens is its own and the user's page must stay where it is, which is why
+   * `adoptOpenPage` refuses to divert an open. Here the tab and the conversation are
+   * the same thing, and a page of the agent's own would be a duplicate of the one the
+   * user is already reading. `fresh: true` still asks for a page of its own, and a
+   * conversation whose tab the user closed keeps the ordinary open path.
+   */
+  private openConversationPage(
+    projectId: string,
+    threadId: string,
+    contextKey: string,
+    url: string,
+    attention: 'focus' | 'background'
+  ): Record<string, unknown> | null {
+    if (projectId !== GLOBAL_BROWSER_PROJECT_ID) return null
+    const target = this.host.utilityTarget({ projectId, threadId, contextKey, page: 'user' })
+    if (!target || target.attached === false) return null
+    const relaxed = attention === 'focus' && this.host.isRelaxed(threadId)
+    const reveal = attention === 'focus' && !relaxed
+    this.host.load(target.tabId, url)
+    this.host.agentTabLastUsed.set(target.tabId, Date.now())
+    this.publishAgentClaims()
+    sendToRenderer(liveWindowContents(this.host.window), 'browser:openRequested', url, {
+      projectId,
+      threadId,
+      requestedTabId: target.tabId,
+      reveal,
+      boxId: target.tab.boxId
+    })
+    return {
+      ...this.host.utilityTabContext(target.tabId, target.tab),
+      url,
+      viewport: this.host.parkedViewportFor(target.tab),
+      attention: reveal ? 'focus' : 'background',
+      relaxed,
+      page: 'user',
+      attached: true,
+      reuse: 'navigated',
+      detail:
+        'This is the page this conversation is about: it was navigated to the address, and no second tab was opened. Every later operation works on it, and navigate changes it from here.',
+      ...this.host.threadBrowserHint(projectId, threadId, target.tabId, contextKey)
     }
   }
 

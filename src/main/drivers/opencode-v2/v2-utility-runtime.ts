@@ -9,6 +9,7 @@ import type { SecretsService } from '../../secrets/secrets-service'
 import { STANDARD_THINKING_VARIANTS } from '../opencode/opencode-models'
 import { utilityKey } from '../opencode/opencode-values'
 import { OPENCODE_V2_CONFIG_CONTENT_ENV } from '../../opencode-v2/opencode-v2-server'
+import { GATEWAY_UTILITY_ID_PREFIX } from '../../../lib/utility-ids'
 import { leanAgentV2ConfigMap } from './v2-agents'
 import { recordValue } from './v2-values'
 
@@ -76,7 +77,16 @@ export async function prepareOpenCodeV2UtilityRuntime(
       servers[key] = {
         type: 'local',
         command: [config.command, ...(config.args ?? [])],
-        environment: { ...(config.environment ?? {}) }
+        environment: { ...(config.environment ?? {}) },
+        // The gateway is the one server whose calls can be paced by a human: a
+        // `cio_ask_secret` card, an approval, or a question can sit on screen far
+        // longer than the harness's own MCP request timeout, and a client that
+        // gives up mid-wait abandons the call the user is still answering. V1
+        // raises it the same way; without it here, ask-secret failed on 2.x as a
+        // timeout instead of an answer.
+        ...(utility.id.startsWith(GATEWAY_UTILITY_ID_PREFIX) && request.gatewayRequestTimeoutMs
+          ? { timeout: request.gatewayRequestTimeoutMs }
+          : {})
       }
       continue
     }
