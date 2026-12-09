@@ -11,6 +11,7 @@
   import CioThreadBrowser from '@pdslng/cio-icon/CioThreadBrowser.svelte'
   import { SUPPORT_EMAIL } from '$shared/brand'
   import { onMount } from 'svelte'
+  import type { Attachment } from 'svelte/attachments'
   import { toast } from 'svelte-sonner'
   import { invoke } from '$lib/ipc.svelte'
   import { copyText } from '$lib/copy-text'
@@ -27,6 +28,8 @@
   import { keymapState } from '$lib/keymap/keymap-state.svelte'
   import { claimSelectionAnnotationMenu } from '$lib/selection-menu'
   import { editorSpellingAt, type EditorSpelling } from '$lib/editor-spelling'
+  import { NativeDockController } from '$lib/native-dock-controller.svelte'
+  import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
 
   type MenuKind = 'text' | 'editable' | 'terminal'
 
@@ -76,13 +79,73 @@
   const itemClass =
     'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs text-foreground outline-none hover:bg-elevated focus-visible:bg-elevated disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent'
 
+  const menuLeft = $derived.by(() => {
+    if (!target) return 0
+    const width = menuWidth || 200
+    return Math.max(8, Math.min(target.x, window.innerWidth - width - 8))
+  })
+  const menuTop = $derived.by(() => {
+    if (!target) return 0
+    const height = menuHeight || 100
+    return Math.max(8, Math.min(target.y, window.innerHeight - height - 8))
+  })
   const positionStyle = $derived.by(() => {
     if (!target) return ''
-    const width = menuWidth || 200
-    const height = menuHeight || 100
-    const left = Math.min(target.x, window.innerWidth - width - 8)
-    const top = Math.min(target.y, window.innerHeight - height - 8)
-    return `left: ${Math.max(8, left)}px; top: ${Math.max(8, top)}px;`
+    return `left: ${menuLeft}px; top: ${menuTop}px;`
+  })
+
+  /**
+   * The same menu drawn by the shared overlay window while a browser page
+   * covers it.
+   *
+   * A right-click lands at the cursor, and a cursor in a conversation beside
+   * an open thread browser is at that column's edge: the menu then opens over
+   * the browser's own rectangle, which is a native view the compositor paints
+   * above every DOM node, so this menu was drawn underneath the page and
+   * never seen. No `z-index` reaches it. While the page would cover the menu
+   * it is instead drawn by the overlay window floating above the page, as a
+   * tooltip is (`ui/TooltipHost.svelte`): presses on its projected rows are
+   * reported back and re-dispatched to these buttons, so the handlers, the
+   * clipboard writes and the external opens stay here.
+   *
+   * Arming is confined to the cover itself: a menu the page does not reach
+   * opens in this window exactly as it always has.
+   */
+  const menuBounds = $derived({
+    x: menuLeft,
+    y: menuTop,
+    width: menuWidth || 200,
+    height: menuHeight || 100
+  })
+  const native = new NativeDockController(
+    `text-selection-menu-${crypto.randomUUID()}`,
+    () => {},
+    (width, height) => ({ x: menuLeft, y: menuTop, width, height })
+  )
+  const nativeEnabled = $derived(
+    target !== null &&
+      browserVisibility.canUseNativeDock &&
+      !native.failed &&
+      browserVisibility.overlapsNative(menuBounds)
+  )
+  const mountNative: Attachment<HTMLDivElement> = (element) => native.mount(element)
+
+  $effect(() => {
+    native.update(nativeEnabled, menuBounds)
+  })
+
+  /**
+   * The fallback that keeps the menu readable when no projection is drawing
+   * it: publish the menu's rectangle so a page it overlaps parks while the
+   * menu is up, the way a dropdown menu does (`ui/EnumSelect.svelte`). A
+   * rectangle the page does not reach hides nothing, and the moment the
+   * projection takes over the page stays attached under the menu.
+   */
+  const occlusionKey = `text-selection-menu-${crypto.randomUUID()}`
+  $effect(() => {
+    if (!target || nativeEnabled) return
+    browserVisibility.publishOcclusion(occlusionKey, menuBounds)
+    return () => browserVisibility.clearOcclusion(occlusionKey)
   })
 
   /**
@@ -496,10 +559,13 @@
   -->
   <div
     {@attach captureMenu}
+    {@attach mountNative}
     bind:clientWidth={menuWidth}
     bind:clientHeight={menuHeight}
     class="fixed z-90 min-w-44 border border-border bg-surface p-1 shadow-xl"
     style={positionStyle}
+    style:opacity={native.ready ? 0 : 1}
+    style:pointer-events={native.ready ? 'none' : 'auto'}
     role="menu"
     data-layer-above-modal
   >

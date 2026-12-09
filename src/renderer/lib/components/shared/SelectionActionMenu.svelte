@@ -5,8 +5,11 @@
   import CioNote from '@pdslng/cio-icon/CioNote.svelte'
   import CioTemporaryChat from '@pdslng/cio-icon/CioTemporaryChat.svelte'
   import { onMount } from 'svelte'
+  import type { Attachment } from 'svelte/attachments'
   import { toast } from 'svelte-sonner'
   import { copyText } from '$lib/copy-text'
+  import { NativeDockController } from '$lib/native-dock-controller.svelte'
+  import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
   import { keymapState } from '$lib/keymap/keymap-state.svelte'
   import { ICON_SIZE } from '$lib/components/icons/cio/scale'
   import {
@@ -71,6 +74,61 @@
     )
   )
 
+  /**
+   * The same menu drawn by the shared overlay window while a browser page
+   * covers it.
+   *
+   * The menu opens beside the point a selection stopped at, and a selection in
+   * a conversation beside an open thread browser stops at that column's right
+   * edge: the menu then opens over the browser's own rectangle, which is a
+   * native view the compositor paints above every DOM node, so the menu was
+   * drawn underneath the page and never seen at all. No `z-index` reaches it.
+   * While the page would cover the menu, the menu is instead drawn by the
+   * overlay window that floats above the page, exactly as a tooltip is
+   * (`ui/TooltipHost.svelte`): presses on its projected rows are reported back
+   * and re-dispatched to these buttons, so the handlers stay here.
+   *
+   * Arming is confined to the cover itself. A menu the page does not reach
+   * stays in this window, where it is instant and faithful, and the projection
+   * exists only for the selections that land over the page.
+   */
+  const menuBounds = $derived({
+    x: placement.left,
+    y: placement.top,
+    width: menuWidth || sizeEstimate.width,
+    height: menuHeight || sizeEstimate.height
+  })
+  const native = new NativeDockController(
+    `selection-menu-${crypto.randomUUID()}`,
+    () => {},
+    (width, height) => ({ x: placement.left, y: placement.top, width, height })
+  )
+  const nativeEnabled = $derived(
+    browserVisibility.canUseNativeDock &&
+      !native.failed &&
+      browserVisibility.overlapsNative(menuBounds)
+  )
+  const mountNative: Attachment<HTMLDivElement> = (element) => native.mount(element)
+
+  $effect(() => {
+    native.update(nativeEnabled, menuBounds)
+  })
+
+  /**
+   * The fallback that keeps the menu readable when no projection is drawing
+   * it: publish the menu's rectangle so a page it overlaps parks while the
+   * menu is up, the way a dropdown menu does (`ui/EnumSelect.svelte`). A
+   * rectangle the page does not reach hides nothing, so publishing it while
+   * the projection is merely unarmed costs nothing, and the moment the
+   * projection takes over the page stays attached and live under the menu.
+   */
+  const occlusionKey = `selection-menu-${crypto.randomUUID()}`
+  $effect(() => {
+    if (nativeEnabled) return
+    browserVisibility.publishOcclusion(occlusionKey, menuBounds)
+    return () => browserVisibility.clearOcclusion(occlusionKey)
+  })
+
   function dismiss(event: MouseEvent): void {
     if (menuEl && event.target instanceof Node && menuEl.contains(event.target)) return
     onClose()
@@ -114,9 +172,12 @@
   bind:this={menuEl}
   bind:clientWidth={menuWidth}
   bind:clientHeight={menuHeight}
+  {@attach mountNative}
   class="fixed z-50 flex min-w-44 flex-col border border-border bg-surface p-1 shadow-xl"
   style:left={`${placement.left}px`}
   style:top={`${placement.top}px`}
+  style:opacity={native.ready ? 0 : 1}
+  style:pointer-events={native.ready ? 'none' : 'auto'}
   role="menu"
   aria-label={`Actions for the selected ${selectionLabel}: ${text}`}
 >
