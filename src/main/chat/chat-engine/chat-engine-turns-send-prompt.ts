@@ -1119,6 +1119,11 @@ export class ChatEngineTurnsSendPrompt {
       // live, so without the fold the earlier steer's delivery was replaced by
       // this one and its row kept a recall control forever.
       let steerPromptReferences = validatedPromptReferences
+      // The references main validated are what the persisted row and the
+      // harness get. The renderer's own copy keeps the anchors a recall needs
+      // (a range, a selector, a mark's points), so a held steer that is taken
+      // back is the annotation the user made rather than its text alone.
+      let steerRestoreReferences = promptReferences ?? []
       let steerProjectReferences = validatedProjectReferences
       let steerTaskReferences = taskReferences ?? []
       const heldPayload = await this.host.units['turns-steer'].takeHeldSteerForMerge(sessionId, {
@@ -1130,13 +1135,14 @@ export class ChatEngineTurnsSendPrompt {
         const merged = mergeHeldSteerPayload(heldPayload, {
           text,
           attachments,
-          promptReferences: steerPromptReferences,
+          promptReferences: steerRestoreReferences,
           projectReferences: steerProjectReferences,
           taskReferences: steerTaskReferences
         })
         text = merged.text
         attachments = merged.attachments
-        steerPromptReferences = merged.promptReferences
+        steerRestoreReferences = merged.promptReferences
+        steerPromptReferences = validatePromptReferences(merged.promptReferences)
         steerProjectReferences = merged.projectReferences
         steerTaskReferences = merged.taskReferences
         driverText = budgetedHidden ? `${budgetedHidden}\n\nUser message:\n${text}` : text
@@ -1208,7 +1214,7 @@ export class ChatEngineTurnsSendPrompt {
           payload: {
             text,
             attachments,
-            promptReferences: steerPromptReferences,
+            promptReferences: steerRestoreReferences,
             projectReferences: steerProjectReferences,
             taskReferences: steerTaskReferences
           },

@@ -84,6 +84,7 @@ import type {
   EngineeringSpec,
   EngineeringSpecContent,
   HarnessRuntimeRestartResult,
+  HeldSteerPayload,
   ImageDescriptorErrorRequest,
   ImageDescriptorReplyAction,
   PermissionLevel,
@@ -896,7 +897,11 @@ export class ChatEngine {
       mode
     )
   }
-  async discardSteer(projectId: string, threadId: string, userMessageId: string): Promise<void> {
+  async discardSteer(
+    projectId: string,
+    threadId: string,
+    userMessageId: string
+  ): Promise<HeldSteerPayload | null> {
     return this.units['turns-steer'].discardSteer(projectId, threadId, userMessageId)
   }
   async steerPrompt(
