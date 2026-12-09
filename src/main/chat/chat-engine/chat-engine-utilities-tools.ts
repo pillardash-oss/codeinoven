@@ -802,8 +802,18 @@ export class ChatEngineUtilitiesTools {
       for (const part of msg.parts) {
         if (part.type === 'tool') {
           const stamp = sessionToolTimes.get(part.id)
-          if (stamp && (!part.state.time?.start || !part.state.time?.end)) {
+          if (!stamp) continue
+          if (!part.state.time?.start || !part.state.time?.end) {
             part.state.time = { start: stamp.start, end: stamp.end }
+            changed = true
+          }
+          // The label belongs to the call, not to the harness's message: it was
+          // derived at ingest from the agent's own lead-in sentence, which the
+          // provider's part never carries. Copying it here is what keeps a
+          // Codex shell row reading what the agent said it was doing instead of
+          // the bare `Shell` primitive a re-derivation from the command yields.
+          if (stamp.actionLabel && !part.actionLabel) {
+            part.actionLabel = stamp.actionLabel
             changed = true
           }
         }

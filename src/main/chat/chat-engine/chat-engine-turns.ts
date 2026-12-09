@@ -1081,10 +1081,18 @@ export class ChatEngineTurns {
           this.host.state.toolTimes.set(event.sessionId, perSession)
         }
         const existing = perSession.get(part.id)
+        // Kept from the first snapshot that named the call: that label carries
+        // the lead-in sentence the agent wrote, while a settling snapshot may
+        // only restate the command.
+        const actionLabel = existing?.actionLabel ?? part.actionLabel
         const now = Date.now()
         if (part.state.status === 'running' || part.state.status === 'pending') {
-          if (!existing) {
-            perSession.set(part.id, { start: now })
+          if (!existing || (actionLabel && !existing.actionLabel)) {
+            perSession.set(part.id, {
+              start: existing?.start ?? now,
+              ...(existing?.end !== undefined ? { end: existing.end } : {}),
+              ...(actionLabel ? { actionLabel } : {})
+            })
             if (!part.state.time?.start) {
               part.state.time = { ...part.state.time, start: now }
             }
@@ -1092,7 +1100,11 @@ export class ChatEngineTurns {
         } else if (part.state.status === 'completed' || part.state.status === 'error') {
           const start = existing?.start ?? part.state.time?.start ?? now
           const end = now
-          perSession.set(part.id, { start, end })
+          perSession.set(part.id, {
+            start,
+            end,
+            ...(actionLabel ? { actionLabel } : {})
+          })
           part.state.time = { start, end }
           // Steer-undo window: the last in-flight tool of the turn just ended,
           // so any held steer can now reach the harness. A tool that just
