@@ -243,6 +243,18 @@ export class RendererRecoveryStore {
     return this.entryFor(projectId, threadId).text
   }
 
+  /**
+   * The stored composer entry for a thread, or null when it holds none.
+   *
+   * Unlike `entryFor`, this never mints an empty entry: the sidebar reads it
+   * once per thread row to label a draft, and six fresh arrays per row was most
+   * of that cost.
+   */
+  draftEntryFor(projectId: string, threadId: string): ComposerDraftEntry | null {
+    if (!isRecoveryIdentifier(projectId) || !isRecoveryIdentifier(threadId)) return null
+    return this.composerDrafts[recoveryDraftKey(projectId, threadId)] ?? null
+  }
+
   /** Latest composer draft serialized for the DB commit, or null when empty. */
   composerDraftJson(projectId: string, threadId: string): string | null {
     const entry = this.composerDrafts[recoveryDraftKey(projectId, threadId)]

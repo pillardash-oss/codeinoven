@@ -55,6 +55,7 @@ import {
   UTILITY_SEARCH_TOOL_NAME
 } from '../../../lib/gateway-tools'
 import { PRD_DOCUMENT_JSON_SCHEMA } from '../../../lib/prd/prd-validation'
+import { threadTitleSeed } from '../../../lib/thread-title'
 import { deriveTitleFromText } from '../title-generator'
 import { createTurnDispatchTimer } from '../turn-dispatch-timer'
 import { createAutoTitleLauncher } from '../title-generation-policy'
@@ -364,6 +365,12 @@ export class ChatEngineTurnsSendPrompt {
     }
     settings = validateThreadSettings(settings)
     text = validateBoundedString(text, 'Prompt', 0, 200_000)
+    // The fallback title names whatever the message actually carries: its words,
+    // else the attached annotation, else its attachment. Deriving it from the
+    // text alone left every attachment-only thread reading "New Thread".
+    const fallbackTitle = deriveTitleFromText(
+      threadTitleSeed({ text, references: promptReferences, attachments })
+    )
     const ovenThread = await this.host.threadManager.getThread(projectId, threadId)
     const ovenTurn = ovenThread !== null && this.host.state.ovenChat.remote(ovenThread, settings)
     // The thread was still untouched before this turn, which auto-title reads
@@ -449,7 +456,7 @@ export class ChatEngineTurnsSendPrompt {
         !isAssistantSetupThread(ovenThread) &&
         mirrorBeforePrompt.messages.length === 0
       if (shouldAutoTitle) {
-        const fallback = deriveTitleFromText(text)
+        const fallback = fallbackTitle
         if (fallback) {
           await this.host.threadManager.updateThread(projectId, threadId, {
             title: fallback,
@@ -753,7 +760,7 @@ export class ChatEngineTurnsSendPrompt {
     // The fallback is applied immediately. The model-generated title uses a
     // disposable session that starts independently from the main turn.
     if (shouldAutoTitle) {
-      const fallback = deriveTitleFromText(text)
+      const fallback = fallbackTitle
       if (fallback) {
         await this.host.threadManager.updateThread(projectId, threadId, {
           title: fallback,

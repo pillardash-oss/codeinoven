@@ -1,5 +1,6 @@
 import { DEFAULT_THREAD_TITLE } from '$shared/types'
 import { rendererRecovery } from './renderer-recovery.svelte'
+import { threadTitleSeed } from '$shared/thread-title'
 
 /**
  * Draft-derived thread labels.
@@ -7,8 +8,8 @@ import { rendererRecovery } from './renderer-recovery.svelte'
  * A freshly created thread shows the placeholder "New Thread" until its first
  * prompt triggers auto-titling. Drafting feels anonymous when several such
  * threads are open side by side. This module derives a short, human-readable
- * label from the composer draft so the sidebar and app header can show what
- * the user is actually typing instead of a wall of "New Thread" rows.
+ * label from what the composer actually holds, so the sidebar and app header
+ * can show what the user is working on instead of a wall of "New Thread" rows.
  *
  * The label is:
  *  - derived from the live draft (reactive) so it updates as the user types;
@@ -84,9 +85,9 @@ export function draftLabelFromCookie(threadId: string): string | null {
  * A draft arrives one keystroke at a time, and `document.cookie` is a
  * synchronous, origin-wide write: doing it per keystroke is the most expensive
  * thing in a comment box. Nothing on screen reads the cookie while this window
- * types — the sidebar and the header read the live draft, and the cookie is only
+ * types   the sidebar and the header read the live draft, and the cookie is only
  * the fallback for a surface that has no live draft to read (another window
- * after a navigation, or a surface restored after a restart) — so the write is
+ * after a navigation, or a surface restored after a restart)   so the write is
  * coalesced behind the last keystroke of a burst instead of running on each one.
  * The window is deliberately shorter than the comment commit debounce, so the
  * persisted label is never waiting on the database write.
@@ -178,13 +179,16 @@ export function clearDraftLabelCookie(threadId: string): void {
  * The title to render for a thread in the UI.
  *
  * Returns the real title once it has been generated or manually set. Until
- * then it shows the draft-derived label when one exists (live draft text,
- * falling back to the persisted cookie), otherwise the "New Thread" placeholder.
+ * then it shows a label derived from what the composer holds:
  *
- * When the composer is empty but the thread already has a message queued (e.g.
- * scheduled behind another thread via "start after"), the queued message text
- * labels the row just as a draft would, so a brand-new scheduled thread never
- * reads as a blank "New Thread".
+ *  - the draft's own words;
+ *  - an attached annotation, which is the passage or comment the user marked;
+ *  - an attached file or media, which has no words of its own and is named by
+ *    its filename, or as "Attached media" when it has none.
+ *
+ * The same order applies to a message queued while the agent was busy (for
+ * example one scheduled behind another thread via "start after"), so a
+ * brand-new scheduled thread never reads as a blank "New Thread" either.
  *
  * Reads the live draft + queue from the renderer recovery store, so this
  * becomes reactive when called inside a `$derived`.
@@ -196,11 +200,25 @@ export function effectiveThreadTitle(thread: {
 }): string {
   if (thread.title !== DEFAULT_THREAD_TITLE) return thread.title
   const { projectId, id } = thread
-  const draftText = rendererRecovery.draftFor(projectId, id)
-  const draftLabel = deriveDraftLabel(draftText)
+  const draft = rendererRecovery.draftEntryFor(projectId, id)
+  const draftLabel = deriveDraftLabel(
+    threadTitleSeed({
+      text: draft?.text,
+      references: draft?.promptReferences,
+      attachments: draft?.attachments
+    })
+  )
   if (draftLabel) return draftLabel
   const queued = rendererRecovery.queuedMessageFor(projectId, id)
-  const queuedLabel = queued ? deriveDraftLabel(queued.text) : null
-  if (queuedLabel) return queuedLabel
+  if (queued) {
+    const queuedLabel = deriveDraftLabel(
+      threadTitleSeed({
+        text: queued.text,
+        references: queued.promptReferences,
+        attachments: queued.attachments
+      })
+    )
+    if (queuedLabel) return queuedLabel
+  }
   return draftLabelFromCookie(id) ?? thread.title
 }
