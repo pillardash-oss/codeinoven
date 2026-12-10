@@ -202,7 +202,7 @@ maybe('a background command wakes its thread', () => {
       .mockImplementation((event: Parameters<typeof liveEngine.broadcast>[0]) => {
         const detail =
           event.type === 'session.status'
-            ? event.status.state
+            ? `${event.status.state}${event.status.issue ? `:${event.status.issue.message}` : ''}`
             : event.type === 'message.part.updated'
               ? `${event.part.type}:${event.part.type === 'text' ? event.part.text.slice(0, 40) : ''}`
               : ''
@@ -255,11 +255,17 @@ maybe('a background command wakes its thread', () => {
       ).catch(() => false)
       await track()
       if (providerRefused()) {
-        // The free models carry their own quota, and a spent one is not this
-        // suite's subject: waiting it out for three minutes proves nothing.
+        // A refusal before the turn runs is the model's own answer (quota, an
+        // unknown id, a rejected credential), not this suite's subject.
+        const row = await threads.getThread(PROJECT_ID, thread.id)
+        const refusal = broadcasts
+          .filter((entry) => entry.type === 'session.status' && !entry.detail.startsWith('working'))
+          .map((entry) => entry.detail)
+          .join(' | ')
         throw new Error(
-          `the harness refused the turn before it ran (${statuses.join(' → ')}); ` +
-            'the model is out of free usage - rerun later or set OPENCODE_E2E_MODEL'
+          `the harness refused the turn before it ran (${statuses.join(' → ')}): ` +
+            `${(row?.lastError ?? refusal) || 'no error recorded'} - ` +
+            'rerun later or set OPENCODE_E2E_MODEL'
         )
       }
       if (!ended) {
