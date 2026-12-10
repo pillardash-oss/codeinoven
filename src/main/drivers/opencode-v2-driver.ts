@@ -307,7 +307,14 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   ): Promise<void> {
     const previous = this.utilityRuntimes.get(sessionId)
     if ((previous?.id ?? null) === runtime?.id) return
-    if (previous) await this.stopTurnServer(sessionId)
+    // Releasing the turn's runtime at the end of every turn used to stop the
+    // turn server, and with it every shell the turn had backgrounded: the
+    // command died, and the notification opencode had promised the model could
+    // never be delivered. A session still holding background work keeps its
+    // server; the next turn's prepare replaces it anyway, by which time the
+    // job has either finished or already woken the thread.
+    const pinned = this.backgroundJobs.hasOutstanding(sessionId)
+    if (previous && !pinned) await this.stopTurnServer(sessionId)
     if (runtime) this.utilityRuntimes.set(sessionId, runtime)
     else this.utilityRuntimes.delete(sessionId)
     if (previous) await previous.cleanup()
