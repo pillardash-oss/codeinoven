@@ -133,3 +133,24 @@ export function claudeApiRetryKind(
   if (statusCode >= 500) return 'provider_unavailable'
   return classifyProviderIssue('', statusCode)
 }
+
+/**
+ * The CLI's own report that it could not deliver a tool interaction.
+ *
+ * Every permission reply, question answer and tool result travels to Claude
+ * Code on the turn's stdin. When that pipe is already closed the CLI cannot
+ * even ask, so it fails the call it was about to make with
+ * `Tool permission request failed: AbortError: Tool permission stream closed
+ * before response received` and nothing reaches the app first: no card, no
+ * event, only this string inside a tool result. Recognizing it is the only way
+ * to tell that failure apart from a command that legitimately failed, and to
+ * stop treating a dead channel as a fact about the command.
+ */
+export function claudePermissionStreamClosed(output: string | undefined): boolean {
+  if (!output) return false
+  return (
+    output.includes('Tool permission stream closed before response received') ||
+    output.includes('Tool permission request failed: AbortError') ||
+    /(?:^|\s)Stream closed(?:\s|$)/u.test(output)
+  )
+}

@@ -15,6 +15,52 @@ import { record, string, summaryText } from './claude-values'
  */
 export const CLAUDE_ASYNC_AGENT_LAUNCH_MARKER = 'Async agent launched successfully'
 
+/**
+ * How a Bash call's result says the command stopped being work the turn waits
+ * on.
+ *
+ * Two shapes are both real: the model asked for a background run, or the CLI
+ * moved a slow foreground command to the background itself once it passed its
+ * own timeout. Either way the CLI keeps this process alive, wakes it when the
+ * command ends, and every tool approval in that wake travels back on this same
+ * stdin. A turn that ended its input at the next result could not answer the
+ * wake: the commit it tried next came back as "Tool permission stream closed
+ * before response received", which reads as `AbortError: Stream closed`.
+ */
+const CLAUDE_BACKGROUNDED_COMMAND = [
+  /moved to the background \([^)]*ID:\s*([A-Za-z0-9_-]+)\)/u,
+  /Command running in background with ID:\s*([A-Za-z0-9_-]+)/u
+]
+
+/** The CLI's id for a command this tool call handed to the background. */
+export function claudeBackgroundedCommandId(output: string | undefined): string | undefined {
+  if (!output) return undefined
+  for (const pattern of CLAUDE_BACKGROUNDED_COMMAND) {
+    const found = pattern.exec(output)?.[1]
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * The text of a `user` record, whichever shape the transport used.
+ *
+ * The CLI resumes a finished turn by injecting a user message of its own (a
+ * background command or agent reporting back), and the stream sends it either
+ * as a bare string or wrapped in text blocks. Reading both is what lets the
+ * driver tell a self-wake from the tool results it answers inside a turn.
+ */
+export function claudeUserRecordText(entry: Record<string, unknown> | undefined): string {
+  const message = record(entry?.['message'])
+  const content = message?.['content']
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((block) => string(record(block)?.['text']) ?? '')
+    .filter((text) => text.length > 0)
+    .join('\n')
+}
+
 export function toolPart(
   messageId: string,
   callId: string,
