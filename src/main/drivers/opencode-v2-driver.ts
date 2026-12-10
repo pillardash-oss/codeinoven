@@ -50,6 +50,7 @@ import {
 import { discoverOpenCodeV2ProviderCatalogs } from '../opencode-v2/opencode-v2-discovery'
 import { OPENCODE_COMMAND } from '../../lib/opencode-version'
 import { mapOpenCodeV2Commands, openCodeV2ModelVariants } from './opencode-v2/v2-catalog'
+import { OpenCodeV2BackgroundJobs } from './opencode-v2/v2-background-jobs'
 import {
   eventSessionId,
   mapOpenCodeV2Event,
@@ -225,6 +226,15 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private modelVariants = new Map<string, Map<string, Set<string>>>()
   /** Session that owns a pending permission or form request. */
   private pendingRequests = new Map<string, string>()
+  /**
+   * Background work opencode still owes a completion notification for.
+   *
+   * The `serve` process that started a background command is the only thing
+   * that can deliver its completion   opencode resumes the session itself when
+   * the job finishes   so a session holding one must keep its server alive past
+   * the end of its turn. Reaping it is what silently dropped every wake-up.
+   */
+  private backgroundJobs = new OpenCodeV2BackgroundJobs()
 
   /**
    * Idle lifetimes for spawned `serve` processes. A V2 server holds a large
@@ -235,6 +245,14 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private static readonly ISOLATED_SERVER_IDLE_TTL_MS = 5 * 60_000
   private static readonly SHARED_SERVER_IDLE_TTL_MS = 10 * 60_000
   private static readonly IDLE_SWEEP_INTERVAL_MS = 60_000
+  /**
+   * How long a background job may pin its server.
+   *
+   * A long build legitimately runs for a while, but a job whose notification
+   * can never arrive (the app was quit, the command outlived the machine) must
+   * not hold a resident runtime forever.
+   */
+  private static readonly BACKGROUND_JOB_MAX_AGE_MS = 60 * 60_000
   /** Matches ChatEngine.SILENT_WORK_GRACE_MS: a live turn is never reaped. */
   private static readonly SILENT_TURN_GRACE_MS = 30 * 60_000
   /** Entries silent past twice that grace are ghosts (no terminal event). */
@@ -344,6 +362,9 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   }
 
   private async deleteSessionOnHandle(handle: ServerHandle, sessionId: string): Promise<void> {
+    // A deleted session takes its background jobs with it, so nothing keeps
+    // pinning a server on its behalf.
+    this.backgroundJobs.clearSession(sessionId)
     try {
       await handle.client.json(`/api/session/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE'
@@ -690,6 +711,9 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     } catch (error) {
       Logger.dev('OpenCode V2 interrupt failed:', error)
     }
+    // An interrupt ends the work the session was doing, background jobs
+    // included, so nothing is left to wake it and nothing should pin its server.
+    this.backgroundJobs.clearSession(sessionId)
   }
 
   /**
@@ -698,6 +722,9 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
    * is left alone and the turn is interrupted instead.
    */
   async terminate(projectPath: string, sessionId: string): Promise<void> {
+    // The user stopped this session: whatever it had running in the background
+    // stops with it, so nothing is left to wake the thread.
+    this.backgroundJobs.clearSession(sessionId)
     const isolated = this.isolatedServers.get(sessionId)
     if (isolated) {
       this.disposeIsolatedSession(isolated)
@@ -940,6 +967,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.assistantMessages.clear()
     this.toolNames.clear()
     this.stepErrors.clear()
+    this.backgroundJobs.clear()
     this.compactionMessages.clear()
     this.callLabels.clear()
     this.narrations.clear()
@@ -964,6 +992,9 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
     for (const [sessionId, turn] of [...this.turnServers]) {
       if (turn.projectPath !== projectPath) continue
+      // Background work outlives the turn that started it, and this process is
+      // the only one that can deliver its completion.
+      if (this.backgroundJobs.hasOutstanding(sessionId)) continue
       await this.stopTurnServer(sessionId)
     }
     this.stopSharedServerIfIdle()
@@ -1455,7 +1486,16 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
 
   private sweepIdleHandles(): void {
     this.pruneGhostSessions()
+    this.backgroundJobs.prune(OpenCodeV2Driver.BACKGROUND_JOB_MAX_AGE_MS)
     for (const [sessionId, handle] of [...this.turnServers]) {
+      // A session still holding background work keeps its server: that process
+      // is the only one that can deliver the completion notification, and
+      // opencode resumes the session through it. Reaping it dropped the wake-up
+      // and left the thread idle forever after the model ended its turn.
+      if (this.backgroundJobs.hasOutstanding(sessionId)) {
+        this.noteServerTraffic(handle.port)
+        continue
+      }
       if (
         this.isSessionLive(sessionId) ||
         this.idleMs(handle.port) < OpenCodeV2Driver.TURN_SERVER_IDLE_TTL_MS
@@ -1678,7 +1718,33 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       toolNames: this.toolNames.get(sessionId)
     }
     for (const mapped of mapOpenCodeV2Event(event, context)) {
+      if (mapped.type === 'message.part.updated' && sessionId) {
+        this.backgroundJobs.observePart(sessionId, mapped.part)
+      }
       this.emit(this.withCallLabel(mapped, sessionId))
+    }
+
+    // OpenCode resumes a session on its own once the background work that made
+    // the model end its turn finishes. That execution is the wake-up the harness
+    // promised: the jobs it settles stop pinning this session's server, and the
+    // engine hears the wake through the `working` status this event maps to. A
+    // session that was settled therefore starts a turn here, with no prompt of
+    // ours, because the notification is already in the session.
+    if (event.type === 'session.execution.started' && sessionId) {
+      // A session the driver has no live turn for that starts executing is the
+      // harness waking it on its own, and the jobs it was waiting on are the
+      // reason   they are settled, so they stop pinning the server. An execution
+      // inside a turn this app dispatched keeps its jobs: those commands are
+      // still running and their notification has not been delivered yet.
+      if (!this.isSessionLive(sessionId)) {
+        const woke = this.backgroundJobs.executionStarted(sessionId)
+        if (woke) {
+          Logger.info('Background work woke a settled OpenCode V2 session', {
+            sessionId,
+            port: this.turnServers.get(sessionId)?.port
+          })
+        }
+      }
     }
   }
 

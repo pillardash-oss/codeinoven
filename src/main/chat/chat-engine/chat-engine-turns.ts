@@ -32,6 +32,7 @@ import { GLOBAL_BROWSER_PROJECT_ID } from '../../../lib/ipc/browser'
 import { GenerationClock, generatedTokens } from '../../../lib/usage-rate'
 import { ASSISTANT_CWD_DIR, BROWSER_CWD_DIR, CHATS_CWD_DIR } from '../../../lib/project-artifacts'
 import type { AuxiliaryRoute, SessionInfo, CompletedTurnFold } from './chat-engine-types'
+import { isHarnessInitiatedTurn } from './chat-engine-harness-wake'
 import { rawErrorMessage } from './chat-engine-errors'
 import {
   CONTINUATION_REQUEST_PAGE_MESSAGES,
@@ -865,6 +866,29 @@ export class ChatEngineTurns {
     this.host.units['assignment-workers'].observeChildSession(driverId, event)
 
     if (event.type === 'session.status') {
+      // A harness that woke a settled session begins a turn we never prompted
+      // (opencode resumes a session itself when the background work that made
+      // the model end its turn finishes). The turn's bookkeeping has to start
+      // here, or the wake streams into a thread the app believes is finished and
+      // the completion notification lands nowhere.
+      if (
+        eventOwner &&
+        isHarnessInitiatedTurn({
+          event,
+          currentStatus: this.host.sessionStatuses.get(event.sessionId),
+          ephemeral: eventOwner.ephemeral === true,
+          stoppedByUser:
+            this.host.state.userAbortedSessions.has(event.sessionId) ||
+            this.host.state.stoppedAssignmentSessions.has(event.sessionId)
+        })
+      ) {
+        Logger.info('A settled session began work on its own; starting its turn', {
+          sessionId: event.sessionId,
+          threadId: eventOwner.threadId,
+          driverId
+        })
+        this.host.units['turns-sessions'].markSessionWorking(event.sessionId)
+      }
       // A harness that reports the model's capacity refusal as a terminal
       // status has not failed the work: the same session answers when it is
       // asked to continue. Claim it here, before the failure becomes the

@@ -1,0 +1,179 @@
+import type { AgentPart, AgentToolState } from '../../../lib/types'
+
+/**
+ * One background command opencode is still running for a session.
+ *
+ * OpenCode backgrounds a shell call two ways: the model asks for it with
+ * `background: true`, or opencode itself moves a slow foreground command to the
+ * background once it passes its own timeout. Either way the call stops being
+ * work the turn is waiting on   the harness says "you will be resumed
+ * automatically when the command finishes" and ends the turn. The job then
+ * lives in the `opencode serve` process that started it, so that process is the
+ * only thing that can ever deliver the completion notification.
+ */
+export interface OpenCodeV2BackgroundJob {
+  sessionId: string
+  /** opencode's own id for the background command, when the call reported one. */
+  shellId?: string
+  /** The sub-agent task id, for a background delegation rather than a shell. */
+  taskId?: string
+  /** The command or task the job is running, for logs and diagnostics. */
+  detail?: string
+  startedAt: number
+}
+
+/** `Command moved to the background (shell ID: sh_…).` */
+const SHELL_ID = /shell ID:\s*([A-Za-z0-9_-]+)/u
+
+/**
+ * The background work opencode still owes a completion notification for.
+ *
+ * This is not a scheduler: opencode resumes the session itself when a job
+ * finishes. The tracker exists so the server hosting that job is never reaped
+ * between the end of the turn and the notification   reaping it silently drops
+ * the wake-up, which is what left background work unresolved in every thread
+ * that ended waiting on it.
+ */
+export class OpenCodeV2BackgroundJobs {
+  /** sessionId -> job key -> job. */
+  private readonly jobs = new Map<string, Map<string, OpenCodeV2BackgroundJob>>()
+
+  /**
+   * Learn from one mapped part whether it started background work.
+   *
+   * Called for every part snapshot, because the shell id only appears in the
+   * call's output once opencode has moved it to the background.
+   */
+  observePart(sessionId: string, part: AgentPart, now = Date.now()): void {
+    if (!sessionId) return
+    if (part.type === 'tool') {
+      this.observeToolPart(sessionId, part, now)
+      return
+    }
+    if (part.type === 'subagent') {
+      const activity = part.activity
+      if (!activity.background) return
+      const taskId = activity.providerTaskId ?? activity.childSessionId
+      if (!taskId) return
+      if (activity.status === 'running' || activity.status === 'pending') {
+        this.record(sessionId, `task:${taskId}`, {
+          sessionId,
+          taskId,
+          ...(activity.description ? { detail: activity.description } : {}),
+          startedAt: now
+        })
+        return
+      }
+      this.settle(sessionId, `task:${taskId}`)
+    }
+  }
+
+  private observeToolPart(
+    sessionId: string,
+    part: Extract<AgentPart, { type: 'tool' }>,
+    now: number
+  ): void {
+    const state = part.state
+    const output = state.output ?? ''
+    const match = SHELL_ID.exec(output)
+    const shellId = match?.[1] ?? this.reportedShellId(state.metadata)
+    const asked = state.input['background'] === true
+    if (!shellId && !asked) return
+    const callKey = `call:${part.callID}`
+    const key = shellId ? `shell:${shellId}` : callKey
+    // The shell id only appears once opencode has moved the command to the
+    // background, and a snapshot taken before that is keyed by the call. Merge
+    // the two so one command is one job, with the start time and the command
+    // it was first seen with kept.
+    const prior = this.jobs.get(sessionId)?.get(callKey)
+    if (shellId && prior) this.settle(sessionId, callKey)
+    // A backgrounded call settles as soon as it is backgrounded, so the call's
+    // own status never proves the job finished   only opencode's notification
+    // does, and that arrives as a new execution on the session.
+    this.record(sessionId, key, this.jobFor(prior, sessionId, shellId, state, now))
+  }
+
+  private jobFor(
+    prior: OpenCodeV2BackgroundJob | undefined,
+    sessionId: string,
+    shellId: string | undefined,
+    state: AgentToolState,
+    now: number
+  ): OpenCodeV2BackgroundJob {
+    const command = typeof state.input['command'] === 'string' ? state.input['command'] : undefined
+    const detail = command ?? prior?.detail
+    return {
+      sessionId,
+      ...(shellId ? { shellId } : {}),
+      ...(detail ? { detail } : {}),
+      startedAt: prior?.startedAt ?? now
+    }
+  }
+
+  /** A shell id some transport reported in the call's metadata instead of its text. */
+  private reportedShellId(metadata: Record<string, unknown> | undefined): string | undefined {
+    const value = metadata?.['shellID'] ?? metadata?.['shellId']
+    return typeof value === 'string' && value.length > 0 ? value : undefined
+  }
+
+  private record(sessionId: string, key: string, job: OpenCodeV2BackgroundJob): void {
+    const forSession = this.jobs.get(sessionId) ?? new Map<string, OpenCodeV2BackgroundJob>()
+    forSession.set(key, job)
+    this.jobs.set(sessionId, forSession)
+  }
+
+  private settle(sessionId: string, key: string): void {
+    const forSession = this.jobs.get(sessionId)
+    if (!forSession) return
+    forSession.delete(key)
+    if (forSession.size === 0) this.jobs.delete(sessionId)
+  }
+
+  /**
+   * The harness started an execution: whatever was outstanding is what woke it,
+   * so those jobs are settled. Called before the wake is forwarded.
+   */
+  executionStarted(sessionId: string): boolean {
+    const had = this.hasOutstanding(sessionId)
+    this.jobs.delete(sessionId)
+    return had
+  }
+
+  /** Drop a session's jobs: the session was deleted, stopped, or went away. */
+  clearSession(sessionId: string): void {
+    this.jobs.delete(sessionId)
+  }
+
+  clear(): void {
+    this.jobs.clear()
+  }
+
+  hasOutstanding(sessionId: string): boolean {
+    return (this.jobs.get(sessionId)?.size ?? 0) > 0
+  }
+
+  outstanding(sessionId: string): OpenCodeV2BackgroundJob[] {
+    return [...(this.jobs.get(sessionId)?.values() ?? [])]
+  }
+
+  /** Sessions holding background work, so a reaper can spare their servers. */
+  sessionsWithOutstanding(): string[] {
+    return [...this.jobs.keys()]
+  }
+
+  /**
+   * Forget jobs older than `maxAgeMs`.
+   *
+   * A job whose notification never arrives   the app was quit, the server died
+   * anyway, the command outlived the machine   must not pin a session forever.
+   * The bound is generous because a long build legitimately runs for a while.
+   */
+  prune(maxAgeMs: number, now = Date.now()): void {
+    for (const [sessionId, forSession] of [...this.jobs]) {
+      for (const [key, job] of [...forSession]) {
+        if (now - job.startedAt >= maxAgeMs) forSession.delete(key)
+      }
+      if (forSession.size === 0) this.jobs.delete(sessionId)
+    }
+  }
+}
