@@ -1,4 +1,5 @@
 import type { AgentPart, AgentToolState } from '../../../lib/types'
+import type { OpenCodeV2BackgroundReport } from './v2-events'
 import { BackgroundWorkRegistry } from '../background-work'
 
 /**
@@ -30,16 +31,19 @@ const SHELL_ID = /shell ID:\s*([A-Za-z0-9_-]+)/u
 /** `… (shell ID: sh_…). PID: 14255` */
 const SHELL_PID = /\bPID:\s*(\d+)/u
 /**
- * The finished form of the same call, as opencode writes it when it delivers
- * the notification:
+ * The finished form of the same call, as a notification writes it:
  *
+ *     <background-result kind="shell" id="sh_…" state="completed" …>
  *     <shell id="sh_…" state="completed" command="…">output</shell>
  *
  * The envelope carries the id without the `shell ID:` label, so it is read here
  * too: a snapshot that proves the command finished must settle the job rather
- * than record it again.
+ * than record it again. The current server wraps it in `background-result`, and
+ * the older shape is still accepted because a user's own opencode install is
+ * whatever they last updated to.
  */
-const SHELL_ENVELOPE = /<shell\s+id="([A-Za-z0-9_-]+)"\s+state="([a-z]+)"/u
+const SHELL_ENVELOPE =
+  /<(?:shell|background-result)\s[^>]*\bid="([A-Za-z0-9_-]+)"\s+state="([a-z]+)"/u
 
 /**
  * The background work opencode still owes a completion notification for.
@@ -144,13 +148,59 @@ export class OpenCodeV2BackgroundJobs {
   }
 
   /**
-   * The harness started an execution: whatever was outstanding is what woke it,
-   * so those jobs are settled. Called before the wake is forwarded.
+   * Settle the job the harness itself reported as finished.
+   *
+   * The server publishes that completion before it wakes the session, so this is
+   * the exact statement of which job ended, and it is what keeps one finished
+   * command from clearing the jobs still running beside it. The settled job is
+   * returned so the caller can stop listing the pid it reported.
    */
-  executionStarted(sessionId: string): boolean {
-    // The drain is the answer: only a session that owed a report can be woken
-    // by one, so an empty take means this execution started on its own.
-    return this.jobs.take(sessionId).length > 0
+  settleReported(
+    sessionId: string,
+    report: OpenCodeV2BackgroundReport
+  ): OpenCodeV2BackgroundJob | undefined {
+    const keys = [
+      ...(report.shellId === undefined ? [] : [`shell:${report.shellId}`]),
+      ...(report.taskId === undefined ? [] : [`task:${report.taskId}`])
+    ]
+    let settled: OpenCodeV2BackgroundJob | undefined
+    for (const key of keys) {
+      const job = this.jobs.get(sessionId, key)
+      if (!job || !this.jobs.settle(sessionId, key)) continue
+      settled = job
+    }
+    return settled
+  }
+
+  /**
+   * Settle what one harness wake proves, and only that.
+   *
+   * A wake names the session and nothing else, so the proof has to come from the
+   * jobs: one whose reported pid is already gone is finished, and a lone job with
+   * no pid is the job the wake is about, because the server named no process to
+   * check. Everything else is still running and keeps pinning its server   which
+   * is the whole point of not draining the session here.
+   */
+  settleWoken(
+    sessionId: string,
+    isAlive: (pid: number) => boolean
+  ): { settled: OpenCodeV2BackgroundJob[]; live: OpenCodeV2BackgroundJob[] } {
+    const settled: OpenCodeV2BackgroundJob[] = []
+    const survivors: Array<{ key: string; job: OpenCodeV2BackgroundJob }> = []
+    for (const key of this.jobs.keys(sessionId)) {
+      const job = this.jobs.get(sessionId, key)
+      if (!job) continue
+      if (job.pid !== undefined && !isAlive(job.pid)) {
+        if (this.jobs.settle(sessionId, key)) settled.push(job)
+        continue
+      }
+      survivors.push({ key, job })
+    }
+    const lone = survivors.length === 1 ? survivors[0] : undefined
+    if (settled.length === 0 && lone !== undefined && lone.job.pid === undefined) {
+      if (this.jobs.settle(sessionId, lone.key)) settled.push(lone.job)
+    }
+    return { settled, live: this.outstanding(sessionId) }
   }
 
   /** Drop a session's jobs: the session was deleted, stopped, or went away. */

@@ -50,10 +50,11 @@ import {
 import { discoverOpenCodeV2ProviderCatalogs } from '../opencode-v2/opencode-v2-discovery'
 import { OPENCODE_COMMAND } from '../../lib/opencode-version'
 import { mapOpenCodeV2Commands, openCodeV2ModelVariants } from './opencode-v2/v2-catalog'
-import { OpenCodeV2BackgroundJobs } from './opencode-v2/v2-background-jobs'
+import { OpenCodeV2BackgroundWork } from './opencode-v2/v2-background-work'
 import {
   eventSessionId,
   mapOpenCodeV2Event,
+  opencodeBackgroundReport,
   type OpenCodeV2EventContext
 } from './opencode-v2/v2-events'
 import { buildOpenCodeV2FormReply, mapOpenCodeV2PendingForms } from './opencode-v2/v2-forms'
@@ -234,9 +235,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
    * the job finishes   so a session holding one must keep its server alive past
    * the end of its turn. Reaping it is what silently dropped every wake-up.
    */
-  private backgroundJobs = new OpenCodeV2BackgroundJobs()
-  /** Pids already registered as background commands, so one job is one row. */
-  private watchedBackgroundPids = new Set<number>()
+  private backgroundWork = new OpenCodeV2BackgroundWork()
 
   /**
    * Idle lifetimes for spawned `serve` processes. A V2 server holds a large
@@ -315,7 +314,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     // never be delivered. A session still holding background work keeps its
     // server; the next turn's prepare replaces it anyway, by which time the
     // job has either finished or already woken the thread.
-    const pinned = this.backgroundJobs.hasOutstanding(sessionId)
+    const pinned = this.backgroundWork.hasOutstanding(sessionId)
     if (previous && !pinned) await this.stopTurnServer(sessionId)
     if (runtime) this.utilityRuntimes.set(sessionId, runtime)
     else this.utilityRuntimes.delete(sessionId)
@@ -373,8 +372,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private async deleteSessionOnHandle(handle: ServerHandle, sessionId: string): Promise<void> {
     // A deleted session takes its background jobs with it, so nothing keeps
     // pinning a server on its behalf.
-    this.releaseBackgroundCommands(sessionId)
-    this.backgroundJobs.clearSession(sessionId)
+    this.backgroundWork.release(sessionId, this.processObserver)
     try {
       await handle.client.json(`/api/session/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE'
@@ -622,6 +620,15 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       const sessionHandle = this.sessionServer(sessionId)
       return sessionHandle?.process === handle.process || (isShared && !sessionHandle)
     })
+    // A session whose turn already ended owns no `activeSessions` entry, but its
+    // background job still lives in this server: the job is the only thing that
+    // could ever deliver its wake, and the wake died with the process. Those
+    // sessions are found through the jobs themselves, not through the turn.
+    const settledOwners = this.backgroundWork.sessions().filter((sessionId) => {
+      if (ownedSessions.includes(sessionId)) return false
+      const sessionHandle = this.sessionServer(sessionId)
+      return sessionHandle?.process === handle.process || (isShared && !sessionHandle)
+    })
     const issue = openCodeV2Issue(reason, 'The OpenCode V2 server stopped unexpectedly', {
       retryable: false
     })
@@ -635,6 +642,12 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       if (this.isolatedServers.get(sessionId)?.process === handle.process) {
         this.isolatedServers.delete(sessionId)
       }
+      this.backgroundWork.release(sessionId, this.processObserver)
+    }
+    for (const sessionId of settledOwners) {
+      // Nothing to fail: the thread is already idle. The job is simply gone, and
+      // its row must go with it so the window stops reporting work nobody runs.
+      this.backgroundWork.release(sessionId, this.processObserver)
     }
     if (handle.process.exitCode === null && handle.process.signalCode === null) {
       handle.process.kill()
@@ -723,8 +736,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
     // An interrupt ends the work the session was doing, background jobs
     // included, so nothing is left to wake it and nothing should pin its server.
-    this.releaseBackgroundCommands(sessionId)
-    this.backgroundJobs.clearSession(sessionId)
+    this.backgroundWork.release(sessionId, this.processObserver)
   }
 
   /**
@@ -735,8 +747,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   async terminate(projectPath: string, sessionId: string): Promise<void> {
     // The user stopped this session: whatever it had running in the background
     // stops with it, so nothing is left to wake the thread.
-    this.releaseBackgroundCommands(sessionId)
-    this.backgroundJobs.clearSession(sessionId)
+    this.backgroundWork.release(sessionId, this.processObserver)
     const isolated = this.isolatedServers.get(sessionId)
     if (isolated) {
       this.disposeIsolatedSession(isolated)
@@ -979,8 +990,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.assistantMessages.clear()
     this.toolNames.clear()
     this.stepErrors.clear()
-    this.backgroundJobs.clear()
-    this.watchedBackgroundPids.clear()
+    this.backgroundWork.clear()
     this.compactionMessages.clear()
     this.callLabels.clear()
     this.narrations.clear()
@@ -1007,7 +1017,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       if (turn.projectPath !== projectPath) continue
       // Background work outlives the turn that started it, and this process is
       // the only one that can deliver its completion.
-      if (this.backgroundJobs.hasOutstanding(sessionId)) continue
+      if (this.backgroundWork.hasOutstanding(sessionId)) continue
       await this.stopTurnServer(sessionId)
     }
     this.stopSharedServerIfIdle()
@@ -1497,48 +1507,15 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.idleSweepTimer.unref?.()
   }
 
-  /**
-   * Register every background command this session is running with the app's
-   * process tracker.
-   *
-   * A backgrounded command outlives its turn: without a row here, the thread
-   * reads as finished while a build is still running, and the Processes panel
-   * has nothing to show. The row is not stoppable from the app, because the
-   * harness owns the job and its completion is what wakes the thread.
-   */
-  /** Stop reporting a session's background commands (stopped, deleted, settled). */
-  private releaseBackgroundCommands(sessionId: string): void {
-    for (const job of this.backgroundJobs.outstanding(sessionId)) {
-      if (job.pid === undefined) continue
-      this.watchedBackgroundPids.delete(job.pid)
-      this.processObserver?.unwatchProcess?.(job.pid)
-    }
-  }
-
-  private watchBackgroundCommands(sessionId: string, projectPath: string | undefined): void {
-    if (!this.processObserver || !projectPath) return
-    for (const job of this.backgroundJobs.outstanding(sessionId)) {
-      if (job.pid === undefined || this.watchedBackgroundPids.has(job.pid)) continue
-      this.watchedBackgroundPids.add(job.pid)
-      this.processObserver.watchProcess(
-        sessionId,
-        job.pid,
-        job.detail ?? 'background command',
-        projectPath,
-        'background-command'
-      )
-    }
-  }
-
   private sweepIdleHandles(): void {
     this.pruneGhostSessions()
-    this.backgroundJobs.prune(OpenCodeV2Driver.BACKGROUND_JOB_MAX_AGE_MS)
+    this.backgroundWork.prune(OpenCodeV2Driver.BACKGROUND_JOB_MAX_AGE_MS)
     for (const [sessionId, handle] of [...this.turnServers]) {
       // A session still holding background work keeps its server: that process
       // is the only one that can deliver the completion notification, and
       // opencode resumes the session through it. Reaping it dropped the wake-up
       // and left the thread idle forever after the model ended its turn.
-      if (this.backgroundJobs.hasOutstanding(sessionId)) {
+      if (this.backgroundWork.hasOutstanding(sessionId)) {
         this.noteServerTraffic(handle.port)
         continue
       }
@@ -1756,6 +1733,15 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       return
     }
 
+    // The server publishes a background job's completion itself, as a synthetic
+    // message that names the job, before it wakes the session. That report is
+    // the only exact statement of which job ended, so it settles that one and
+    // leaves the commands still running beside it alone.
+    const finishedBackgroundJob = opencodeBackgroundReport(event)
+    if (finishedBackgroundJob && sessionId) {
+      this.backgroundWork.settleReported(sessionId, finishedBackgroundJob, this.processObserver)
+    }
+
     const context: OpenCodeV2EventContext = {
       ...(assistantMessageId ? { assistantMessageId } : {}),
       ...(sessionId && this.compactionMessages.has(sessionId)
@@ -1765,38 +1751,28 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
     for (const mapped of mapOpenCodeV2Event(event, context)) {
       if (mapped.type === 'message.part.updated' && sessionId) {
-        this.backgroundJobs.observePart(sessionId, mapped.part)
-        this.watchBackgroundCommands(sessionId, this.activeSessions.get(sessionId))
+        this.backgroundWork.observePart(sessionId, mapped.part)
+        this.backgroundWork.watch(
+          sessionId,
+          this.activeSessions.get(sessionId),
+          this.processObserver
+        )
       }
       this.emit(this.withCallLabel(mapped, sessionId))
     }
 
     // OpenCode resumes a session on its own once the background work that made
-    // the model end its turn finishes. That execution is the wake-up the harness
-    // promised: the jobs it settles stop pinning this session's server, and the
-    // engine hears the wake through the `working` status this event maps to. A
-    // session that was settled therefore starts a turn here, with no prompt of
-    // ours, because the notification is already in the session.
+    // the model end its turn finishes. The engine hears the wake through the
+    // `working` status this event maps to, and a session that was settled starts
+    // a turn here with no prompt of ours, because the notification is already in
+    // the session. What the wake proves is only that *a* job ended, so the
+    // tracker settles just the jobs that are provably done; one still running
+    // keeps its row and keeps pinning the server it needs for its own wake.
     if (event.type === 'session.execution.started' && sessionId) {
-      // A session the driver has no live turn for that starts executing is the
-      // harness waking it on its own, and the jobs it was waiting on are the
-      // reason   they are settled, so they stop pinning the server. An execution
-      // inside a turn this app dispatched keeps its jobs: those commands are
-      // still running and their notification has not been delivered yet.
+      // An execution inside a turn this app dispatched is not a wake: those
+      // commands are still running and their notification has not arrived yet.
       if (!this.isSessionLive(sessionId)) {
-        const settled = this.backgroundJobs.outstanding(sessionId)
-        const woke = this.backgroundJobs.executionStarted(sessionId)
-        if (woke) {
-          // The commands finished (that is what woke the session), so they must
-          // leave the app's process list without waiting for a scan to notice.
-          for (const job of settled) {
-            if (job.pid !== undefined) this.processObserver?.unwatchProcess?.(job.pid)
-          }
-          Logger.info('Background work woke a settled OpenCode V2 session', {
-            sessionId,
-            port: this.turnServers.get(sessionId)?.port
-          })
-        }
+        this.backgroundWork.wake(sessionId, this.processObserver)
       }
     }
   }

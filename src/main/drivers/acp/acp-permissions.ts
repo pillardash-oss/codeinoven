@@ -18,7 +18,17 @@ const WEB_TOOL_TITLE = /\b(?:web|internet|http|url|browse|search|fetch|download|
 /** One `session/request_permission` awaiting the user's decision. */
 export interface AcpPendingPermission {
   requestId: string
+  /** The session the agent asked on: its own id, which may be a child session. */
   sessionId: string
+  /**
+   * The session the app's turn runs on, when the request came from a session the
+   * agent created for a delegated agent.
+   *
+   * `session/cancel` names the session the turn is running on, so cancelling by
+   * that id has to find a card raised under the child's id too, or the agent
+   * waits on a decision nothing will ever settle.
+   */
+  ownerSessionId?: string
   options: readonly AcpPermissionOption[]
   settle: (response: AcpRequestPermissionResponse) => void
 }
@@ -153,7 +163,10 @@ export class AcpPermissionRegistry {
    * Register a new request. The returned decision resolves when the user's reply
    * arrives, so the agent's request stays blocked on the protocol until then.
    */
-  open(params: AcpRequestPermissionParams): {
+  open(
+    params: AcpRequestPermissionParams,
+    ownerSessionId?: string
+  ): {
     requestId: string
     request: PermissionRequest
     decision: Promise<AcpRequestPermissionResponse>
@@ -170,6 +183,9 @@ export class AcpPermissionRegistry {
       this.pending.set(requestId, {
         requestId,
         sessionId: params.sessionId,
+        ...(ownerSessionId === undefined || ownerSessionId === params.sessionId
+          ? {}
+          : { ownerSessionId }),
         options,
         settle: resolve
       })
@@ -199,7 +215,7 @@ export class AcpPermissionRegistry {
   /** Cancel one session's pending requests; the spec requires it on `session/cancel`. */
   cancelSession(acpSessionId: string): void {
     for (const [requestId, entry] of this.pending) {
-      if (entry.sessionId !== acpSessionId) continue
+      if (entry.sessionId !== acpSessionId && entry.ownerSessionId !== acpSessionId) continue
       entry.settle({ outcome: { outcome: 'cancelled' } })
       this.pending.delete(requestId)
     }

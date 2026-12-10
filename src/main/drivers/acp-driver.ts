@@ -207,7 +207,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     const transport = new AcpTransport(projectPath, {
       resolveConfig: () => this.store.get(this.id),
       notification: (method, params) => this.handleNotification(method, params),
-      request: (method, params) => this.handleAgentRequest(method, params),
+      request: (method, params) => this.handleAgentRequest(projectPath, method, params),
       exit: (info) => this.handleAgentExit(projectPath, info),
       ...(this.clientVersion ? { clientVersion: this.clientVersion } : {})
     })
@@ -255,24 +255,49 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   }
 
   /** One agent request. Permission cards are the only thing we implement. */
-  private async handleAgentRequest(method: string, params: unknown): Promise<unknown> {
-    if (method === 'session/request_permission') return this.requestPermission(params)
+  private async handleAgentRequest(
+    projectPath: string,
+    method: string,
+    params: unknown
+  ): Promise<unknown> {
+    if (method === 'session/request_permission') return this.requestPermission(projectPath, params)
     // fs/* and terminal/* are advertised as unsupported, so an agent that asks
     // anyway gets a protocol-level refusal instead of silent machine access.
     throw new Error(`The ACP request "${method}" is not supported by ${APP_NAME}`)
   }
 
-  private requestPermission(params: unknown): Promise<unknown> {
+  private requestPermission(projectPath: string, params: unknown): Promise<unknown> {
     const record = acpRecord(params)
     const acpSessionId = acpString(record?.['sessionId'])
     if (!record || !acpSessionId) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
-    const session = this.sessionForAcpId(acpSessionId)
+    // The agent may ask on a session it created for a delegated agent, which this
+    // app never bound. Cancelling there left that agent blocked on a card nobody
+    // was ever shown, so the card is raised on the session whose turn is running
+    // on this project. The pending entry keeps the agent's own session id for the
+    // reply, and records the owning one so `session/cancel` still settles it.
+    const session = this.sessionForAcpId(acpSessionId) ?? this.sessionOwingLiveTurn(projectPath)
     if (!session) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
     const { request, decision } = this.permissions.open(
-      record as unknown as AcpRequestPermissionParams
+      record as unknown as AcpRequestPermissionParams,
+      this.bindings.get(session.id)?.acpSessionId
     )
     this.emit({ type: 'permission.asked', sessionId: session.id, permission: request })
     return decision
+  }
+
+  /**
+   * The app session running a turn on this project.
+   *
+   * An ACP agent process hosts every session in its project, so a request that
+   * names an unbound session still belongs to whichever turn this app has
+   * running there. That is the one a person can answer.
+   */
+  private sessionOwingLiveTurn(projectPath: string): PersistentCliSession | null {
+    for (const [sessionId, binding] of this.bindings) {
+      if (binding.projectPath !== projectPath || !this.activeTurns.has(sessionId)) continue
+      return this.sessionCache.get(sessionId) ?? null
+    }
+    return null
   }
 
   private handleAgentExit(

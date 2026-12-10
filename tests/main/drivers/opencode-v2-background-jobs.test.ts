@@ -27,6 +27,12 @@ function shellPart(input: {
   }
 }
 
+const FIRST =
+  'Command moved to the background (shell ID: sh_first). PID: 11\n' +
+  'Output is streaming to: /Users/x/.local/share/opencode/shell/aa/sh_first.out'
+const SECOND =
+  'Command moved to the background (shell ID: sh_second). PID: 22\n' +
+  'Output is streaming to: /Users/x/.local/share/opencode/shell/aa/sh_second.out'
 const MOVED =
   'Command moved to the background (shell ID: sh_25e5e465c001PgsLonNMzE0aLQ). PID: 14255\n' +
   'Output is streaming to: /Users/x/.local/share/opencode/shell/aa/sh_25e5e465c001.out'
@@ -101,14 +107,95 @@ describe('OpenCode V2 background jobs', () => {
     expect(jobs.hasOutstanding('ses_1')).toBe(false)
   })
 
-  it('treats the harness starting an execution as settling the jobs that woke it', () => {
+  it('settles the one job the server reported finished, and keeps its neighbours', () => {
     const jobs = new OpenCodeV2BackgroundJobs()
-    jobs.observePart('ses_1', shellPart({ status: 'completed', output: MOVED }), 1_000)
+    jobs.observePart(
+      'ses_1',
+      shellPart({ callID: 'call_1', status: 'completed', output: FIRST }),
+      1_000
+    )
+    jobs.observePart(
+      'ses_1',
+      shellPart({ callID: 'call_2', status: 'completed', output: SECOND }),
+      2_000
+    )
+    expect(jobs.outstanding('ses_1')).toHaveLength(2)
 
-    expect(jobs.executionStarted('ses_1')).toBe(true)
+    // The completion the server publishes names the job it belongs to. Clearing
+    // the whole session here instead dropped the job still running beside it,
+    // which unpinned its server and killed the command whose wake was pending.
+    const settled = jobs.settleReported('ses_1', { shellId: 'sh_first', state: 'completed' })
+
+    expect(settled?.shellId).toBe('sh_first')
+    expect(jobs.outstanding('ses_1')).toEqual([
+      expect.objectContaining({ shellId: 'sh_second', pid: 22 })
+    ])
+  })
+
+  it('settles a background delegation by the child session the report names', () => {
+    const jobs = new OpenCodeV2BackgroundJobs()
+    jobs.observePart(
+      'ses_1',
+      {
+        type: 'subagent',
+        id: 'msg_1:call_1',
+        messageID: 'msg_1',
+        callID: 'call_1',
+        activity: {
+          status: 'running',
+          agent: 'scout',
+          description: 'Scout the composer',
+          background: true,
+          providerTaskId: 'child_1'
+        }
+      },
+      1_000
+    )
+
+    expect(jobs.settleReported('ses_1', { taskId: 'child_1' })?.taskId).toBe('child_1')
     expect(jobs.hasOutstanding('ses_1')).toBe(false)
-    // A settled session that starts work for no known job is not a wake.
-    expect(jobs.executionStarted('ses_1')).toBe(false)
+    // A report for a job this session never had settles nothing.
+    expect(jobs.settleReported('ses_1', { shellId: 'sh_unknown' })).toBeUndefined()
+  })
+
+  it('settles only what a wake can prove, and keeps a command that still runs', () => {
+    const jobs = new OpenCodeV2BackgroundJobs()
+    jobs.observePart(
+      'ses_1',
+      shellPart({ callID: 'call_1', status: 'completed', output: FIRST }),
+      1_000
+    )
+    jobs.observePart(
+      'ses_1',
+      shellPart({ callID: 'call_2', status: 'completed', output: SECOND }),
+      2_000
+    )
+
+    // The wake names the session, not the job, so the proof has to come from the
+    // processes: only the job whose pid is gone is finished.
+    const woken = jobs.settleWoken('ses_1', (pid) => pid === 22)
+
+    expect(woken.settled.map((job) => job.shellId)).toEqual(['sh_first'])
+    expect(woken.live.map((job) => job.shellId)).toEqual(['sh_second'])
+    expect(jobs.outstanding('ses_1')).toHaveLength(1)
+  })
+
+  it('settles a lone job that names no pid, because the wake is all the proof there is', () => {
+    const jobs = new OpenCodeV2BackgroundJobs()
+    // Older opencode builds print no `PID:` line, so nothing can be checked.
+    jobs.observePart(
+      'ses_1',
+      shellPart({
+        status: 'completed',
+        output: 'Command moved to the background (shell ID: sh_old).'
+      }),
+      1_000
+    )
+
+    const woken = jobs.settleWoken('ses_1', () => true)
+
+    expect(woken.settled.map((job) => job.shellId)).toEqual(['sh_old'])
+    expect(jobs.hasOutstanding('ses_1')).toBe(false)
   })
 
   it('tracks a background delegation by its task id and settles it with its card', () => {
