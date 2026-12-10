@@ -154,3 +154,32 @@ describe('OpenCode V2 background jobs', () => {
     expect(jobs.sessionsWithOutstanding()).toEqual([])
   })
 })
+
+describe('OpenCode V2 background jobs   the notification itself', () => {
+  // The real shape opencode delivers, for the same shell id it backgrounded.
+  const FINISHED =
+    '<shell id="sh_25e5e465c001PgsLonNMzE0aLQ" state="completed" ' +
+    'command="sleep 12; echo PROBE-BACKGROUND-DONE">\nPROBE-BACKGROUND-DONE\n</shell>'
+
+  it('settles the job when the same call carries the finished envelope', () => {
+    const jobs = new OpenCodeV2BackgroundJobs()
+    jobs.observePart('ses_1', shellPart({ status: 'completed', output: MOVED }), 1_000)
+    expect(jobs.hasOutstanding('ses_1')).toBe(true)
+
+    // The wake delivers the result on the call that started it, with the same
+    // `background: true` input, so recording it again would pin the server for
+    // an hour after the notification already arrived.
+    const finished = shellPart({ status: 'completed', output: FINISHED })
+    if (finished.type !== 'tool') throw new Error('expected a tool part')
+    finished.state.input['background'] = true
+    jobs.observePart('ses_1', finished, 2_000)
+
+    expect(jobs.hasOutstanding('ses_1')).toBe(false)
+  })
+
+  it('does not start a job from a finished envelope it never saw start', () => {
+    const jobs = new OpenCodeV2BackgroundJobs()
+    jobs.observePart('ses_1', shellPart({ status: 'completed', output: FINISHED }), 1_000)
+    expect(jobs.hasOutstanding('ses_1')).toBe(false)
+  })
+})

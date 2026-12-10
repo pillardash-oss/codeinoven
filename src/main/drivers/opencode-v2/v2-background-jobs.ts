@@ -24,6 +24,17 @@ export interface OpenCodeV2BackgroundJob {
 
 /** `Command moved to the background (shell ID: sh_…).` */
 const SHELL_ID = /shell ID:\s*([A-Za-z0-9_-]+)/u
+/**
+ * The finished form of the same call, as opencode writes it when it delivers
+ * the notification:
+ *
+ *     <shell id="sh_…" state="completed" command="…">output</shell>
+ *
+ * The envelope carries the id without the `shell ID:` label, so it is read here
+ * too: a snapshot that proves the command finished must settle the job rather
+ * than record it again.
+ */
+const SHELL_ENVELOPE = /<shell\s+id="([A-Za-z0-9_-]+)"\s+state="([a-z]+)"/u
 
 /**
  * The background work opencode still owes a completion notification for.
@@ -76,7 +87,16 @@ export class OpenCodeV2BackgroundJobs {
     const state = part.state
     const output = state.output ?? ''
     const match = SHELL_ID.exec(output)
-    const shellId = match?.[1] ?? this.reportedShellId(state.metadata)
+    const envelope = SHELL_ENVELOPE.exec(output)
+    const shellId = match?.[1] ?? envelope?.[1] ?? this.reportedShellId(state.metadata)
+    // A snapshot whose envelope states an outcome is the notification itself:
+    // the command finished, so this job is settled, never started.
+    const finishedState = envelope?.[2]
+    if (shellId && finishedState !== undefined && finishedState !== 'running') {
+      this.settle(sessionId, `shell:${shellId}`)
+      this.settle(sessionId, `call:${part.callID}`)
+      return
+    }
     const asked = state.input['background'] === true
     if (!shellId && !asked) return
     const callKey = `call:${part.callID}`
