@@ -132,6 +132,26 @@
   }
 
   /**
+   * Close the panel, ending the take it owns first.
+   *
+   * The microphone is app-owned and outlives this panel: closing the surface
+   * while it records would leave a live take with no button on screen to stop
+   * it. Cancel means "close without sending", so the take is thrown away with
+   * the draft around it, and only when it is this panel's own: a recording
+   * started in a thread behind the panel belongs to that surface and is left
+   * alone.
+   */
+  function close(): void {
+    const speech = speechController.state
+    const ownsTake =
+      speech.state === 'starting' || speech.state === 'recording' || speech.state === 'stopping'
+    if (ownsTake && speechController.isActiveTarget(SPEECH_TARGET_ID)) {
+      void speechController.cancel()
+    }
+    donListening.close()
+  }
+
+  /**
    * Hand the composed text to Don's thread as a user turn, then close.
    *
    * A send targets a thread by project and id, and Don's thread is not in the
@@ -149,7 +169,7 @@
     try {
       await sendThreadMessageHeadless(ASSISTANT_SPACE_ID, threadId, { text })
       value = ''
-      donListening.close()
+      close()
     } catch (cause) {
       logRendererError('Could not send this message to Don.', cause)
       // The draft stays: a failed send is not a reason to lose what was dictated.
@@ -201,7 +221,7 @@
   {minimized}
   closable
   onMinimize={() => (minimized = true)}
-  onClose={() => donListening.close()}
+  onClose={close}
   storageKey={STORAGE_KEY}
   layer="top"
   recordingTargets={() => [SPEECH_TARGET_ID]}
@@ -261,7 +281,7 @@
       class="px-3 py-1.5 text-xs text-muted transition-colors hover:bg-elevated hover:text-foreground"
       data-modal-dismiss
       title="Close without sending"
-      onclick={() => donListening.close()}
+      onclick={close}
     >
       Cancel
     </button>
