@@ -74,11 +74,27 @@ interface HarnessRoot {
   command: string
   cwd: string
   startedAt: number
+  /** Set when this root is a command a harness backgrounded, not the harness. */
+  role?: 'background-command'
 }
 
 interface TrackedProcess extends AgentRunningProcess {
   sessionId: string
   cwd: string | null
+}
+
+/**
+ * Announce a changed process set to the windows.
+ *
+ * A tracker notification must never be able to fail the tracking itself, and a
+ * main process with no window (a test, a headless boot) has nobody to tell.
+ */
+function announceProcessChange(owner: { projectId: string; threadId: string }): void {
+  try {
+    broadcastAgentProcessesChanged(owner.projectId, owner.threadId)
+  } catch (error) {
+    Logger.dev('Agent process change could not be announced:', error)
+  }
 }
 
 interface ProcessOwnership {
@@ -294,7 +310,8 @@ export class AgentProcessService implements AgentProcessObserver {
     sessionId: string | undefined,
     pid: number | undefined,
     command: string,
-    cwd: string
+    cwd: string,
+    role?: 'background-command'
   ): void {
     if (!pid || pid <= 0) return
     const scope = sessionId ?? APP_SCOPE
@@ -303,8 +320,37 @@ export class AgentProcessService implements AgentProcessObserver {
       sessionRoots = new Map()
       this.roots.set(scope, sessionRoots)
     }
-    sessionRoots.set(pid, { pid, command, cwd, startedAt: Date.now() })
+    sessionRoots.set(pid, { pid, command, cwd, startedAt: Date.now(), ...(role ? { role } : {}) })
     this.journal?.register(pid, command, cwd)
+    // The window learns about a new process the moment it is watched, not on its
+    // next scan: a background command that outlives its turn is only visible
+    // because this row exists while the thread sits idle.
+    const owner = this.owners.get(scope)
+    if (owner) announceProcessChange(owner)
+  }
+
+  /**
+   * Stop reporting a watched pid, for a command that finished on its own.
+   *
+   * A harness that backgrounds work knows when the job is settled (opencode says
+   * so when it wakes the session), and a settled job must not stay listed as
+   * running until the next process scan happens to notice the pid died.
+   */
+  unwatchProcess(pid: number): void {
+    let changed = false
+    for (const [scope, sessionRoots] of [...this.roots]) {
+      if (!sessionRoots.delete(pid)) continue
+      changed = true
+      if (sessionRoots.size === 0) this.roots.delete(scope)
+      const owner = this.owners.get(scope)
+      if (owner) announceProcessChange(owner)
+    }
+    for (const [sessionId, processes] of [...this.tracked]) {
+      if (!processes.delete(pid)) continue
+      changed = true
+      if (processes.size === 0) this.tracked.delete(sessionId)
+    }
+    if (changed) this.journal?.unregister(pid)
   }
 
   async list(projectId: string, threadId: string, refresh = true): Promise<AgentRunningProcess[]> {
@@ -314,13 +360,15 @@ export class AgentProcessService implements AgentProcessObserver {
       if (owner.projectId !== projectId || owner.threadId !== threadId) continue
       for (const process of this.tracked.get(sessionId)?.values() ?? []) {
         if (!unique.has(process.pid)) {
+          const root = this.roots.get(sessionId)?.get(process.pid)
           unique.set(process.pid, {
             pid: process.pid,
             parentPid: process.parentPid,
             command: process.command,
             startedAt: process.startedAt,
             scope: 'thread',
-            cwd: process.cwd
+            cwd: process.cwd,
+            ...(root?.role ? { role: root.role } : {})
           })
         }
       }
@@ -396,6 +444,7 @@ export class AgentProcessService implements AgentProcessObserver {
           projectId: owner.projectId,
           threadId: owner.threadId,
           ports: portsByPid.get(root.pid) ?? [],
+          ...(root.role ? { role: root.role } : {}),
           ...resourcesFor(root.pid)
         })
       }

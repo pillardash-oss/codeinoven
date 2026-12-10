@@ -750,7 +750,24 @@ export class ChatEnginePermissions {
     sourceDriver?: HarnessDriver
   ): Promise<void> {
     const { sessionId, permission: request } = event
-    const info = this.host.sessionRegistry.get(sessionId)
+    // A harness may ask on a session it created for a delegated agent instead of
+    // on the thread's own session. Those child ids are known here (the owner was
+    // recorded when the sub-agent part appeared), so the card still lands on the
+    // thread a person can answer it from. The request keeps the id the driver
+    // gave it: the reply is addressed with that id, never with the parent's,
+    // because a driver that routes by session (opencode does) would otherwise
+    // answer to the wrong session and leave the child blocked forever.
+    const childOwner = this.host.state.childSessionOwners.get(sessionId)
+    const info =
+      this.host.sessionRegistry.get(sessionId) ??
+      (childOwner === undefined
+        ? undefined
+        : (this.host.sessionRegistry.get(childOwner.parentSessionId ?? '') ??
+          [...this.host.sessionRegistry.values()].find(
+            (candidate) =>
+              candidate.projectId === childOwner.projectId &&
+              candidate.threadId === childOwner.threadId
+          )))
     const level = info?.permissionLevel ?? 'auto_review'
     if (!info) {
       Logger.error('Permission request has no registered session:', request.id)

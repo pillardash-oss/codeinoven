@@ -91,3 +91,20 @@ export function startedAtFromElapsed(elapsed: string, capturedAt: number): numbe
   const age = (((days ?? 0) * 24 + (hours ?? 0)) * 60 + (minutes ?? 0)) * 60 + (seconds ?? 0)
   return capturedAt - age * 1_000
 }
+
+/**
+ * Whether a pid still belongs to a running process.
+ *
+ * A permission failure means the process exists but belongs to someone else, so
+ * it is alive for every purpose this app has: it must never be treated as gone
+ * and reaped. Only "no such process" counts as gone.
+ */
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}

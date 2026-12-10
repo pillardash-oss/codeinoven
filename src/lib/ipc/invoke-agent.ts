@@ -22,6 +22,7 @@ import type {
   EngineeringSpec,
   EngineeringSpecContent,
   HeartbeatConfig,
+  HeldSteerPayload,
   ImageDescriptorErrorRequest,
   ImageDescriptorReplyAction,
   PendingAgentQuestionRequest,
@@ -538,7 +539,7 @@ export const invokeAgentContract = {
   >,
   'agent:discardSteer': {} as Contract<
     [projectId: string, threadId: string, messageId: string],
-    void
+    HeldSteerPayload | null
   >,
   'attachment:saveText': {} as Contract<
     [scope: AttachmentStorageScope, text: string, existingPath?: string],

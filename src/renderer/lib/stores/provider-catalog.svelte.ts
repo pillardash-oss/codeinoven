@@ -17,11 +17,11 @@ import { harnessAccountCache } from '$lib/stores/harness-accounts'
  * and then force-hydrated in the background so live harness data replaces the
  * snapshot before the picker is ever opened. Pickers consume `cached()` — the
  * sole consumer — instantly; `refresh()` reuses fresh copies within a TTL and
- * revalidates when the copy is stale or a previous attempt failed. Failures
- * keep the stale entry and are retried in the background with backoff, and a
- * background staleness sweep re-hydrates caches on their own once they outlive
- * the TTL — the picker is never the first contact with the harnesses. Any
- * number of concurrent refreshes for the same project share one request.
+ * revalidates when the copy is stale or a previous attempt failed. Nothing here
+ * probes on a timer: harnesses are contacted only when a user opens a picker,
+ * asks for a refresh, or lands on a project with nothing cached. Failures keep
+ * the stale entry until the next such request. Any number of concurrent
+ * refreshes for the same project share one request.
  *
  * A synchronous localStorage mirror of each project's last-known catalog is
  * also kept so the model picker and context meter render the selected model
@@ -37,10 +37,6 @@ const CATALOG_FRESH_TTL_MS = 24 * 60 * 60 * 1000
  * revalidation — keeping the visible list from going stale for long sessions.
  */
 const CATALOG_PICKER_TTL_MS = 5 * 60 * 1000
-/** Base backoff for background retries of a failed hydration (doubles per try). */
-const RETRY_BASE_DELAY_MS = 20 * 1000
-/** Cap for the exponential retry backoff. */
-const RETRY_MAX_DELAY_MS = 5 * 60 * 1000
 /** Minimum pause before a picker-open revalidation can re-probe a failing harness. */
 const RETRY_MIN_INTERVAL_MS = 20 * 1000
 /**
@@ -82,7 +78,6 @@ class ProviderCatalogStore {
   /** When the last hydration attempt for a project failed. */
   private failedAt = new Map<string, number>()
   /** Consecutive failed attempts per project, for exponential backoff. */
-  private retryAttempts = new Map<string, number>()
   private inflight = new Map<string, Promise<ProviderCatalog[]>>()
   private contextReads = new Map<string, Promise<void>>()
   private contextReadAt = new Map<string, number>()
@@ -97,17 +92,12 @@ class ProviderCatalogStore {
    *  refresh, so a repeated explicit refresh shares it instead of repeating the
    *  network pass. */
   private upstreamRefreshes = new Set<string>()
-  private retryTimer: ReturnType<typeof setTimeout> | null = null
-  private retrySweeping = false
   /** Projects waiting for the coalesced re-warm an invalidation scheduled. */
   private readonly rewarmPending = new Set<string>()
   private rewarmTimer: ReturnType<typeof setTimeout> | null = null
   /** Bumped by every invalidation, so a probe that started before it cannot
    *  write an answer the invalidation already rejected. */
   private invalidationEpoch = 0
-  /** Timer for the background staleness sweep (re-hydrates stale caches alone). */
-  private stalenessTimer: ReturnType<typeof setTimeout> | null = null
-  private stalenessSweeping = false
 
   constructor() {
     // Seed from the last-known catalog mirror so a thread's selected model and
@@ -126,9 +116,7 @@ class ProviderCatalogStore {
         this.knownProjects.add(event.projectId)
         this.refreshedAt.set(event.projectId, Date.now())
         this.failedAt.delete(event.projectId)
-        this.retryAttempts.delete(event.projectId)
         this.persistMirror()
-        this.scheduleStalenessSweep()
       }
     })
   }
@@ -167,8 +155,8 @@ class ProviderCatalogStore {
             this.refreshedAt.delete(projectId)
           }
         } catch {
-          // Snapshot unavailable — leave the cache empty; the eager warm
-          // refresh below populates it.
+          // Snapshot unavailable — leave the cache empty; the first picker
+          // open populates it.
         }
       })
     )
@@ -181,8 +169,6 @@ class ProviderCatalogStore {
       // over a driver probe. Concurrent projects share one main-side discovery.
       for (const projectId of targets) void this.refresh(projectId, true)
     }
-    // Re-arm the staleness sweep so caches never outlive their TTL silently.
-    this.scheduleStalenessSweep()
   }
 
   /** Seed the cache synchronously from the last-known catalog mirror. */
@@ -396,14 +382,14 @@ class ProviderCatalogStore {
    */
   private revalidateInBackground(projectId: string): void {
     void this.refresh(projectId, true).catch(() => {
-      // probe() already records the failure and schedules retries.
+      // probe() already records the failure.
     })
   }
 
   /**
    * One driver-probing round-trip. Success replaces the cache and clears the
-   * failure state; failure records the timestamp and schedules a background
-   * retry so a transient start-up hiccup recovers without user action.
+   * failure state; failure records the timestamp so the next request backs off
+   * for RETRY_MIN_INTERVAL_MS before probing again.
    */
   private async probe(projectId: string, refreshModelCatalogs = false): Promise<void> {
     const epoch = this.invalidationEpoch
@@ -430,94 +416,11 @@ class ProviderCatalogStore {
       this.knownProjects.add(projectId)
       this.refreshedAt.set(projectId, Date.now())
       this.failedAt.delete(projectId)
-      this.retryAttempts.delete(projectId)
       this.persistMirror()
-      this.scheduleStalenessSweep()
     } catch {
+      // Recorded, never retried on a timer: the next picker open or explicit
+      // refresh re-probes once RETRY_MIN_INTERVAL_MS has passed.
       this.failedAt.set(projectId, Date.now())
-      this.scheduleRetrySweep()
-    }
-  }
-
-  /**
-   * Retry every project whose last hydration failed, once the exponential
-   * backoff for each elapses. Re-arms itself until nothing is left failing.
-   */
-  private scheduleRetrySweep(): void {
-    if (this.retryTimer !== null || this.retrySweeping) return
-    const failed = [...this.failedAt.keys()]
-    if (failed.length === 0) return
-    const nextDue = Math.min(
-      ...failed.map((projectId) => {
-        const lastFailed = this.failedAt.get(projectId) ?? 0
-        const attempts = this.retryAttempts.get(projectId) ?? 0
-        return lastFailed + Math.min(RETRY_BASE_DELAY_MS * 2 ** attempts, RETRY_MAX_DELAY_MS)
-      })
-    )
-    const delay = Math.max(0, nextDue - Date.now())
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null
-      void this.runRetrySweep()
-    }, delay)
-  }
-
-  private async runRetrySweep(): Promise<void> {
-    if (this.retrySweeping) return
-    this.retrySweeping = true
-    try {
-      const targets = [...this.failedAt.keys()]
-      for (const projectId of targets) {
-        const attempts = (this.retryAttempts.get(projectId) ?? 0) + 1
-        this.retryAttempts.set(projectId, attempts)
-      }
-      await Promise.all(targets.map((projectId) => this.refresh(projectId, true)))
-    } finally {
-      this.retrySweeping = false
-      // Re-arm for any project that failed again on this round.
-      this.scheduleRetrySweep()
-    }
-  }
-
-  /**
-   * Re-hydrate a project's catalog on its own once its cache outlives the
-   * freshness window, so the model list is already fresh the next time the
-   * picker opens — no user action required. Arms the timer to the earliest
-   * future expiry (new entries always expire later than any currently armed
-   * due, so no rescheduling is needed while a timer is pending) and re-arms
-   * after each sweep. A failed probe falls through to the failure-retry sweep,
-   * and an already-stale entry that stays stale is left for that backoff path
-   * rather than looping here.
-   */
-  private scheduleStalenessSweep(): void {
-    if (this.stalenessTimer !== null || this.stalenessSweeping) return
-    const now = Date.now()
-    let nextDue: number | null = null
-    for (const fetchedAt of this.refreshedAt.values()) {
-      const due = fetchedAt + CATALOG_FRESH_TTL_MS
-      if (due > now && (nextDue === null || due < nextDue)) nextDue = due
-    }
-    if (nextDue === null) return
-    this.stalenessTimer = setTimeout(() => {
-      this.stalenessTimer = null
-      void this.runStalenessSweep()
-    }, nextDue - now)
-  }
-
-  private async runStalenessSweep(): Promise<void> {
-    if (this.stalenessSweeping) return
-    this.stalenessSweeping = true
-    try {
-      const stale = [...this.refreshedAt.keys()].filter((projectId) => {
-        const fetchedAt = this.refreshedAt.get(projectId) ?? 0
-        return Date.now() - fetchedAt >= CATALOG_FRESH_TTL_MS
-      })
-      if (stale.length > 0) {
-        await Promise.all(stale.map((projectId) => this.refresh(projectId, true)))
-      }
-    } finally {
-      this.stalenessSweeping = false
-      // Re-arm for the next expiry.
-      this.scheduleStalenessSweep()
     }
   }
 
@@ -526,13 +429,16 @@ class ProviderCatalogStore {
    *
    * Called from a surface that is about to render models   the picker on mount,
    * the project switch   so the list is already populated when the user opens
-   * it. Reuses a copy inside the picker window and never throws: a failure is
-   * recorded for the retry sweep exactly like a probe the picker asked for.
+   * it. Probes only a project with nothing cached and never throws.
    */
   warm(projectId: string): void {
     // Register the project before its first probe lands, so an invalidation
     // that arrives mid-probe still knows to re-warm it.
     this.knownProjects.add(projectId)
+    // A mount or a project switch is not a request for fresh models: anything
+    // already cached is served as is, and only an empty project probes once.
+    // Revalidation belongs to the picker opening, never to a component mounting.
+    if (this.cache.has(projectId)) return
     void this.refresh(projectId).catch(() => undefined)
   }
 
@@ -553,7 +459,6 @@ class ProviderCatalogStore {
     this.invalidationEpoch++
     this.refreshedAt.clear()
     this.failedAt.clear()
-    this.retryAttempts.clear()
     this.unionParts = null
     this.scheduleRewarm()
   }

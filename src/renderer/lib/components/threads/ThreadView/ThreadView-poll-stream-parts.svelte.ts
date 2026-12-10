@@ -7,10 +7,13 @@ import { threadTraceCache } from '$lib/stores/thread-trace-cache.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { isTodoToolPart, todoSnapshotMatchesTurn } from '$lib/agent-todos'
 import { WORKING_TRACE_PAGE_SIZE, COMPLETED_TURN_PAGE_SIZE } from '$shared/types'
+import { markAttachmentFilenames } from '$lib/annotation-composite'
+import { responseReferencesState } from '$lib/stores/response-references.svelte'
 import type {
   AgentMessage,
   AgentPart,
   PromptAttachment,
+  PromptReference,
   TurnStreamPartsChange,
   TurnStreamPartsPage,
   TurnStreamCompletedTurn
@@ -41,6 +44,27 @@ import {
 import { isThreadBusyStatus } from '$shared/thread-status-policy'
 import type { ThreadView } from './ThreadView-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
+
+/**
+ * Drop the annotated pictures a message row already holds.
+ *
+ * A mark's picture is composed at send time and named after the source picture
+ * and moment, so the copy the row carries is always one send old. The references
+ * are what the next send draws the picture from, so keeping the old copy would
+ * deliver the same picture twice, and the marks' text without the picture they
+ * were drawn on. Without references there is nothing to regenerate, so the row's
+ * files are kept as they are.
+ */
+function withoutRegeneratedMarks(
+  attachments: PromptAttachment[],
+  references: readonly PromptReference[]
+): PromptAttachment[] {
+  const regenerated = new Set(markAttachmentFilenames(references))
+  if (regenerated.size === 0) return attachments
+  return attachments.filter(
+    (attachment) => attachment.filename === undefined || !regenerated.has(attachment.filename)
+  )
+}
 /** One concern of the ThreadView board. */
 export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   constructor(root: ThreadView) {
@@ -604,34 +628,50 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
 
   /** Undo a steered message that is still held before harness delivery. The
    *  steer never reached the agent, so the session continues untouched; on
-   *  threads the text returns to the composer queue for editing/resending. */
+   *  threads the whole request returns to the composer queue for editing and
+   *  resending. */
   async undoHeldSteer(msg: AgentMessage): Promise<void> {
     try {
-      await threadMessages.discardSteer(
+      const recalled = await threadMessages.discardSteer(
         this.root.handleAgentEvent.thread.projectId,
         this.conversationId,
         msg.id
       )
       // Threads only: put the undone steer back into the FIFO composer queue
-      // so the text and attachments are not lost   the user can edit and
+      // so the text, files and annotations are not lost   the user can edit and
       // resend. Temporary chats just drop the message.
       if (this.conversationId !== this.root.handleAgentEvent.thread.id) return
-      const text = msg.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('\n\n')
-      const attachments: PromptAttachment[] = msg.parts
-        .filter((part) => part.type === 'file')
-        .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename }))
+      const references = recalled?.promptReferences ?? msg.references ?? []
+      const { text, attachments } = recalled
+        ? { text: recalled.text, attachments: recalled.attachments }
+        : {
+            text: msg.parts
+              .filter((part) => part.type === 'text')
+              .map((part) => part.text)
+              .join('\n\n'),
+            // A mark's annotated picture is composed at send time, so a copy the
+            // message row already holds is regenerated from the references on
+            // the next send.
+            attachments: withoutRegeneratedMarks(
+              msg.parts
+                .filter((part) => part.type === 'file')
+                .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename })),
+              references
+            )
+          }
       rendererRecovery.setQueuedMessage(
         this.root.handleAgentEvent.thread.projectId,
         this.root.handleAgentEvent.thread.id,
         {
           text,
           attachments,
-          promptReferences: [],
-          projectReferences: [],
-          taskReferences: [],
+          // The annotations the steer carried are part of the request, not
+          // decoration on the bubble: a recalled steer that came back without
+          // them asked the agent a different question, and the edit that follows
+          // had nothing left to resend.
+          promptReferences: references,
+          projectReferences: recalled?.projectReferences ?? msg.projectReferences ?? [],
+          taskReferences: recalled?.taskReferences ?? [],
           startAfterThreads: []
         }
       )
@@ -654,31 +694,38 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    */
   async recallUnsentMessage(msg: AgentMessage): Promise<void> {
     const projectId = this.root.handleAgentEvent.thread.projectId
+    const threadId = this.root.handleAgentEvent.thread.id
     const conversationId = this.conversationId
     const text = msg.parts
       .filter((part) => part.type === 'text')
       .map((part) => part.text)
       .join('\n\n')
-    const attachments: PromptAttachment[] = msg.parts
-      .filter((part) => part.type === 'file')
-      .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename }))
+    const references = msg.references ?? []
+    const attachments = withoutRegeneratedMarks(
+      msg.parts
+        .filter((part) => part.type === 'file')
+        .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename })),
+      references
+    )
     try {
       // Temporary side chats own no durable thread: their row is dropped and the
       // words go back to the composer of the thread the user is looking at.
-      if (conversationId === this.root.handleAgentEvent.thread.id) {
-        threadMessages.removeUnsentMessage(projectId, conversationId, msg.id)
-      } else {
-        threadMessages.removeUnsentMessage(projectId, conversationId, msg.id)
-      }
+      threadMessages.removeUnsentMessage(projectId, conversationId, msg.id)
       rendererRecovery.setDraft(
         projectId,
-        this.root.handleAgentEvent.thread.id,
+        threadId,
         text,
         attachments,
+        msg.projectReferences ?? [],
         [],
-        []
+        // A failed send keeps its optimistic row, so its annotations are still
+        // the original ones, anchors included. They come back with the words
+        // instead of leaving the next send without the request they were part of.
+        references
       )
       rendererRecovery.persistQueuedNow()
+      responseReferencesState.setForThread(projectId, threadId, references)
+      this.root.steerQueuedMessage.scheduleResponseHighlightRestore(references)
       this.root.currentWorkingTraceAttribution.composerRestoreKey += 1
       this.root.handleAgentEvent.errorMessage = ''
     } catch (error) {

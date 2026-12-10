@@ -1,29 +1,11 @@
-import type {
-  PromptAssignmentTaskReference,
-  PromptAttachment,
-  PromptProjectReference,
-  PromptReference
-} from '../../../lib/types'
+import type { HeldSteerPayload } from '../../../lib/types'
 
 /**
- * What the user put into a steer, as far as the undo window has to remember it.
- *
- * A held steer has not reached the harness yet, so its words, files and
- * references are still the user's to change. A second steer arriving while one
- * is held folds into it rather than replacing it, and this payload is what the
- * surviving message carries afterwards.
+ * `HeldSteerPayload` lives in the shared types because a recall hands it back
+ * over IPC: the engine stores exactly this shape and returns it unchanged when
+ * the user takes a held steer back into the composer queue.
  */
-export interface HeldSteerPayload {
-  /** The words the user typed, exactly as the conversation shows them. */
-  text: string
-  /** The words the harness receives, when they differ from what is shown (a
-   *  side chat's shortened label). Absent means `text` is both. */
-  promptText?: string
-  attachments: PromptAttachment[]
-  promptReferences: PromptReference[]
-  projectReferences: PromptProjectReference[]
-  taskReferences: PromptAssignmentTaskReference[]
-}
+export type { HeldSteerPayload } from '../../../lib/types'
 
 /** The separator between two steered messages folded into one. */
 const HELD_STEER_JOIN = '\n'
@@ -64,7 +46,10 @@ export function mergeHeldSteerPayload(
 ): HeldSteerPayload {
   return {
     text: mergeHeldSteerText(previous.text, next.text),
-    promptText: mergeHeldSteerText(previous.promptText ?? previous.text, next.promptText ?? next.text),
+    promptText: mergeHeldSteerText(
+      previous.promptText ?? previous.text,
+      next.promptText ?? next.text
+    ),
     attachments: dedupeBy([...previous.attachments, ...next.attachments], (attachment) =>
       attachment.filename ? `${attachment.url}\n${attachment.filename}` : attachment.url
     ),

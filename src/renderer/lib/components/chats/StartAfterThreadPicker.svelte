@@ -6,6 +6,7 @@
   import { isOrchestrationChildThread } from '$shared/types'
   import { invoke } from '$lib/ipc.svelte'
   import { isThreadLiveWorking, statusBadgeForThread } from '$lib/thread-status-badge'
+  import { effectiveThreadTitle } from '$lib/stores/draft-label'
   import type { ActionDefinition, ActionSelection } from '$lib/actions'
 
   interface Props {
@@ -80,9 +81,12 @@
     threads.map((thread) => {
       const liveWorking = isLiveWorking(thread)
       const status = statusBadgeForThread(thread, liveWorking)
+      // A fresh thread with a draft or a queued message reads by that label,
+      // the same title the sidebar shows, instead of "New Thread".
+      const title = effectiveThreadTitle(thread)
       return {
         id: `start-after:${thread.id}`,
-        title: thread.title,
+        title,
         description: stageLabel(thread),
         category: 'thread',
         source: {
@@ -92,7 +96,14 @@
         },
         icon: liveWorking ? CioChat : CioClock,
         ...(status ? { status } : {}),
-        keywords: [stageLabel(thread), 'working', 'attention', 'start after'],
+        keywords: [
+          stageLabel(thread),
+          thread.title,
+          ...(title !== thread.title ? [title] : []),
+          'working',
+          'attention',
+          'start after'
+        ],
         disabledReason: selectedIds.includes(thread.id) ? 'Already selected' : undefined
       }
     })

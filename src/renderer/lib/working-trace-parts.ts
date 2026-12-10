@@ -206,6 +206,23 @@ export function traceChainMarkers(chain: TraceChain): TraceChainMarkers {
 }
 
 /**
+ * Whether a chain's reported text is drawn as prose in the trace body.
+ *
+ * Never while its turn is still working. The text an agent writes mid-run is a
+ * report on work in flight: drawing it put a finished-looking answer under a
+ * step list whose clock was still counting (a long analysis paragraph sat below
+ * the live steps, reading as the reply to a turn that had not replied yet). A
+ * running turn's newest words belong to the folded trace's writing line, and its
+ * answer belongs to the transcript, which draws it when the turn hands over.
+ *
+ * A settled chain keeps its text: there the prose is what the steps produced, and
+ * it is the reader's own fold that decides whether the steps above it are open.
+ */
+export function traceChainShowsOutput(input: { chain: TraceChain; busy: boolean }): boolean {
+  return input.chain.output !== null && !input.busy
+}
+
+/**
  * The wall-clock span an entire trace occupied: the earliest start to the
  * latest end across every entry it holds. This is what the trace header shows
  * as the turn's total duration, so it reads the same whether the work arrived

@@ -365,6 +365,30 @@ export interface PromptAssignmentTaskReference {
   threadId?: string
 }
 
+/**
+ * What a steered message carried, held by the engine between the user typing it
+ * and the harness taking it.
+ *
+ * While a steer is held the user can recall it: the row leaves the transcript
+ * and its request goes back to the composer queue. The payload is what makes
+ * that recall lossless. It is the message as the user handed it over, so the
+ * words, files, references and assignments come back exactly as they were
+ * attached. References keep their renderer anchors (the message range a comment
+ * was written on, a mark's points, an element's selector), because an annotation
+ * that came back as bare text would no longer be the annotation the user made.
+ */
+export interface HeldSteerPayload {
+  /** The words the conversation shows. */
+  text: string
+  /** The words the harness receives, when they differ from what is shown (a
+   *  side chat's shortened label). Absent means `text` is both. */
+  promptText?: string
+  attachments: PromptAttachment[]
+  promptReferences: PromptReference[]
+  projectReferences: PromptProjectReference[]
+  taskReferences: PromptAssignmentTaskReference[]
+}
+
 /** Project context shown in the composer before the first message of a thread. */
 export interface ComposerProject {
   name: string
