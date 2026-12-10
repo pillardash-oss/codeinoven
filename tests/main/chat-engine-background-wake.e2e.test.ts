@@ -202,7 +202,7 @@ maybe('a background command wakes its thread', () => {
       .mockImplementation((event: Parameters<typeof liveEngine.broadcast>[0]) => {
         const detail =
           event.type === 'session.status'
-            ? `${event.status.state}${event.status.issue ? `:${event.status.issue.message}` : ''}`
+            ? `${event.status.state}${'issue' in event.status ? `:${event.status.issue.message}` : ''}`
             : event.type === 'message.part.updated'
               ? `${event.part.type}:${event.part.type === 'text' ? event.part.text.slice(0, 40) : ''}`
               : ''

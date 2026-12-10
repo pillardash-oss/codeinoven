@@ -34,8 +34,7 @@ import type {
   PromptReference,
   SpecActionIntent,
   UserMessagePresentation,
-  ThreadSettings,
-  Thread
+  ThreadSettings
 } from '../../../lib/types'
 import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID, isAssistantSetupThread } from '../../../lib/types'
 import {
@@ -74,7 +73,7 @@ import type {
   QueuedCoordinatorHandoff
 } from './chat-engine-types'
 import { rawErrorDetail, rawErrorMessage } from './chat-engine-errors'
-import { ovenPiRuntime, ovenPiTurnApplies } from '../../ovens/oven-pi-runtime'
+import { ovenPiRuntime } from '../../ovens/oven-pi-runtime'
 import { withoutTransportParts } from './chat-engine-message-merge'
 import { mergeHeldSteerPayload } from './chat-engine-held-steer-merge'
 import { formatProjectReferenceContext } from './chat-engine-message-text'
@@ -115,6 +114,8 @@ import {
   validateUserMessagePresentation
 } from './chat-engine-pure'
 import type { ChatEngine } from '../chat-engine'
+import { ChatEngineTurnsSendPromptOven } from './chat-engine-turns-send-prompt/chat-engine-turns-send-prompt-oven'
+import { ChatEngineTurnsSendPromptFailure } from './chat-engine-turns-send-prompt/chat-engine-turns-send-prompt-failure'
 
 /** ChatEngine turns-send-prompt: one concern, moved verbatim from the composition root. */
 export class ChatEngineTurnsSendPrompt {
@@ -124,92 +125,15 @@ export class ChatEngineTurnsSendPrompt {
    * starts, whichever origin asked for the turn.
    */
   private readonly runScopeGate: RunScopeGate
+  /** Oven binding: the checkout a pi turn runs in on the Oven it is pinned to. */
+  private readonly oven: ChatEngineTurnsSendPromptOven
+  /** Failure settling: a dispatch that threw before its own handlers could run. */
+  private readonly failure: ChatEngineTurnsSendPromptFailure
 
   constructor(private readonly host: ChatEngine) {
     this.runScopeGate = new RunScopeGate(host.scopeRoots)
-  }
-
-  /**
-   * Prepare one pi turn on the Oven its thread is pinned to, and route its
-   * session there.
-   *
-   * Returns the checkout the turn runs in, or null when the turn is not a pi
-   * turn on an Oven and the one-shot Oven path owns it instead. Everything the
-   * Oven has to put in place first (harness, git, clone, account) is the same
-   * preparation the one-shot path performs, so the two cannot drift; the session
-   * is created before that work starts so the steps it publishes reach the
-   * thread's working trace.
-   */
-  private async bindOvenPiTurn(thread: Thread, settings: ThreadSettings): Promise<string | null> {
-    const runtime = ovenPiRuntime()
-    if (!runtime || !ovenPiTurnApplies(settings, true)) return null
-    const ovenId = settings.ovenId
-    if (!ovenId) return null
-    const account = await this.host.state.accountRegistry.resolveForProvider(
-      settings.harnessId,
-      settings.providerId,
-      settings.accountId
-    )
-    const sessionId = await this.host.ensureSession(thread.projectId, thread.id, 'pi')
-    const startedAt = Date.now()
-    this.host.registerSession(
-      sessionId,
-      thread.projectId,
-      thread.id,
-      thread.settings?.ovenPath ?? '',
-      settings.permissionLevel,
-      'pi'
-    )
-    // Reading the Oven's own state is the first round trip, and it happens
-    // before any preparation step exists to report. Say what the turn is doing
-    // now rather than leaving the trace empty until that answer arrives.
-    const ovenLabel = await this.host.state.ovenChat.nameFor(ovenId)
-    this.host.units['turns-sessions'].publishWorkingNote(sessionId, `Preparing ${ovenLabel}…`)
-    const prepared = await this.host.state.ovenChat.prepareForTurn(thread, settings, {
-      sessionId,
-      startedAt,
-      account,
-      ovenLabel
-    })
-    // The session id was minted here, but this turn runs the harness there: bind
-    // the record to the Oven's checkout, or the next request rejects a live
-    // session as unavailable.
-    await runtime.driver?.adoptSessionPath(prepared.root, sessionId, thread.title)
-    // Re-register with the root this turn actually runs in. `ovenPath` is only
-    // known once that root is resolved, and on a chat's first turn it is still
-    // empty, so the registry described the session as working in this app's own
-    // folder. The file-access policy reads its workspace from that record, which
-    // made every command inside the real workspace look like it reached outside
-    // it and asked for approval.
-    this.host.registerSession(
-      sessionId,
-      thread.projectId,
-      thread.id,
-      prepared.root,
-      settings.permissionLevel,
-      'pi'
-    )
-    // The route is what makes this session's `sendPrompt` start its process on
-    // the Oven, and the storage is what makes every handoff file this turn
-    // publishes land beside that process instead of on this machine.
-    await runtime.bind({
-      sessionId,
-      ovenId,
-      prepared,
-      config: () => this.host.storage.getConfig()
-    })
-    // Say on the session record itself which thread it belongs to. The record
-    // already carries the Oven's own pi session id and survives a restart, so
-    // stamping the thread is what lets the app find this conversation again from
-    // the thread alone   after a harness switch, or when the thread's session
-    // column is no longer the only key it can trust.
-    try {
-      await runtime.driver?.tagSessionThread?.(prepared.root, sessionId, thread.id)
-    } catch (error) {
-      // Best effort: an untagged record only costs relocation, never this turn.
-      Logger.dev('Oven session thread tagging failed:', error)
-    }
-    return prepared.root
+    this.oven = new ChatEngineTurnsSendPromptOven(host)
+    this.failure = new ChatEngineTurnsSendPromptFailure(host)
   }
 
   /** Send a prompt to the agent (non-blocking; the reply streams over events). */
@@ -260,62 +184,8 @@ export class ChatEngineTurnsSendPrompt {
         deliverAsNewTurn
       )
     } catch (error) {
-      await this.settleFailedDispatch(projectId, threadId, error)
+      await this.failure.settleFailedDispatch(projectId, threadId, error)
       throw error
-    }
-  }
-
-  /**
-   * End a turn that failed before its own failure handler could run.
-   *
-   * A dispatch marks the thread `executing` and persists the user's message
-   * before it composes utilities, history and the prompt. Everything in that
-   * window used to sit outside the turn's failure contract, so a throw there
-   * (an Oven's capability host that would not start, a secret the vault could
-   * not resolve, a probe that timed out) left the row saying Executing for ever,
-   * with the message persisted, no reply, no error, and nothing to retry from.
-   * The turn's own handlers still own every failure they can catch; this only
-   * settles a row that is still marked as working after the throw has already
-   * escaped them, which is exactly the state nothing else repairs.
-   */
-  private async settleFailedDispatch(
-    projectId: string,
-    threadId: string,
-    error: unknown
-  ): Promise<void> {
-    try {
-      const thread = await this.host.threadManager.getThread(projectId, threadId)
-      if (!thread || (thread.status !== 'planning' && thread.status !== 'executing')) return
-      const message = rawErrorMessage(error)
-      Logger.info('A turn failed before its harness was dispatched', {
-        projectId,
-        threadId,
-        status: thread.status,
-        error: message
-      })
-      await this.host.units['utilities'].cleanupTurnUtilities(thread.sessionId ?? '')
-      await this.host.threadManager.setStatus(projectId, threadId, 'failed', {
-        read: false,
-        error: message,
-        errorDetail: rawErrorDetail(error)
-      })
-      await this.host.units['thread-lifecycle'].broadcastThreadSessionError(
-        projectId,
-        threadId,
-        thread.sessionId ?? '',
-        this.host.units['providers-accounts'].fallbackProviderIssue(
-          thread.sessionHarnessId ?? (thread.settings?.harnessId || DEFAULT_HARNESS),
-          message,
-          rawErrorDetail(error)
-        )
-      )
-    } catch (settleError) {
-      // Settling must never mask the failure the caller is about to report.
-      Logger.error('A failed turn could not be settled on its thread', {
-        projectId,
-        threadId,
-        error: settleError instanceof Error ? settleError.message : String(settleError)
-      })
     }
   }
 
@@ -400,7 +270,7 @@ export class ChatEngineTurnsSendPrompt {
     // other harness, and every local thread, takes exactly the path it always
     // has (`null` here means the one-shot Oven path below owns the turn).
     const ovenPiRoot =
-      ovenTurn && ovenThread ? await this.bindOvenPiTurn(ovenThread, settings) : null
+      ovenTurn && ovenThread ? await this.oven.bindOvenPiTurn(ovenThread, settings) : null
     // Binding resolved the checkout and recorded it on the thread. This turn's
     // settings still name the empty path the renderer sent, and the settings
     // write below refuses an Oven change while the thread is busy, so a first

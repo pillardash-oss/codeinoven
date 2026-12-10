@@ -99,7 +99,7 @@ if (typeof globalThis.ResizeObserver !== 'function') {
 
 const mounted: ReturnType<typeof mount>[] = []
 
-function renderMenu(component: typeof SelectionActionMenu | typeof TextSelectionContextMenu) {
+function renderMenu(component: typeof TextSelectionContextMenu) {
   const target = document.createElement('div')
   document.body.append(target)
   const instance = mount(component, { target, props: {} })
