@@ -16,6 +16,7 @@
   import CardNotice from '../../shared/CardNotice.svelte'
   import { cardArrive, dismissSlide } from '../../shared/card-motion'
   import AgentTodoCard from '../AgentTodoCard.svelte'
+  import ThreadViewBackgroundWorkChip from './ThreadViewBackgroundWorkChip.svelte'
   import { loadCachedPanelModule } from '$lib/lazy-panel'
   import { queuedResourceWait } from '$lib/stores/queued-resource-wait.svelte'
   import AgentQuestionCard from '../DeferredAgentQuestionCard.svelte'
@@ -220,6 +221,10 @@
     </button>
   {/if}
   <div class="flex min-w-0 flex-col">
+    <!-- Work the harness is still running after this thread's turn ended. It
+         sits directly above the composer because that is where the reader looks
+         to know whether the thread is finished or waiting on something. -->
+    <ThreadViewBackgroundWorkChip count={workspaceState.backgroundCommandCount} />
     <!-- A failed Assignment draft stays on the thread that asked for it: the
          retry continues the draft's own session, and the model can be changed
          here before retrying. -->

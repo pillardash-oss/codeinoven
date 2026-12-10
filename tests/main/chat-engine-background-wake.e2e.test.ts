@@ -192,6 +192,24 @@ maybe('a background command wakes its thread', () => {
       settings
     })
 
+    // What the window is told, recorded as the engine emits it: the running
+    // spinner and the live trace are fed only by these.
+    const broadcasts: Array<{ type: string; detail: string }> = []
+    const liveEngine = engine
+    const originalBroadcast = liveEngine.broadcast.bind(liveEngine)
+    const broadcastSpy = vi
+      .spyOn(liveEngine, 'broadcast')
+      .mockImplementation((event: Parameters<typeof liveEngine.broadcast>[0]) => {
+        const detail =
+          event.type === 'session.status'
+            ? event.status.state
+            : event.type === 'message.part.updated'
+              ? `${event.part.type}:${event.part.type === 'text' ? event.part.text.slice(0, 40) : ''}`
+              : ''
+        broadcasts.push({ type: event.type, detail })
+        originalBroadcast(event)
+      })
+
     const startedAt = Date.now()
     const at = (): string => `+${Math.round((Date.now() - startedAt) / 100) / 10}s`
     /** Thread status trail: `status@+1.2s`, one entry per change. */
@@ -202,6 +220,9 @@ maybe('a background command wakes its thread', () => {
       if (statuses.at(-1)?.split('@')[0] !== status) statuses.push(`${status}@${at()}`)
     }
     const completions = (): number => statuses.filter((s) => s.startsWith('completed')).length
+    /** True when the thread parked instead of running, which a spent quota does. */
+    const providerRefused = (): boolean =>
+      statuses.some((entry) => entry.startsWith('working-paused') || entry.startsWith('failed'))
 
     const instruction =
       'Use the shell tool with the `background: true` argument to run exactly: ' +
@@ -214,6 +235,7 @@ maybe('a background command wakes its thread', () => {
     // retried: the assertion is about what the app does once a job exists.
     let woke = false
     let backgrounded = false
+    let backgroundRows: Awaited<ReturnType<typeof engine.listProcesses>> = []
     for (let attempt = 1; attempt <= 3 && !woke; attempt += 1) {
       const completionsBefore = completions()
       const text =
@@ -227,11 +249,19 @@ maybe('a background command wakes its thread', () => {
         `turn ${attempt} to end`,
         async () => {
           await track()
-          return completions() > completionsBefore
+          return completions() > completionsBefore || providerRefused()
         },
         180_000
       ).catch(() => false)
       await track()
+      if (providerRefused()) {
+        // The free models carry their own quota, and a spent one is not this
+        // suite's subject: waiting it out for three minutes proves nothing.
+        throw new Error(
+          `the harness refused the turn before it ran (${statuses.join(' → ')}); ` +
+            'the model is out of free usage - rerun later or set OPENCODE_E2E_MODEL'
+        )
+      }
       if (!ended) {
         // eslint-disable-next-line no-console
         console.log(`attempt ${attempt}: turn did not end`, statuses.join(' → '))
@@ -239,6 +269,16 @@ maybe('a background command wakes its thread', () => {
       }
 
       backgrounded = readJobs().some((job) => job.includes('running'))
+      // The window's process list is where the thread chip and the Processes
+      // panel read from: a running background command has to be in it.
+      const running = await engine.listProcesses(PROJECT_ID, thread.id)
+      backgroundRows = running.filter((process) => process.role === 'background-command')
+      // eslint-disable-next-line no-console
+      console.log(
+        `attempt ${attempt}: process rows ${JSON.stringify(
+          running.map((process) => `${process.role ?? 'harness'}:${process.pid}`)
+        )}`
+      )
       // eslint-disable-next-line no-console
       console.log(
         `attempt ${attempt}: statuses ${statuses.join(' → ')}, jobs ` +
@@ -264,6 +304,10 @@ maybe('a background command wakes its thread', () => {
     // eslint-disable-next-line no-console
     console.log('final statuses:', statuses.join(' → '))
     expect(backgrounded).toBe(true)
+    // The app knew the command was running before it ever finished, which is
+    // what the chip above the composer and the Processes row are drawn from.
+    expect(backgroundRows.length).toBeGreaterThan(0)
+    expect(backgroundRows[0]?.command.length ?? 0).toBeGreaterThan(0)
     expect(statuses.some((entry) => entry.startsWith('executing'))).toBe(true)
     expect(woke).toBe(true)
 
@@ -280,6 +324,26 @@ maybe('a background command wakes its thread', () => {
     // eslint-disable-next-line no-console
     console.log('final statuses:', statuses.join(' → '))
     expect(completions()).toBeGreaterThanOrEqual(2)
+
+    // The window is told the session is working again, and it is handed the
+    // wake's own content, so the trace streams it instead of appearing on the
+    // next reopen.
+    const workingBroadcasts = broadcasts.filter(
+      (entry) => entry.type === 'session.status' && entry.detail === 'working'
+    )
+    const textBroadcasts = broadcasts.filter(
+      (entry) => entry.type === 'message.part.updated' && entry.detail.startsWith('text:')
+    )
+    // eslint-disable-next-line no-console
+    console.log(
+      `broadcasts: ${broadcasts.length} total, ${workingBroadcasts.length} working status, ` +
+        `${textBroadcasts.length} text parts`
+    )
+    expect(workingBroadcasts.length).toBeGreaterThan(0)
+    expect(textBroadcasts.some((entry) => entry.detail.toLowerCase().includes('background'))).toBe(
+      true
+    )
+    broadcastSpy.mockRestore()
 
     const messages: AgentMessage[] = await engine.loadMessages(PROJECT_ID, thread.id)
     const assistantText = messages
@@ -298,5 +362,8 @@ maybe('a background command wakes its thread', () => {
     // Nothing is left pinning the session: the job settled when it woke the
     // thread, so its completed call was never mistaken for a new job.
     expect(readJobs()).toEqual([])
+    // And it leaves the list once it finished, so nothing claims it still runs.
+    const afterWake = await engine.listProcesses(PROJECT_ID, thread.id)
+    expect(afterWake.filter((process) => process.role === 'background-command')).toEqual([])
   }, 900_000)
 })

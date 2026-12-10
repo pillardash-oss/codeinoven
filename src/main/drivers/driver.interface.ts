@@ -1132,6 +1132,15 @@ export interface AgentProcessObserver {
     sessionId: string | undefined,
     pid: number | undefined,
     command: string,
-    cwd: string
+    cwd: string,
+    /**
+     * `background-command` marks a command the harness backgrounded inside its
+     * own process: the thread's turn is over but the command still runs, and the
+     * harness wakes the thread when it ends. The window lists it so the app does
+     * not read as finished while real work continues.
+     */
+    role?: 'background-command'
   ): void
+  /** Stop reporting a watched pid whose command finished on its own. */
+  unwatchProcess?(pid: number): void
 }

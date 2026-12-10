@@ -41,6 +41,8 @@ describe('OpenCode V2 background jobs', () => {
       {
         sessionId: 'ses_1',
         shellId: 'sh_25e5e465c001PgsLonNMzE0aLQ',
+        // The report opencode prints also names the process it started.
+        pid: 14255,
         startedAt: 1_000
       }
     ])
@@ -57,6 +59,14 @@ describe('OpenCode V2 background jobs', () => {
     expect(jobs.outstanding('ses_1')).toEqual([
       { sessionId: 'ses_1', detail: 'bun run build', startedAt: 2_000 }
     ])
+  })
+
+  it('records the process opencode reports, so the app can list the command', () => {
+    const jobs = new OpenCodeV2BackgroundJobs()
+    jobs.observePart('ses_1', shellPart({ status: 'completed', output: MOVED }), 1_000)
+
+    expect(jobs.outstanding('ses_1')[0]?.pid).toBe(14255)
+    expect(jobs.outstanding('ses_1')[0]?.detail).toBeUndefined()
   })
 
   it('reads a shell id a transport put in metadata instead of the text', () => {

@@ -235,6 +235,8 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
    * the end of its turn. Reaping it is what silently dropped every wake-up.
    */
   private backgroundJobs = new OpenCodeV2BackgroundJobs()
+  /** Pids already registered as background commands, so one job is one row. */
+  private watchedBackgroundPids = new Set<number>()
 
   /**
    * Idle lifetimes for spawned `serve` processes. A V2 server holds a large
@@ -371,6 +373,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private async deleteSessionOnHandle(handle: ServerHandle, sessionId: string): Promise<void> {
     // A deleted session takes its background jobs with it, so nothing keeps
     // pinning a server on its behalf.
+    this.releaseBackgroundCommands(sessionId)
     this.backgroundJobs.clearSession(sessionId)
     try {
       await handle.client.json(`/api/session/${encodeURIComponent(sessionId)}`, {
@@ -720,6 +723,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
     // An interrupt ends the work the session was doing, background jobs
     // included, so nothing is left to wake it and nothing should pin its server.
+    this.releaseBackgroundCommands(sessionId)
     this.backgroundJobs.clearSession(sessionId)
   }
 
@@ -731,6 +735,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   async terminate(projectPath: string, sessionId: string): Promise<void> {
     // The user stopped this session: whatever it had running in the background
     // stops with it, so nothing is left to wake the thread.
+    this.releaseBackgroundCommands(sessionId)
     this.backgroundJobs.clearSession(sessionId)
     const isolated = this.isolatedServers.get(sessionId)
     if (isolated) {
@@ -975,6 +980,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.toolNames.clear()
     this.stepErrors.clear()
     this.backgroundJobs.clear()
+    this.watchedBackgroundPids.clear()
     this.compactionMessages.clear()
     this.callLabels.clear()
     this.narrations.clear()
@@ -1491,6 +1497,39 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     this.idleSweepTimer.unref?.()
   }
 
+  /**
+   * Register every background command this session is running with the app's
+   * process tracker.
+   *
+   * A backgrounded command outlives its turn: without a row here, the thread
+   * reads as finished while a build is still running, and the Processes panel
+   * has nothing to show. The row is not stoppable from the app, because the
+   * harness owns the job and its completion is what wakes the thread.
+   */
+  /** Stop reporting a session's background commands (stopped, deleted, settled). */
+  private releaseBackgroundCommands(sessionId: string): void {
+    for (const job of this.backgroundJobs.outstanding(sessionId)) {
+      if (job.pid === undefined) continue
+      this.watchedBackgroundPids.delete(job.pid)
+      this.processObserver?.unwatchProcess?.(job.pid)
+    }
+  }
+
+  private watchBackgroundCommands(sessionId: string, projectPath: string | undefined): void {
+    if (!this.processObserver || !projectPath) return
+    for (const job of this.backgroundJobs.outstanding(sessionId)) {
+      if (job.pid === undefined || this.watchedBackgroundPids.has(job.pid)) continue
+      this.watchedBackgroundPids.add(job.pid)
+      this.processObserver.watchProcess(
+        sessionId,
+        job.pid,
+        job.detail ?? 'background command',
+        projectPath,
+        'background-command'
+      )
+    }
+  }
+
   private sweepIdleHandles(): void {
     this.pruneGhostSessions()
     this.backgroundJobs.prune(OpenCodeV2Driver.BACKGROUND_JOB_MAX_AGE_MS)
@@ -1727,6 +1766,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     for (const mapped of mapOpenCodeV2Event(event, context)) {
       if (mapped.type === 'message.part.updated' && sessionId) {
         this.backgroundJobs.observePart(sessionId, mapped.part)
+        this.watchBackgroundCommands(sessionId, this.activeSessions.get(sessionId))
       }
       this.emit(this.withCallLabel(mapped, sessionId))
     }
@@ -1744,8 +1784,14 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       // inside a turn this app dispatched keeps its jobs: those commands are
       // still running and their notification has not been delivered yet.
       if (!this.isSessionLive(sessionId)) {
+        const settled = this.backgroundJobs.outstanding(sessionId)
         const woke = this.backgroundJobs.executionStarted(sessionId)
         if (woke) {
+          // The commands finished (that is what woke the session), so they must
+          // leave the app's process list without waiting for a scan to notice.
+          for (const job of settled) {
+            if (job.pid !== undefined) this.processObserver?.unwatchProcess?.(job.pid)
+          }
           Logger.info('Background work woke a settled OpenCode V2 session', {
             sessionId,
             port: this.turnServers.get(sessionId)?.port

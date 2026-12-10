@@ -19,11 +19,15 @@ export interface OpenCodeV2BackgroundJob {
   taskId?: string
   /** The command or task the job is running, for logs and diagnostics. */
   detail?: string
+  /** The operating-system process opencode reported for the command. */
+  pid?: number
   startedAt: number
 }
 
 /** `Command moved to the background (shell ID: sh_…).` */
 const SHELL_ID = /shell ID:\s*([A-Za-z0-9_-]+)/u
+/** `… (shell ID: sh_…). PID: 14255` */
+const SHELL_PID = /\bPID:\s*(\d+)/u
 /**
  * The finished form of the same call, as opencode writes it when it delivers
  * the notification:
@@ -122,10 +126,13 @@ export class OpenCodeV2BackgroundJobs {
   ): OpenCodeV2BackgroundJob {
     const command = typeof state.input['command'] === 'string' ? state.input['command'] : undefined
     const detail = command ?? prior?.detail
+    const reported = SHELL_PID.exec(state.output ?? '')?.[1]
+    const pid = reported === undefined ? prior?.pid : Number.parseInt(reported, 10)
     return {
       sessionId,
       ...(shellId ? { shellId } : {}),
       ...(detail ? { detail } : {}),
+      ...(pid !== undefined && Number.isFinite(pid) ? { pid } : {}),
       startedAt: prior?.startedAt ?? now
     }
   }
