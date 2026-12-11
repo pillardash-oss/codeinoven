@@ -40,6 +40,7 @@ import {
   validateProjectId,
   validateThreadId,
   validateUtilityPage,
+  validateUtilityTabId,
   validateViewportRequest
 } from './browser-validation'
 import type { BrowserService } from '../browser-service'
@@ -72,6 +73,14 @@ const AGENT_PAGES_PER_PROJECT = 3
 const AGENT_PAGE_IDLE_MS = 10 * 60 * 1000
 /** Steps one `run` may carry, so one call is a flow and not a whole program. */
 const MAX_RUN_STEPS = 40
+/**
+ * How long a `navigate` waits for the page it started before answering.
+ *
+ * Long enough for a real site to commit its document, short enough that a page
+ * that never finishes cannot stall the call. The answer reports the address the
+ * page reached and whether it is still loading either way.
+ */
+const NAVIGATE_SETTLE_TIMEOUT_MS = 20_000
 /** Fields one query may read from an element, so no answer becomes a dump. */
 const MAX_QUERY_FIELDS = 24
 /** Characters one property path or style name a query accepts. */
@@ -111,6 +120,7 @@ export interface AgentUtilityHost {
   readonly agentTabClaims: BrowserService['agentTabClaims']
   readonly agentTabIds: BrowserService['agentTabIds']
   readonly agentTabLastUsed: BrowserService['agentTabLastUsed']
+  readonly agentTabList: BrowserService['agentTabList']
   readonly agentTarget: BrowserService['agentTarget']
   readonly agentTargetChange: BrowserService['agentTargetChange']
   readonly optionalAgentTarget: BrowserService['optionalAgentTarget']
@@ -144,6 +154,7 @@ export interface AgentUtilityHost {
   readonly uploadFiles: BrowserService['uploadFiles']
   readonly utilityTabContext: BrowserService['utilityTabContext']
   readonly utilityTarget: BrowserService['utilityTarget']
+  readonly waitForTabLoad: BrowserService['waitForTabLoad']
   readonly window: BrowserService['window']
 }
 
@@ -282,7 +293,24 @@ export class BrowserServiceAgentUtility {
     }
 
     const page = validateUtilityPage(input['page'])
-    const target = this.host.utilityTarget({ projectId, threadId, contextKey, page })
+    const namedTabId = validateUtilityTabId(input['tabId'])
+    // The strip, read-only and free: an agent that cannot see which tabs are open
+    // guesses at the browser it is driving.
+    if (operation === 'tabs') {
+      return {
+        projectId,
+        threadId,
+        tabs: this.host.agentTabList({ projectId, threadId, contextKey }),
+        ...this.host.threadBrowserHint(projectId, threadId, null, contextKey)
+      }
+    }
+    const target = this.host.utilityTarget({
+      projectId,
+      threadId,
+      contextKey,
+      page,
+      tabId: namedTabId
+    })
     if (!target) {
       // The conversation's browser holding a page this process has not mounted, or
       // a browser conversation's bound page that is not in memory right now, is
@@ -374,7 +402,28 @@ export class BrowserServiceAgentUtility {
     if (operation === 'navigate') {
       const url = validateBrowserUrl(this.host.requiredInputString(input, 'url'))
       this.host.load(tabId, url)
-      return { ...utilityContext, url }
+      // The load is awaited, because a navigate that answers before the document
+      // changed reads as success while the next step lands on the previous page: a
+      // flow then waits for `complete` on the old document and reports its address
+      // as the new one. The wait has a ceiling so a slow site cannot stall the call,
+      // and the answer names the address the page actually reached either way.
+      await this.host.waitForTabLoad(tabId, NAVIGATE_SETTLE_TIMEOUT_MS)
+      const contents = liveContents(tab.view)
+      const reached = contents && !contents.isDestroyed() ? contents.getURL() : url
+      const loading = contents ? !contents.isDestroyed() && contents.isLoading() : false
+      return {
+        ...utilityContext,
+        url: reached,
+        requestedUrl: url,
+        loading,
+        ...(reached !== url
+          ? {
+              detail: loading
+                ? 'The page is still loading; the address reported is the one it has committed so far.'
+                : 'The page followed a redirect or was replaced, so this is the address it actually reached.'
+            }
+          : {})
+      }
     }
     if (operation === 'reload') {
       liveContents(tab.view)?.reload()
@@ -609,7 +658,11 @@ export class BrowserServiceAgentUtility {
       return { ...utilityContext, result }
     }
     if (operation === 'upload') {
-      const result = await this.host.uploadFiles(tabId, tab, input, context.permissionLevel)
+      const result = await this.host.uploadFiles(tabId, tab, input, context.permissionLevel, {
+        projectId,
+        threadId,
+        ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId })
+      })
       return { ...utilityContext, result }
     }
     if (operation === 'screenshot') {

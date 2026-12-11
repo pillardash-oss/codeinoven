@@ -164,6 +164,13 @@ export class ChatEnginePermissions {
     if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
     this.clearPermissionTimer(pending)
 
+    // An app-owned request has no harness waiting: the decision belongs to the
+    // caller that raised the card, so it is answered here and nowhere else.
+    if (pending.settleBrowserAction) {
+      await this.settleAppOwnedPermission(pending, reply, decidedBy, alternativeInstruction)
+      return
+    }
+
     const driver =
       pending.driver ??
       this.host.units['turns-dispatch'].driverForRuntime(
@@ -308,6 +315,57 @@ export class ChatEnginePermissions {
         'user'
       )
     }
+  }
+
+  /**
+   * Settle a card the app raised itself.
+   *
+   * A browser upload is decided in the main process, so there is no harness call
+   * to answer and no driver to notify: the decision goes back to the caller that
+   * raised the card, after the answer is recorded and the thread leaves
+   * `awaiting_approval` (or stays there while another card of the same session is
+   * still open).
+   */
+  private async settleAppOwnedPermission(
+    pending: PendingPermissionInfo,
+    reply: PermissionReply,
+    decidedBy: string,
+    alternativeInstruction?: string
+  ): Promise<void> {
+    const settle = pending.settleBrowserAction
+    if (!settle) return
+    if (reply === 'always' && pending.policy.risk === 'critical') {
+      throw new Error('Critical permissions cannot be approved permanently')
+    }
+    if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
+    // An alternative instruction is a rejection with words: the caller is told
+    // no, and it carries the user's correction back to the model's tool result.
+    const resolvedReply = alternativeInstruction === undefined ? reply : 'reject'
+    await this.recordPermissionDecision(pending, resolvedReply, decidedBy)
+    if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
+    const remaining = [...this.host.state.pendingPermissions.values()].some(
+      (other) => other !== pending && other.session.sessionId === pending.session.sessionId
+    )
+    try {
+      await this.host.threadManager.setStatus(
+        pending.session.projectId,
+        pending.session.threadId,
+        remaining ? 'awaiting_approval' : pending.resumeStatus
+      )
+    } catch (error) {
+      this.dropPendingPermission(pending)
+      settle(false)
+      throw error
+    }
+    if (this.host.state.pendingPermissions.get(pending.request.id) !== pending) return
+    this.dropPendingPermission(pending)
+    this.host.broadcast({
+      type: 'permission.replied',
+      sessionId: pending.request.sessionId,
+      requestId: pending.request.id,
+      reply: resolvedReply
+    })
+    settle(resolvedReply !== 'reject', alternativeInstruction)
   }
 
   /**
@@ -747,7 +805,12 @@ export class ChatEnginePermissions {
   async handlePermissionAsked(
     driverId: string,
     event: Extract<AgentEvent, { type: 'permission.asked' }>,
-    sourceDriver?: HarnessDriver
+    sourceDriver?: HarnessDriver,
+    /**
+     * Set when the app raised the request itself (a browser upload). The card
+     * then settles this promise instead of being answered through a harness.
+     */
+    settleBrowserAction?: (approved: boolean, alternative?: string) => void
   ): Promise<void> {
     const { sessionId, permission: request } = event
     // A harness may ask on a session it created for a delegated agent instead of
@@ -844,7 +907,11 @@ export class ChatEnginePermissions {
       ...(scratchPaths.length > 0 ? { scratchPaths } : {}),
       ...(agentCreatedPaths.length > 0 ? { agentCreatedPaths } : {}),
       ...(workspaceRoots.length > 0 ? { workspaceRoots } : {}),
-      ...(restrictToAllowed ? { restrictToAllowed } : {})
+      // A request the app raised itself is not a harness surface the policy has
+      // to guess about, and its paths are the whole question: leaving the
+      // attachment restriction on would card every upload in a chat whose
+      // workspace is already the agent's own.
+      ...(!settleBrowserAction && restrictToAllowed ? { restrictToAllowed } : {})
     }).evaluate({
       permission: request.permission,
       paths: request.patterns.filter((pattern) => !commands.includes(pattern)),
@@ -933,6 +1000,7 @@ export class ChatEnginePermissions {
       session: info,
       request: enrichedRequest,
       policy,
+      ...(settleBrowserAction === undefined ? {} : { settleBrowserAction }),
       resumeStatus
     }
     this.host.state.pendingPermissions.set(request.id, pending)
@@ -997,6 +1065,7 @@ export class ChatEnginePermissions {
     if (
       info.projectId === GLOBAL_BROWSER_PROJECT_ID &&
       restrictToAllowed &&
+      !settleBrowserAction &&
       !policy.approved &&
       (commands.length > 0 ||
         /(?:read|edit|write|glob|grep|list|bash|shell|external.directory)/iu.test(
@@ -1049,6 +1118,10 @@ export class ChatEnginePermissions {
     decidedBy: string,
     alternative?: string
   ): Promise<void> {
+    if (pending.settleBrowserAction) {
+      await this.settleAppOwnedPermission(pending, reply, decidedBy, alternative)
+      return
+    }
     if (pending.request.permission === 'bundled-pi-sensitive-files') {
       if (reply !== 'reject' && decidedBy !== 'user' && !pending.policy.approved) {
         throw new Error('Protected file access requires a user decision')
@@ -1080,6 +1153,7 @@ export class ChatEnginePermissions {
       if (pending.request.sessionId === sessionId) {
         this.clearPermissionTimer(pending)
         this.host.state.pendingPermissions.delete(requestId)
+        pending.settleBrowserAction?.(false)
         this.host.broadcast({ type: 'permission.replied', sessionId, requestId, reply: 'reject' })
       }
     }
