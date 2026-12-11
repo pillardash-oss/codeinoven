@@ -221,6 +221,19 @@ export const invokeDesignContract = {
     [projectId: string, threadId: string, directory: string],
     void
   >,
+  /**
+   * Delete one design or composition folder and every record that names it.
+   *
+   * The folder goes to the system trash, so the work is gone from the project
+   * while still recoverable from the OS, and its registry entry, groupings,
+   * screen board and history are dropped with it. `kind` names which board the
+   * folder belongs to, because a project can keep designs and compositions
+   * beside each other.
+   */
+  'design:deleteWork': {} as Contract<
+    [projectId: string, threadId: string, directory: string, kind: AuthoredWorkKind],
+    void
+  >,
   'design:updateDetails': {} as Contract<
     [projectId: string, threadId: string, details: UpdateWorkDetails],
     UpdateWorkDetailsResult

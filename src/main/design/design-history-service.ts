@@ -513,6 +513,23 @@ export class DesignHistoryService {
   }
 
   /**
+   * Drop one deliberately deleted folder's history before the caller answers.
+   *
+   * The fire-and-forget {@link forgetFolder} is right for a rename, but a
+   * deletion is reported to the user as done, so its rows and blobs are cleared
+   * first. A cleanup failure is logged rather than thrown: the folder is already
+   * gone, and refusing the whole deletion over its history would leave the
+   * records this is clearing.
+   */
+  async discardFolder(projectId: string, directory: string): Promise<void> {
+    try {
+      await this.dropFolder(projectId, directory)
+    } catch (error) {
+      Logger.dev('Design history cleanup failed:', error)
+    }
+  }
+
+  /**
    * Capture the folder if it changed, so the timeline includes the present.
    *
    * Answers whether the folder now matches a revision exactly. It does after a

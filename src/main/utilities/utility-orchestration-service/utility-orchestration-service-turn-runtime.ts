@@ -46,6 +46,7 @@ import {
   envLauncherScriptPath,
   buildCuaSessionId,
   buildUtilityGatewayScript,
+  gatewayTokenFilePath,
   gatewayUtility
 } from '../utility-orchestration/utility-gateway-scripts'
 import type {
@@ -282,8 +283,23 @@ export class UtilityOrchestrationServiceTurnRuntime {
     )
     this.host.turns.set(id, { state, scriptPath, token })
     this.host.turnIdsByToken.set(token, id)
+    // The same token is published to a stable per-session file as well, because
+    // a harness can keep one gateway server alive past the turn that spawned it
+    // (a pinned OpenCode turn server, an ACP session's MCP servers they launched
+    // once). That server re-reads the file on every call, so a later turn's
+    // gateway   a steer's, or the turn a harness begins by itself   reaches a
+    // server whose environment is frozen at its launch.
+    const tokenFilePath = request.sessionId
+      ? await this.publishTokenFile(request.sessionId, token)
+      : undefined
 
-    const gateway = gatewayUtility(request, this.host.storage.resolve(scriptPath), bridgeUrl, token)
+    const gateway = gatewayUtility(
+      request,
+      this.host.storage.resolve(scriptPath),
+      bridgeUrl,
+      token,
+      tokenFilePath
+    )
     // One batching contract, worded for the tool surface this harness actually
     // has: naming code mode to a harness without a script runner is a rule the
     // model cannot follow, and every per-item call it then makes re-reads the
@@ -433,6 +449,16 @@ export class UtilityOrchestrationServiceTurnRuntime {
     }
   }
 
+  /**
+   * Publish one turn's token where a gateway server that outlives the turn
+   * re-reads it, and answer the absolute path for the harness to pass on.
+   */
+  private async publishTokenFile(sessionId: string, token: string): Promise<string> {
+    const key = gatewayTokenFilePath(sessionId)
+    await this.host.storage.writeRaw(key, token)
+    return this.host.storage.resolve(key)
+  }
+
   async cleanupTurn(id: string): Promise<void> {
     const turn = this.host.turns.get(id)
     if (!turn) return
@@ -452,6 +478,9 @@ export class UtilityOrchestrationServiceTurnRuntime {
     await this.host.cuaBridge.releaseDaemonClaim(turn.state.id)
     await this.host.storage.remove(turn.scriptPath)
     await this.host.storage.remove(envLauncherScriptPath(id)).catch(() => undefined)
+    // The token file stays: it is keyed by the session and rewritten by the next
+    // turn, which is how a gateway server the harness keeps alive across turns
+    // finds the live token. It holds a token this turn already retired.
     await this.host.units['orchestration'].audit(turn.state, 'turn.cleaned', {
       activatedUtilityIds: [...turn.state.activated.keys()]
     })

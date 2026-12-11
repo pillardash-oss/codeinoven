@@ -903,6 +903,46 @@ export class ChatEngineUtilities {
   }
 
   /**
+   * Re-arm the turn-scoped utility gateway for a turn the harness started on its
+   * own.
+   *
+   * Opencode resumes a session by itself when the background work that made the
+   * model end its turn finishes, and that execution streams into a thread the app
+   * had already settled. Nothing is prompted, so prepareTurnUtilities never runs
+   * and the gateway this session's `cio_*` tools point at was torn down with the
+   * turn that ended: every utility call in the woken turn answered "Not found",
+   * which read to the agent as an unreachable capability layer for the rest of
+   * its work. A steer landing after a cleanup is the same situation and already
+   * knows how to rebuild the gateway, so a wake reuses it instead of growing a
+   * second, divergent rebuild.
+   */
+  async rearmHarnessWokenUtilities(input: {
+    driverId: string
+    projectId: string
+    threadId: string
+    sessionId: string
+    projectPath: string
+    accountId?: string
+  }): Promise<void> {
+    const thread = await this.host.threadManager.getThread(input.projectId, input.threadId)
+    // A thread with no settings never dispatched a turn of its own, so there is no
+    // gateway to put back.
+    if (!thread?.settings) return
+    const driver = await this.host.driverForAccount(
+      input.driverId,
+      input.accountId ?? thread.sessionAccountId ?? undefined
+    )
+    await this.rearmSteerUtilities(
+      driver,
+      input.projectId,
+      input.threadId,
+      input.sessionId,
+      input.projectPath,
+      thread.settings
+    )
+  }
+
+  /**
    * Utility kinds this harness really supplies on this machine for the turn being
    * assembled.
    *

@@ -51,6 +51,33 @@ export class ThreadViewSubmitSpecDecision extends BoardUnit<ThreadView> {
 
   auditBusy = $state(false)
 
+  /** The audit report the rework draft below was written for. Plain field: the
+   *  draft is reset from the report identity, never the other way around. */
+  private auditReviewReportKey = ''
+  /** An audit review belongs to the report, not to the studio that draws it:
+   *  these live here so closing Spec Studio cannot throw a half-written rework
+   *  away, and they are keyed on the report so a different report never inherits
+   *  the previous one's notes. */
+  auditReviewOpen = $state(false)
+  auditReviewNotes = $state('')
+
+  /** Keep the rework draft on the report it was written for. The same report
+   *  keeps whatever the user already wrote across studio mounts; a different
+   *  report starts clean. */
+  syncAuditReviewReport(reportId: string | undefined, version: number | undefined): void {
+    const key = reportId && version !== undefined ? `${reportId}:${version}` : ''
+    if (key === this.auditReviewReportKey) return
+    this.auditReviewReportKey = key
+    this.auditReviewOpen = false
+    this.auditReviewNotes = ''
+  }
+
+  /** The draft has been sent or the report left review: nothing to keep. */
+  clearAuditReviewDraft(): void {
+    this.auditReviewOpen = false
+    this.auditReviewNotes = ''
+  }
+
   auditReportActionsAvailable = $derived.by(() => {
     const report = this.root.contextUsage.auditReport
     if (!report) return false
@@ -598,6 +625,7 @@ export class ThreadViewSubmitSpecDecision extends BoardUnit<ThreadView> {
         if (refreshedAssignment) this.applyAssignmentUpdate(refreshedAssignment)
       }
       this.auditState = undefined
+      this.clearAuditReviewDraft()
       await this.root.submitBrainstormDecision.reconcileReadySpec()
       this.showSpecStudio = false
       this.root.harnessUsage.studioDocument = 'spec'
@@ -623,6 +651,7 @@ export class ThreadViewSubmitSpecDecision extends BoardUnit<ThreadView> {
       )
       scopeState.updateThread(updatedThread)
       this.auditState = updatedThread.auditState
+      this.clearAuditReviewDraft()
       if (this.assignment) {
         this.assignment = await invoke(
           'assignment:getActive',
@@ -670,6 +699,7 @@ export class ThreadViewSubmitSpecDecision extends BoardUnit<ThreadView> {
         )
         scopeState.updateThread(updatedCoordinator)
         this.auditState = 'reworking'
+        this.clearAuditReviewDraft()
         workspaceState.specAgentSidebarOpen = false
         this.showSpecStudio = false
         return true
@@ -703,6 +733,7 @@ export class ThreadViewSubmitSpecDecision extends BoardUnit<ThreadView> {
       )
       this.selectedAssignmentVersion = this.assignment.version
       this.auditState = 'reworking'
+      this.clearAuditReviewDraft()
       workspaceState.specAgentSidebarOpen = false
       this.showSpecStudio = false
       return true

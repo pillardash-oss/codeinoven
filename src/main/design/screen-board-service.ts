@@ -207,6 +207,24 @@ export class ScreenBoardService {
     return view
   }
 
+  /**
+   * Drop the screen arrangement of a deleted design.
+   *
+   * The record is keyed by the folder the board spelled, so it is deleted by
+   * that exact key: a design in another checkout is keyed by its absolute
+   * spelling, and a folder that never had a board has nothing to delete.
+   */
+  async forgetFolder(projectId: unknown, directory: unknown): Promise<void> {
+    const project = requireId(projectId, 'project id')
+    if (typeof directory !== 'string' || directory === '') return
+    const folder = directory.replace(/\\/gu, '/').replace(/\/+$/u, '')
+    const store = await this.ensureLoaded()
+    const key = boardKey(project, folder)
+    if (!(key in store.boards)) return
+    delete store.boards[key]
+    this.persist(store)
+  }
+
   async setOrder(
     projectId: unknown,
     directory: unknown,

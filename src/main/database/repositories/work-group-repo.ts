@@ -377,6 +377,30 @@ export class WorkGroupRepo {
     this.db.run('DELETE FROM work_group_boards WHERE project_id = ?', projectId)
   }
 
+  /**
+   * Drop a deleted design or composition's membership.
+   *
+   * The folder is gone, so its row would otherwise keep a place on the board for
+   * something nothing can open. The board's stamp moves with it, which is what
+   * tells every open window to read the arrangement again.
+   */
+  removeDirectory(projectId: string, kind: AuthoredWorkKind, directory: string): WorkGroupState {
+    const escaped = directory.replace(/[%_\\]/gu, '\\$&')
+    const now = Date.now()
+    this.db.transaction(() => {
+      this.db.run(
+        `DELETE FROM work_group_members
+          WHERE project_id = ? AND kind = ? AND (directory = ? OR directory LIKE ? ESCAPE '\\')`,
+        projectId,
+        kind,
+        directory,
+        `${escaped}/%`
+      )
+      this.stampBoard(projectId, kind, now)
+    })
+    return this.state(projectId, kind)
+  }
+
   private requireGroup(projectId: string, groupId: string): WorkGroup {
     if (typeof groupId !== 'string' || groupId === '') throw new TypeError('A group id is required')
     const row = this.db.get<WorkGroupRow>(
