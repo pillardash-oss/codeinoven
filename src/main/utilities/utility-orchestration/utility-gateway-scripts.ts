@@ -16,6 +16,30 @@ import { videoStudioTools } from '../../video/video-studio-tools'
 export const BRIDGE_SCRIPT_PATH = 'runtime/utility-gateway/bridge.mjs'
 
 /**
+ * Environment variable the bridge re-reads its turn token from, once per call.
+ *
+ * A harness can spawn the gateway server once and keep it for a whole session
+ * (ACP launches its MCP servers at session creation, OpenCode V2 keeps its turn
+ * server while background work was started in it). That server's environment is
+ * frozen at its launch, so a token carried in the environment alone pins it to
+ * the turn that started it and refuses every later turn   a steer, or the turn
+ * opencode begins itself when the background command reports back. Point the
+ * bridge at a file instead and the same process follows the live gateway.
+ */
+export const GATEWAY_TOKEN_FILE_ENV = 'CODEINOVEN_UTILITY_BRIDGE_TOKEN_FILE'
+
+/**
+ * Where one session's gateway token is published, beside the bridge script.
+ *
+ * Keyed by the session, not the turn: the whole point is a path a long-lived
+ * server can keep pointing at while the turn behind it changes. It is rewritten
+ * every turn, so it is deliberately not removed with the turn it belongs to.
+ */
+export function gatewayTokenFilePath(sessionId: string): string {
+  return `${BRIDGE_SCRIPT_PATH}.${sessionId}.token`
+}
+
+/**
  * Where one turn's env launcher lives, beside its gateway script.
  *
  * A storage key, so it is always built with forward slashes; the storage engine
@@ -1039,7 +1063,13 @@ export function gatewayUtility(
   request: GatewayTurnContext,
   scriptPath: string,
   bridgeUrl: string,
-  token: string
+  token: string,
+  /**
+   * Where this turn's token is also published for a gateway server that
+   * outlives its turn. Without it the server keeps the token it was spawned
+   * with, which is the token of a turn that no longer exists.
+   */
+  tokenFilePath?: string
 ): ResolvedUtility {
   const now = Date.now()
   const utility: UtilityDefinitionFor<'mcp'> = {
@@ -1058,6 +1088,7 @@ export function gatewayUtility(
         ELECTRON_RUN_AS_NODE: '1',
         CODEINOVEN_UTILITY_BRIDGE_URL: bridgeUrl,
         CODEINOVEN_UTILITY_BRIDGE_TOKEN: token,
+        ...(tokenFilePath ? { [GATEWAY_TOKEN_FILE_ENV]: tokenFilePath } : {}),
         [GATEWAY_BRIDGE_CALL_CAP_ENV]: String(GATEWAY_BRIDGE_CALL_CAP_MS)
       }
     },
@@ -1098,12 +1129,13 @@ export function buildUtilityGatewayScript(
 import { readFile } from 'node:fs/promises'
 
 const baseUrl = process.env.CODEINOVEN_UTILITY_BRIDGE_URL
-const tokenFile = process.env.CODEINOVEN_UTILITY_BRIDGE_TOKEN_FILE
+const tokenFile = process.env.${GATEWAY_TOKEN_FILE_ENV}
 
 /** The turn token, re-read per call when the app keeps it in a file.
  *
  * A harness that spawns this server once and keeps it for a whole session (an
- * ACP agent launches its MCP servers at session creation) would otherwise hold
+ * ACP agent launches its MCP servers at session creation, OpenCode V2 keeps its
+ * turn server while a background command is still running) would otherwise hold
  * the token of the turn that created it, and every call after that turn would
  * be refused. The file is rewritten each turn, so the same server stays live.
  */
@@ -1118,7 +1150,6 @@ async function currentToken() {
   }
   return process.env.CODEINOVEN_UTILITY_BRIDGE_TOKEN
 }
-const token = process.env.CODEINOVEN_UTILITY_BRIDGE_TOKEN
 const configuredCapMs = Number(process.env.${callCapEnv})
 const callCapMs =
   Number.isFinite(configuredCapMs) && configuredCapMs > 0 ? configuredCapMs : ${callCapMs}

@@ -888,6 +888,21 @@ export class ChatEngineTurns {
           driverId
         })
         this.host.units['turns-sessions'].markSessionWorking(event.sessionId)
+        // A turn nobody prompted never runs prepareTurnUtilities, so the gateway
+        // its `cio_*` tools reach is the one the previous turn's cleanup retired:
+        // every utility call would answer "Not found" for the whole turn. Put a
+        // live one back, the same way a steer that lands after a cleanup does,
+        // and let it race the execution rather than block the event stream.
+        void this.host.units['utilities']
+          .rearmHarnessWokenUtilities({
+            driverId,
+            projectId: eventOwner.projectId,
+            threadId: eventOwner.threadId,
+            sessionId: event.sessionId,
+            projectPath: eventOwner.projectPath,
+            ...(eventOwner.accountId === undefined ? {} : { accountId: eventOwner.accountId })
+          })
+          .catch((error: unknown) => Logger.error('Woken turn utility re-arm failed:', error))
       }
       // A harness that reports the model's capacity refusal as a terminal
       // status has not failed the work: the same session answers when it is
