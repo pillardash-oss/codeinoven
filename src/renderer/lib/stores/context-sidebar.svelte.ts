@@ -952,6 +952,11 @@ class ContextSidebarState {
     this.tabContexts.applyDisplayTarget(projectId, threadId, tabId, target)
   }
 
+  /** Send a display tab back to the chooser, for a device that is no longer there. */
+  rechooseDisplayTarget(projectId: string, threadId: string, tabId: string): void {
+    this.tabContexts.rechooseDisplayTarget(projectId, threadId, tabId, { focus: false })
+  }
+
   /**
    * Dock the coordinator for a thread. The title tracks the coordination kind
    * (Assignment vs Achievement vs Audit), so an existing tab is re-titled rather than

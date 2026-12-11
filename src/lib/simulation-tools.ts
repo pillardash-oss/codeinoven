@@ -16,6 +16,29 @@ import type { GatewayToolDefinition } from './gateway-tools'
  */
 export const EXT_SIMULATION_TOOL_NAME = 'ext_simulation'
 
+/** The platforms this tool can mirror. */
+export type SimulationPlatform = 'android' | 'ios'
+
+/**
+ * Read the platform an agent named.
+ *
+ * The schema asks for `android` or `ios` and a model still writes `simulator`,
+ * `emulator`, `iPhone` or the device name, because that is what it is thinking
+ * about. Answering those with a thrown "invalid arguments" hides the one thing
+ * the agent needs (which words are accepted) behind an error the person sees as a
+ * broken call, so the aliases are read here and everything else answers null and
+ * lets the caller say what is accepted.
+ */
+export function simulationPlatform(value: unknown): SimulationPlatform | null {
+  if (typeof value !== 'string') return null
+  const named = value.trim().toLowerCase()
+  if (named === 'android' || named === 'adb') return 'android'
+  if (named === 'ios' || named === 'iphone' || named === 'ipad') return 'ios'
+  if (named.includes('simulator')) return 'ios'
+  if (named.includes('emulator')) return 'android'
+  return null
+}
+
 const EXT_SIMULATION_INPUT_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
