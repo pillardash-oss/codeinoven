@@ -188,7 +188,14 @@ export function registerMergeOperations(
   )
   ipcMain.handle(
     'git:stashFileDiff',
-    async (_, projectId: unknown, id: unknown, relativePath: unknown, scopeBucketId?: unknown) =>
+    async (
+      _,
+      projectId: unknown,
+      id: unknown,
+      relativePath: unknown,
+      oldPath?: unknown,
+      scopeBucketId?: unknown
+    ) =>
       gitService.stashFileDiff(
         await resolveProjectPath(
           validateEntityId(projectId, 'Project ID'),
@@ -197,7 +204,8 @@ export function registerMergeOperations(
             : validateEntityId(scopeBucketId, 'Scope bucket ID')
         ),
         validateStashId(id) ?? '',
-        validateGitRelativePath(relativePath)
+        validateGitRelativePath(relativePath),
+        oldPath === undefined ? undefined : validateGitRelativePath(oldPath, 'Rename source path')
       )
   )
   ipcMain.handle('git:abortMerge', async (_, projectId: unknown, scopeBucketId?: unknown) =>

@@ -68,7 +68,12 @@ export class GitStatusPanelStashesController {
     if (this.stashDiffs[change.path]) return
     this.loadingStashDiffFile = { ...this.loadingStashDiffFile, [change.path]: true }
     try {
-      const diff = await gitState.getStashFileDiff(this.host.projectId, stash.id, change.path)
+      const diff = await gitState.getStashFileDiff(
+        this.host.projectId,
+        stash.id,
+        change.path,
+        change.oldPath
+      )
       this.stashDiffs = { ...this.stashDiffs, [change.path]: diff }
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'The diff could not be loaded'

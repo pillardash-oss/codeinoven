@@ -427,7 +427,14 @@ export function registerGitOperations(
   )
   ipcMain.handle(
     'git:commitFileDiff',
-    async (_, projectId: unknown, hash: unknown, relativePath: unknown, scopeBucketId?: unknown) =>
+    async (
+      _,
+      projectId: unknown,
+      hash: unknown,
+      relativePath: unknown,
+      oldPath?: unknown,
+      scopeBucketId?: unknown
+    ) =>
       gitService.commitFileDiff(
         await resolveProjectPath(
           validateEntityId(projectId, 'Project ID'),
@@ -436,7 +443,8 @@ export function registerGitOperations(
             : validateEntityId(scopeBucketId, 'Scope bucket ID')
         ),
         validateEntityId(hash, 'Commit hash'),
-        validateGitRelativePath(relativePath)
+        validateGitRelativePath(relativePath),
+        oldPath === undefined ? undefined : validateGitRelativePath(oldPath, 'Rename source path')
       )
   )
   ipcMain.handle(

@@ -1011,8 +1011,16 @@ export class GitLocalOperations {
     }
   }
 
-  async getCommitFileDiff(projectId: string, hash: string, path: string): Promise<GitDiff> {
-    return invoke('git:commitFileDiff', ...this.access.scopedGitArgs(projectId, hash, path))
+  async getCommitFileDiff(
+    projectId: string,
+    hash: string,
+    path: string,
+    oldPath?: string
+  ): Promise<GitDiff> {
+    return invoke(
+      'git:commitFileDiff',
+      ...this.access.scopedGitArgs(projectId, hash, path, oldPath)
+    )
   }
 
   async getStashDiff(projectId: string, id: string): Promise<GitFileChange[]> {
@@ -1023,8 +1031,13 @@ export class GitLocalOperations {
     }
   }
 
-  async getStashFileDiff(projectId: string, id: string, path: string): Promise<GitDiff> {
-    return invoke('git:stashFileDiff', ...this.access.scopedGitArgs(projectId, id, path))
+  async getStashFileDiff(
+    projectId: string,
+    id: string,
+    path: string,
+    oldPath?: string
+  ): Promise<GitDiff> {
+    return invoke('git:stashFileDiff', ...this.access.scopedGitArgs(projectId, id, path, oldPath))
   }
 
   /** Restore files from a commit-like source back into the index and/or working tree. */

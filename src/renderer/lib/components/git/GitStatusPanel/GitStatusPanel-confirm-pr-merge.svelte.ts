@@ -350,7 +350,8 @@ export class GitStatusPanelConfirmPrMerge extends BoardUnit<GitStatusPanel> {
       const diff = await gitState.getCommitFileDiff(
         this.root.props.projectId,
         commit.hash,
-        change.path
+        change.path,
+        change.oldPath
       )
       this.commitDiffs = { ...this.commitDiffs, [change.path]: diff }
     } catch (reason) {
