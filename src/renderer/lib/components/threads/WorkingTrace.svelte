@@ -414,6 +414,13 @@
       }
     } finally {
       loadingOlderParts = false
+      // A batch can end while the oldest mounted row is still in the top zone:
+      // a page made mostly of bookkeeping entries (step markers, task-list
+      // snapshots) grows the fold but hardly moves the rendered rows, so the
+      // latch this batch set would block every later scroll-up and leave the
+      // reader on the same couple of steps. Releasing it here lets the next
+      // upward scroll page again instead of hitting the latch forever.
+      atTraceTop = false
     }
   }
 
@@ -522,25 +529,34 @@
     return () => cancelAnimationFrame(frame)
   })
 
-  // A trace whose work fits the transcript leaves older steps behind no scroll
-  // at all, so fill the visible height one page at a time until the transcript
-  // scrolls or the turn's older entries run out. Bounded by the viewport, never
-  // the turn, so a long turn still opens on a fraction of its steps.
+  // A trace that shows fewer rows than a screenful leaves older steps behind a
+  // scroll of its own it does not have, so fill up to the visible height one
+  // page at a time until the trace fills that height or the turn's older entries
+  // run out. The target is the trace's own surface, never the whole transcript:
+  // measuring the transcript meant a long conversation suppressed the fill, and
+  // a run showing two of its twenty-five steps opened with two rows in a thread
+  // that could scroll but whose trace could not page itself into view. Bounded
+  // by the viewport, never the turn, so a long turn still opens on a fraction
+  // of its steps.
   $effect(() => {
     void visibleParts.length
+    void parts.length
     void isOpen
     void olderPartsAvailable
     if (!isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return
-    // Only a trace that already shows something waits for the transcript to
-    // be scrolled: an empty trace has nothing to read, so it must pull its
-    // first page even when the rest of the transcript already scrolls.
-    if (visibleParts.length > 0 && root.scrollHeight - root.clientHeight > 1) return
-    // A trace scrolled out of view above the reader is not filled: nobody is
-    // reading it, and it would pull pages for a turn that is not on screen.
-    if (body.getBoundingClientRect().top >= root.getBoundingClientRect().bottom) return
+    // A bounded reply body is capped rather than sized by its content, so its
+    // own client height is the ceiling it should fill; a full-width trace fills
+    // the transcript's viewport instead.
+    const fillTarget = bodyMaxHeightRem === undefined ? root.clientHeight : bodyMaxHeightRem * 16
+    if (body.scrollHeight >= fillTarget) return
+    const bodyRect = body.getBoundingClientRect()
+    const rootRect = root.getBoundingClientRect()
+    // A trace scrolled out of view is not filled: nobody is reading it, and it
+    // would pull pages for a turn that is not on screen.
+    if (bodyRect.bottom <= rootRect.top || bodyRect.top >= rootRect.bottom) return
     void pullOlderPage()
   })
 
