@@ -759,6 +759,24 @@ function createWindow(): BrowserWindow {
     }
   })
   state.mainWindow = window
+  // Main is the only process that can tell "the app lost the keyboard to another
+  // application" from "an embedded view inside the app has it": the renderer's
+  // `document.hasFocus()` answers false for both. Every window carries this one
+  // verdict so a selected thread settles read while the user is in the app's own
+  // browser, and not while the user is in another application.
+  const broadcastAppFocus = (): void => {
+    const focused = BrowserWindow.getAllWindows().some(
+      (candidate) => !candidate.isDestroyed() && candidate.isFocused()
+    )
+    for (const candidate of BrowserWindow.getAllWindows()) {
+      if (!candidate.isDestroyed() && !candidate.webContents.isDestroyed()) {
+        sendToRenderer(candidate.webContents, 'app:focusChanged', focused)
+      }
+    }
+  }
+  window.on('focus', () => setTimeout(broadcastAppFocus, 0))
+  window.on('blur', () => setTimeout(broadcastAppFocus, 0))
+  window.webContents.on('did-finish-load', () => setTimeout(broadcastAppFocus, 0))
   window.webContents.on('did-fail-load', (_event, code, description, _url, mainFrame) => {
     if (mainFrame && code !== -3) {
       void handleFatalStartup(new Error(`Workspace document could not load: ${description}`), {

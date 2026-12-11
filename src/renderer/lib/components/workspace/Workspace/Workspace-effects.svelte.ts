@@ -13,6 +13,7 @@ import { getProjectIcon } from '$lib/project-icons'
 import { speechController } from '$lib/speech/speech-controller.svelte'
 
 import { backgroundWork } from '$lib/stores/background-work.svelte'
+import { appFocus } from '$lib/stores/app-focus.svelte'
 import { loadBrowser } from '$lib/stores/browser-access.svelte'
 import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
 import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
@@ -515,7 +516,7 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
           // snapshot is applied to every sidebar store here so the badge can
           // never linger on a stale unread state when the backend's own
           // broadcast is missed.
-          if (!updated.read && document.hasFocus() && threadTracksReadStatus(updated)) {
+          if (!updated.read && appFocus.userIsHere && threadTracksReadStatus(updated)) {
             this.root.markThreadReadAndApply.requestThreadRead(updated.projectId, updated.id)
           }
         }
@@ -562,7 +563,7 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       // shows its status chip, so an opened or selected non-reporting worker must
       // not stay unread). Reporting workers and auditors carry no read state:
       // the Assignment lifecycle is their indicator.
-      if (thread.read || !threadTracksReadStatus(thread) || !document.hasFocus()) return
+      if (thread.read || !threadTracksReadStatus(thread) || !appFocus.userIsHere) return
       this.root.markThreadReadAndApply.markThreadReadAfterPaint(thread)
     })
 
@@ -584,6 +585,19 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       }
       window.addEventListener('focus', onWindowFocus)
       return () => window.removeEventListener('focus', onWindowFocus)
+    })
+
+    // Main's focus verdict is the one that can see an embedded view holding the
+    // keyboard. Coming back to the app with a thread already open settles its
+    // read badge exactly like the window-focus handler above, so opening the
+    // global browser is no longer the one way to leave the open thread looking
+    // unread.
+    $effect(() => {
+      if (!appFocus.focused) return
+      contextSidebarState.clearOnScreenTemporaryChatUnread()
+      const selected = workspaceState.selectedThread
+      if (!selected || selected.read || !threadTracksReadStatus(selected)) return
+      this.root.markThreadReadAndApply.requestThreadRead(selected.projectId, selected.id)
     })
 
     // Git branch settlement is deliberately a separate, lighter broadcast (see
