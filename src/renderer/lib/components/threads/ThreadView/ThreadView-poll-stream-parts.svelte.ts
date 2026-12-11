@@ -353,6 +353,17 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  stalls a frame; the main process clamps it. */
   STREAM_OLDER_PAGE_SIZE = COMPLETED_TURN_PAGE_SIZE
 
+  /** Where the next older-page read starts: the oldest entry the last read
+   *  returned. It can outrun the mounted window when a page overlaps what was
+   *  already mounted, so paging always advances instead of re-reading the same
+   *  window forever. Null means the mounted window's oldest entry.
+   *
+   *  A read that brought nothing new used to switch `hasOlder` off, which left
+   *  the trace showing only its newest page for the rest of the turn with no
+   *  scroll able to bring the older work back. Keeping the cursor means such a
+   *  page costs one read, not the whole scrollback. */
+  private olderReadCursor: string | null = null
+
   /**
    * Durable working-trace parts loaded from the SSE log. They fill gaps in the
    * live mirror and restore the latest trace after an app refresh. A trace that
@@ -944,6 +955,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         this.streamTrace.setParts(mergeWorkingParts(this.streamTrace.parts, page.parts))
         this.streamTrace.hasOlder = page.hasOlder
         this.streamTrace.totalSteps = page.totalSteps
+        this.olderReadCursor = null
         this.applyTurnSnapshot(page)
         this.streamTrace.cursor = page.cursor
         return
@@ -1010,6 +1022,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       this.streamTrace.setParts(mergeWorkingParts(this.streamTrace.parts, page.parts))
       this.streamTrace.hasOlder = page.hasOlder
       this.streamTrace.totalSteps = page.totalSteps
+      this.olderReadCursor = null
       this.applyTurnSnapshot(page)
       this.streamTrace.cursor = page.cursor
     } catch {
@@ -1038,6 +1051,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
     this.streamTrace.setParts(page.parts)
     this.streamTrace.hasOlder = page.hasOlder
     this.streamTrace.totalSteps = page.totalSteps
+    this.olderReadCursor = null
     this.applyTurnSnapshot(page)
     this.streamTrace.cursor = page.cursor
   }
@@ -1060,7 +1074,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   }
 
   async loadOlderStreamParts(): Promise<void> {
-    const oldest = this.streamTrace.parts[0]
+    const oldest = this.olderReadCursor ?? this.streamTrace.parts[0]?.id
     if (!oldest || !this.streamTrace.hasOlder) return
     const foldVersion = this.streamFoldVersion
     const page = await invoke(
@@ -1068,7 +1082,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       this.root.handleAgentEvent.thread.projectId,
       this.root.handleAgentEvent.thread.id,
       {
-        beforeId: oldest.id,
+        beforeId: oldest,
         limit: this.STREAM_OLDER_PAGE_SIZE
       }
     )
@@ -1082,8 +1096,10 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       this.streamTrace.hasOlder = false
       return
     }
+    // The read is exclusive of the id it starts from, so its first entry is
+    // strictly older: the next read starts there whatever this one mounted.
+    this.olderReadCursor = page.parts[0].id
     const pagedIds = new SvelteSet(page.parts.map((part) => part.id))
-    const mountedBefore = this.streamTrace.parts.length
     this.streamTrace.setParts([
       ...page.parts,
       ...this.streamTrace.parts.filter((part) => !pagedIds.has(part.id))
@@ -1091,6 +1107,5 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
     this.streamTrace.hasOlder = page.hasOlder
     this.streamTrace.totalSteps = page.totalSteps
     this.applyTurnSnapshot(page)
-    if (this.streamTrace.parts.length === mountedBefore) this.streamTrace.hasOlder = false
   }
 }
