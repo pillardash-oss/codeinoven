@@ -236,6 +236,9 @@ maybe('a background command wakes its thread', () => {
     let woke = false
     let backgrounded = false
     let backgroundRows: Awaited<ReturnType<typeof engine.listProcesses>> = []
+    /** The update gate's view while the command ran, read inside the attempt. */
+    let gateWorkingSessions = 0
+    let gateThreads: Array<{ projectId: string; threadId: string }> = []
     for (let attempt = 1; attempt <= 3 && !woke; attempt += 1) {
       const completionsBefore = completions()
       const text =
@@ -277,6 +280,10 @@ maybe('a background command wakes its thread', () => {
       backgrounded = readJobs().some((job) => job.includes('running'))
       // The window's process list is where the thread chip and the Processes
       // panel read from: a running background command has to be in it.
+      // Read the update gate here, while the command is still running and the
+      // thread's turn is already over: that window is the whole point.
+      gateWorkingSessions = engine.workingSessionCount()
+      gateThreads = engine.threadsWithBackgroundWork()
       const running = await engine.listProcesses(PROJECT_ID, thread.id)
       backgroundRows = running.filter((process) => process.role === 'background-command')
       // eslint-disable-next-line no-console
@@ -311,9 +318,20 @@ maybe('a background command wakes its thread', () => {
     console.log('final statuses:', statuses.join(' → '))
     expect(backgrounded).toBe(true)
     // The app knew the command was running before it ever finished, which is
-    // what the chip above the composer and the Processes row are drawn from.
+    // what the thread row's terminal mark and the Processes row are drawn from.
     expect(backgroundRows.length).toBeGreaterThan(0)
     expect(backgroundRows[0]?.command.length ?? 0).toBeGreaterThan(0)
+    // And it counted as work for the update gate, so an unattended install could
+    // not restart the app out from under it: the thread's turn had already ended.
+    // eslint-disable-next-line no-console
+    console.log(
+      `update gate while the command ran: ${gateWorkingSessions} working, ` +
+        `${gateThreads.length} thread(s) with background work`
+    )
+    expect(gateWorkingSessions).toBeGreaterThan(0)
+    expect(gateThreads).toContainEqual({ projectId: PROJECT_ID, threadId: thread.id })
+    // Nothing is left claiming work once the command finished.
+    expect(engine.threadsWithBackgroundWork()).toEqual([])
     expect(statuses.some((entry) => entry.startsWith('executing'))).toBe(true)
     expect(woke).toBe(true)
 
