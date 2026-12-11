@@ -29,6 +29,7 @@ import {
   type SteerPromptOptions
 } from './driver.interface'
 import { Logger } from '../system/logger'
+import { join } from 'node:path'
 import type { StorageEngine } from '../storage/storage-engine'
 import type { AcpAgent } from '../../lib/acp'
 import { acpAgentStore, currentAcpAgents, type AcpAgentStore } from './acp/acp-agents-store'
@@ -51,6 +52,14 @@ import {
 } from './acp/acp-protocol'
 
 const HARNESS_NAME = 'ACP agent'
+/**
+ * Where a catalog probe opens its session, relative to the data root.
+ *
+ * Ephemeral by design, next to the other scratch working directories: the
+ * probe's conversation is closed and its process stopped, so this folder must
+ * never accumulate anything a project would miss.
+ */
+const ACP_CATALOG_PROBE_DIR = join('eph-cwd', 'acp-catalog')
 /** The gateway hands its turn token to an MCP server through these variables. */
 const GATEWAY_TOKEN_ENV = 'CODEINOVEN_UTILITY_BRIDGE_TOKEN'
 const GATEWAY_TOKEN_FILE_ENV = 'CODEINOVEN_UTILITY_BRIDGE_TOKEN_FILE'
@@ -181,7 +190,14 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
    */
   private readonly replayingSessions = new Set<string>()
   private readonly permissions = new AcpPermissionRegistry(HARNESS_NAME)
-  private readonly catalogs = new Map<string, ProviderCatalog[]>()
+  /**
+   * The catalog probe running for this agent, if any.
+   *
+   * One probe at a time, shared by every caller that asks while it runs: two
+   * concurrent discovery passes used to spawn two agent runtimes to answer the
+   * same question, and the second one's process was the first one's duplicate.
+   */
+  private catalogProbe: Promise<ProviderCatalog[]> | null = null
   /** MCP servers this turn's utilities resolved to, handed to the agent at
    *  session creation. An ACP agent launches its own MCP servers, so the app's
    *  gateway reaches it exactly the way a user's MCP utility does. */
@@ -209,6 +225,10 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       notification: (method, params) => this.handleNotification(method, params),
       request: (method, params) => this.handleAgentRequest(projectPath, method, params),
       exit: (info) => this.handleAgentExit(projectPath, info),
+      // ACP hosts every session of a project in one agent process, so it is an
+      // app-wide root: no single thread owns it and the task manager lists it
+      // under the app, the same way the shared OpenCode server is listed.
+      spawned: (info) => this.watchHarnessRoot(undefined, info.pid, info.command, info.cwd),
       ...(this.clientVersion ? { clientVersion: this.clientVersion } : {})
     })
     this.transports.set(projectPath, transport)
@@ -351,8 +371,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   }
 
   async listProviders(projectPath: string): Promise<ProviderCatalog[]> {
-    const cached = this.catalogs.get(projectPath)
-    if (cached) return cached
+    void projectPath
     const agent = await this.store.get(this.id)
     if (!agent) {
       return [
@@ -367,22 +386,7 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
       ]
     }
     try {
-      const transport = this.transportFor(projectPath)
-      const opened = await transport.newSession()
-      Logger.info('ACP session/new result', {
-        agentId: this.id,
-        sessionId: opened.sessionId,
-        hasModels: !!opened.models,
-        hasModes: !!opened.modes,
-        modelsKeys: opened.models ? Object.keys(opened.models) : [],
-        availableModelsCount: Array.isArray(opened.models?.availableModels)
-          ? opened.models.availableModels.length
-          : 0
-      })
-      const catalogs = acpProviderCatalog(opened, agent.name, agent.id)
-      this.catalogs.set(projectPath, catalogs)
-      await this.discardSession(transport, opened.sessionId)
-      return catalogs
+      return await this.probeCatalog(agent)
     } catch (error) {
       Logger.info('ACP listProviders error', {
         agentId: this.id,
@@ -400,6 +404,60 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
         }
       ]
     }
+  }
+
+  /**
+   * Read this agent's model catalog from one throwaway session.
+   *
+   * The catalog describes the agent, not the project, so the probe runs in one
+   * app-owned directory instead of the asking project's. Keying it by project
+   * path spawned a whole agent runtime per project — four projects meant four
+   * idle daemons — to answer the same list four times.
+   *
+   * The agent is stopped as soon as the answer is in: a probe is not a
+   * conversation, and a process nothing is talking to is one the user never
+   * asked for. Concurrent callers share the probe that is already running.
+   */
+  private probeCatalog(agent: AcpAgent): Promise<ProviderCatalog[]> {
+    if (this.catalogProbe) return this.catalogProbe
+    const probe = this.runCatalogProbe(agent).finally(() => {
+      if (this.catalogProbe === probe) this.catalogProbe = null
+    })
+    this.catalogProbe = probe
+    return probe
+  }
+
+  private async runCatalogProbe(agent: AcpAgent): Promise<ProviderCatalog[]> {
+    const probePath = await this.catalogProbeDirectory()
+    const transport = this.transportFor(probePath)
+    try {
+      const opened = await transport.newSession()
+      Logger.info('ACP session/new result', {
+        agentId: this.id,
+        sessionId: opened.sessionId,
+        hasModels: !!opened.models,
+        hasModes: !!opened.modes,
+        modelsKeys: opened.models ? Object.keys(opened.models) : [],
+        availableModelsCount: Array.isArray(opened.models?.availableModels)
+          ? opened.models.availableModels.length
+          : 0
+      })
+      const catalogs = acpProviderCatalog(opened, agent.name, agent.id)
+      await this.discardSession(transport, opened.sessionId)
+      return catalogs
+    } finally {
+      // `stop` is what makes the probe a probe: the transport never outlives the
+      // pass that needed it, so no agent process is left holding the app open.
+      transport.stop()
+      if (this.transports.get(probePath) === transport) this.transports.delete(probePath)
+    }
+  }
+
+  /** The app-owned directory a catalog probe opens its session in, per agent. */
+  private async catalogProbeDirectory(): Promise<string> {
+    const relative = join(ACP_CATALOG_PROBE_DIR, this.id)
+    await this.storage.ensureDirectory(relative)
+    return this.storage.resolve(relative)
   }
 
   /**
@@ -616,13 +674,11 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
     for (const transport of this.transports.values()) transport.stop()
     this.transports.clear()
     this.bindings.clear()
-    this.catalogs.clear()
   }
 
   async releaseProjectResources(projectPath: string): Promise<void> {
     this.transports.get(projectPath)?.stop()
     this.transports.delete(projectPath)
-    this.catalogs.delete(projectPath)
     for (const [sessionId, binding] of this.bindings) {
       if (binding.projectPath === projectPath) this.bindings.delete(sessionId)
     }
@@ -1002,10 +1058,6 @@ export class AcpDriver extends PersistentCliDriver implements HarnessDriver {
   /** The model an ACP session last selected, so a caller can skip a redundant set. */
   selectedModel(sessionId: string): string | undefined {
     return this.bindings.get(sessionId)?.modelId
-  }
-
-  catalogFor(projectPath: string): ProviderCatalog[] | undefined {
-    return this.catalogs.get(projectPath)
   }
 }
 
