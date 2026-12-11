@@ -12,12 +12,38 @@ import { designContractRequest } from '$shared/design/design-contract'
 import { SCREEN_CANVAS_PATH, screenCanvasLivePreviewMessage } from '$shared/design/screen-canvas'
 import type {
   AuthoredWorkKind,
+  DesignEntry,
   DesignScreenShot,
   ScreenCanvasState,
   ThreadDesignState
 } from '$shared/ipc-contract'
 import type { DesignBoard } from './DesignCoordinatorPanel-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
+
+/**
+ * Whether a design or composition name answers a search.
+ *
+ * Names are folder names, so they are written with hyphens or underscores as
+ * often as spaces ("pricing-page-v2"), and a user types what they remember in
+ * whatever order it comes ("page pricing"). Both sides are folded to lowercase
+ * words and every query word has to prefix a word of the name, which makes the
+ * match independent of punctuation and order while still narrowing as the user
+ * types ("pric" finds "pricing").
+ */
+function workNameMatches(name: string, query: string): boolean {
+  const words = (value: string): string[] =>
+    value
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/gu, '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/u)
+      .filter((word) => word.length > 0)
+  const wanted = words(query)
+  if (wanted.length === 0) return true
+  const available = words(name)
+  return wanted.every((token) => available.some((word) => word.startsWith(token)))
+}
+
 /** One concern of the DesignBoard board. */
 export class DesignBoardGallery extends BoardUnit<DesignBoard> {
   constructor(root: DesignBoard) {
@@ -130,6 +156,16 @@ export class DesignBoardGallery extends BoardUnit<DesignBoard> {
     return [...listed].sort((left, right) => right.updatedAt - left.updatedAt)
   })
 
+  /** What the user typed into the dropdown's search bar. */
+  search = $state('')
+
+  /** The designs the dropdown lists: every one, or the ones the search matches. */
+  visibleItems = $derived(
+    this.search.trim() === ''
+      ? this.items
+      : this.items.filter((item) => workNameMatches(item.name, this.search))
+  )
+
   /** The folder this thread last previewed, when it belongs to the kind on screen.
    *  A rail-opened board ignores a record that describes the other kind. */
   currentFolder = $derived.by(() => {
@@ -211,6 +247,10 @@ export class DesignBoardGallery extends BoardUnit<DesignBoard> {
   )
 
   removeBusy = $state(false)
+
+  /** The design or composition the user asked to delete, and the delete in flight. */
+  deleteRequested = $state<DesignEntry | null>(null)
+  deleteBusy = $state(false)
 
   selectedMissing = $derived(this.selectedItem?.missing === true)
 
@@ -344,6 +384,49 @@ export class DesignBoardGallery extends BoardUnit<DesignBoard> {
     }
   }
 
+  /**
+   * Delete the design or composition the user confirmed, then read the board again.
+   *
+   * The folder goes to the system trash and its records are dropped in main, so
+   * this only has to bring the panel back in line: the selection it was showing is
+   * cleared, and the listing, screens and canvas are read for whatever is left.
+   * A running composition view is released first, because its tab is serving the
+   * folder that is about to disappear.
+   */
+  async deleteWork(): Promise<void> {
+    const target = this.deleteRequested
+    if (!target || this.deleteBusy) return
+    this.deleteBusy = true
+    try {
+      if (this.video) this.releaseComposition()
+      await invoke(
+        'design:deleteWork',
+        this.root.props.projectId,
+        this.root.props.threadId,
+        target.directory,
+        this.requestedKind
+      )
+      this.deleteRequested = null
+      projectWorkState.selectDirectory(
+        this.root.props.projectId,
+        this.kind,
+        this.selectionThreadId,
+        ''
+      )
+      await projectWorkState.refresh(this.root.props.projectId, this.root.props.threadId)
+      await this.loadState()
+      await this.loadGallery()
+      await this.loadCanvas()
+      toast.success(`Deleted the ${this.noun} ${target.name}`)
+    } catch (failure) {
+      toast.error(
+        failure instanceof Error ? failure.message : `The ${this.noun} could not be deleted.`
+      )
+    } finally {
+      this.deleteBusy = false
+    }
+  }
+
   async detailsUpdated(directory: string, moved: number, savedRoot?: string): Promise<void> {
     projectWorkState.selectDirectory(
       this.root.props.projectId,
@@ -438,6 +521,7 @@ export class DesignBoardGallery extends BoardUnit<DesignBoard> {
    */
   selectDesign(directory: string): void {
     if (directory === '' || directory === this.selected.directory) return
+    this.search = ''
     projectWorkState.selectDirectory(
       this.root.props.projectId,
       this.requestedKind,

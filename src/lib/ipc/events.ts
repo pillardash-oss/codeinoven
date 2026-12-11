@@ -86,6 +86,12 @@ export const IPC_EVENT_CONTRACT = {
     projectId: string,
     moves: Array<{ from: string; to: string }>
   ],
+  /** One design or composition folder was deleted, with every record naming it. */
+  'design:workDeleted': [] as unknown as [
+    projectId: string,
+    kind: import('./design').AuthoredWorkKind,
+    directory: string
+  ],
   /**
    * A project's design or video grouping changed, from this window or another.
    *

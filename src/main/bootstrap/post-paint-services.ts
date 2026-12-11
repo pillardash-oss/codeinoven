@@ -1009,27 +1009,6 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     for (const window of BrowserWindow.getAllWindows())
       sendToRenderer(window.webContents, 'design:workGroupsChanged', projectId, kind, updatedAt)
   }
-  const designService = new DesignService({
-    database,
-    onHistoryChanged: announceHistoryChanged,
-    onWorkRelocated: (projectId, moves) => {
-      for (const window of BrowserWindow.getAllWindows())
-        sendToRenderer(window.webContents, 'design:relocated', projectId, moves)
-    },
-    // The grouping is a shared record rather than one window's preference, so the
-    // board in every window hears about a drop, a rename or a fold as it happens.
-    onWorkGroupsChanged: announceWorkGroups,
-    // The agent can open a design or video session by previewing into a work
-    // root with no tag, so the row's authored-work markers have to reach the
-    // renderer the same way the tag path's write does, in real time.
-    onThreadKindChanged: (projectId, threadId, kind, kinds) =>
-      broadcastThreadAuthoredWorkUpdated(projectId, threadId, kind, kinds),
-    previews: state.directoryPreviewService,
-    browser: () => state.browserService
-  })
-  state.designService = designService
-  designService.registerIpc()
-  void designService.reconcileHistory()
   // How one design's screens are grouped and ordered, plus the cards/list reading
   // every design board shares. Kept beside the design service because it is about
   // the same folders, and announced so two windows never disagree about the
@@ -1047,6 +1026,34 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
         )
     }
   })
+  const designService = new DesignService({
+    database,
+    onHistoryChanged: announceHistoryChanged,
+    onWorkRelocated: (projectId, moves) => {
+      for (const window of BrowserWindow.getAllWindows())
+        sendToRenderer(window.webContents, 'design:relocated', projectId, moves)
+    },
+    // The grouping is a shared record rather than one window's preference, so the
+    // board in every window hears about a drop, a rename or a fold as it happens.
+    onWorkGroupsChanged: announceWorkGroups,
+    // A deleted folder leaves every listing that named it, so the removal reaches
+    // the other windows the same way a move does.
+    onWorkDeleted: (projectId, kind, directory) => {
+      for (const window of BrowserWindow.getAllWindows())
+        sendToRenderer(window.webContents, 'design:workDeleted', projectId, kind, directory)
+    },
+    // The agent can open a design or video session by previewing into a work
+    // root with no tag, so the row's authored-work markers have to reach the
+    // renderer the same way the tag path's write does, in real time.
+    onThreadKindChanged: (projectId, threadId, kind, kinds) =>
+      broadcastThreadAuthoredWorkUpdated(projectId, threadId, kind, kinds),
+    screenBoards,
+    previews: state.directoryPreviewService,
+    browser: () => state.browserService
+  })
+  state.designService = designService
+  designService.registerIpc()
+  void designService.reconcileHistory()
   ipcMain.handle('design:screenBoard', (_event, projectId, directory) =>
     screenBoards.state(projectId, directory)
   )
