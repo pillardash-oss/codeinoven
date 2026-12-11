@@ -49,6 +49,28 @@ import {
 } from './chat-engine-constants'
 import { turnStreamPath } from './chat-engine-pure'
 import type { ChatEngine } from '../chat-engine'
+import type { PendingQuestionInfo } from './chat-engine-types'
+
+/**
+ * Whether a question card is still waiting on the user for this thread.
+ *
+ * A parked card owns the thread's next step whatever else the engine was doing
+ * when it was raised. Any path that would dispatch a new turn has to ask this
+ * first, or it rewrites the row's `awaiting_approval` status back to a working
+ * one and the card waits behind a rail that reports progress instead.
+ */
+function threadHasPendingQuestion(
+  pendingQuestions: ReadonlyMap<string, PendingQuestionInfo>,
+  projectId: string,
+  threadId: string
+): boolean {
+  for (const pending of pendingQuestions.values()) {
+    if (pending.request.projectId === projectId && pending.request.threadId === threadId) {
+      return true
+    }
+  }
+  return false
+}
 
 /**
  * What a fallback resume did, so the caller can tell the three apart.
@@ -979,6 +1001,18 @@ export class ChatEngineThreadLifecycle {
     if (this.host.sessionStatuses.get(input.sessionId)?.state === 'working') return 'busy'
     if (await this.host.threadManager.wasStoppedByUser(thread.projectId, thread.id)) {
       Logger.info('Assistant model fallback suppressed: the user stopped this thread', {
+        projectId: thread.projectId,
+        threadId: thread.id
+      })
+      return 'refused'
+    }
+    // A question card is blocking this thread. Resuming a fallback would dispatch
+    // a fresh turn, rewrite the row from `awaiting_approval` back to `executing`,
+    // and leave the card waiting while the rail only reported work in progress:
+    // exactly the state in which a question is missed. The card is the next move
+    // and the answer's own resume path reopens the run.
+    if (threadHasPendingQuestion(this.host.pendingQuestions, thread.projectId, thread.id)) {
+      Logger.info('Assistant model fallback suppressed: the thread is waiting on a question', {
         projectId: thread.projectId,
         threadId: thread.id
       })

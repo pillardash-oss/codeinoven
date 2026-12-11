@@ -51,6 +51,7 @@ import type {
 import type { EngineeringToolOperation } from '../../lib/engineering-tools'
 import { type UtilitySuggestionResolution } from '../../lib/utility-suggestion'
 import { type AgentMcpSignInResolution } from '../../lib/mcp-sign-in'
+import type { BrowserUploadApproval, BrowserUploadDecision } from '../browser/browser-service'
 import type {
   ImageDescriptorExecutorRequest,
   ImageDescriptorResult
@@ -486,6 +487,18 @@ export class ChatEngine {
   }
   setBrowserUtilityExecutor(executor: BrowserUtilityExecutor | null): void {
     return this.units['utilities'].setBrowserUtilityExecutor(executor)
+  }
+  /**
+   * Put one agent browser upload to the thread's permission card.
+   *
+   * The browser service calls this through the approver the app hands it at boot:
+   * an upload decides which local files a site may read, so the answer comes from
+   * the user's card, never from a file chooser that took their pointer.
+   */
+  async requestBrowserUploadApproval(
+    request: BrowserUploadApproval
+  ): Promise<BrowserUploadDecision> {
+    return this.units['misc'].requestBrowserUploadApproval(request)
   }
   /**
    * Register the app-owned follow-up capability. The app supplies it after paint

@@ -29,6 +29,19 @@ export const BRIDGE_SCRIPT_PATH = 'runtime/utility-gateway/bridge.mjs'
 export const GATEWAY_TOKEN_FILE_ENV = 'CODEINOVEN_UTILITY_BRIDGE_TOKEN_FILE'
 
 /**
+ * Environment variable the bridge re-reads its whole endpoint from, once per call.
+ *
+ * The token file heals a server that outlived its turn. It is not enough: the URL
+ * a server was spawned with is frozen too, and the app can end up listening on a
+ * different loopback port (a restarted instance resuming the same thread, a
+ * sibling instance taking the session over). A bridge still pointed at the old
+ * port fails every call with a bare "fetch failed" while the app is perfectly
+ * healthy. The endpoint file carries `{ url, token, timeoutMs }`, so the same
+ * process follows the live listener as well as the live turn.
+ */
+export const GATEWAY_ENDPOINT_FILE_ENV = 'CODEINOVEN_UTILITY_BRIDGE_ENDPOINT_FILE'
+
+/**
  * Where one session's gateway token is published, beside the bridge script.
  *
  * Keyed by the session, not the turn: the whole point is a path a long-lived
@@ -37,6 +50,17 @@ export const GATEWAY_TOKEN_FILE_ENV = 'CODEINOVEN_UTILITY_BRIDGE_TOKEN_FILE'
  */
 export function gatewayTokenFilePath(sessionId: string): string {
   return `${BRIDGE_SCRIPT_PATH}.${sessionId}.token`
+}
+
+/**
+ * Where one session's gateway endpoint is published, beside the token file.
+ *
+ * Separate file, same reason: a bridge built before this existed still reads the
+ * token file as plain text, so the two coexist instead of one format breaking the
+ * other. Both are rewritten on every turn and neither is removed with the turn.
+ */
+export function gatewayEndpointFilePath(sessionId: string): string {
+  return `${BRIDGE_SCRIPT_PATH}.${sessionId}.endpoint.json`
 }
 
 /**
@@ -79,10 +103,27 @@ export interface GatewayTurnContext {
  */
 const PAGE_TARGET_FIELD = {
   type: 'string',
-  enum: ['user', 'strip', 'agent'],
+  enum: ['user', 'strip', 'agent', 'tab'],
   description:
-    'Which page to work on: "agent" for a page you opened, "user" for the page this conversation\u2019s thread browser resolved for you (it stays yours while the tab lives, even when the user or another conversation moves the browser elsewhere), "strip" for whatever that browser is showing right now. "strip" follows the user\u2019s own tab switches, so it can move between two calls and the result says so when it did; open a page of your own and use "agent" when the work must survive that. Defaults to your own page when you have one, and to page "user" otherwise.'
+    'Which page to work on: "agent" for a page you opened, "user" for the page this conversation\u2019s thread browser resolved for you (it stays yours while the tab lives, even when the user or another conversation moves the browser elsewhere), "strip" for whatever that browser is showing right now, "tab" for the tab you name in tabId. "strip" follows the user\u2019s own tab switches, so it can move between two calls and the result says so when it did; open a page of your own and use "agent" when the work must survive that. Defaults to your own page when you have one, and to page "user" otherwise.'
 }
+
+/**
+ * The tab a `page: "tab"` call works on.
+ *
+ * Tabs are named by the ids `tabs` reports, which is how an agent reads a page the
+ * user has open without taking it over: every tab the browser has mounted is
+ * visible, labelled with who it belongs to, and readable. A page you did not open
+ * stays read-mostly exactly as the user\u2019s own page does.
+ */
+const TAB_TARGET_FIELD = {
+  type: 'string',
+  description:
+    'The id of the tab to work on, as the `tabs` operation reports it. Needed with page "tab"; ignored otherwise.'
+}
+
+/** The page-selection fields every page operation carries. */
+const PAGE_TARGET_FIELDS = { page: PAGE_TARGET_FIELD, tabId: TAB_TARGET_FIELD }
 
 /** The element an action addresses, by the reference a snapshot reported. */
 const REF_FIELD = {
@@ -112,6 +153,16 @@ const FRAME_FIELD = {
 }
 
 export const BROWSER_UTILITY_TOOLS: McpTool[] = [
+  {
+    name: 'tabs',
+    description:
+      'List every tab this browser has open, with the id, address, title, who it belongs to and which one is on screen. This is how you see what the user has open instead of guessing: each row is labelled "agent" (a page you opened), "user" (a tab the user opened or the page this conversation was given), "assistant" (a browser tab\u2019s own conversation) or "work" (a design, preview or composition page), and reports whether it is the active tab and whether it is the default target of this call. Pass the id to any operation with page "tab" and tabId to read it: a page you did not open is readable, not writable, exactly as the user\u2019s own page is. The list is read-only and costs nothing. It also names a page this conversation was given that is not mounted yet, so you know it exists before reaching for it.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false
+    }
+  },
   {
     name: 'open',
     description:
@@ -165,7 +216,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
         },
         width: { type: 'number' },
         height: { type: 'number' },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -201,7 +252,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           type: 'number',
           description: 'Characters of visible page text to report, up to 40000. Defaults to 20000.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -280,7 +331,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           description:
             'Characters of each element\u2019s markup to return, up to 8000. Defaults to none.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -334,7 +385,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           description:
             'Stop at the first failing step (default true). Pass false to run every step and report each failure.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       required: ['steps'],
       additionalProperties: false
@@ -356,7 +407,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           items: { type: 'string' },
           description: 'Held modifiers: shift, control, alt, meta.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -380,7 +431,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           type: 'boolean',
           description: 'Press Enter in the field after typing, without a separate press call.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       required: ['text'],
       additionalProperties: false
@@ -407,7 +458,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           description: 'Held modifiers: shift, control, alt, meta.'
         },
         times: { type: 'number', description: 'Repeat count, up to 20. Defaults to 1.' },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       required: ['key'],
       additionalProperties: false
@@ -430,7 +481,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           items: { type: 'string' },
           description: 'Several option values, for a multiple select.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -446,7 +497,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
         selector: SELECTOR_FIELD,
         frame: FRAME_FIELD,
         checked: { type: 'boolean', description: 'false to untick; defaults to true.' },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -483,7 +534,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           items: { type: 'string' },
           description: 'Held modifiers: shift, control, alt, meta.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -510,7 +561,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           items: { type: 'string' },
           description: 'Held modifiers: shift, control, alt, meta.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       required: ['from', 'to'],
       additionalProperties: false
@@ -529,7 +580,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
         to: { type: 'string', enum: ['top', 'bottom'] },
         deltaX: { type: 'number', description: 'Horizontal distance in pixels.' },
         deltaY: { type: 'number', description: 'Vertical distance in pixels. Defaults to 600.' },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -563,7 +614,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           description: `Up to ${BROWSER_WAIT_MAX_TIMEOUT_MS}. Defaults to 5000.`
         },
         frame: FRAME_FIELD,
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -581,7 +632,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
             'JavaScript evaluated in the page. The last expression\u2019s value is returned; a promise is awaited. Example: document.title'
         },
         frame: FRAME_FIELD,
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       required: ['expression'],
       additionalProperties: false
@@ -590,7 +641,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
   {
     name: 'upload',
     description:
-      'Choose files for a file input on the current browser page. This fills the input only; it does not submit the form. Auto Review always opens the native file chooser for the user to select the files. Full Access can supply absolute paths directly, or omit paths to open the chooser. An input inside a frame is filled in that frame, so a portal blade\u2019s upload works the same way; that path carries the bytes inside the frame and refuses more than 16 MB at once.',
+      'Hand files to a file input on the current browser page. This fills the input only; it does not submit the form. Pass the absolute paths of the files the page should receive: they are attached directly, and no file chooser is ever opened, because a chooser is a window on the user\u2019s screen that they did not ask for and cannot answer for you. In Auto Review the file list goes to the user as a permission card (the site, the page and every path shown), so a file outside the conversation\u2019s own workspace waits for their answer; Full Access and Oven Mode skip that card. An input inside a frame is filled in that frame, so a portal blade\u2019s upload works the same way; that path carries the bytes inside the frame and refuses more than 16 MB at once.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -606,10 +657,11 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           minItems: 1,
           maxItems: 10,
           description:
-            'Absolute local file paths, used only in Full Access. Auto Review always asks the user to choose files in the native file chooser.'
+            'Absolute local file paths, exactly the files the input should receive. Required: an upload with no paths is refused rather than opening a chooser.'
         },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
+      required: ['paths'],
       additionalProperties: false
     }
   },
@@ -621,7 +673,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
       type: 'object',
       properties: {
         url: { type: 'string' },
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       required: ['url'],
       additionalProperties: false
@@ -648,7 +700,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
           description: 'Capture only this element, by the selector a snapshot reported.'
         },
         frame: FRAME_FIELD,
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -659,7 +711,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -671,7 +723,7 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        page: PAGE_TARGET_FIELD
+        ...PAGE_TARGET_FIELDS
       },
       additionalProperties: false
     }
@@ -1069,7 +1121,13 @@ export function gatewayUtility(
    * outlives its turn. Without it the server keeps the token it was spawned
    * with, which is the token of a turn that no longer exists.
    */
-  tokenFilePath?: string
+  tokenFilePath?: string,
+  /**
+   * Where this turn's live endpoint is published, so a server that outlives its
+   * turn follows a listener the app rebound to another port instead of calling a
+   * dead one.
+   */
+  endpointFilePath?: string
 ): ResolvedUtility {
   const now = Date.now()
   const utility: UtilityDefinitionFor<'mcp'> = {
@@ -1089,6 +1147,7 @@ export function gatewayUtility(
         CODEINOVEN_UTILITY_BRIDGE_URL: bridgeUrl,
         CODEINOVEN_UTILITY_BRIDGE_TOKEN: token,
         ...(tokenFilePath ? { [GATEWAY_TOKEN_FILE_ENV]: tokenFilePath } : {}),
+        ...(endpointFilePath ? { [GATEWAY_ENDPOINT_FILE_ENV]: endpointFilePath } : {}),
         [GATEWAY_BRIDGE_CALL_CAP_ENV]: String(GATEWAY_BRIDGE_CALL_CAP_MS)
       }
     },
@@ -1127,28 +1186,59 @@ export function buildUtilityGatewayScript(
   const callCapEnv = GATEWAY_BRIDGE_CALL_CAP_ENV
   return String.raw`import readline from 'node:readline'
 import { readFile } from 'node:fs/promises'
+import http from 'node:http'
 
-const baseUrl = process.env.CODEINOVEN_UTILITY_BRIDGE_URL
+const envUrl = process.env.CODEINOVEN_UTILITY_BRIDGE_URL
 const tokenFile = process.env.${GATEWAY_TOKEN_FILE_ENV}
+const endpointFile = process.env.${GATEWAY_ENDPOINT_FILE_ENV}
 
-/** The turn token, re-read per call when the app keeps it in a file.
+/** Where the app is, which turn it is on, and how long one call may take.
  *
- * A harness that spawns this server once and keeps it for a whole session (an
- * ACP agent launches its MCP servers at session creation, OpenCode V2 keeps its
- * turn server while a background command is still running) would otherwise hold
- * the token of the turn that created it, and every call after that turn would
- * be refused. The file is rewritten each turn, so the same server stays live.
+ * Re-read for every call, because everything this process was launched with is
+ * frozen: a harness that spawns this server once and keeps it for a whole
+ * session (an ACP agent launches its MCP servers at session creation, OpenCode V2
+ * keeps its turn server while a background command is still running) would
+ * otherwise hold the first turn's token forever, and a bridge whose app instance
+ * has been replaced would keep calling a port nothing listens on. The endpoint
+ * file carries all three, so the same process follows the live app   a steer, the
+ * turn opencode begins itself, or a listener the app rebound after a restart. A
+ * plain token file and the launch environment stay as the fallback for a bridge
+ * spawned before the endpoint file existed.
  */
-async function currentToken() {
+async function currentEndpoint() {
+  let url = envUrl
+  let token = process.env.CODEINOVEN_UTILITY_BRIDGE_TOKEN
+  let timeoutMs = callCapMs
+  if (endpointFile) {
+    try {
+      const raw = (await readFile(endpointFile, 'utf8')).trim()
+      if (raw) {
+        const published = JSON.parse(raw)
+        if (typeof published?.url === 'string' && published.url) url = published.url
+        if (typeof published?.token === 'string' && published.token) token = published.token
+        if (
+          typeof published?.timeoutMs === 'number' &&
+          Number.isFinite(published.timeoutMs) &&
+          published.timeoutMs > 0
+        ) {
+          timeoutMs = published.timeoutMs
+        }
+        return { url, token, timeoutMs }
+      }
+    } catch {
+      // Absent before the first turn, or mid-rewrite: the token file and the
+      // launch environment still say where to go.
+    }
+  }
   if (tokenFile) {
     try {
       const value = (await readFile(tokenFile, 'utf8')).trim()
-      if (value) return value
+      if (value) token = value
     } catch {
       // Fall through to the token the launch carried.
     }
   }
-  return process.env.CODEINOVEN_UTILITY_BRIDGE_TOKEN
+  return { url, token, timeoutMs }
 }
 const configuredCapMs = Number(process.env.${callCapEnv})
 const callCapMs =
@@ -1176,6 +1266,89 @@ function failureMessage(error, controller) {
   return error instanceof Error ? error.message : 'Gateway failure'
 }
 
+/** One POST to the app, over a connection of its own.
+ *
+ * node:http rather than fetch, because fetch has no deadline the app controls:
+ * undici gives up after its own 300-second headers timeout, which is shorter than
+ * the card deadline the app publishes, so a secret card answered at five minutes
+ * surfaced as "fetch failed" while it was still on screen. Here the deadline is
+ * the number the app published, the connection closes after one call (there is no
+ * idle keep-alive socket for a busy server to retire under the next call), and a
+ * refusal, a timeout and an empty answer each say which one happened instead of
+ * collapsing into one opaque message.
+ */
+function postJson(endpoint, path, body, controller) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(endpoint.url + path)
+    const payload = Buffer.from(JSON.stringify(body))
+    let settled = false
+    let request
+    const finish = (error, value) => {
+      if (settled) return
+      settled = true
+      controller.signal.removeEventListener('abort', onAbort)
+      if (error) reject(error)
+      else resolve(value)
+    }
+    const onAbort = () => request?.destroy(new Error('Utility gateway call was cancelled'))
+    controller.signal.addEventListener('abort', onAbort, { once: true })
+    request = http.request(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port,
+        path: target.pathname + target.search,
+        method: 'POST',
+        agent: false,
+        headers: {
+          authorization: 'Bearer ' + endpoint.token,
+          'content-type': 'application/json',
+          'content-length': String(payload.length),
+          connection: 'close'
+        }
+      },
+      (response) => {
+        const chunks = []
+        response.on('data', (chunk) => chunks.push(chunk))
+        response.on('error', (error) => finish(error))
+        response.on('end', () =>
+          finish(null, {
+            status: response.statusCode || 0,
+            text: Buffer.concat(chunks).toString('utf8')
+          })
+        )
+      }
+    )
+    request.setTimeout(endpoint.timeoutMs, () => {
+      request.destroy(
+        new Error(
+          'the app did not answer within ' + Math.round(endpoint.timeoutMs / 1000) + ' seconds'
+        )
+      )
+    })
+    request.on('error', (error) => finish(error))
+    if (controller.signal.aborted) {
+      finish(new Error('Utility gateway call was cancelled'))
+      request.destroy()
+      return
+    }
+    request.end(payload)
+  })
+}
+
+function describeFailure(error, endpoint) {
+  const message = error instanceof Error ? error.message : String(error)
+  const cause = error?.cause instanceof Error ? ' (' + error.cause.message + ')' : ''
+  return (
+    'The utility gateway did not answer at ' +
+    endpoint.url +
+    ': ' +
+    message +
+    cause +
+    '. The app may have been restarted or be busy; this call returned no result.'
+  )
+}
+
 /** A secret result can carry collected values out of band for an in-process gateway
  *  transport. No MCP transport may forward them, so the reserved field is dropped here,
  *  before the tool result reaches the harness. */
@@ -1189,20 +1362,43 @@ function resultContent(result) {
 }
 
 async function callUtility(request, controller) {
-  const token = await currentToken()
-  if (!baseUrl || !token) throw new Error('Utility bridge environment is unavailable')
+  const endpoint = await currentEndpoint()
+  if (!endpoint.url || !endpoint.token) throw new Error('Utility bridge environment is unavailable')
   const name = request.params?.name
   const args = request.params?.arguments || {}
   const path = routes[name]
   if (!path) throw new Error('Unknown utility gateway tool')
-  const response = await fetch(baseUrl + path, {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-    body: JSON.stringify(args),
-    signal: controller.signal
-  })
-  const body = await response.json()
-  if (!response.ok) throw new Error(body.error || 'Utility bridge call failed')
+  let answered
+  try {
+    answered = await postJson(endpoint, path, args, controller)
+  } catch (error) {
+    if (controller.signal.aborted) throw error
+    // A restarted or rebinding app publishes a new endpoint for this session, so
+    // one re-read is the difference between a dead channel and a call that
+    // follows the listener. It is only ever taken when the endpoint actually
+    // moved: a blind replay could click, run a command or raise a card twice.
+    const moved = await currentEndpoint()
+    if (moved.url !== endpoint.url || moved.token !== endpoint.token) {
+      answered = await postJson(moved, path, args, controller)
+    } else {
+      throw new Error(describeFailure(error, endpoint))
+    }
+  }
+  let body = null
+  try {
+    body = answered.text ? JSON.parse(answered.text) : null
+  } catch {
+    body = null
+  }
+  if (answered.status < 200 || answered.status >= 300) {
+    throw new Error(
+      (body && typeof body.error === 'string' && body.error) ||
+        'Utility bridge call failed with HTTP ' + answered.status
+    )
+  }
+  if (!body || typeof body !== 'object') {
+    throw new Error('The utility gateway answered with no body, so the call has no result')
+  }
   return body
 }
 

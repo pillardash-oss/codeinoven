@@ -31,6 +31,7 @@ function fakeTab(input: { projectId: string; threadId: string; url: string }): B
 function makePages(input: { tabs: Record<string, BrowserTab> }) {
   const tabs = new Map(Object.entries(input.tabs))
   const host = {
+    activeTabId: null,
     agentPageTargets: new Map(),
     agentTabClaimOwners: new Map(),
     agentTabIds: new Map<string, string>(),
@@ -48,6 +49,7 @@ function makePages(input: { tabs: Record<string, BrowserTab> }) {
       throw new Error('a resolution test never parks a tab')
     },
     tabs,
+    tabHistoryUrlFor: () => null,
     threadBrowserPages: new Map(),
     threads: new Map(),
     validateTabNavigationUrl: () => {

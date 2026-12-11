@@ -1038,32 +1038,6 @@
               {/if}
             </div>
           {/if}
-          <!-- The work an answer unblocked owns this record as its mount point
-               until the harness mirrors an assistant row after it, so it reads
-               directly under the answer instead of waiting for one. Dropping
-               this for an ordinary thread is what left the answer card with
-               nothing under it: the resumed steps painted only once a later
-               row existed, and a harness that mirrors at turn end never made
-               one at all. -->
-          {#if !groupThread}
-            {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
-              <ThreadViewConversationTurnTrace
-                {board}
-                {segment}
-                traceMsg={board.loadOlderMessages.messages[segment.turnStart] ?? msg}
-              />
-            {/each}
-          {:else}
-            {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
-              {#if groupSliceDraws(segment)}
-                <ThreadViewConversationGroupTraceBubble
-                  {board}
-                  {segment}
-                  traceMsg={board.loadOlderMessages.messages[segment.turnStart] ?? msg}
-                />
-              {/if}
-            {/each}
-          {/if}
         {:else}
           <!-- Assistant message   one WorkTrace slice per answer the turn crossed -->
           {@const isTurnEnd = board.pollStreamParts.transcriptIndex.isTurnEnd[absIndex] ?? false}
@@ -1621,6 +1595,12 @@
             </div>
           {/if}
         {/if}
+        <!-- The work an answer unblocked owns the answer record as its mount
+             point until the harness mirrors an assistant row after it, so it
+             reads directly under the answer instead of waiting for one. This is
+             the only mount point for those slices: drawing them inside the user
+             branch as well mounted the same trace twice for the moment between
+             the answer and the next mirrored row. -->
         {#if !groupThread}
           {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
             <ThreadViewConversationTurnTrace

@@ -196,6 +196,11 @@ async function attachBrowserService(
   chatEngine.setBrowserUtilityExecutor((operation, input, browserContext) =>
     service.executeUtility(operation, input, browserContext)
   )
+  // An agent's upload is the one browser decision a person owns, so it is asked
+  // through the thread's permission card. The app supplies the card because only
+  // the chat engine owns the queue, the thread status and the notification; the
+  // browser never opens a file chooser of its own.
+  service.setUploadApprover((request) => chatEngine.requestBrowserUploadApproval(request))
   service.setTabMarkRecogniser((projectId, threadId, url) =>
     designService.observeShownFolder(projectId, threadId, url)
   )

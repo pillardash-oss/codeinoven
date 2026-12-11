@@ -7,6 +7,27 @@ import { browserContextKey, type BrowserUtilityPage } from './browser-validation
 import type { BrowserService } from '../browser-service'
 
 /**
+ * One row of the strip, as an agent is told about it.
+ *
+ * `owner` says whose page it is in the words the model can act on, and `mounted`
+ * separates a tab with a live view from a page this conversation was given that
+ * would be restored on its address the moment an operation reaches it.
+ */
+export interface BrowserAgentTabInfo {
+  tabId: string
+  url: string
+  title: string
+  owner: 'agent' | 'assistant' | 'user' | 'work'
+  projectId: string
+  threadId: string
+  active: boolean
+  mounted: boolean
+  boxId: string | null
+  /** Whether this is the page the call that produced the list already targets. */
+  isTarget: boolean
+}
+
+/**
  * Which browser page a conversation is about.
  *
  * A thread browser is shared by a conversation and its agent, so the app reports the
@@ -21,6 +42,7 @@ import type { BrowserService } from '../browser-service'
  * root cannot drift apart: a changed signature is a compile error here.
  */
 export interface ConversationPagesHost {
+  readonly activeTabId: BrowserService['activeTabId']
   readonly agentPageTargets: BrowserService['agentPageTargets']
   readonly agentTabClaimOwners: BrowserService['agentTabClaimOwners']
   readonly agentTabIds: BrowserService['agentTabIds']
@@ -31,6 +53,7 @@ export interface ConversationPagesHost {
   readonly load: BrowserService['load']
   readonly parkTab: BrowserService['parkTab']
   readonly tabs: BrowserService['tabs']
+  readonly tabHistoryUrlFor: BrowserService['tabHistoryUrlFor']
   readonly threadBrowserPages: BrowserService['threadBrowserPages']
   readonly threads: BrowserService['threads']
   readonly validateTabNavigationUrl: BrowserService['validateTabNavigationUrl']
@@ -38,6 +61,114 @@ export interface ConversationPagesHost {
 
 export class BrowserServiceConversationPages {
   constructor(private readonly host: ConversationPagesHost) {}
+
+  /**
+   * Every tab this browser has open, as an agent is told about them.
+   *
+   * An agent that cannot see the strip guesses at it, opens a second copy of a page
+   * the user is already on, or answers "no page of your own" while the page it needs
+   * is one tab away. So the whole strip is reported, each row labelled with who it
+   * belongs to, and the id the `page: "tab"` form accepts comes back with it. The
+   * rows are the tabs this process has mounted for this conversation's project, plus
+   * any page this conversation was given that is not mounted yet, which is the one
+   * case worth naming without opening it.
+   */
+  agentTabList(input: {
+    projectId: string
+    threadId: string
+    contextKey: string
+  }): BrowserAgentTabInfo[] {
+    const ownedTabId = this.host.agentTabIds.get(input.contextKey) ?? null
+    const assistantTabIds = new Set(this.host.assistantPageTabIds.values())
+    // What a call with no `page` would answer, so the list shows the model which
+    // row it is already on. Resolved without mounting anything: listing the strip
+    // must never cost a process.
+    const defaultTargetId =
+      ownedTabId ??
+      this.liveConversationPage(input.projectId, input.threadId)?.tabId ??
+      this.threadBrowserPage(input.projectId, input.threadId)?.tabId ??
+      this.host.agentUserPageTabIds.get(input.contextKey) ??
+      this.host.assistantPageTabIds.get(input.threadId) ??
+      null
+    const rows: BrowserAgentTabInfo[] = []
+    for (const [tabId, tab] of this.host.tabs) {
+      if (tab.projectId !== input.projectId && tabId !== ownedTabId && !assistantTabIds.has(tabId))
+        continue
+      const contents = tab.view.webContents
+      const live = !contents.isDestroyed()
+      rows.push({
+        tabId,
+        url: live ? contents.getURL() : '',
+        title: live ? contents.getTitle() : '',
+        owner: this.tabOwner(tabId, ownedTabId, assistantTabIds, tab),
+        projectId: tab.projectId,
+        threadId: tab.threadId,
+        active: tabId === this.host.activeTabId,
+        mounted: true,
+        boxId: tab.boxId,
+        isTarget: tabId === defaultTargetId
+      })
+    }
+    // A page this conversation was given that has no view yet is still real: it is
+    // restored on its own address the moment something reads it, and the agent
+    // should know it exists before it opens a second copy of that site.
+    const assigned = this.threadBrowserPage(input.projectId, input.threadId)
+    if (assigned && !this.host.tabs.get(assigned.tabId)) {
+      rows.push({
+        tabId: assigned.tabId,
+        url: assigned.url,
+        title: '',
+        owner: 'user',
+        projectId: assigned.projectId,
+        threadId: assigned.threadId,
+        active: false,
+        mounted: false,
+        boxId: assigned.boxId,
+        isTarget: assigned.tabId === defaultTargetId
+      })
+    }
+    return rows
+  }
+
+  /** Who one tab belongs to, in the words the answer uses. */
+  private tabOwner(
+    tabId: string,
+    ownedTabId: string | null,
+    assistantTabIds: ReadonlySet<string>,
+    tab: BrowserTab
+  ): BrowserAgentTabInfo['owner'] {
+    if (tabId === ownedTabId) return 'agent'
+    if (assistantTabIds.has(tabId)) return 'assistant'
+    if (tab.design || tab.composition) return 'work'
+    return 'user'
+  }
+
+  /**
+   * The tab a `page: "tab"` call names, when it is a tab of this conversation's own
+   * browser.
+   *
+   * A tab id is opaque, so it is checked against what this browser holds rather
+   * than trusted: a page from another project, or one this process never mounted, is
+   * not a target. A tab the user has open but this process has no view for is mounted
+   * exactly as an assigned page is, so "read the tab I am looking at" answers even
+   * right after a restart.
+   */
+  namedTab(
+    input: { projectId: string; threadId: string; contextKey: string },
+    tabId: string
+  ): { tabId: string; tab: BrowserTab; attached: boolean } | null {
+    const ownedTabId = this.host.agentTabIds.get(input.contextKey) ?? null
+    const live = this.host.tabs.get(tabId)
+    if (live) {
+      const assistantBound = [...this.host.assistantPageTabIds.values()].includes(tabId)
+      if (live.projectId !== input.projectId && !assistantBound) return null
+      return { tabId, tab: live, attached: tabId !== ownedTabId }
+    }
+    const assigned = this.threadBrowserPage(input.projectId, input.threadId)
+    if (!assigned || assigned.tabId !== tabId) return null
+    const restored = this.conversationPageTab(input.projectId, input.threadId)
+    return restored ? { ...restored, attached: true } : null
+  }
 
   /**
    * The page tab a browser assistant conversation answers about, when the tab is
@@ -57,12 +188,40 @@ export class BrowserServiceConversationPages {
    * A browser conversation is opened about a tab, so the app binds the two in
    * `assistantPageTabIds` instead of filing a thread-browser assignment: there is
    * no strip assignment to file, because the conversation *is* that tab's page.
+   * A binding whose tab was put to sleep is restored on the address its stack kept,
+   * because the page the user's conversation is about is not something a sweep gets
+   * to take away: without this a hibernated assistant tab read as "the page the user
+   * is on is not loaded right now" for the rest of the conversation.
    */
   private boundConversationPage(threadId: string): { tabId: string; tab: BrowserTab } | null {
     const tabId = this.host.assistantPageTabIds.get(threadId)
     if (!tabId) return null
     const tab = this.host.tabs.get(tabId)
-    return tab ? { tabId, tab } : null
+    if (tab) return { tabId, tab }
+    return this.restoreBoundPage(threadId, tabId)
+  }
+
+  /** Mount a browser conversation's page again, on the address it was left on. */
+  private restoreBoundPage(
+    threadId: string,
+    tabId: string
+  ): { tabId: string; tab: BrowserTab } | null {
+    const url = this.host.tabHistoryUrlFor(tabId)
+    if (!url) return null
+    try {
+      const validated = this.host.validateTabNavigationUrl(GLOBAL_BROWSER_PROJECT_ID, null, url)
+      const tab = this.host.ensureTab(tabId, GLOBAL_BROWSER_PROJECT_ID, threadId, null)
+      tab.initialNavigationStarted = true
+      this.host.parkTab(tabId)
+      this.host.load(tabId, validated)
+      return { tabId, tab }
+    } catch (error: unknown) {
+      Logger.dev(
+        'A browser conversation page could not be restored after it was put to sleep:',
+        error
+      )
+      return null
+    }
   }
 
   /**
@@ -95,6 +254,7 @@ export class BrowserServiceConversationPages {
     threadId: string
     contextKey: string
     page: BrowserUtilityPage | null
+    tabId?: string | null
   }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
     const target = this.resolveTarget(input)
     if (target) {
@@ -131,12 +291,14 @@ export class BrowserServiceConversationPages {
     threadId: string
     contextKey: string
     page: BrowserUtilityPage | null
+    tabId?: string | null
   }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
     const ownedTabId = this.host.agentTabIds.get(input.contextKey)
     const owned = ownedTabId ? this.host.tabs.get(ownedTabId) : undefined
     const ownedTarget =
       owned && ownedTabId ? { tabId: ownedTabId, tab: owned, attached: false } : null
-    if (input.page === 'agent') return ownedTarget
+    if (input.page === 'tab') return input.tabId ? this.namedTab(input, input.tabId) : null
+    if (input.page === 'agent') return ownedTarget ?? this.reviveOwnedPage(input)
     const assigned = this.assignedPage(input.projectId, input.threadId, input.contextKey)
     if (input.page === 'user' || input.page === 'strip') {
       // A page the agent opened may itself be the page assigned to this
@@ -152,9 +314,45 @@ export class BrowserServiceConversationPages {
       return bound ? { ...bound, attached: bound.tabId !== ownedTabId } : null
     }
     if (ownedTarget) return ownedTarget
+    const revived = this.reviveOwnedPage(input)
+    if (revived) return revived
     if (assigned) return { ...assigned, attached: true }
     const bound = this.boundConversationPage(input.threadId)
     return bound ? { ...bound, attached: true } : null
+  }
+
+  /**
+   * Put this conversation's own page back after it was put to sleep or evicted.
+   *
+   * A page the agent is mid-flow on is not a tab the user asked to close, so losing
+   * its view must not lose the conversation's page: the id it owns survives the
+   * hibernation, and this restores it on the address the conversation last used, the
+   * same way an assigned page is restored. Only a page with neither a live view nor
+   * a last address is genuinely gone, and only then does a call answer that the
+   * conversation has no page of its own.
+   */
+  private reviveOwnedPage(input: {
+    projectId: string
+    threadId: string
+    contextKey: string
+  }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
+    const tabId = this.host.agentTabIds.get(input.contextKey)
+    if (!tabId) return null
+    const last = this.host.agentPageTargets.get(input.contextKey)
+    const url = last && last.tabId === tabId ? last.url : ''
+    if (url === '') return null
+    try {
+      const boxId = this.conversationBoxFor(input.projectId, input.threadId)
+      const validated = this.host.validateTabNavigationUrl(input.projectId, boxId, url)
+      const tab = this.host.ensureTab(tabId, input.projectId, input.threadId, boxId)
+      tab.initialNavigationStarted = true
+      this.host.parkTab(tabId)
+      this.host.load(tabId, validated)
+      return { tabId, tab, attached: false }
+    } catch (error: unknown) {
+      Logger.dev('An agent page could not be restored after it was put to sleep:', error)
+      return null
+    }
   }
 
   /**

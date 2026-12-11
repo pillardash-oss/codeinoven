@@ -123,6 +123,16 @@ export const IPC_EVENT_CONTRACT = {
   /** Post-paint feature IPC, chat, and harness registration completed. */
   'app:featuresReady': [] as [],
   /**
+   * Whether the whole app still holds the keyboard, as main reads it.
+   *
+   * A renderer's own `document.hasFocus()` is false whenever an embedded view
+   * (the global browser, a side panel) owns the keyboard, even though the app is
+   * very much in front, and it is the only focus verdict a window can read for
+   * itself. Main answers this one verdict for every window, so a surface can tell
+   * "the user left the app" apart from "the user is in the app's browser".
+   */
+  'app:focusChanged': [] as unknown as [focused: boolean],
+  /**
    * A region capture finished and is waiting to be attached to a prompt.
    *
    * The chord is claimed by main, so the window cannot be the thing that takes
