@@ -251,6 +251,11 @@ export class ChatEngineTurns {
   trackProjectResourcePath(projectId: string, driverId: string, projectPath: string): void {
     this.host.state.harnessIdle.notePath(projectId, driverId, projectPath)
     this.markHarnessActive(projectId, driverId)
+    // Something was just allocated here, so there is now a resource worth
+    // releasing: without arming the reaper, a path recorded by an operation
+    // that never registers a session (catalog discovery spawning an agent, for
+    // instance) would be tracked forever and never handed back.
+    this.host.units['lifecycle-shutdown'].syncIdleReaper()
   }
 
   async validateProjectReferences(
