@@ -12,6 +12,7 @@ import { isOverlayOpen } from '$lib/overlay-close.svelte'
 import { getProjectIcon } from '$lib/project-icons'
 import { speechController } from '$lib/speech/speech-controller.svelte'
 
+import { backgroundWork } from '$lib/stores/background-work.svelte'
 import { loadBrowser } from '$lib/stores/browser-access.svelte'
 import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
 import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
@@ -712,6 +713,15 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
             event.error ?? 'The deletion did not finish.'
           )
         }
+      })
+    })
+
+    $effect(() => {
+      // A harness backgrounded a command, or one finished: the thread's row says
+      // so with a terminal glyph, because its own status reads settled.
+      return subscribe('agent:backgroundWork', (projectId, threadId, count) => {
+        void projectId
+        backgroundWork.apply(threadId, count)
       })
     })
 

@@ -15,7 +15,10 @@ import {
 } from '../system/process-ownership'
 import { Logger } from '../system/logger'
 import { OwnedProcessJournal } from '../system/owned-process-journal'
-import { broadcastAgentProcessesChanged } from '../chat/thread-events'
+import {
+  broadcastAgentProcessesChanged,
+  broadcastThreadBackgroundWork
+} from '../chat/thread-events'
 
 const execFileAsync = promisify(execFile)
 const PROCESS_EXIT_GRACE_MS = 1_500
@@ -94,6 +97,26 @@ function announceProcessChange(owner: { projectId: string; threadId: string }): 
     broadcastAgentProcessesChanged(owner.projectId, owner.threadId)
   } catch (error) {
     Logger.dev('Agent process change could not be announced:', error)
+  }
+}
+
+/**
+ * Tell the window how many commands a harness is still running in the
+ * background for one thread.
+ *
+ * The thread's row reads settled while those commands run, so this count is the
+ * only thing that lets the row say so. Announced from one place   wherever a
+ * background root is watched or released   so the mark and the Sources panel
+ * can never disagree about whether something is still running.
+ */
+function announceBackgroundWork(
+  owner: { projectId: string; threadId: string },
+  count: number
+): void {
+  try {
+    broadcastThreadBackgroundWork(owner.projectId, owner.threadId, count)
+  } catch (error) {
+    Logger.dev('Background work could not be announced:', error)
   }
 }
 
@@ -326,7 +349,34 @@ export class AgentProcessService implements AgentProcessObserver {
     // next scan: a background command that outlives its turn is only visible
     // because this row exists while the thread sits idle.
     const owner = this.owners.get(scope)
-    if (owner) announceProcessChange(owner)
+    if (owner) {
+      announceProcessChange(owner)
+      announceBackgroundWork(owner, this.backgroundCommandsForThread(owner))
+    }
+  }
+
+  /**
+   * Commands a harness is still running in the background for one thread.
+   *
+   * Only roots carry the role: a background command's own children are ordinary
+   * rows, so counting roots counts jobs rather than processes.
+   */
+  private backgroundCommandsForThread(owner: { projectId: string; threadId: string }): number {
+    let count = 0
+    for (const [scope, roots] of this.roots) {
+      const sessionOwner = this.owners.get(scope)
+      if (
+        !sessionOwner ||
+        sessionOwner.projectId !== owner.projectId ||
+        sessionOwner.threadId !== owner.threadId
+      ) {
+        continue
+      }
+      for (const root of roots.values()) {
+        if (root.role === 'background-command') count += 1
+      }
+    }
+    return count
   }
 
   /**
@@ -343,7 +393,10 @@ export class AgentProcessService implements AgentProcessObserver {
       changed = true
       if (sessionRoots.size === 0) this.roots.delete(scope)
       const owner = this.owners.get(scope)
-      if (owner) announceProcessChange(owner)
+      if (owner) {
+        announceProcessChange(owner)
+        announceBackgroundWork(owner, this.backgroundCommandsForThread(owner))
+      }
     }
     for (const [sessionId, processes] of [...this.tracked]) {
       if (!processes.delete(pid)) continue

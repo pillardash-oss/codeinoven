@@ -582,6 +582,17 @@ export interface HarnessDriver {
    */
   releaseProjectResources?(projectPath: string): Promise<void> | void
 
+  /**
+   * Sessions whose turn has ended but which still have a command running in the
+   * background of the harness.
+   *
+   * Such a session owns no running turn, so nothing else can see it, yet the
+   * command dies with this process and its completion is what wakes the thread.
+   * A quit or an update install therefore interrupts it exactly as it interrupts
+   * a running turn, and the close/update prompts need to be told.
+   */
+  backgroundWorkSessions?(): string[]
+
   /** Whether this process already holds the native session writer. */
   hasSessionWriter?(projectPath: string, sessionId: string): boolean
 

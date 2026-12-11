@@ -945,6 +945,40 @@ export class ChatEngine {
     if (held !== null) throw held
     return this.units['direct-reply'].send(input)
   }
+  /**
+   * Threads whose turn has ended but which still hold a background command.
+   *
+   * The close and update prompts ask what dies with this process. A command a
+   * harness backgrounded is exactly that: its turn is over, so the thread row
+   * reads settled, but the command and the wake it would produce both live in
+   * this process. Read from the drivers that track such work, mapped back to the
+   * threads that own the sessions.
+   */
+  /** Sessions with a command still running in the background of their harness. */
+  backgroundWorkSessionIds(): string[] {
+    const sessions = new Set<string>()
+    for (const driver of this.drivers.values()) {
+      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) sessions.add(sessionId)
+    }
+    return [...sessions]
+  }
+
+  threadsWithBackgroundWork(): Array<{ projectId: string; threadId: string }> {
+    const threads: Array<{ projectId: string; threadId: string }> = []
+    const seen = new Set<string>()
+    for (const driver of this.drivers.values()) {
+      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) {
+        const info = this.sessionRegistry.get(sessionId)
+        if (!info || info.ephemeral) continue
+        const key = `${info.projectId}:${info.threadId}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        threads.push({ projectId: info.projectId, threadId: info.threadId })
+      }
+    }
+    return threads
+  }
+
   async sendPrompt(
     projectId: string,
     threadId: string,

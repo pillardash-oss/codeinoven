@@ -32,6 +32,13 @@ import { isOrchestrationChildThread, type Thread } from '$shared/types'
  * thread, a chat, an assistant task   and yields the slot to live actions for the
  * same reason the Engineering mark does.
  *
+ * `background` is the durable "still working somewhere" mark: this thread's turn
+ * has ended, but its harness is still running a command it backgrounded and will
+ * wake the thread when that command finishes. It wears the terminal glyph because
+ * the work is a shell command the reader cannot see in the conversation anymore,
+ * and like the other durable marks it yields the slot to any live action   a
+ * thread that wakes while a command is still running shows the running turn.
+ *
  * `pawn` is the durable delegation mark: this thread spawned a pawn agent   a
  * worker thread of its own that answers only to it (`cio_pawn_agent`). A pawn is
  * hidden from the thread list and lives on its own thread, so the mark is the one
@@ -40,6 +47,7 @@ import { isOrchestrationChildThread, type Thread } from '$shared/types'
  * thread, not an action in flight, so it never takes the slot from a live one.
  */
 export type ThreadIndicator =
+  | 'background'
   | 'display'
   | 'recording'
   | 'speaking'
@@ -141,4 +149,31 @@ export function threadHydratesEngineeringState(
     thread.auditState !== undefined ||
     thread.auditorThreadId !== undefined
   )
+}
+
+/**
+ * The durable marks, in the order a row draws them.
+ *
+ * Every one of these is a fact about the thread that outlives a single run: the
+ * tooling it engaged, the work it dispatched elsewhere, the workers it spawned,
+ * and the command its harness is still running after the turn ended. They are
+ * collected here so the row's own derivation stays a list of candidates rather
+ * than a growing block of conditions.
+ */
+export function durableThreadIndicators(facts: {
+  /** The Engineering lifecycle, or the audit that shares its tooling. */
+  engineering: boolean
+  /** Work this thread dispatched into another project. */
+  dispatched: boolean
+  /** Pawn agents this thread spawned, which live on threads of their own. */
+  delegates: boolean
+  /** Commands the harness backgrounded and has not finished. */
+  backgroundCommands: number
+}): ThreadIndicator[] {
+  const marks: ThreadIndicator[] = []
+  if (facts.engineering) marks.push('engineering')
+  if (facts.dispatched) marks.push('orchestrator')
+  if (facts.delegates) marks.push('pawn')
+  if (facts.backgroundCommands > 0) marks.push('background')
+  return marks
 }

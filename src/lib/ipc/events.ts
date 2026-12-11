@@ -147,6 +147,14 @@ export const IPC_EVENT_CONTRACT = {
    */
   'app:startAtLoginPrompt': [] as [],
   'agent:processesChanged': [] as unknown as [projectId: string, threadId: string],
+  /**
+   * How many commands a harness is still running in the background for a thread.
+   *
+   * A backgrounded command outlives its thread's turn, so the row reads settled
+   * while real work continues; the thread row draws a terminal glyph from this
+   * count. Sparse events keep a busy list cheap: one per change, not per row.
+   */
+  'agent:backgroundWork': [] as unknown as [projectId: string, threadId: string, count: number],
   /** Live agent lifecycle/stream event broadcast to every window. */
   'agent:event': [] as unknown as [event: import('../types').AgentEvent],
   /**
