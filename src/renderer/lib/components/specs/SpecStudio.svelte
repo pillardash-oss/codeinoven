@@ -856,7 +856,7 @@
           {onReorderFavorite}
         />
       {/if}
-      {#if !implementationAuditRunning && !implementationAuditReady}
+      {#if !implementationAuditRunning}
         <button
           class="flex-1 border border-border bg-elevated px-3 py-1.5 text-xs font-semibold max-md:h-10 md:flex-none hover:bg-overlay disabled:opacity-50"
           disabled={busy}

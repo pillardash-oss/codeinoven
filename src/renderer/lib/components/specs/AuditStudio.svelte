@@ -256,16 +256,8 @@
     draft.outcome === 'passed' ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'
   )
 
-  /** Rework with nothing attached is not a review: the primary agent would be
-   *  sent to fix nothing. Notes or at least one open annotation are required. */
-  const reviewHasContent = $derived(
-    reviewNotes.trim().length > 0 ||
-      draft.annotations.some((annotation) => annotation.status === 'open')
-  )
-
   async function submitReview(): Promise<void> {
     if (reviewSubmitting || busy || !workflowActionsVisible) return
-    if (!reviewHasContent) return
     reviewSubmitting = true
     try {
       if (await onReview($state.snapshot(draft), reviewNotes)) {
@@ -791,10 +783,8 @@
         />
         <button
           class="bg-primary px-3 py-2 text-xs font-semibold text-on-primary disabled:opacity-50"
-          disabled={busy || reviewSubmitting || !reviewHasContent}
-          title={reviewHasContent
-            ? 'Send review notes to the primary agent'
-            : 'Write a note or leave an annotation to send this back for rework'}
+          disabled={busy || reviewSubmitting}
+          title="Send review notes to the primary agent"
           onclick={() => void submitReview()}
         >
           {reviewSubmitting ? 'Submitting…' : 'Rework'}
