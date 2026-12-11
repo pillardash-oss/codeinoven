@@ -819,14 +819,14 @@ export class GitState {
   getCommitDiff(projectId: string, hash: string) {
     return this.units['queries'].getCommitDiff(projectId, hash)
   }
-  getCommitFileDiff(projectId: string, hash: string, path: string) {
-    return this.units['queries'].getCommitFileDiff(projectId, hash, path)
+  getCommitFileDiff(projectId: string, hash: string, path: string, oldPath?: string) {
+    return this.units['queries'].getCommitFileDiff(projectId, hash, path, oldPath)
   }
   getStashDiff(projectId: string, id: string) {
     return this.units['queries'].getStashDiff(projectId, id)
   }
-  getStashFileDiff(projectId: string, id: string, path: string) {
-    return this.units['queries'].getStashFileDiff(projectId, id, path)
+  getStashFileDiff(projectId: string, id: string, path: string, oldPath?: string) {
+    return this.units['queries'].getStashFileDiff(projectId, id, path, oldPath)
   }
   restoreFiles(
     projectId: string,

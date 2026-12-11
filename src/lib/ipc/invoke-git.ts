@@ -181,7 +181,7 @@ export const invokeGitContract = {
     GitFileChange[]
   >,
   'git:commitFileDiff': {} as Contract<
-    [projectId: string, hash: string, path: string, scopeBucketId?: string],
+    [projectId: string, hash: string, path: string, oldPath?: string, scopeBucketId?: string],
     GitDiff
   >,
   'git:amend': {} as Contract<
@@ -319,7 +319,7 @@ export const invokeGitContract = {
     GitFileChange[]
   >,
   'git:stashFileDiff': {} as Contract<
-    [projectId: string, id: string, path: string, scopeBucketId?: string],
+    [projectId: string, id: string, path: string, oldPath?: string, scopeBucketId?: string],
     GitDiff
   >,
   'git:abortMerge': {} as Contract<[projectId: string, scopeBucketId?: string], GitStatus>,

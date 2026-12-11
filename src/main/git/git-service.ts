@@ -257,16 +257,26 @@ export class GitService {
     return this.commits.commitDiff(projectPath, hash)
   }
 
-  async commitFileDiff(projectPath: string, hash: string, relativePath: string): Promise<GitDiff> {
-    return this.commits.commitFileDiff(projectPath, hash, relativePath)
+  async commitFileDiff(
+    projectPath: string,
+    hash: string,
+    relativePath: string,
+    oldPath?: string
+  ): Promise<GitDiff> {
+    return this.commits.commitFileDiff(projectPath, hash, relativePath, oldPath)
   }
 
   async stashDiff(projectPath: string, id: string): Promise<GitFileChange[]> {
     return this.commits.stashDiff(projectPath, id)
   }
 
-  async stashFileDiff(projectPath: string, id: string, relativePath: string): Promise<GitDiff> {
-    return this.commits.stashFileDiff(projectPath, id, relativePath)
+  async stashFileDiff(
+    projectPath: string,
+    id: string,
+    relativePath: string,
+    oldPath?: string
+  ): Promise<GitDiff> {
+    return this.commits.stashFileDiff(projectPath, id, relativePath, oldPath)
   }
 
   async amend(projectPath: string, message: string): Promise<GitStatus> {

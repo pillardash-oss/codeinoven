@@ -124,16 +124,16 @@ export class GitStateQueries {
     return this.host.local.getCommitDiff(projectId, hash)
   }
 
-  getCommitFileDiff(projectId: string, hash: string, path: string) {
-    return this.host.local.getCommitFileDiff(projectId, hash, path)
+  getCommitFileDiff(projectId: string, hash: string, path: string, oldPath?: string) {
+    return this.host.local.getCommitFileDiff(projectId, hash, path, oldPath)
   }
 
   getStashDiff(projectId: string, id: string) {
     return this.host.local.getStashDiff(projectId, id)
   }
 
-  getStashFileDiff(projectId: string, id: string, path: string) {
-    return this.host.local.getStashFileDiff(projectId, id, path)
+  getStashFileDiff(projectId: string, id: string, path: string, oldPath?: string) {
+    return this.host.local.getStashFileDiff(projectId, id, path, oldPath)
   }
 
   markPullRequestReadyForReview(

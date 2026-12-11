@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { simpleGit } from 'simple-git'
@@ -636,6 +636,99 @@ describe.skipIf(process.platform === 'win32')('GitService', () => {
 
     const log = await service.log(directory)
     expect(log[0]?.message).toBe('first-commit')
+  })
+
+  it('lists every file of a commit, including the ones a stat summary hides', async () => {
+    const directory = await temporaryDirectory()
+    const service = new GitService()
+    await initializeRepository(service, directory)
+
+    await writeFile(join(directory, 'bin.dat'), Buffer.from([0x62, 0x00, 0x31, 0x0a]))
+    await writeFile(join(directory, 'mode.sh'), '#!/bin/sh\n', 'utf-8')
+    await writeFile(join(directory, 'caf\u00e9.txt'), 'unicode\n', 'utf-8')
+    await writeFile(join(directory, 'plain.txt'), 'plain\n', 'utf-8')
+    await commitAll(directory, 'first')
+
+    // A binary rewrite, a mode-only change, and a non-ASCII path: in
+    // `--stat` these print `Bin 8 -> 4 bytes`, `0`, and a quoted escaped path.
+    await writeFile(join(directory, 'bin.dat'), Buffer.from([0x62, 0x00, 0x32, 0x0a, 0x0a]))
+    await chmod(join(directory, 'mode.sh'), 0o755)
+    await writeFile(join(directory, 'caf\u00e9.txt'), 'unicode again\n', 'utf-8')
+    await commitAll(directory, 'second')
+
+    const changes = await service.commitDiff(directory, 'HEAD')
+    const paths = changes.map((change) => change.path)
+    expect(paths).toContain('bin.dat')
+    expect(paths).toContain('mode.sh')
+    expect(paths).toContain('caf\u00e9.txt')
+
+    const binary = await service.commitFileDiff(directory, 'HEAD', 'bin.dat')
+    expect(binary.binary).toBe(true)
+
+    const unicode = await service.commitFileDiff(directory, 'HEAD', 'caf\u00e9.txt')
+    expect(unicode.content).toContain('-unicode')
+    expect(unicode.content).toContain('+unicode again')
+    expect(unicode.before).toBe('unicode\n')
+    expect(unicode.after).toBe('unicode again\n')
+  })
+
+  it('reports a renamed file once and diffs it against its old name', async () => {
+    const directory = await temporaryDirectory()
+    const service = new GitService()
+    await initializeRepository(service, directory)
+
+    await writeFile(join(directory, 'old.txt'), 'one\ntwo\nthree\n', 'utf-8')
+    await commitAll(directory, 'first')
+    await mkdir(join(directory, 'moved'))
+    await rename(join(directory, 'old.txt'), join(directory, 'moved', 'new.txt'))
+    await writeFile(join(directory, 'moved', 'new.txt'), 'one\ntwo\nTHREE\n', 'utf-8')
+    await commitAll(directory, 'second')
+
+    // `--stat` prints `old.txt => moved/new.txt`, a path that resolves to no
+    // file in either tree, so the row used to open an empty diff.
+    const changes = await service.commitDiff(directory, 'HEAD')
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({
+      path: 'moved/new.txt',
+      oldPath: 'old.txt',
+      status: 'renamed'
+    })
+
+    // The panel hands the rename source back when it opens the row, so the
+    // side-by-side view has a before side to draw.
+    const diff = await service.commitFileDiff(
+      directory,
+      'HEAD',
+      'moved/new.txt',
+      changes[0]?.oldPath
+    )
+    expect(diff.content).toContain('-three')
+    expect(diff.content).toContain('+THREE')
+    expect(diff.before).toBe('one\ntwo\nthree\n')
+    expect(diff.after).toBe('one\ntwo\nTHREE\n')
+  })
+
+  it('lists the files a merge commit brought in against its first parent', async () => {
+    const directory = await temporaryDirectory()
+    const service = new GitService()
+    await initializeRepository(service, directory)
+
+    await writeFile(join(directory, 'base.txt'), 'base\n', 'utf-8')
+    await commitAll(directory, 'base')
+    const repo = simpleGit(directory)
+    const mainBranch = (await repo.revparse(['--abbrev-ref', 'HEAD'])).trim()
+    await repo.checkoutLocalBranch('side')
+    await writeFile(join(directory, 'side.txt'), 'side\n', 'utf-8')
+    await commitAll(directory, 'side work')
+    await repo.checkout(mainBranch)
+    await repo.raw(['merge', '--no-ff', '-m', 'merge side', 'side'])
+
+    // `git show --name-status <merge>^!` prints nothing for a merge commit.
+    const changes = await service.commitDiff(directory, 'HEAD')
+    expect(changes.map((change) => change.path)).toEqual(['side.txt'])
+
+    const diff = await service.commitFileDiff(directory, 'HEAD', 'side.txt')
+    expect(diff.content).toContain('+side')
   })
 
   it('surfaces both halves of a staged-and-modified (MM) file', async () => {
