@@ -881,6 +881,33 @@ export class SidebarTabContexts {
     if (options.focus !== false) this.focusInProjectContext(context, tabId)
   }
 
+  /**
+   * Send one display tab back to the chooser.
+   *
+   * A mirror whose device went away — a simulator shut down after the agent moved
+   * to another one, a phone unplugged — has nothing to show and no other control
+   * that leads anywhere. Turning the tab back into what it started as is the one
+   * honest way forward: the same tab, listing what is mirrorable now, instead of a
+   * dead picture the person has to close and reopen.
+   */
+  rechooseDisplayTarget(
+    projectId: string,
+    threadId: string,
+    tabId: string,
+    options: { focus?: boolean } = {}
+  ): void {
+    const context = this.ensureProjectContext(projectId, threadId)
+    const tab = context.tabs.find((candidate) => candidate.id === tabId)
+    if (tab?.kind !== 'display') return
+    tab.title = 'Choose a target'
+    tab.sourceKind = null
+    tab.sourceId = null
+    tab.iconUrl = null
+    tab.threadId = threadId
+    context.tabs = [...context.tabs]
+    if (options.focus !== false) this.focusInProjectContext(context, tabId)
+  }
+
   /** Mirror one target immediately, in a fresh tab. Used when the picker is not
    *  in front (a target that is already open simply takes focus). */
   openDisplayTarget(

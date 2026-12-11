@@ -8,6 +8,7 @@ import type {
 import { UTILITY_KIND_VALUES } from '../../../lib/types'
 import { isUnrestrictedLevel } from '../../../lib/permission-level'
 import { APP_DESIGN_UTILITY_ID, APP_VIDEO_UTILITY_ID } from '../../../lib/utility-ids'
+import { simulationPlatform } from '../../../lib/simulation-tools'
 import { isCuaDaemonTransportFailure } from '../cua-bridge-service'
 import { designGroupBriefing } from '../../design/design-group-service'
 import { designSessionBriefing } from '../cio-design-prompt'
@@ -324,9 +325,16 @@ export class UtilityOrchestrationServiceOrchestration {
    * adapter.
    */
   async simulation(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
-    const platform = input.platform
-    if (platform !== 'android' && platform !== 'ios') {
-      throw new Error('ext_simulation needs platform "android" or "ios"')
+    const platform = simulationPlatform(input.platform)
+    if (platform === null) {
+      // A model that names the device instead of the platform is not an error the
+      // person should see as "invalid arguments": it is answered with the values
+      // that are accepted, so the agent can correct itself in the same turn.
+      return {
+        ok: false,
+        available: [],
+        message: `ext_simulation needs platform "android" or "ios", not "${String(input.platform ?? '')}". Use "ios" for a simulator and "android" for an emulator or attached device.`
+      }
     }
     const device = typeof input.device === 'string' ? input.device.trim() : ''
     const { displayRequests } = await import('../../display/display-requests')
