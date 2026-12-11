@@ -25,6 +25,7 @@
   import { threadRowPress } from '$lib/thread-row-press.svelte'
   import ThreadIndicatorSlot from '$lib/components/threads/ThreadIndicatorSlot.svelte'
   import {
+    durableThreadIndicators,
     threadUsesEngineeringTooling,
     type ThreadIndicator
   } from '$lib/components/threads/thread-indicator'
@@ -55,6 +56,7 @@
   import { orchestrationCoordinatorState } from '$lib/stores/orchestration-coordinator.svelte'
   import { pawnAgentsState } from '$lib/stores/pawn-agents.svelte'
   import { reportError } from '$lib/stores/app-errors.svelte'
+  import { backgroundWork } from '$lib/stores/background-work.svelte'
   import { browserStore } from '$lib/stores/browser-access.svelte'
   import { browserAudio } from '$lib/stores/browser-audio.svelte'
   import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
@@ -609,18 +611,16 @@
               : 'browser-screen'
         )
     }
-    // The Engineering mark covers both halves of the tooling: the lifecycle
-    // marker, and the independent audit, which is locked out of that lifecycle
-    // and therefore carries its own durable flags.
-    if (threadUsesEngineeringTooling(thread)) live.push('engineering')
-    // The workstation mark: this thread started work in another project. It is a
-    // fact about the thread that asked, so it shows on a project thread, a chat
-    // and an assistant task alike, and it persists after the run settles.
-    if (orchestrationCoordinatorState.hasDispatched(thread.id)) live.push('orchestrator')
-    // The delegation mark: this thread spawned pawn agents, which live on threads
-    // of their own and are therefore never rows of their own. The pawn board is
-    // where those threads are listed, so the row has to say they exist.
-    if (pawnAgentsState.hasWorkers(thread.id)) live.push('pawn')
+    // The durable marks: tooling engaged, work dispatched elsewhere, workers
+    // spawned, and commands the harness is still running after the turn ended.
+    live.push(
+      ...durableThreadIndicators({
+        engineering: threadUsesEngineeringTooling(thread),
+        dispatched: orchestrationCoordinatorState.hasDispatched(thread.id),
+        delegates: pawnAgentsState.hasWorkers(thread.id),
+        backgroundCommands: backgroundWork.count(thread.id)
+      })
+    )
     return live
   })
 

@@ -12,7 +12,10 @@ import type { BrowserWindow } from 'electron'
 import { Worker } from 'node:worker_threads'
 import type { BrowserDownloadManager } from '../browser/browser-service/browser-downloads'
 import { getCapturingTabsReport, type CapturingTabSource } from '../browser/browser-capture-report'
-import { getActiveThreadProjects } from '../database/active-thread-report'
+import {
+  getActiveThreadProjects,
+  type BackgroundWorkThreads
+} from '../database/active-thread-report'
 import type { Database } from '../database/database'
 import { sendToRenderer } from '../ipc/renderer-delivery'
 import { instanceRegistry } from '../system/instance-registry'
@@ -189,6 +192,13 @@ export interface CloseConfirmationDeps {
    */
   park?: boolean
   /**
+   * Threads whose turn has ended but which still hold a command running in the
+   * background of their harness. Supplied by the caller because the engine is
+   * not part of the quit state, and read here because a quit kills those
+   * commands and the wakes they would have produced.
+   */
+  backgroundWorkThreads?: BackgroundWorkThreads
+  /**
    * The quit an update install is driving, not the user.
    *
    * The install already resolved the two gates this prompt would list: it only
@@ -232,7 +242,7 @@ export function requestCloseConfirmation(deps: CloseConfirmationDeps): void {
   const working =
     install || park || instanceRegistry.hasOtherLiveInstance()
       ? []
-      : getActiveThreadProjects(deps.database)
+      : getActiveThreadProjects(deps.database, deps.backgroundWorkThreads)
   // Downloads follow the opposite rule. A park keeps the backend alive, so a
   // download keeps running and the section stays empty; a quit stops what it
   // holds open, whichever instance is quitting, because the manager and the

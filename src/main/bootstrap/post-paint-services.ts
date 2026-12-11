@@ -1176,7 +1176,9 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   // The engine counts the working sessions but cannot name them; the shared
   // report is what the close gate lists too, so an install prompt and a quit
   // prompt describe the same work the same way.
-  state.updaterService?.setChatEngine(state.chatEngine, () => getActiveThreadProjects(database))
+  state.updaterService?.setChatEngine(state.chatEngine, () =>
+    getActiveThreadProjects(database, () => state.chatEngine?.threadsWithBackgroundWork() ?? [])
+  )
   // Reap any harness processes orphaned by an unclean previous run before the
   // first session can spawn fresh servers, so leftover dev servers/ports are
   // reclaimed without ever touching a harness the user runs outside the app.

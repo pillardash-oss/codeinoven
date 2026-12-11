@@ -15,6 +15,13 @@ export interface CloseConfirmationThread {
   threadId: string
   title: string
   status: 'planning' | 'executing'
+  /**
+   * True when this thread's turn is over but a command it backgrounded in the
+   * harness is still running. That command dies with the process and its
+   * completion is what wakes the thread, so a quit or an update install
+   * interrupts it exactly as it interrupts a running turn.
+   */
+  backgroundCommand?: boolean
 }
 
 /** A project with at least one thread still being worked on. */

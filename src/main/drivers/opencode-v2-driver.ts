@@ -717,6 +717,11 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
   }
 
+  /** Sessions waiting on a command they backgrounded, for the quit/update gate. */
+  backgroundWorkSessions(): string[] {
+    return this.backgroundWork.sessions()
+  }
+
   async abort(
     projectPath: string,
     sessionId: string,

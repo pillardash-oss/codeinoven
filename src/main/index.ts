@@ -892,7 +892,8 @@ function createWindow(): BrowserWindow {
       database,
       window: state.mainWindow,
       park,
-      browser: state.browserService
+      browser: state.browserService,
+      backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
     })
   })
 
@@ -1652,7 +1653,8 @@ app.on('before-quit', (event) => {
         database,
         window,
         park: true,
-        browser: state.browserService
+        browser: state.browserService,
+        backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
       })
     }
     return
@@ -1676,7 +1678,8 @@ app.on('before-quit', (event) => {
       database,
       window: state.mainWindow,
       install: quitForUpdate,
-      browser: state.browserService
+      browser: state.browserService,
+      backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
     })
     return
   }
