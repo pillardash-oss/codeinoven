@@ -21,6 +21,7 @@
   import StatusPill from '../ui/StatusPill.svelte'
   import VoiceInputButton from '../speech/VoiceInputButton.svelte'
   import { speechController } from '../../speech/speech-controller.svelte'
+  import ConfirmDialog from '../ui/ConfirmDialog.svelte'
   import EditableMarkdown from './EditableMarkdown.svelte'
   import StudioDocumentNavigation from './StudioDocumentNavigation.svelte'
   import StudioShell from './StudioShell.svelte'
@@ -84,6 +85,11 @@
     /** Whether the accepted report can still be pulled back into review. */
     retractAvailable?: boolean
     onRetract?: () => CallbackResult
+    /** The rework draft belongs to the report, not to this mount: leaving the
+     *  studio and coming back must not drop a half-written review. The owner of
+     *  the report state keeps both, so they outlive every mount. */
+    reviewOpen?: boolean
+    reviewNotes?: string
     onOpenInEditor?: (report: AuditReport) => CallbackResult
     onRevealInAppFile?: (report: AuditReport) => CallbackResult
   }
@@ -117,6 +123,8 @@
     onComplete,
     retractAvailable = false,
     onRetract,
+    reviewOpen = $bindable(false),
+    reviewNotes = $bindable(''),
     onOpenInEditor,
     onRevealInAppFile
   }: Props = $props()
@@ -131,10 +139,11 @@
   let draft = $state<AuditReport>(history.attach($state.snapshot(report)))
   // svelte-ignore state_referenced_locally
   let dirty = $state(history.dirty)
-  let reviewOpen = $state(false)
   let preferredName = $derived(editorPreference.preferredInfo?.name ?? 'System Default')
-  let reviewNotes = $state('')
   let reviewSubmitting = $state(false)
+  /** Accepting a report is what consumes it, so a single unconfirmed click must
+   *  never be enough to take it away from review. */
+  let completeConfirmOpen = $state(false)
   let annotationBody = $state('')
   const overlay = new StudioAnnotationOverlay<AuditAnnotation>('audit-annotation-anchor')
   const pendingAnnotation = $derived(overlay.pending)
@@ -247,12 +256,21 @@
     draft.outcome === 'passed' ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'
   )
 
+  /** Rework with nothing attached is not a review: the primary agent would be
+   *  sent to fix nothing. Notes or at least one open annotation are required. */
+  const reviewHasContent = $derived(
+    reviewNotes.trim().length > 0 ||
+      draft.annotations.some((annotation) => annotation.status === 'open')
+  )
+
   async function submitReview(): Promise<void> {
     if (reviewSubmitting || busy || !workflowActionsVisible) return
+    if (!reviewHasContent) return
     reviewSubmitting = true
     try {
       if (await onReview($state.snapshot(draft), reviewNotes)) {
         speechController.observeSent(reviewSpeechTargetId, reviewNotes)
+        reviewNotes = ''
         reviewOpen = false
       }
     } finally {
@@ -710,7 +728,7 @@
       <button
         class={reworkLeads ? PRIMARY_ACTION_CLASS : SECONDARY_ACTION_CLASS}
         disabled={busy || reviewSubmitting}
-        title="Send rework notes to the primary agent"
+        title="Write rework notes for the primary agent"
         onclick={() => (reviewOpen = true)}
       >
         Rework
@@ -721,13 +739,14 @@
             ? SECONDARY_ACTION_CLASS
             : PRIMARY_ACTION_CLASS}"
           disabled={busy}
-          title="Complete this audit without rework notes"
-          onclick={onComplete}
+          title="Accept this audit report and complete the audit"
+          onclick={() => (completeConfirmOpen = true)}
         >
           Complete <CioCheck size={13} />
         </button>
       {/if}
     {:else if retractAvailable && onRetract}
+      <span class="hidden text-[0.6875rem] text-muted sm:inline">Report accepted</span>
       <button
         class={SECONDARY_ACTION_CLASS}
         disabled={busy}
@@ -757,7 +776,10 @@
           class="px-3 py-2 text-xs text-muted"
           disabled={reviewSubmitting}
           title="Discard rework notes"
-          onclick={() => (reviewOpen = false)}
+          onclick={() => {
+            reviewNotes = ''
+            reviewOpen = false
+          }}
         >
           Cancel
         </button>
@@ -769,8 +791,10 @@
         />
         <button
           class="bg-primary px-3 py-2 text-xs font-semibold text-on-primary disabled:opacity-50"
-          disabled={busy || reviewSubmitting}
-          title="Send review notes to the primary agent"
+          disabled={busy || reviewSubmitting || !reviewHasContent}
+          title={reviewHasContent
+            ? 'Send review notes to the primary agent'
+            : 'Write a note or leave an annotation to send this back for rework'}
           onclick={() => void submitReview()}
         >
           {reviewSubmitting ? 'Submitting…' : 'Rework'}
@@ -1168,6 +1192,25 @@
     onExplain={onExplainSelection ? () => openSelectionChat('explain') : undefined}
     onQuickChat={onQuickChatSelection ? () => openSelectionChat('quick') : undefined}
   />
+{/if}
+
+{#if completeConfirmOpen && onComplete}
+  <ConfirmDialog
+    open
+    title="Accept this audit report?"
+    confirmLabel="Accept report"
+    cancelLabel="Keep reviewing"
+    onCancel={() => (completeConfirmOpen = false)}
+    onConfirm={() => {
+      completeConfirmOpen = false
+      void onComplete()
+    }}
+  >
+    <p>
+      Accepting completes the audit and takes the report out of review, so the rework notes field
+      closes. If you meant to send corrections, choose Rework instead.
+    </p>
+  </ConfirmDialog>
 {/if}
 
 {#if editingAnnotation && editingAnnotationPosition}
