@@ -40,6 +40,12 @@
       ([key]) => key !== 'matchedPatterns' && key !== 'justification'
     )
   )
+  // A permission whose name is an implementation word still has to read as what
+  // the user is being asked. Anything unlisted keeps the name the harness sent.
+  const PERMISSION_LABELS: Record<string, string> = {
+    'browser-upload': 'Upload files to a site'
+  }
+  let permissionLabel = $derived(PERMISSION_LABELS[request.permission] ?? request.permission)
   // The agent states why it needs a protected file before this card appears, so
   // the decision carries its argument instead of a bare path.
   let justification = $derived(
@@ -145,7 +151,7 @@
       {/if}
       <!-- Folded, the header carries what is being asked for, like the task card. -->
       {#if folded}
-        <span class="min-w-0 truncate text-[0.6875rem] text-muted">{request.permission}</span>
+        <span class="min-w-0 truncate text-[0.6875rem] text-muted">{permissionLabel}</span>
       {/if}
     {/snippet}
   </CardHead>
@@ -154,7 +160,7 @@
     <div transition:slide={foldSlide()}>
       <div class="max-h-80 space-y-4 overflow-y-auto p-4">
         <div>
-          <p class="text-sm font-semibold text-foreground">{request.permission}</p>
+          <p class="text-sm font-semibold text-foreground">{permissionLabel}</p>
           {#if request.policy}
             <div class="mt-1 text-xs leading-relaxed text-muted">
               <DeferredMarkdownView text={request.policy.reason} class="markdown-body-card" />

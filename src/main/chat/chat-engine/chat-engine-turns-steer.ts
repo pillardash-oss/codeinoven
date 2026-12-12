@@ -135,8 +135,19 @@ export class ChatEngineTurnsSteer {
     this.host.broadcast({ type: 'steer.delivered', sessionId, userMessageId: steer.userMessageId })
   }
 
-  /** Drop a held steer before delivery   nothing ever reached the harness. */
-  async discardSteer(projectId: string, threadId: string, userMessageId: string): Promise<void> {
+  /** Drop a held steer before delivery   nothing ever reached the harness.
+   *
+   *  Returns what the user put into the message, so a recall can restore it in
+   *  the composer queue instead of rebuilding it from the persisted row. The
+   *  persisted row keeps only the reference text main validates; this payload is
+   *  the original request, so an attached annotation still knows the message
+   *  range or the picture its mark was drawn on.
+   */
+  async discardSteer(
+    projectId: string,
+    threadId: string,
+    userMessageId: string
+  ): Promise<HeldSteerPayload | null> {
     projectId = validateEntityId(projectId, 'Project ID')
     threadId = validateEntityId(threadId, 'Thread ID')
     userMessageId = validateEntityId(userMessageId, 'Message ID', 256)
@@ -151,8 +162,9 @@ export class ChatEngineTurnsSteer {
       this.host.state.heldSteers.delete(sessionId)
       await steer.discard()
       this.host.broadcast({ type: 'steer.discarded', sessionId, userMessageId })
-      return
+      return steer.payload
     }
+    return null
   }
 
   /** Release any held steer for a session WITHOUT deleting it (driver reset,
@@ -561,7 +573,12 @@ export class ChatEngineTurnsSteer {
         payload: {
           text,
           attachments,
-          promptReferences: validatedPromptReferences,
+          // The unvalidated references are the ones the renderer sent, so they
+          // still carry the anchors a recall needs (a range, a selector, a
+          // mark's points). Main validates them for the harness before this
+          // point, and validating again on the next send is what keeps the
+          // payload from being a way around that check.
+          promptReferences: promptReferences ?? [],
           projectReferences: validatedProjectReferences,
           taskReferences: taskReferences ?? []
         },

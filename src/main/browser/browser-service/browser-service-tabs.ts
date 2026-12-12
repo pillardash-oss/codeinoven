@@ -940,15 +940,25 @@ export class BrowserServiceTabs {
     if (!this.host.jarHasLivePage(tab.projectId, tab.boxId)) {
       void this.host.extensions.onJarEmptied(tab.projectId, tab.boxId)
     }
-    for (const [contextKey, agentTabId] of this.host.agentTabIds) {
-      if (agentTabId === tabId) this.host.agentTabIds.delete(contextKey)
+    // A hibernated tab is put to sleep, not closed: the conversation keeps the id
+    // of its own page and the page is mounted again on the address it was last on
+    // the next time an operation reaches for it, exactly as an assigned page is.
+    // Dropping the id on a sleep is what made an agent that was mid-flow answer
+    // "you have no page of your own" while its page was one call from coming back.
+    if (reason === 'closed') {
+      for (const [contextKey, agentTabId] of this.host.agentTabIds) {
+        if (agentTabId === tabId) this.host.agentTabIds.delete(contextKey)
+      }
     }
     this.host.agentTabClaimOwners.delete(tabId)
     // The page is gone, so when an agent last used it says nothing about a tab
     // that no longer exists.
     this.host.agentTabLastUsed.delete(tabId)
     for (const [threadId, pageTabId] of this.host.assistantPageTabIds) {
-      if (pageTabId === tabId) this.host.assistantPageTabIds.delete(threadId)
+      // A browser conversation's page is put to sleep, not closed: the binding
+      // stays so the page comes back on its own address, exactly as an agent's own
+      // page does.
+      if (pageTabId === tabId && reason === 'closed') this.host.assistantPageTabIds.delete(threadId)
     }
     for (const [conversationKey, page] of this.host.threadBrowserPages) {
       // A hibernated tab is put to sleep, not closed: its binding stays so the

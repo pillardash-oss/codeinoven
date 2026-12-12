@@ -85,10 +85,6 @@
       <DeferredMarkdownView text={part.text} {onCiteFile} />
     </div>
   </div>
-{:else if part.type === 'step-finish'}
-  {#if part.reason}
-    <span class="text-[0.625rem] text-dimmed">Step complete · {part.reason}</span>
-  {/if}
 {:else if part.type === 'compaction'}
   <div class="border border-border bg-elevated">
     <button

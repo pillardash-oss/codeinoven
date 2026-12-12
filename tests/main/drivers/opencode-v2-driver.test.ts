@@ -8,7 +8,10 @@ import {
   mapOpenCodeV2Catalogs,
   openCodeV2ModelVariants
 } from '../../../src/main/drivers/opencode-v2/v2-catalog'
-import { mapOpenCodeV2Event } from '../../../src/main/drivers/opencode-v2/v2-events'
+import {
+  mapOpenCodeV2Event,
+  opencodeBackgroundReport
+} from '../../../src/main/drivers/opencode-v2/v2-events'
 import {
   buildOpenCodeV2FormReply,
   mapOpenCodeV2FormToQuestionRequest,
@@ -339,6 +342,56 @@ describe('opencode v2 events', () => {
     expect(
       mapOpenCodeV2Event(sseEvent('session.execution.succeeded', { sessionID: 'ses_1' }))
     ).toEqual([])
+  })
+})
+
+describe('opencode v2 background completion', () => {
+  it('names the job a synthetic completion is about', () => {
+    // The real shape: the server publishes this before it wakes the session, and
+    // it is the only statement of WHICH job finished. The wake itself names the
+    // session alone, so settling there cleared the commands still running.
+    const shell = sseEvent('session.synthetic', {
+      sessionID: 'ses_1',
+      text:
+        '<background-result kind="shell" id="sh_25cee0aac001vY2buhmM6f1S52" state="completed" ' +
+        'command="bun run build">\nbuild ok\n</background-result>',
+      metadata: {
+        source: 'shell',
+        shellID: 'sh_25cee0aac001vY2buhmM6f1S52',
+        jobID: 'sh_25cee0aac001vY2buhmM6f1S52',
+        state: 'completed'
+      }
+    })
+    expect(opencodeBackgroundReport(shell)).toEqual({
+      shellId: 'sh_25cee0aac001vY2buhmM6f1S52',
+      state: 'completed'
+    })
+
+    const delegation = sseEvent('session.synthetic', {
+      sessionID: 'ses_1',
+      text: '<subagent sessionID="ses_child" state="completed" description="Scout"></subagent>',
+      metadata: { source: 'subagent', childID: 'ses_child', state: 'completed' }
+    })
+    expect(opencodeBackgroundReport(delegation)).toEqual({
+      taskId: 'ses_child',
+      state: 'completed'
+    })
+  })
+
+  it('reads the older envelope, and ignores anything that is not a completion', () => {
+    const older = sseEvent('session.synthetic', {
+      sessionID: 'ses_1',
+      text: '<shell id="sh_old" state="error" command="false">failed</shell>'
+    })
+    expect(opencodeBackgroundReport(older)).toEqual({ shellId: 'sh_old', state: 'error' })
+
+    // A synthetic message that is not about a job must not settle or start one.
+    expect(
+      opencodeBackgroundReport(sseEvent('session.synthetic', { sessionID: 'ses_1', text: 'hi' }))
+    ).toBeUndefined()
+    expect(
+      opencodeBackgroundReport(sseEvent('session.execution.started', { sessionID: 'ses_1' }))
+    ).toBeUndefined()
   })
 })
 

@@ -28,6 +28,15 @@ export interface AcpTransportHandlers {
   request: (method: string, params: unknown) => Promise<unknown>
   /** The agent process ended. */
   exit: (info: { code: number | null; signal: NodeJS.Signals | null; expected: boolean }) => void
+  /**
+   * The agent process started, so the app can register it as a harness root.
+   *
+   * Every other harness registers the process it spawns with the agent process
+   * service; an unregistered one is invisible to the task manager and cannot be
+   * stopped from it, and because its parent is the app's own main process the
+   * orphan adoption pass skips it too.
+   */
+  spawned: (info: { pid: number | undefined; command: string; cwd: string }) => void
   /** CodeInOven's own version, reported as `clientInfo.version`. */
   clientVersion?: string
 }
@@ -266,6 +275,11 @@ export class AcpTransport {
     })
     this.client = client
     client.start()
+    this.handlers.spawned({
+      pid: client.pid,
+      command: acpAgentCommandLine(config),
+      cwd: this.projectPath
+    })
     const result = acpRecord(
       await client.request('initialize', {
         protocolVersion: ACP_PROTOCOL_VERSION,
@@ -332,6 +346,14 @@ export class AcpTransport {
     }
     return env
   }
+}
+
+/**
+ * The command line a task-manager row names an agent by, the way a native
+ * harness reports `${command} serve`.
+ */
+export function acpAgentCommandLine(agent: Pick<AcpAgent, 'command' | 'args'>): string {
+  return [agent.command, ...agent.args].filter(Boolean).join(' ')
 }
 
 /** Read agent capabilities defensively: an older agent may report only a subset. */

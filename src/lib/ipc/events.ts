@@ -86,6 +86,12 @@ export const IPC_EVENT_CONTRACT = {
     projectId: string,
     moves: Array<{ from: string; to: string }>
   ],
+  /** One design or composition folder was deleted, with every record naming it. */
+  'design:workDeleted': [] as unknown as [
+    projectId: string,
+    kind: import('./design').AuthoredWorkKind,
+    directory: string
+  ],
   /**
    * A project's design or video grouping changed, from this window or another.
    *
@@ -117,6 +123,16 @@ export const IPC_EVENT_CONTRACT = {
   /** Post-paint feature IPC, chat, and harness registration completed. */
   'app:featuresReady': [] as [],
   /**
+   * Whether the whole app still holds the keyboard, as main reads it.
+   *
+   * A renderer's own `document.hasFocus()` is false whenever an embedded view
+   * (the global browser, a side panel) owns the keyboard, even though the app is
+   * very much in front, and it is the only focus verdict a window can read for
+   * itself. Main answers this one verdict for every window, so a surface can tell
+   * "the user left the app" apart from "the user is in the app's browser".
+   */
+  'app:focusChanged': [] as unknown as [focused: boolean],
+  /**
    * A region capture finished and is waiting to be attached to a prompt.
    *
    * The chord is claimed by main, so the window cannot be the thing that takes
@@ -141,6 +157,14 @@ export const IPC_EVENT_CONTRACT = {
    */
   'app:startAtLoginPrompt': [] as [],
   'agent:processesChanged': [] as unknown as [projectId: string, threadId: string],
+  /**
+   * How many commands a harness is still running in the background for a thread.
+   *
+   * A backgrounded command outlives its thread's turn, so the row reads settled
+   * while real work continues; the thread row draws a terminal glyph from this
+   * count. Sparse events keep a busy list cheap: one per change, not per row.
+   */
+  'agent:backgroundWork': [] as unknown as [projectId: string, threadId: string, count: number],
   /** Live agent lifecycle/stream event broadcast to every window. */
   'agent:event': [] as unknown as [event: import('../types').AgentEvent],
   /**

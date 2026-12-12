@@ -709,8 +709,15 @@ export class ChatEngineState {
    * Tracks tool invocation timestamps per session per part id.
    * Used to stamp `state.time.start`/`state.time.end` on tool parts during
    * streaming and persist them to the message mirror on session idle.
+   *
+   * The action label the call earned at ingest rides along for the same reason.
+   * It is derived once, from words that are gone by the time the transcript is
+   * written (the sentence the agent wrote before the call), and the provider's
+   * own message parts carry no label: without the copy the mirror re-derives one
+   * from the command alone and shows the bare primitive (`Shell`) the live trace
+   * never named.
    */
-  toolTimes = new Map<string, Map<string, { start: number; end?: number }>>()
+  toolTimes = new Map<string, Map<string, { start: number; end?: number; actionLabel?: string }>>()
 
   /**
    * Accumulated model-active generation time per session and assistant message.

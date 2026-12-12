@@ -399,3 +399,51 @@ export function mapOpenCodeV2Event(
       return []
   }
 }
+
+/**
+ * The background job a `session.synthetic` event reports as finished.
+ *
+ * The server publishes the completion itself, before it wakes the session, as a
+ * synthetic message whose text is an envelope naming the job
+ * (`<background-result kind="shell" id="sh_…" state="completed">`, or the older
+ * `<shell id="…" state="…">`) and whose metadata repeats it
+ * (`source`, `shellID`/`jobID`, or `childID` for a delegation). It is the only
+ * exact statement of which job ended: the wake event that follows carries the
+ * session id and nothing else, so settling jobs there settled all of them.
+ *
+ * The message is not part of the thread's transcript   the model's own next
+ * message is what a reader sees   so this is read for the job tracker only.
+ */
+export interface OpenCodeV2BackgroundReport {
+  /** The shell opencode finished, when the report is about a command. */
+  shellId?: string
+  /** The delegated session opencode finished, when the report is about one. */
+  taskId?: string
+  /** `completed`, `error`, `cancelled`: what the server says the job became. */
+  state?: string
+}
+
+/** `id="sh_…"` / `id="ses_…"` from the envelope text, next to its state. */
+const SYNTHETIC_ID = /\bid="([A-Za-z0-9_:-]+)"\s+state="([a-z]+)"/u
+
+export function opencodeBackgroundReport(
+  event: OpenCodeV2SseEvent
+): OpenCodeV2BackgroundReport | undefined {
+  if (event.type !== 'session.synthetic') return undefined
+  const data = recordValue(event.data) ?? event.data
+  const metadata = recordValue(data['metadata'])
+  const text = stringValue(data['text']) ?? ''
+  const envelope = SYNTHETIC_ID.exec(text)
+  const source = stringValue(metadata?.['source'])
+  const state = stringValue(metadata?.['state']) ?? envelope?.[2]
+  const id = stringValue(metadata?.['shellID']) ?? envelope?.[1] ?? undefined
+  const childId = stringValue(metadata?.['childID'])
+  const shellId = source === 'shell' || (!source && id !== undefined) ? id : undefined
+  const taskId = source === 'subagent' ? childId : undefined
+  if (shellId === undefined && taskId === undefined) return undefined
+  return {
+    ...(shellId === undefined ? {} : { shellId }),
+    ...(taskId === undefined ? {} : { taskId }),
+    ...(state === undefined ? {} : { state })
+  }
+}

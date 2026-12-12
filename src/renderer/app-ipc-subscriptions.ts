@@ -18,6 +18,8 @@ import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
 import { logRendererDev, logRendererError } from '$lib/system/renderer-logger'
 import { notificationPanelState } from '$lib/stores/notification-panel.svelte'
 import { isWorkspaceCovered } from '$lib/stores/page-surface.svelte'
+import { viewShowsThread } from '$lib/content-view-threads'
+import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
 import { pipState } from '$lib/stores/pip.svelte'
 import { displayAvailability } from '$lib/stores/display-availability.svelte'
 import { projectFilesWorkspace } from '$lib/stores/project-files.svelte'
@@ -125,11 +127,16 @@ function showAgentNotification(
   // The user is only "on" a thread while the workspace shell is actually showing
   // it. A full-page surface (the global browser, the Scope view, a Settings page)
   // keeps the shell mounted but hidden, so a thread left behind there must still
-  // announce itself rather than being treated as already on screen.
+  // announce itself rather than being treated as already on screen. The view has
+  // to belong to the thread's family as well: a selected assistant run stays
+  // selected while the user reads the Projects or Chats view, and it is not on
+  // screen there.
+  const selected = workspaceState.selectedThread
   const onSelectedThread =
     !isWorkspaceCovered() &&
-    workspaceState.selectedThread?.id === payload.threadId &&
-    workspaceState.selectedThread?.projectId === payload.projectId
+    selected?.id === payload.threadId &&
+    selected.projectId === payload.projectId &&
+    viewShowsThread(rendererRecovery.activeView, selected)
   // A side chat is read only while its own panel is the one on screen: the
   // thread being on screen is not enough, because the sidebar may be showing
   // another tab, be closed, or hold the chat behind a panel the user walked

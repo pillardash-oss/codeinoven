@@ -291,6 +291,22 @@ export function broadcastAgentProcessesChanged(projectId: string, threadId: stri
   broadcastTaskManagerProcessesChanged()
 }
 
+/**
+ * Tell renderers how much background work one thread is still waiting on.
+ *
+ * The count is always sent, including zero, so a window that missed the start
+ * of the work still clears the mark when it ends.
+ */
+export function broadcastThreadBackgroundWork(
+  projectId: string,
+  threadId: string,
+  count: number
+): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    sendToRenderer(win.webContents, 'agent:backgroundWork', projectId, threadId, count)
+  }
+}
+
 /** Notify renderers that the app-wide task manager process list changed. */
 export function broadcastTaskManagerProcessesChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {

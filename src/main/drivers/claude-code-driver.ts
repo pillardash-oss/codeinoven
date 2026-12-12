@@ -88,11 +88,24 @@ import {
 } from './claude-code/claude-usage'
 import type { ClaudeAccountUsage } from './claude-code/claude-usage'
 import { claudeStreamInput } from './claude-code/claude-attachments'
-import { latestAssistant } from './claude-code/claude-parts'
+import {
+  claudeBackgroundedCommandId,
+  claudeUserRecordText,
+  latestAssistant
+} from './claude-code/claude-parts'
+import { claudePermissionStreamClosed } from './claude-code/claude-errors'
 import { mapClaudeCodeRecord } from './claude-code/claude-stream-fold'
 import { numberProperty, record, string } from './claude-code/claude-values'
+import { BackgroundWorkRegistry, type BackgroundWorkEntry } from './background-work'
 
 export { mapClaudeCodeRecord }
+
+/** What this driver can still be woken for, after a turn's result. */
+interface ClaudeBackgroundWork extends BackgroundWorkEntry {
+  kind: 'sub-agent' | 'background-command'
+  /** The command or agent, for a log line. */
+  detail?: string
+}
 
 export class ClaudeCodeDriver extends PersistentCliDriver {
   readonly id = 'claude-code'
@@ -144,13 +157,21 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
   /** Tool calls this turn process started and has not reported a result for. */
   private readonly liveToolCalls = new Map<string, Set<string>>()
   /**
-   * Background sub-agents launched by the CURRENT turn process, keyed by
-   * session and call id. The transcript keeps every sub-agent part it ever
-   * wrote, so a part left "running" by an earlier process would otherwise keep
-   * the turn's input open for a notification that can never arrive, and the
-   * thread kept showing working after the turn had finished.
+   * Work this turn process launched that reports back on the SAME stdin: a
+   * background sub-agent, or a command the CLI moved to the background. The
+   * process stays alive for both and every approval in that report needs this
+   * pipe, so the turn is not over while either is live.
    */
-  private readonly liveBackgroundAgents = new Map<string, Set<string>>()
+  private readonly backgroundWork = new BackgroundWorkRegistry<ClaudeBackgroundWork>()
+  /**
+   * Turns whose result already arrived while a backgrounded command was live.
+   *
+   * The CLI resumes such a turn by injecting a user message of its own, and that
+   * message is the proof the command finished. A user record inside the turn
+   * itself proves nothing (it is a tool result), so only a session in this set
+   * can settle a command from one.
+   */
+  private readonly backgroundCommandWakes = new Set<string>()
   /**
    * Steers written into the CURRENT turn process that have not produced their
    * own result yet. The CLI can answer the interrupted message with a result
@@ -672,7 +693,8 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     // definition and every background agent and tool call it launched died with
     // it. Its stuck-turn guard belongs to that process, not to this one.
     this.cancelTurnInputClose(session.id)
-    this.liveBackgroundAgents.delete(session.id)
+    this.backgroundWork.clearSession(session.id)
+    this.backgroundCommandWakes.delete(session.id)
     this.liveToolCalls.delete(session.id)
     // Pre-flight auth gate at message-send time (buildTurnCommand runs per turn,
     // never on thread open). For first-party Anthropic turns, probe the CLI's
@@ -770,13 +792,15 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
    * Close a turn's input when the turn is over, and never before.
    *
    * A turn is over when the provider produced its result, no permission prompt
-   * or question is still awaiting an answer, and no background agent this
-   * process launched is still running. Every one of those three still asks the
-   * host for tools, and every answer travels back on this same pipe.
+   * or question is still awaiting an answer, and no background work this process
+   * launched is still running. Every one of those still asks the host for tools,
+   * and every answer travels back on this same pipe   a backgrounded command is
+   * the case that used to be missed, because the CLI moves a slow call to the
+   * background and then wakes this very process to finish the job.
    */
   private closeTurnInputIfIdle(sessionId: string): void {
     if (this.hasPendingInteraction(sessionId)) return
-    if ((this.liveBackgroundAgents.get(sessionId)?.size ?? 0) > 0) return
+    if (this.backgroundWork.has(sessionId)) return
     this.closeActiveInput(sessionId)
   }
 
@@ -1342,13 +1366,13 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
   }
 
   /**
-   * Follow the background sub-agents this process launched, from the part
-   * updates the stream fold emits. A part leaves the set the moment its status
-   * settles, so the set is exactly "agents this process is still holding the
-   * CLI open for".
+   * Learn from the streamed parts what this process is still holding the CLI
+   * open for: its background sub-agents, and the commands it moved to the
+   * background itself.
    */
   private trackLiveTurnWork(sessionId: string, events: SessionAgentEvent[] | undefined): void {
     this.trackLiveBackgroundAgents(sessionId, events)
+    this.trackLiveBackgroundCommands(sessionId, events)
     this.trackLiveToolCalls(sessionId, events)
   }
 
@@ -1379,27 +1403,133 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     }
   }
 
+  /**
+   * Follow the background sub-agents this process launched, from the part
+   * updates the stream fold emits. A part leaves the registry the moment its
+   * status settles, so it holds exactly the agents this process is still
+   * holding the CLI open for.
+   */
   private trackLiveBackgroundAgents(
     sessionId: string,
     events: SessionAgentEvent[] | undefined
   ): void {
     if (!events?.length) return
-    let live = this.liveBackgroundAgents.get(sessionId)
     for (const event of events) {
       if (event.type !== 'message.part.updated') continue
       const part = event.part
       if (part.type !== 'subagent') continue
+      const agentKey = `sub-agent:${part.callID ?? part.id}`
       const active = part.activity.status === 'pending' || part.activity.status === 'running'
-      const agentKey = part.callID ?? part.id
-      if (active && part.activity.background) {
-        live ??= new Set<string>()
-        live.add(agentKey)
-        this.liveBackgroundAgents.set(sessionId, live)
+      if (!active || !part.activity.background) {
+        this.backgroundWork.settle(sessionId, agentKey)
         continue
       }
-      if (!live) continue
-      live.delete(agentKey)
-      if (live.size === 0) this.liveBackgroundAgents.delete(sessionId)
+      this.backgroundWork.record(sessionId, agentKey, {
+        kind: 'sub-agent',
+        ...(part.activity.description ? { detail: part.activity.description } : {}),
+        startedAt: Date.now()
+      })
+    }
+  }
+
+  /**
+   * Follow the commands the CLI moved out of the turn it was running.
+   *
+   * A backgrounded command completes the tool call that started it and is then
+   * the CLI's own job: it keeps this process alive, and the completion arrives
+   * as a self-injected prompt on this same stdin. Until that wake, the turn is
+   * waiting rather than over, which is what the caller of `closeTurnInputIfIdle`
+   * must know before it ends the pipe the wake needs.
+   */
+  private trackLiveBackgroundCommands(
+    sessionId: string,
+    events: SessionAgentEvent[] | undefined
+  ): void {
+    if (!events?.length) return
+    for (const event of events) {
+      if (event.type !== 'message.part.updated') continue
+      const part = event.part
+      if (part.type !== 'tool') continue
+      const callId = part.callID ?? part.id
+      const reported = claudeBackgroundedCommandId(part.state.output)
+      const asked = part.tool === 'Bash' && part.state.input['run_in_background'] === true
+      if (part.state.status === 'error') {
+        // A call that could not be backgrounded at all must not leave the turn
+        // waiting on a command nobody is running.
+        this.backgroundWork.settle(sessionId, `background-command-call:${callId}`)
+        continue
+      }
+      if (!reported && !asked) continue
+      const command = string(part.state.input['command'])
+      if (reported) {
+        // The result names the CLI's handle for the command, so the call's own
+        // provisional entry is the same job under a better key.
+        this.backgroundWork.settle(sessionId, `background-command-call:${callId}`)
+      }
+      this.backgroundWork.record(
+        sessionId,
+        reported ? `background-command:${reported}` : `background-command-call:${callId}`,
+        {
+          kind: 'background-command',
+          ...(command ? { detail: command } : {}),
+          startedAt: Date.now()
+        }
+      )
+    }
+  }
+
+  /**
+   * Settle the commands a turn was waiting on, because it just woke for them.
+   *
+   * Only called for a session whose result already arrived with a command live:
+   * the CLI resumes such a turn with a user message of its own, and that is the
+   * one record that proves the command ended. A tool result inside the turn
+   * looks the same on the wire but proves nothing, which is why the caller gates
+   * on `backgroundCommandWakes`.
+   */
+  private settleBackgroundCommands(sessionId: string): number {
+    let settled = 0
+    for (const key of this.backgroundWork.keys(sessionId)) {
+      if (this.backgroundWork.get(sessionId, key)?.kind !== 'background-command') continue
+      if (this.backgroundWork.settle(sessionId, key)) settled += 1
+    }
+    return settled
+  }
+
+  /** Whether this turn is still waiting on a command the CLI backgrounded. */
+  private hasLiveBackgroundCommands(sessionId: string): boolean {
+    return this.backgroundWork.items(sessionId).some((item) => item.kind === 'background-command')
+  }
+
+  /**
+   * Recognize the moment the CLI proves it cannot ask for anything any more.
+   *
+   * A tool result carrying the SDK's "permission stream closed" failure means
+   * the turn's input was already gone when the CLI reached for it: no card was
+   * ever shown, and the tool call the model meant to run never started. Nothing
+   * can reach that pipe now, so the background work it was waiting on is settled
+   * and the next result closes the turn instead of leaving the process holding a
+   * wake that can never come. The failure itself stays exactly as the CLI wrote
+   * it in the transcript; this only records why it happened.
+   */
+  private reportLostPermissionStream(
+    sessionId: string,
+    events: SessionAgentEvent[] | undefined
+  ): void {
+    if (!events?.length) return
+    for (const event of events) {
+      if (event.type !== 'message.part.updated') continue
+      const part = event.part
+      if (part.type !== 'tool' || part.state.status !== 'error') continue
+      if (!claudePermissionStreamClosed(part.state.output)) continue
+      const settled = this.settleBackgroundCommands(sessionId)
+      this.backgroundCommandWakes.delete(sessionId)
+      Logger.info('Claude Code could not ask for permission on a closed turn input', {
+        sessionId,
+        tool: part.tool,
+        callId: part.callID ?? part.id,
+        settledBackgroundCommands: settled
+      })
     }
   }
 
@@ -1413,7 +1543,8 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
    * and the turn-completion logic from inheriting a ghost.
    */
   private settleSubagentPartsOnProcessExit(session: PersistentCliSession): void {
-    this.liveBackgroundAgents.delete(session.id)
+    this.backgroundWork.clearSession(session.id)
+    this.backgroundCommandWakes.delete(session.id)
     this.liveToolCalls.delete(session.id)
     this.pendingSteerResults.delete(session.id)
     this.cancelTurnInputClose(session.id)
@@ -1444,6 +1575,24 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
 
     const result = mapClaudeCodeRecord(value, context)
     if (result) this.trackLiveTurnWork(context.sessionId, result.events)
+    if (result) this.reportLostPermissionStream(context.sessionId, result.events)
+    if (type === 'user' && this.backgroundCommandWakes.has(context.sessionId)) {
+      // This session's turn already yielded while a command was in the
+      // background, so a user message now is the CLI resuming itself for that
+      // command   and that is what proves the command ended. An agent's own
+      // task notification wakes the same way but settles the agent, not the
+      // command, so it is left alone.
+      if (!claudeUserRecordText(entry ?? undefined).includes('<task-notification>')) {
+        const settled = this.settleBackgroundCommands(context.sessionId)
+        this.backgroundCommandWakes.delete(context.sessionId)
+        if (settled > 0) {
+          Logger.dev('Claude Code woke for a backgrounded command', {
+            sessionId: context.sessionId,
+            commands: settled
+          })
+        }
+      }
+    }
     if (type !== 'result') {
       // Any stdout record proves the process is doing work, so a running guard
       // is pushed out. Nothing is armed here: a turn with no result yet is not
@@ -1456,9 +1605,9 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
     }
     if (type === 'result') {
       this.finishActiveUsageProbe(context.sessionId)
-      // Only agents this process launched still count. Parts carried over from
-      // an earlier process are stale   their notification can never arrive.
-      const backgroundAgents = (this.liveBackgroundAgents.get(context.sessionId)?.size ?? 0) > 0
+      // Only work this process launched still counts. Parts carried over from an
+      // earlier process are stale   their notification can never arrive.
+      const backgroundWork = this.backgroundWork.count(context.sessionId) > 0
       const steersOwed = this.pendingSteerResults.get(context.sessionId) ?? 0
       if (steersOwed > 0) {
         // A steer is still owed its own result, so the CLI keeps working on
@@ -1467,11 +1616,16 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
         if (steersOwed === 1) this.pendingSteerResults.delete(context.sessionId)
         else this.pendingSteerResults.set(context.sessionId, steersOwed - 1)
         this.scheduleTurnInputClose(context.sessionId)
-      } else if (backgroundAgents) {
-        // The process stays alive for agents that report back on this same
-        // stdin. Arm the stuck-turn guard so a report that never comes ends the
-        // turn instead of parking the thread forever, while a live agent keeps
-        // re-arming it.
+      } else if (backgroundWork) {
+        // The process stays alive for work that reports back on this same stdin:
+        // a background agent, or a command the CLI moved to the background and
+        // will wake this pipe for. Arm the stuck-turn guard so a report that
+        // never comes ends the turn instead of parking the thread forever, while
+        // a report that is still producing records keeps re-arming it. This is
+        // the branch that used to close the pipe under a wake: the commit that
+        // followed a backgrounded test run found no channel to ask for approval.
+        if (this.hasLiveBackgroundCommands(context.sessionId))
+          this.backgroundCommandWakes.add(context.sessionId)
         this.scheduleTurnInputClose(context.sessionId)
       } else {
         this.closeTurnInputIfIdle(context.sessionId)

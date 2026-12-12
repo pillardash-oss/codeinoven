@@ -42,7 +42,9 @@ function harness(): RefusalHarness {
   const replies: Array<{ reply: string; message?: string }> = []
   const log: string[] = []
   const host = {
-    state: { pendingPermissions },
+    // The engine looks a request's session up in both maps before it decides
+    // anything, so a fake that omits one fails before the policy it is testing.
+    state: { pendingPermissions, childSessionOwners: new Map() },
     storage: {
       appendRaw: async (path: string, line: string) => {
         log.push(`${path}:${line}`)

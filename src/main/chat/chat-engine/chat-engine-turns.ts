@@ -32,6 +32,7 @@ import { GLOBAL_BROWSER_PROJECT_ID } from '../../../lib/ipc/browser'
 import { GenerationClock, generatedTokens } from '../../../lib/usage-rate'
 import { ASSISTANT_CWD_DIR, BROWSER_CWD_DIR, CHATS_CWD_DIR } from '../../../lib/project-artifacts'
 import type { AuxiliaryRoute, SessionInfo, CompletedTurnFold } from './chat-engine-types'
+import { isHarnessInitiatedTurn } from './chat-engine-harness-wake'
 import { rawErrorMessage } from './chat-engine-errors'
 import {
   CONTINUATION_REQUEST_PAGE_MESSAGES,
@@ -46,6 +47,8 @@ import {
 } from './chat-engine-changes'
 import { turnStreamPath } from './chat-engine-pure'
 import { toolActionLabelForPart } from '../../../lib/tool-action-label'
+import { ToolCallNarration } from '../tool-call-narration'
+import { ToolCallSnapshots } from '../tool-call-snapshots'
 import { displayDeviceAttention } from '../../display/display-device-attention'
 import { ChatEngine, isTurnBoundaryPrompt } from '../chat-engine'
 import { IdleSignalParking, type ParkedIdle } from './chat-engine-turns-idle-parking'
@@ -59,6 +62,11 @@ export class ChatEngineTurns {
    * restart has no turn left to settle.
    */
   private readonly parkedIdles: IdleSignalParking
+  /** The agent's lead-in sentence, handed to the one call that follows it. */
+  private readonly toolNarration = new ToolCallNarration()
+  /** Each call's last snapshot, so a settling event that drops the arguments
+   *  still lands as the whole call rather than a nameless row. */
+  private readonly toolCallSnapshots = new ToolCallSnapshots()
 
   constructor(private readonly host: ChatEngine) {
     this.parkedIdles = new IdleSignalParking({
@@ -243,6 +251,11 @@ export class ChatEngineTurns {
   trackProjectResourcePath(projectId: string, driverId: string, projectPath: string): void {
     this.host.state.harnessIdle.notePath(projectId, driverId, projectPath)
     this.markHarnessActive(projectId, driverId)
+    // Something was just allocated here, so there is now a resource worth
+    // releasing: without arming the reaper, a path recorded by an operation
+    // that never registers a session (catalog discovery spawning an agent, for
+    // instance) would be tracked forever and never handed back.
+    this.host.units['lifecycle-shutdown'].syncIdleReaper()
   }
 
   async validateProjectReferences(
@@ -572,8 +585,25 @@ export class ChatEngineTurns {
     // log, the transcript mirror) shows one label instead of re-deriving it from
     // a harness's own tool name. A thread recorded before the field existed has
     // no label and keeps rendering its title or tool name, which costs nothing.
+    // Harnesses whose shell call carries only the command (Codex, Cline, ACP)
+    // get the sentence the agent wrote just before it, once per lead-in.
+    if (event.type === 'message.part.updated' && event.part.type === 'text') {
+      this.toolNarration.noteText(event.sessionId, event.part)
+    }
     if (event.type === 'message.part.updated' && event.part.type === 'tool') {
-      event.part = toolActionLabelForPart(event.part)
+      // Carried before the label is stamped: a harness's progress and success
+      // events repeat the call with no arguments, and a label derived from that
+      // empty argument list would overwrite the one the running snapshot earned
+      // and write the nameless row into the stream log.
+      event.part = this.toolCallSnapshots.carry(event.sessionId, event.part)
+      event.part = toolActionLabelForPart(
+        event.part,
+        this.toolNarration.take(event.sessionId, event.part)
+      )
+    }
+    if (event.type === 'session.idle') {
+      this.toolNarration.clear(event.sessionId)
+      this.toolCallSnapshots.clear(event.sessionId)
     }
     if (!isIdleSignalEvent(event)) this.parkedIdles.cancel(event.sessionId)
     // Any live harness activity means the session's project is doing work
@@ -841,6 +871,44 @@ export class ChatEngineTurns {
     this.host.units['assignment-workers'].observeChildSession(driverId, event)
 
     if (event.type === 'session.status') {
+      // A harness that woke a settled session begins a turn we never prompted
+      // (opencode resumes a session itself when the background work that made
+      // the model end its turn finishes). The turn's bookkeeping has to start
+      // here, or the wake streams into a thread the app believes is finished and
+      // the completion notification lands nowhere.
+      if (
+        eventOwner &&
+        isHarnessInitiatedTurn({
+          event,
+          currentStatus: this.host.sessionStatuses.get(event.sessionId),
+          ephemeral: eventOwner.ephemeral === true,
+          stoppedByUser:
+            this.host.state.userAbortedSessions.has(event.sessionId) ||
+            this.host.state.stoppedAssignmentSessions.has(event.sessionId)
+        })
+      ) {
+        Logger.info('A settled session began work on its own; starting its turn', {
+          sessionId: event.sessionId,
+          threadId: eventOwner.threadId,
+          driverId
+        })
+        this.host.units['turns-sessions'].markSessionWorking(event.sessionId)
+        // A turn nobody prompted never runs prepareTurnUtilities, so the gateway
+        // its `cio_*` tools reach is the one the previous turn's cleanup retired:
+        // every utility call would answer "Not found" for the whole turn. Put a
+        // live one back, the same way a steer that lands after a cleanup does,
+        // and let it race the execution rather than block the event stream.
+        void this.host.units['utilities']
+          .rearmHarnessWokenUtilities({
+            driverId,
+            projectId: eventOwner.projectId,
+            threadId: eventOwner.threadId,
+            sessionId: event.sessionId,
+            projectPath: eventOwner.projectPath,
+            ...(eventOwner.accountId === undefined ? {} : { accountId: eventOwner.accountId })
+          })
+          .catch((error: unknown) => Logger.error('Woken turn utility re-arm failed:', error))
+      }
       // A harness that reports the model's capacity refusal as a terminal
       // status has not failed the work: the same session answers when it is
       // asked to continue. Claim it here, before the failure becomes the
@@ -1057,10 +1125,18 @@ export class ChatEngineTurns {
           this.host.state.toolTimes.set(event.sessionId, perSession)
         }
         const existing = perSession.get(part.id)
+        // Kept from the first snapshot that named the call: that label carries
+        // the lead-in sentence the agent wrote, while a settling snapshot may
+        // only restate the command.
+        const actionLabel = existing?.actionLabel ?? part.actionLabel
         const now = Date.now()
         if (part.state.status === 'running' || part.state.status === 'pending') {
-          if (!existing) {
-            perSession.set(part.id, { start: now })
+          if (!existing || (actionLabel && !existing.actionLabel)) {
+            perSession.set(part.id, {
+              start: existing?.start ?? now,
+              ...(existing?.end !== undefined ? { end: existing.end } : {}),
+              ...(actionLabel ? { actionLabel } : {})
+            })
             if (!part.state.time?.start) {
               part.state.time = { ...part.state.time, start: now }
             }
@@ -1068,7 +1144,11 @@ export class ChatEngineTurns {
         } else if (part.state.status === 'completed' || part.state.status === 'error') {
           const start = existing?.start ?? part.state.time?.start ?? now
           const end = now
-          perSession.set(part.id, { start, end })
+          perSession.set(part.id, {
+            start,
+            end,
+            ...(actionLabel ? { actionLabel } : {})
+          })
           part.state.time = { start, end }
           // Steer-undo window: the last in-flight tool of the turn just ended,
           // so any held steer can now reach the harness. A tool that just

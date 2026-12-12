@@ -323,7 +323,12 @@ export class OvenTransfers {
         for (const file of page.files ?? []) {
           if (manifest.length >= 20_000)
             throw new Error('Transfer exceeds 20,000 entries. Choose a smaller directory.')
-          if (file.path === '.cio/tmp' || file.path.startsWith('.cio/tmp/')) continue
+          if (
+            ['.cio/tmp', '.cio/attachments'].some(
+              (root) => file.path === root || file.path.startsWith(`${root}/`)
+            )
+          )
+            continue
           if (
             file.kind === 'symlink' &&
             (!file.target ||

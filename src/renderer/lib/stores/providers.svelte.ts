@@ -34,18 +34,23 @@ class ProviderStore {
       const payload = args[0]
       if (!Array.isArray(payload)) return
       const incoming = payload as ProviderConnectionInfo[]
-      // Detect newly available providers to invalidate the model catalog cache.
-      for (const provider of incoming) {
-        const previous = this.previousStatuses.get(provider.id)
-        if (previous !== 'available' && provider.status === 'available') {
+      // A provider that became available (sign-in) or stopped being available
+      // (sign-out) changes which models exist, so either edge invalidates the
+      // model catalog cache. A first sighting only counts when it is available.
+      // A row that vanished while available counts as a sign-out too.
+      const nextStatuses = new Map(incoming.map((provider) => [provider.id, provider.status]))
+      const ids = new Set([...this.previousStatuses.keys(), ...nextStatuses.keys()])
+      for (const id of ids) {
+        const previous = this.previousStatuses.get(id)
+        const wasAvailable = previous === 'available'
+        const isAvailable = nextStatuses.get(id) === 'available'
+        if (wasAvailable !== isAvailable && (previous !== undefined || isAvailable)) {
           providerCatalog.invalidateAll()
           break
         }
       }
       // Track current statuses for future change detection.
-      for (const provider of incoming) {
-        this.previousStatuses.set(provider.id, provider.status)
-      }
+      this.previousStatuses = nextStatuses
       // The broadcast is the authoritative set of rows: an ACP agent the user
       // just added arrives here first, and one they removed leaves here. Driving
       // the merge from `incoming` instead of from the local list is what makes

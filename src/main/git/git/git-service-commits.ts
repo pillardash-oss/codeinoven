@@ -143,11 +143,16 @@ export class GitServiceCommits {
   }
 
   /** Full per-file diff of one file within a commit, compared against its parent. */
-  async commitFileDiff(projectPath: string, hash: string, relativePath: string): Promise<GitDiff> {
+  async commitFileDiff(
+    projectPath: string,
+    hash: string,
+    relativePath: string,
+    oldPath?: string
+  ): Promise<GitDiff> {
     return this.core.enqueue(projectPath, async () => {
       const directory = await this.core.repo(projectPath)
       return this.core.wrapError(projectPath, 'read', async () =>
-        fileDiffVsParent(this.core.client(directory), directory, hash, relativePath)
+        fileDiffVsParent(this.core.client(directory), directory, hash, relativePath, oldPath)
       )
     })
   }
@@ -163,11 +168,16 @@ export class GitServiceCommits {
   }
 
   /** Full per-file diff of one file within a stash, compared against its parent. */
-  async stashFileDiff(projectPath: string, id: string, relativePath: string): Promise<GitDiff> {
+  async stashFileDiff(
+    projectPath: string,
+    id: string,
+    relativePath: string,
+    oldPath?: string
+  ): Promise<GitDiff> {
     return this.core.enqueue(projectPath, async () => {
       const directory = await this.core.repo(projectPath)
       return this.core.wrapError(projectPath, 'read', async () =>
-        fileDiffVsParent(this.core.client(directory), directory, id, relativePath)
+        fileDiffVsParent(this.core.client(directory), directory, id, relativePath, oldPath)
       )
     })
   }

@@ -254,17 +254,15 @@
     </button>
   {/if}
   {#if changes.length > 0 && selectedPathList.length > 0}
-    <span class="shrink-0 text-[0.625rem] font-medium tabular-nums text-foreground">
-      {selectedPathList.length} selected
-    </span>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
-        class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center text-dimmed transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-40"
+        class="flex h-6 shrink-0 cursor-pointer items-center gap-1 px-1.5 text-[0.625rem] font-medium tabular-nums text-foreground transition-colors hover:bg-elevated disabled:opacity-40"
         disabled={batchBusy}
         aria-label="Selected actions"
         title="Selected actions"
       >
-        <CioChevronDown size={12} />
+        {selectedPathList.length} selected
+        <CioChevronDown size={12} class="text-dimmed" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -383,17 +381,15 @@
     Stage all.
   -->
   {#if selectedPathList.length > 0}
-    <span class="shrink-0 text-[0.625rem] font-medium tabular-nums text-foreground">
-      {selectedPathList.length} selected
-    </span>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
-        class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center text-dimmed transition-colors hover:bg-elevated hover:text-foreground disabled:opacity-40"
+        class="flex h-6 shrink-0 cursor-pointer items-center gap-1 px-1.5 text-[0.625rem] font-medium tabular-nums text-foreground transition-colors hover:bg-elevated disabled:opacity-40"
         disabled={batchBusy}
         aria-label={`Actions for the ${selectedPathList.length} selected files`}
         title={`Actions for the ${selectedPathList.length} selected files`}
       >
-        <CioChevronDown size={12} />
+        {selectedPathList.length} selected
+        <CioChevronDown size={12} class="text-dimmed" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

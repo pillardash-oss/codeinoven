@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Logger } from '../../system/logger'
 import { supportsIsolatedSessions } from '../../drivers/isolated-session'
 import { DEFAULT_HARNESS } from '../../../lib/harness-default'
@@ -17,6 +18,7 @@ import type {
   AgentMessage,
   AgentQuestion,
   AutoAnswerEntry,
+  PermissionRequest,
   ThreadSettings
 } from '../../../lib/types'
 import { type TurnStepTimer } from '../turn-dispatch-timer'
@@ -32,10 +34,66 @@ import {
 } from './chat-engine-constants'
 import { auditRequiresRework, broadcastToast } from './chat-engine-pure'
 import type { ChatEngine } from '../chat-engine'
+import type { BrowserUploadApproval, BrowserUploadDecision } from '../../browser/browser-service'
 
 /** ChatEngine misc: one concern, moved verbatim from the composition root. */
 export class ChatEngineMisc {
   constructor(private readonly host: ChatEngine) {}
+
+  /**
+   * Put one browser upload to the thread's permission card.
+   *
+   * An upload is the one browser decision a person owns: which local bytes a site
+   * reads. It arrives from the app's own browser service rather than from a
+   * harness, so the request is raised here as an ordinary permission card   same
+   * queue, same `awaiting_approval` status, same notification, same deadline   and
+   * the answer is handed back to the waiting caller instead of to a driver.
+   *
+   * The files go into `patterns`, which is what the policy reads, so a file that
+   * is already the session's own work is approved without a card while a path
+   * outside it, or one on the sensitive-file block list, asks the user. Nothing
+   * about the request claims to be an unclassified tool: the question is the file
+   * list and only the file list.
+   */
+  async requestBrowserUploadApproval(
+    request: BrowserUploadApproval
+  ): Promise<BrowserUploadDecision> {
+    const info = request.sessionId ? this.host.sessionRegistry.get(request.sessionId) : undefined
+    if (!info || info.projectId !== request.projectId || info.threadId !== request.threadId) {
+      throw new Error('The browser upload has no active conversation to ask about')
+    }
+    let settle!: (approved: boolean, alternative?: string) => void
+    const decision = new Promise<BrowserUploadDecision>((resolve) => {
+      settle = (approved, alternative) =>
+        resolve(alternative === undefined ? { approved } : { approved, alternative })
+    })
+    const permission: PermissionRequest = {
+      id: randomUUID(),
+      sessionId: info.sessionId,
+      permission: 'browser-upload',
+      patterns: request.paths,
+      metadata: {
+        // The card shows why a file needs the user's answer, in the app's own
+        // words, before it lists the exact paths it would hand over.
+        justification: request.action,
+        origin: request.origin,
+        pageUrl: request.pageUrl
+      }
+    }
+    try {
+      await this.host.units['permissions'].handlePermissionAsked(
+        info.driverId,
+        { type: 'permission.asked', sessionId: info.sessionId, permission },
+        undefined,
+        settle
+      )
+    } catch (error) {
+      this.host.state.pendingPermissions.delete(permission.id)
+      settle(false)
+      throw error
+    }
+    return decision
+  }
 
   /**
    * Time one unit of turn preparation, when the caller passed a dispatch timer.

@@ -410,6 +410,12 @@ export class ChatEngineProvidersAccounts {
     for (let offset = 0; offset < drivers.length; offset += 4) {
       const batch = await Promise.all(
         drivers.slice(offset, offset + 4).map(async (driver): Promise<DriverDiscovery> => {
+          // A probe may spawn a harness runtime of its own (an ACP agent, an
+          // OpenCode server). Record the directory as a resource this harness
+          // may be holding: discovery registers no session, so this is the only
+          // thing that tells the idle reaper the path exists and may be handed
+          // back once the harness goes quiet.
+          this.host.units['turns'].trackProjectResourcePath(projectId, driver.id, projectPath)
           try {
             return await this.discoverDriverProviders(driver, projectPath)
           } catch (error) {

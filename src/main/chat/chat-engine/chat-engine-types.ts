@@ -380,6 +380,14 @@ export interface PendingPermissionInfo {
   timer?: ReturnType<typeof setTimeout>
   /** When the untouched card closes, epoch ms. Absent while the user is active. */
   expiresAt?: number
+  /**
+   * Set for a request the app itself raised, not a harness.
+   *
+   * A browser upload is decided in the main process, so there is no harness call
+   * to answer and no driver to notify: the card settles this promise, and the
+   * caller that asked gets the decision back where it is waiting.
+   */
+  settleBrowserAction?: (approved: boolean, alternative?: string) => void
 }
 
 export interface PendingQuestionInfo {

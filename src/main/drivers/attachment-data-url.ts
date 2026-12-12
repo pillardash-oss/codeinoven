@@ -27,12 +27,12 @@ const REMOTE_FETCH_TIMEOUT_MS = 20_000
 
 /**
  * Where an embedded or remote attachment payload is written before dispatch:
- * the conversation's own scratch directory, the same `.cio/tmp/attachments`
+ * the conversation's own scratch directory, the same `.cio/attachments`
  * folder the composer stages pasted files in, so the file is gitignored and
  * removed with the thread rather than left in system temp.
  */
 export function attachmentScratchDirectory(projectPath: string): string {
-  return join(projectPath, CIO_SCRATCH_DIRECTORY, 'tmp', 'attachments')
+  return join(projectPath, CIO_SCRATCH_DIRECTORY, 'attachments')
 }
 
 /**

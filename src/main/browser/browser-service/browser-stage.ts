@@ -125,6 +125,14 @@ export class BrowserTabStage {
     }
     const window = this.ensureWindow()
     if (!window) return
+    // A view the app window is showing right now must not be taken into the
+    // stage: a WebContentsView lives in one window, so re-parenting it here
+    // removes it from the app window and leaves the user looking at an empty
+    // frame under a tab that still names the page. The one path that parks a
+    // displayed view removes it from the window first, so this can never keep a
+    // departed tab running offscreen; it only refuses to steal a page that is
+    // on screen.
+    if (this.isOnAppWindow(view)) return
     const id = contents.id
     const entry = this.parked.get(id)
     if (entry) entry.viewport = viewport
@@ -170,7 +178,13 @@ export class BrowserTabStage {
     // accessed" came from: the contents was alive, its frame was not. Asking
     // the frame first turns that race into the answer this method already
     // gives, instead of an error on the main process' console.
-    if (!this.frameIsLive(contents)) return false
+    //
+    // "Nothing to ask yet" is not "the stage is dead": treating a navigation as
+    // a broken stage rebuilt the window out from under every parked page, and a
+    // view already on screen was re-parked into it, which is how a displayed tab
+    // came back blank while its title stayed. Only the window itself can fail
+    // this check.
+    if (!this.frameIsLive(contents)) return true
     try {
       const state: unknown = await contents.executeJavaScript('document.visibilityState')
       return state === 'visible'
@@ -185,6 +199,21 @@ export class BrowserTabStage {
    * frame cannot answer a script at all, so neither is a failure worth
    * reporting: both mean "nothing to ask yet".
    */
+  /**
+   * Whether the app window is showing this view right now.
+   *
+   * The window's own child list is the authority on what is on screen, never the
+   * ledger a caller keeps, so this answers from the native parentage itself.
+   */
+  private isOnAppWindow(view: WebContentsView): boolean {
+    if (this.appWindow.isDestroyed()) return false
+    try {
+      return this.appWindow.contentView.children.includes(view)
+    } catch {
+      return false
+    }
+  }
+
   private frameIsLive(contents: WebContents): boolean {
     try {
       const frame = contents.mainFrame

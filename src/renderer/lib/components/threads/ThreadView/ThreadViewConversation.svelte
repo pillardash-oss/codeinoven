@@ -1038,21 +1038,6 @@
               {/if}
             </div>
           {/if}
-          <!-- A slice of group work that the answer unblocked has no assistant
-               row of its own until the harness mirrors one. It reads directly
-               under the answer instead of waiting, so the resumed work appears
-               where it happened rather than at the end of the turn. -->
-          {#if groupThread}
-            {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
-              {#if groupSliceDraws(segment)}
-                <ThreadViewConversationGroupTraceBubble
-                  {board}
-                  {segment}
-                  traceMsg={board.loadOlderMessages.messages[segment.turnStart] ?? msg}
-                />
-              {/if}
-            {/each}
-          {/if}
         {:else}
           <!-- Assistant message   one WorkTrace slice per answer the turn crossed -->
           {@const isTurnEnd = board.pollStreamParts.transcriptIndex.isTurnEnd[absIndex] ?? false}
@@ -1610,6 +1595,12 @@
             </div>
           {/if}
         {/if}
+        <!-- The work an answer unblocked owns the answer record as its mount
+             point until the harness mirrors an assistant row after it, so it
+             reads directly under the answer instead of waiting for one. This is
+             the only mount point for those slices: drawing them inside the user
+             branch as well mounted the same trace twice for the moment between
+             the answer and the next mirrored row. -->
         {#if !groupThread}
           {#each board.pollStreamParts.segmentsBelow(absIndex) as segment (segment.segmentIndex)}
             <ThreadViewConversationTurnTrace

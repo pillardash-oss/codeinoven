@@ -12,6 +12,8 @@ import { isOverlayOpen } from '$lib/overlay-close.svelte'
 import { getProjectIcon } from '$lib/project-icons'
 import { speechController } from '$lib/speech/speech-controller.svelte'
 
+import { backgroundWork } from '$lib/stores/background-work.svelte'
+import { appFocus } from '$lib/stores/app-focus.svelte'
 import { loadBrowser } from '$lib/stores/browser-access.svelte'
 import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
 import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
@@ -19,6 +21,7 @@ import { designCoordinatorState } from '$lib/stores/design-coordinator.svelte'
 import { projectDeletionState } from '$lib/stores/project-deletion.svelte'
 import { projectWorkState } from '$lib/stores/project-work.svelte'
 import { notificationPanelState } from '$lib/stores/notification-panel.svelte'
+import { providerCatalog } from '$lib/stores/provider-catalog.svelte'
 import { ovens } from '$lib/stores/ovens.svelte'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
 import { scopeState, STAGE_ORDER } from '$lib/stores/scope.svelte'
@@ -513,7 +516,7 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
           // snapshot is applied to every sidebar store here so the badge can
           // never linger on a stale unread state when the backend's own
           // broadcast is missed.
-          if (!updated.read && document.hasFocus() && threadTracksReadStatus(updated)) {
+          if (!updated.read && appFocus.userIsHere && threadTracksReadStatus(updated)) {
             this.root.markThreadReadAndApply.requestThreadRead(updated.projectId, updated.id)
           }
         }
@@ -560,7 +563,7 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       // shows its status chip, so an opened or selected non-reporting worker must
       // not stay unread). Reporting workers and auditors carry no read state:
       // the Assignment lifecycle is their indicator.
-      if (thread.read || !threadTracksReadStatus(thread) || !document.hasFocus()) return
+      if (thread.read || !threadTracksReadStatus(thread) || !appFocus.userIsHere) return
       this.root.markThreadReadAndApply.markThreadReadAfterPaint(thread)
     })
 
@@ -582,6 +585,19 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       }
       window.addEventListener('focus', onWindowFocus)
       return () => window.removeEventListener('focus', onWindowFocus)
+    })
+
+    // Main's focus verdict is the one that can see an embedded view holding the
+    // keyboard. Coming back to the app with a thread already open settles its
+    // read badge exactly like the window-focus handler above, so opening the
+    // global browser is no longer the one way to leave the open thread looking
+    // unread.
+    $effect(() => {
+      if (!appFocus.focused) return
+      contextSidebarState.clearOnScreenTemporaryChatUnread()
+      const selected = workspaceState.selectedThread
+      if (!selected || selected.read || !threadTracksReadStatus(selected)) return
+      this.root.markThreadReadAndApply.requestThreadRead(selected.projectId, selected.id)
     })
 
     // Git branch settlement is deliberately a separate, lighter broadcast (see
@@ -711,6 +727,15 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
             event.error ?? 'The deletion did not finish.'
           )
         }
+      })
+    })
+
+    $effect(() => {
+      // A harness backgrounded a command, or one finished: the thread's row says
+      // so with a terminal glyph, because its own status reads settled.
+      return subscribe('agent:backgroundWork', (projectId, threadId, count) => {
+        void projectId
+        backgroundWork.apply(threadId, count)
       })
     })
 
@@ -1185,6 +1210,16 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       )
       const working = projectThreads.filter((thread) => threadHasVisibleWork(thread)).length
       workspaceState.setActiveProjectStats(projectThreads.length, working)
+    })
+
+    // Warm the project the user just landed on, without waiting for the model
+    // picker to be opened. Startup only seeds the active project and inbox, so
+    // without this a project switch left the picker cold and the first open paid
+    // for full harness discovery. `warm` reuses whatever is already fresh and
+    // runs in the background, so a thread switch costs nothing.
+    $effect(() => {
+      const projectId = workspaceState.activeProject?.id
+      if (projectId) providerCatalog.warm(projectId)
     })
 
     // Open the edit modal when AppHeader signals it.

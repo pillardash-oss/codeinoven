@@ -437,6 +437,7 @@ export class ChatEngineQuestions {
     try {
       await providerAction()
       this.finalizePendingQuestion(pending.request.requestId, resolution, answers)
+      this.resumeSessionAfterCard(pending)
     } catch (error) {
       pending.resolving = false
       pending.resolution = undefined
@@ -445,6 +446,30 @@ export class ChatEngineQuestions {
       this.schedulePendingQuestion(pending)
       throw error
     }
+  }
+
+  /**
+   * Put the run back to work once the card holding it is settled.
+   *
+   * While a question waits, the thread is parked on the user
+   * (`awaiting_approval`) and the renderer's run state is deliberately cleared.
+   * Answering resumes the same turn on the same session, and no harness reports
+   * a fresh `working` for merely continuing a turn it paused: without this the
+   * answer's work streamed into a trace the view read as settled, so its steps
+   * stopped painting, the writing line under the folded trace stopped moving,
+   * and only a steer or a remount (which probes the session again) brought the
+   * run back. This is the same rule the permission path follows.
+   *
+   * A transferred card never had a turn here: the departing instance stopped
+   * it, and the continuation sends a prompt of its own, which marks the new
+   * session working. A card the user settled while another one still waits also
+   * leaves the thread parked, so nothing is resumed until the last one is done.
+   */
+  private resumeSessionAfterCard(pending: PendingQuestionInfo): void {
+    if (pending.transferred) return
+    const sessionId = pending.request.sessionId
+    if (this.host.units['turns-sessions'].sessionAwaitsUserInput(sessionId)) return
+    this.host.units['turns-sessions'].markSessionWorking(sessionId)
   }
 
   finalizePendingQuestion(

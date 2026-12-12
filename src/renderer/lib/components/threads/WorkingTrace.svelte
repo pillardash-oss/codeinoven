@@ -364,34 +364,75 @@
   let atTraceTop = false
   /** How close to the header the oldest mounted step counts as the top. */
   const TRACE_TOP_REACH = 48
+  /** How many older pages one arrival at the top may pull. A page mounts above
+   *  the viewport and the correction below keeps the reader where they were, so
+   *  the sentinel can land right back in the top zone: a page of folded chain
+   *  headers is shorter than the reach, and a page the body already drew adds
+   *  no height at all. Without this loop that one page was all a reader ever
+   *  got, however much they kept scrolling back. Bounded so a trace made of
+   *  one-line pages cannot run away into the whole turn. */
+  const TRACE_FILL_LIMIT = 8
 
-  /** Pull the next older page and hold the reader's place across the prepend.
-   *  The added rows land above what is on screen, so the transcript scroller is
-   *  moved down by exactly the height they added. The transcript turns native
-   *  scroll anchoring off, so this is the only correction applied. */
-  async function pullOlderPage(): Promise<void> {
-    const root = pagingRoot
-    if (!root || loadingOlderParts || !olderPartsAvailable || !onLoadOlderParts) return
+  /** Pull older pages while the reader stays at the top of the mounted work,
+   *  holding their place across every prepend. The added rows land above what
+   *  is on screen, so the scroller is moved down by exactly the height they
+   *  added. The transcript turns native scroll anchoring off, so this is the
+   *  only correction applied.
+   *
+   *  `byReader` is true only when an upward scroll asked for the page: that is
+   *  the reader working inside this trace, and the settle fold must not take
+   *  the page they reached off the screen. The automatic fill below the
+   *  transcript is the app's own doing and leaves the fold alone. */
+  async function pullOlderPage(byReader = false): Promise<void> {
+    if (loadingOlderParts) return
     loadingOlderParts = true
-    const previousHeight = root.scrollHeight
     try {
-      await onLoadOlderParts()
-    } catch {
-      // A failed page read leaves the reader where they are; the next gesture
-      // tries again.
+      for (let pulled = 0; pulled < TRACE_FILL_LIMIT; pulled += 1) {
+        if (!olderPartsAvailable || !onLoadOlderParts) return
+        const body = traceBodyEl
+        if (!body || !pagingRoot) return
+        // The body is the trace's own content box: its height moves only when
+        // the trace grows, where the transcript's scroll height also moves for
+        // every other message that streams while the read is in flight.
+        const previousBodyHeight = body.scrollHeight
+        try {
+          await onLoadOlderParts()
+        } catch {
+          // A failed page read leaves the reader where they are; the next
+          // gesture tries again.
+          return
+        }
+        if (byReader) markReaderInteraction()
+        await tick()
+        const scroller = pagingRoot
+        if (!scroller) return
+        const grown = (traceBodyEl?.scrollHeight ?? previousBodyHeight) - previousBodyHeight
+        if (grown > 0) scroller.scrollTop += grown
+        // The sentinel left the top zone: the page the reader asked for is
+        // behind them, and the next gesture is theirs, not another load.
+        if (!traceTopReached()) return
+      }
     } finally {
       loadingOlderParts = false
+      // A batch can end while the oldest mounted row is still in the top zone:
+      // a page made mostly of bookkeeping entries (step markers, task-list
+      // snapshots) grows the fold but hardly moves the rendered rows, so the
+      // latch this batch set would block every later scroll-up and leave the
+      // reader on the same couple of steps. Releasing it here lets the next
+      // upward scroll page again instead of hitting the latch forever.
+      atTraceTop = false
     }
-    await tick()
-    const scroller = pagingRoot
-    if (!scroller) return
-    scroller.scrollTop += scroller.scrollHeight - previousHeight
   }
 
-  /** True while the oldest mounted step sits just under the trace header, where
-   *  the reader has reached the top of the loaded work. The body's current first
+  /** True while the oldest mounted step sits at the trace header, where the
+   *  reader has reached the top of the loaded work. The body's current first
    *  child is the sentinel: once a page lands above it the sentinel is pushed
-   *  out of the zone, which is what stops one arrival loading page after page. */
+   *  out of the zone, which is what stops one arrival loading page after page.
+   *
+   *  The zone reaches one viewport below the header line as well as above it:
+   *  a fast scroll can carry the sentinel past the narrow band between two
+   *  scroll events, and a reader who overshot is at the top more than one who
+   *  stopped exactly inside it. */
   function traceTopReached(): boolean {
     const root = pagingRoot
     const body = traceBodyEl
@@ -401,7 +442,9 @@
     // has to pull its first page before it has a sentinel to measure.
     if (!oldest) return isOpen
     const offset = oldest.getBoundingClientRect().top - root.getBoundingClientRect().top
-    return offset >= pagingTopInset - 4 && offset <= pagingTopInset + TRACE_TOP_REACH
+    return (
+      offset <= pagingTopInset + TRACE_TOP_REACH && offset >= pagingTopInset - root.clientHeight
+    )
   }
 
   /** Fold the trace so its header keeps the screen position it already had.
@@ -448,7 +491,7 @@
       }
       if (atTraceTop) return
       atTraceTop = true
-      void pullOlderPage()
+      void pullOlderPage(true)
     }
     root.addEventListener('scroll', onScroll, { passive: true })
     return () => root.removeEventListener('scroll', onScroll)
@@ -486,25 +529,34 @@
     return () => cancelAnimationFrame(frame)
   })
 
-  // A trace whose work fits the transcript leaves older steps behind no scroll
-  // at all, so fill the visible height one page at a time until the transcript
-  // scrolls or the turn's older entries run out. Bounded by the viewport, never
-  // the turn, so a long turn still opens on a fraction of its steps.
+  // A trace that shows fewer rows than a screenful leaves older steps behind a
+  // scroll of its own it does not have, so fill up to the visible height one
+  // page at a time until the trace fills that height or the turn's older entries
+  // run out. The target is the trace's own surface, never the whole transcript:
+  // measuring the transcript meant a long conversation suppressed the fill, and
+  // a run showing two of its twenty-five steps opened with two rows in a thread
+  // that could scroll but whose trace could not page itself into view. Bounded
+  // by the viewport, never the turn, so a long turn still opens on a fraction
+  // of its steps.
   $effect(() => {
     void visibleParts.length
+    void parts.length
     void isOpen
     void olderPartsAvailable
     if (!isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return
-    // Only a trace that already shows something waits for the transcript to
-    // be scrolled: an empty trace has nothing to read, so it must pull its
-    // first page even when the rest of the transcript already scrolls.
-    if (visibleParts.length > 0 && root.scrollHeight - root.clientHeight > 1) return
-    // A trace scrolled out of view above the reader is not filled: nobody is
-    // reading it, and it would pull pages for a turn that is not on screen.
-    if (body.getBoundingClientRect().top >= root.getBoundingClientRect().bottom) return
+    // A bounded reply body is capped rather than sized by its content, so its
+    // own client height is the ceiling it should fill; a full-width trace fills
+    // the transcript's viewport instead.
+    const fillTarget = bodyMaxHeightRem === undefined ? root.clientHeight : bodyMaxHeightRem * 16
+    if (body.scrollHeight >= fillTarget) return
+    const bodyRect = body.getBoundingClientRect()
+    const rootRect = root.getBoundingClientRect()
+    // A trace scrolled out of view is not filled: nobody is reading it, and it
+    // would pull pages for a turn that is not on screen.
+    if (bodyRect.bottom <= rootRect.top || bodyRect.top >= rootRect.bottom) return
     void pullOlderPage()
   })
 

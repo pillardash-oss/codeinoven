@@ -9,11 +9,40 @@ import {
 } from '../document-attachment'
 import { formatSvgAsText, isSvgAttachment, readSvgAttachmentText } from '../svg-attachment'
 import { formatTextAsText, isTextAttachment, readTextAttachment } from '../text-attachment'
+import { attachmentReference } from '../attachment-reference'
 import { opencodePermissionTools } from './opencode-models'
+
+/** Media families the OpenCode backend can hand to a model as a file part. */
+const NATIVE_FILE_MIME_PREFIXES = ['image/', 'audio/', 'video/']
+
+/** Whether a file part for this attachment survives the trip to the model. */
+function isNativeFileAttachment(attachment: PromptAttachment): boolean {
+  const mime = attachment.mime.toLowerCase().split(';', 1)[0] ?? ''
+  return NATIVE_FILE_MIME_PREFIXES.some((prefix) => mime.startsWith(prefix))
+}
+
+/**
+ * Text fallback for an attachment the backend cannot carry as a file part.
+ *
+ * The reference names the file, its media type and where it lives, and tells
+ * the model to open it with its own tools, so an opaque attachment (a SQLite
+ * database, an archive, an unknown binary) is at least discoverable instead of
+ * being dropped silently.
+ */
+async function opaqueAttachmentText(attachment: PromptAttachment): Promise<string> {
+  try {
+    return await attachmentReference(attachment)
+  } catch {
+    const name = attachment.filename ?? attachment.url
+    return `Attached file: ${name}\nMIME type: ${attachment.mime}\nThe file could not be resolved for this turn.`
+  }
+}
 
 /**
  * Build OpenCode prompt parts, inlining SVG, text, and document attachments as
- * text because the backend's default decoder cannot rasterize them.
+ * text because the backend's default decoder cannot rasterize them, and naming
+ * every other opaque attachment in text because the backend carries only media
+ * file parts into the prompt.
  *
  * An embedded `data:` payload or a remote `http(s)` source is staged in
  * `scratchDirectory` first and dispatched as a file part: the backend resolves a
@@ -27,35 +56,45 @@ export async function buildOpenCodePromptParts(
 ): Promise<Array<Record<string, unknown>>> {
   const parts: Array<Record<string, unknown>> = []
   for (const attachment of attachments) {
+    if (isSvgAttachment(attachment)) {
+      // The opencode backend rasterizes image parts and its default decoder
+      // cannot decode SVG, so inline the raw markup as text instead.
+      const content = await readSvgAttachmentText(attachment)
+      if (content !== null) {
+        parts.push({ type: 'text', text: formatSvgAsText(attachment, content) })
+        continue
+      }
+    }
+    if (isTextAttachment(attachment)) {
+      // Some providers reject file parts whose media type they do not
+      // support (e.g. application/json), so inline text-ish content instead.
+      const content = await readTextAttachment(attachment)
+      if (content !== null) {
+        parts.push({ type: 'text', text: formatTextAsText(attachment, content) })
+        continue
+      }
+    }
+    if (isDocumentAttachment(attachment)) {
+      const content = await readDocumentText(attachment)
+      if (content !== null) {
+        parts.push({ type: 'text', text: formatDocumentAsText(attachment, content) })
+        continue
+      }
+    }
+    if (!isNativeFileAttachment(attachment)) {
+      // The backend only makes image, audio and video file parts part of the
+      // prompt; anything else (an `application/octet-stream` database, an
+      // archive) is discarded before the model sees it, so name the file in
+      // text instead. Its source is never staged: the reference reports the
+      // attachment itself, and staging would relabel a `data:` payload as an
+      // image it is not.
+      parts.push({ type: 'text', text: await opaqueAttachmentText(attachment) })
+      continue
+    }
     const resolved =
       scratchDirectory === undefined
         ? attachment
         : await materializeAttachment(attachment, scratchDirectory)
-    if (isSvgAttachment(resolved)) {
-      // The opencode backend rasterizes image parts and its default decoder
-      // cannot decode SVG, so inline the raw markup as text instead.
-      const content = await readSvgAttachmentText(resolved)
-      if (content !== null) {
-        parts.push({ type: 'text', text: formatSvgAsText(resolved, content) })
-        continue
-      }
-    }
-    if (isTextAttachment(resolved)) {
-      // Some providers reject file parts whose media type they do not
-      // support (e.g. application/json), so inline text-ish content instead.
-      const content = await readTextAttachment(resolved)
-      if (content !== null) {
-        parts.push({ type: 'text', text: formatTextAsText(resolved, content) })
-        continue
-      }
-    }
-    if (isDocumentAttachment(resolved)) {
-      const content = await readDocumentText(resolved)
-      if (content !== null) {
-        parts.push({ type: 'text', text: formatDocumentAsText(resolved, content) })
-        continue
-      }
-    }
     parts.push({
       type: 'file',
       mime: resolved.mime,

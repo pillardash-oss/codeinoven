@@ -314,6 +314,7 @@
           userFolded
         )
       }
+      if (liveTracePaging) board.pollStreamParts.topUpOpenedTrace(open)
     }}
     onReaderClaimsViewport={groupThread
       ? undefined

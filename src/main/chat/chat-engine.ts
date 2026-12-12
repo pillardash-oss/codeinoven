@@ -51,6 +51,7 @@ import type {
 import type { EngineeringToolOperation } from '../../lib/engineering-tools'
 import { type UtilitySuggestionResolution } from '../../lib/utility-suggestion'
 import { type AgentMcpSignInResolution } from '../../lib/mcp-sign-in'
+import type { BrowserUploadApproval, BrowserUploadDecision } from '../browser/browser-service'
 import type {
   ImageDescriptorExecutorRequest,
   ImageDescriptorResult
@@ -84,6 +85,7 @@ import type {
   EngineeringSpec,
   EngineeringSpecContent,
   HarnessRuntimeRestartResult,
+  HeldSteerPayload,
   ImageDescriptorErrorRequest,
   ImageDescriptorReplyAction,
   PermissionLevel,
@@ -485,6 +487,18 @@ export class ChatEngine {
   }
   setBrowserUtilityExecutor(executor: BrowserUtilityExecutor | null): void {
     return this.units['utilities'].setBrowserUtilityExecutor(executor)
+  }
+  /**
+   * Put one agent browser upload to the thread's permission card.
+   *
+   * The browser service calls this through the approver the app hands it at boot:
+   * an upload decides which local files a site may read, so the answer comes from
+   * the user's card, never from a file chooser that took their pointer.
+   */
+  async requestBrowserUploadApproval(
+    request: BrowserUploadApproval
+  ): Promise<BrowserUploadDecision> {
+    return this.units['misc'].requestBrowserUploadApproval(request)
   }
   /**
    * Register the app-owned follow-up capability. The app supplies it after paint
@@ -896,7 +910,11 @@ export class ChatEngine {
       mode
     )
   }
-  async discardSteer(projectId: string, threadId: string, userMessageId: string): Promise<void> {
+  async discardSteer(
+    projectId: string,
+    threadId: string,
+    userMessageId: string
+  ): Promise<HeldSteerPayload | null> {
     return this.units['turns-steer'].discardSteer(projectId, threadId, userMessageId)
   }
   async steerPrompt(
@@ -940,6 +958,40 @@ export class ChatEngine {
     if (held !== null) throw held
     return this.units['direct-reply'].send(input)
   }
+  /**
+   * Threads whose turn has ended but which still hold a background command.
+   *
+   * The close and update prompts ask what dies with this process. A command a
+   * harness backgrounded is exactly that: its turn is over, so the thread row
+   * reads settled, but the command and the wake it would produce both live in
+   * this process. Read from the drivers that track such work, mapped back to the
+   * threads that own the sessions.
+   */
+  /** Sessions with a command still running in the background of their harness. */
+  backgroundWorkSessionIds(): string[] {
+    const sessions = new Set<string>()
+    for (const driver of this.drivers.values()) {
+      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) sessions.add(sessionId)
+    }
+    return [...sessions]
+  }
+
+  threadsWithBackgroundWork(): Array<{ projectId: string; threadId: string }> {
+    const threads: Array<{ projectId: string; threadId: string }> = []
+    const seen = new Set<string>()
+    for (const driver of this.drivers.values()) {
+      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) {
+        const info = this.sessionRegistry.get(sessionId)
+        if (!info || info.ephemeral) continue
+        const key = `${info.projectId}:${info.threadId}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        threads.push({ projectId: info.projectId, threadId: info.threadId })
+      }
+    }
+    return threads
+  }
+
   async sendPrompt(
     projectId: string,
     threadId: string,

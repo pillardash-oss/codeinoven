@@ -777,8 +777,20 @@ export class ChatEngineTurnsSessions {
    */
   workingSessionCount(): number {
     let count = 0
-    for (const status of this.host.sessionStatuses.values()) {
-      if (status.state === 'working') count++
+    const counted = new Set<string>()
+    for (const [sessionId, status] of this.host.sessionStatuses) {
+      if (status.state !== 'working') continue
+      count++
+      counted.add(sessionId)
+    }
+    // A session waiting on a command its harness backgrounded is producing work
+    // even though its turn ended: the command dies with this process and its
+    // completion is what wakes the thread. Counting it keeps an unattended
+    // install from restarting the app out from under that command. A session
+    // already counted as working is not counted twice.
+    for (const sessionId of this.host.backgroundWorkSessionIds()) {
+      if (counted.has(sessionId)) continue
+      count++
     }
     return count
   }

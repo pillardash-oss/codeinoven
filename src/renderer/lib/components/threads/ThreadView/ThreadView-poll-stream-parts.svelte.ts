@@ -7,10 +7,13 @@ import { threadTraceCache } from '$lib/stores/thread-trace-cache.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { isTodoToolPart, todoSnapshotMatchesTurn } from '$lib/agent-todos'
 import { WORKING_TRACE_PAGE_SIZE, COMPLETED_TURN_PAGE_SIZE } from '$shared/types'
+import { markAttachmentFilenames } from '$lib/annotation-composite'
+import { responseReferencesState } from '$lib/stores/response-references.svelte'
 import type {
   AgentMessage,
   AgentPart,
   PromptAttachment,
+  PromptReference,
   TurnStreamPartsChange,
   TurnStreamPartsPage,
   TurnStreamCompletedTurn
@@ -18,6 +21,7 @@ import type {
 import {
   buildTraceSegmentLayout,
   buildTranscriptIndex,
+  closingStatementSurfaces,
   getTurnFinalText,
   getTurnWorkingParts,
   hasRenderableWorkingParts,
@@ -32,8 +36,35 @@ import {
   type TraceSegmentLayout,
   type TranscriptIndex
 } from '../thread-turn-parts'
+import {
+  closingTextSurfaced,
+  rememberSurfacedClosingText,
+  trimSurfacedClosingText
+} from '../surfaced-closing-text'
+import { isThreadBusyStatus } from '$shared/thread-status-policy'
 import type { ThreadView } from './ThreadView-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
+
+/**
+ * Drop the annotated pictures a message row already holds.
+ *
+ * A mark's picture is composed at send time and named after the source picture
+ * and moment, so the copy the row carries is always one send old. The references
+ * are what the next send draws the picture from, so keeping the old copy would
+ * deliver the same picture twice, and the marks' text without the picture they
+ * were drawn on. Without references there is nothing to regenerate, so the row's
+ * files are kept as they are.
+ */
+function withoutRegeneratedMarks(
+  attachments: PromptAttachment[],
+  references: readonly PromptReference[]
+): PromptAttachment[] {
+  const regenerated = new Set(markAttachmentFilenames(references))
+  if (regenerated.size === 0) return attachments
+  return attachments.filter(
+    (attachment) => attachment.filename === undefined || !regenerated.has(attachment.filename)
+  )
+}
 /** One concern of the ThreadView board. */
 export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   constructor(root: ThreadView) {
@@ -267,51 +298,71 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *
    * A turn that is over always may, and so does every turn older than the
    * newest one. The newest turn may only once the agent has handed the floor
-   * back: it closed on a Codex `final_answer`, or it asked the reader a question
-   * and is sitting on the answer. Until then the newest text is the agent
-   * talking about work still in flight, so it stays in the trace with that work
-   * rather than flashing through the reading position and jumping back out.
+   * back: it declared a `final_answer`, or it asked the reader a question and is
+   * sitting on the answer. Until then the newest text is the agent talking about
+   * work still in flight, so it stays in the trace with that work rather than
+   * flashing through the reading position and jumping back out.
+   *
+   * A statement this transcript already drew is never taken back out of it, and
+   * that memory lives outside the view (see `surfaced-closing-text`): a run that
+   * writes its answer and then keeps working must not lose it across a remount.
    */
   closingStatementVisible(endIndex: number, isLastTurnEnd: boolean): boolean {
     const messages = this.root.loadOlderMessages.messages
     const closing = getTurnFinalText(messages, endIndex, this.isTransparentTurnMessage)
     if (!closing) return false
-    // Once a statement has been read in the transcript it is never taken back
-    // out of it. A run can write its answer and then keep working (one more
-    // call, an automatic retry, a follow-up step), and the busy flag flipping
-    // on again used to hand that text back to the trace: the answer appeared
-    // under the trace and was pulled back into it, leaving the reader on empty
-    // space while the trace kept growing. This set is the memory that stops it.
-    if (this.surfacedClosingTextIds[closing.id]) return true
-    const visible =
-      closing.phase === 'final_answer' ||
-      // A turn whose answer is already recorded as delivered keeps it on screen.
-      Boolean(messages[endIndex]?.completedAt) ||
-      !this.conversationBusy ||
-      !isLastTurnEnd ||
-      turnEndsOnQuestion(messages, endIndex, this.isTransparentTurnMessage)
-    if (!visible) return false
-    const surfaced = Object.keys(this.surfacedClosingTextIds)
-    if (surfaced.length > 200) {
-      for (const id of surfaced) delete this.surfacedClosingTextIds[id]
+    const conversationId = this.conversationId
+    const alreadySurfaced = closingTextSurfaced(conversationId, closing.id)
+    const surfaces = closingStatementSurfaces({
+      closing,
+      isLastTurnEnd,
+      runIsWorking: this.turnRunIsWorking(),
+      endsOnQuestion: turnEndsOnQuestion(messages, endIndex, this.isTransparentTurnMessage),
+      alreadySurfaced
+    })
+    if (surfaces && !alreadySurfaced) {
+      rememberSurfacedClosingText(conversationId, closing.id)
+      trimSurfacedClosingText(conversationId)
     }
-    this.surfacedClosingTextIds[closing.id] = true
-    return true
+    return surfaces
   }
 
   /**
-   * Closing statements this view already drew in the transcript, by part id.
-   * A retry that writes a new statement has a new id, so it still starts from
-   * the rule above instead of inheriting the old one's place. A plain record,
-   * never a reactive Set: this is memory written while the transcript is being
-   * derived, and nothing on screen subscribes to it.
+   * Whether the turn on screen is still being worked on.
+   *
+   * The live run is the primary answer, and a run this window restored from
+   * persisted state counts too: opening a working thread paints its saved trace
+   * before any live session confirms the turn, and reading that window as idle is
+   * what let a running turn's newest paragraph be promoted into the transcript.
+   *
+   * Before the mount's live session probe answers, the persisted row is the only
+   * evidence there is, so it counts for the frames in between: a row that still
+   * says the run is executing keeps its text where the work is. Once the probe has
+   * answered it is the authority, including when it answers "no live session",
+   * which is what keeps a run that died mid-turn from hiding its own answer forever.
    */
-  private surfacedClosingTextIds: Record<string, true> = {}
+  private turnRunIsWorking(): boolean {
+    if (this.conversationBusy || this.root.buildSpecActionPrompt.restoredBusy) return true
+    if (this.root.unmirroredTraceStartTime.liveStatusKnown) return false
+    return isThreadBusyStatus(this.root.handleAgentEvent.thread.status)
+  }
 
-  /** Older backing entries one inner-scroll page pulls in. Bigger than the
-   *  render page so a scroll gesture reveals a useful run of steps, small enough
-   *  that mounting them never stalls a frame; the main process clamps it. */
-  STREAM_OLDER_PAGE_SIZE = 60
+  /** Older backing entries one inner-scroll page pulls in, and the top-up an
+   *  opened trace gets when it only holds its first page. Bigger than the render
+   *  page so there is room to scroll back, small enough that mounting them never
+   *  stalls a frame; the main process clamps it. */
+  STREAM_OLDER_PAGE_SIZE = COMPLETED_TURN_PAGE_SIZE
+
+  /** Where the next older-page read starts: the oldest entry the last read
+   *  returned. It can outrun the mounted window when a page overlaps what was
+   *  already mounted, so paging always advances instead of re-reading the same
+   *  window forever. Null means the mounted window's oldest entry.
+   *
+   *  A read that brought nothing new used to switch `hasOlder` off, which left
+   *  the trace showing only its newest page for the rest of the turn with no
+   *  scroll able to bring the older work back. Keeping the cursor means such a
+   *  page costs one read, not the whole scrollback. */
+  private olderReadCursor: string | null = null
 
   /**
    * Durable working-trace parts loaded from the SSE log. They fill gaps in the
@@ -588,34 +639,50 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
 
   /** Undo a steered message that is still held before harness delivery. The
    *  steer never reached the agent, so the session continues untouched; on
-   *  threads the text returns to the composer queue for editing/resending. */
+   *  threads the whole request returns to the composer queue for editing and
+   *  resending. */
   async undoHeldSteer(msg: AgentMessage): Promise<void> {
     try {
-      await threadMessages.discardSteer(
+      const recalled = await threadMessages.discardSteer(
         this.root.handleAgentEvent.thread.projectId,
         this.conversationId,
         msg.id
       )
       // Threads only: put the undone steer back into the FIFO composer queue
-      // so the text and attachments are not lost   the user can edit and
+      // so the text, files and annotations are not lost   the user can edit and
       // resend. Temporary chats just drop the message.
       if (this.conversationId !== this.root.handleAgentEvent.thread.id) return
-      const text = msg.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('\n\n')
-      const attachments: PromptAttachment[] = msg.parts
-        .filter((part) => part.type === 'file')
-        .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename }))
+      const references = recalled?.promptReferences ?? msg.references ?? []
+      const { text, attachments } = recalled
+        ? { text: recalled.text, attachments: recalled.attachments }
+        : {
+            text: msg.parts
+              .filter((part) => part.type === 'text')
+              .map((part) => part.text)
+              .join('\n\n'),
+            // A mark's annotated picture is composed at send time, so a copy the
+            // message row already holds is regenerated from the references on
+            // the next send.
+            attachments: withoutRegeneratedMarks(
+              msg.parts
+                .filter((part) => part.type === 'file')
+                .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename })),
+              references
+            )
+          }
       rendererRecovery.setQueuedMessage(
         this.root.handleAgentEvent.thread.projectId,
         this.root.handleAgentEvent.thread.id,
         {
           text,
           attachments,
-          promptReferences: [],
-          projectReferences: [],
-          taskReferences: [],
+          // The annotations the steer carried are part of the request, not
+          // decoration on the bubble: a recalled steer that came back without
+          // them asked the agent a different question, and the edit that follows
+          // had nothing left to resend.
+          promptReferences: references,
+          projectReferences: recalled?.projectReferences ?? msg.projectReferences ?? [],
+          taskReferences: recalled?.taskReferences ?? [],
           startAfterThreads: []
         }
       )
@@ -638,31 +705,38 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    */
   async recallUnsentMessage(msg: AgentMessage): Promise<void> {
     const projectId = this.root.handleAgentEvent.thread.projectId
+    const threadId = this.root.handleAgentEvent.thread.id
     const conversationId = this.conversationId
     const text = msg.parts
       .filter((part) => part.type === 'text')
       .map((part) => part.text)
       .join('\n\n')
-    const attachments: PromptAttachment[] = msg.parts
-      .filter((part) => part.type === 'file')
-      .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename }))
+    const references = msg.references ?? []
+    const attachments = withoutRegeneratedMarks(
+      msg.parts
+        .filter((part) => part.type === 'file')
+        .map((part) => ({ mime: part.mime, url: part.url, filename: part.filename })),
+      references
+    )
     try {
       // Temporary side chats own no durable thread: their row is dropped and the
       // words go back to the composer of the thread the user is looking at.
-      if (conversationId === this.root.handleAgentEvent.thread.id) {
-        threadMessages.removeUnsentMessage(projectId, conversationId, msg.id)
-      } else {
-        threadMessages.removeUnsentMessage(projectId, conversationId, msg.id)
-      }
+      threadMessages.removeUnsentMessage(projectId, conversationId, msg.id)
       rendererRecovery.setDraft(
         projectId,
-        this.root.handleAgentEvent.thread.id,
+        threadId,
         text,
         attachments,
+        msg.projectReferences ?? [],
         [],
-        []
+        // A failed send keeps its optimistic row, so its annotations are still
+        // the original ones, anchors included. They come back with the words
+        // instead of leaving the next send without the request they were part of.
+        references
       )
       rendererRecovery.persistQueuedNow()
+      responseReferencesState.setForThread(projectId, threadId, references)
+      this.root.steerQueuedMessage.scheduleResponseHighlightRestore(references)
       this.root.currentWorkingTraceAttribution.composerRestoreKey += 1
       this.root.handleAgentEvent.errorMessage = ''
     } catch (error) {
@@ -881,6 +955,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         this.streamTrace.setParts(mergeWorkingParts(this.streamTrace.parts, page.parts))
         this.streamTrace.hasOlder = page.hasOlder
         this.streamTrace.totalSteps = page.totalSteps
+        this.olderReadCursor = null
         this.applyTurnSnapshot(page)
         this.streamTrace.cursor = page.cursor
         return
@@ -947,6 +1022,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       this.streamTrace.setParts(mergeWorkingParts(this.streamTrace.parts, page.parts))
       this.streamTrace.hasOlder = page.hasOlder
       this.streamTrace.totalSteps = page.totalSteps
+      this.olderReadCursor = null
       this.applyTurnSnapshot(page)
       this.streamTrace.cursor = page.cursor
     } catch {
@@ -975,6 +1051,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
     this.streamTrace.setParts(page.parts)
     this.streamTrace.hasOlder = page.hasOlder
     this.streamTrace.totalSteps = page.totalSteps
+    this.olderReadCursor = null
     this.applyTurnSnapshot(page)
     this.streamTrace.cursor = page.cursor
   }
@@ -987,8 +1064,17 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  The page is authoritative for the entries it carries: an entry the poll had
    *  already appended out of place (a part older than the mounted window that kept
    *  updating) adopts its real position instead of staying stuck at the tail. */
+  /** Opening a live trace that still holds only its newest page pulls one older
+   *  page, so the reader lands on a trace with room to scroll back instead of a
+   *  short run that never reaches the scroll that pages more in. */
+  topUpOpenedTrace(open: boolean): void {
+    if (!open || !this.streamTrace.hasOlder) return
+    if (this.streamTrace.parts.length > WORKING_TRACE_PAGE_SIZE) return
+    void this.loadOlderStreamParts()
+  }
+
   async loadOlderStreamParts(): Promise<void> {
-    const oldest = this.streamTrace.parts[0]
+    const oldest = this.olderReadCursor ?? this.streamTrace.parts[0]?.id
     if (!oldest || !this.streamTrace.hasOlder) return
     const foldVersion = this.streamFoldVersion
     const page = await invoke(
@@ -996,7 +1082,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       this.root.handleAgentEvent.thread.projectId,
       this.root.handleAgentEvent.thread.id,
       {
-        beforeId: oldest.id,
+        beforeId: oldest,
         limit: this.STREAM_OLDER_PAGE_SIZE
       }
     )
@@ -1010,8 +1096,10 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       this.streamTrace.hasOlder = false
       return
     }
+    // The read is exclusive of the id it starts from, so its first entry is
+    // strictly older: the next read starts there whatever this one mounted.
+    this.olderReadCursor = page.parts[0].id
     const pagedIds = new SvelteSet(page.parts.map((part) => part.id))
-    const mountedBefore = this.streamTrace.parts.length
     this.streamTrace.setParts([
       ...page.parts,
       ...this.streamTrace.parts.filter((part) => !pagedIds.has(part.id))
@@ -1019,6 +1107,5 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
     this.streamTrace.hasOlder = page.hasOlder
     this.streamTrace.totalSteps = page.totalSteps
     this.applyTurnSnapshot(page)
-    if (this.streamTrace.parts.length === mountedBefore) this.streamTrace.hasOlder = false
   }
 }

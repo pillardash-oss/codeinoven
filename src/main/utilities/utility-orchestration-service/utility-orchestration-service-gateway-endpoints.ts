@@ -2,7 +2,18 @@ import { createServer } from 'http'
 import { APP_IMAGE_DESCRIPTOR_UTILITY_ID } from '../utility-registry-service'
 import { type ImageDescriptorExecutor } from '../../providers/image-descriptor-provider'
 import { appServiceRegistry } from '../../system/app-service-registry'
+import { Logger } from '../../system/logger'
 import type { UtilityOrchestrationService } from '../utility-orchestration-service'
+
+/**
+ * How long the listener holds an idle connection and how long it waits for a
+ * request's headers.
+ *
+ * Above every client's own idle window, so the server is never the side that
+ * closes a socket a client is about to reuse.
+ */
+const GATEWAY_KEEP_ALIVE_TIMEOUT_MS = 70_000
+const GATEWAY_HEADERS_TIMEOUT_MS = 75_000
 
 /** UtilityOrchestrationService gateway-endpoints: one concern, moved verbatim from the composition root. */
 export class UtilityOrchestrationServiceGatewayEndpoints {
@@ -28,6 +39,23 @@ export class UtilityOrchestrationServiceGatewayEndpoints {
       const server = createServer((request, response) => {
         void this.host.units['orchestration'].handleRequest(request, response)
       })
+      // A call can be human-paced (a card waiting on the user), and the app
+      // publishes that deadline to every transport. Node's own five-second
+      // keep-alive window is shorter than any gap between agent calls, so the
+      // listener closes idle sockets first and the next call can land on one the
+      // server is retiring: the bridge sees a network failure over a healthy app.
+      // Hold sockets past every client's own idle window, and answer a malformed
+      // request with JSON so a client never parses an empty body.
+      server.keepAliveTimeout = GATEWAY_KEEP_ALIVE_TIMEOUT_MS
+      server.headersTimeout = GATEWAY_HEADERS_TIMEOUT_MS
+      server.on('clientError', (error, socket) => {
+        Logger.dev('Utility gateway refused a malformed request:', error.message)
+        const body = JSON.stringify({ error: 'Malformed utility gateway request' })
+        if (!socket.writable) return
+        socket.end(
+          `HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`
+        )
+      })
       const fail = (error: Error): void => {
         server.close()
         reject(error)
@@ -42,6 +70,11 @@ export class UtilityOrchestrationServiceGatewayEndpoints {
         }
         this.host.gatewayServer = server
         this.host.gatewayBaseUrl = `http://127.0.0.1:${address.port}`
+        // A failure after the bind is not a failed bind: the listener is still
+        // there, and dropping it would take every live turn's tools with it. It
+        // is logged instead, because silence here is what makes a channel look
+        // dead when it is only refusing connections it cannot accept.
+        server.on('error', (error) => Logger.error('Utility gateway listener error:', error))
         // The gateway is app-lifetime infrastructure, so the task manager shows
         // its loopback endpoint without offering a stop it must not honour.
         appServiceRegistry.register({

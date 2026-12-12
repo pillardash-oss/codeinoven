@@ -19,6 +19,12 @@
 
   const name = $derived(processName(runningProcess.command))
   const isAppWide = $derived(variant === 'app')
+  /**
+   * A command the harness backgrounded inside its own process. The thread's turn
+   * is over and the harness will wake it when this ends, so the app shows it but
+   * does not own it: stopping it here would kill work the harness is tracking.
+   */
+  const isBackgroundCommand = $derived(runningProcess.role === 'background-command')
   const stopTitle = $derived(
     isAppWide
       ? `Stop app-wide process ${runningProcess.pid}. This affects every thread using the app.`
@@ -54,6 +60,13 @@
             App
           </span>
         {/if}
+        {#if isBackgroundCommand}
+          <span
+            class="shrink-0 border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide text-primary uppercase"
+          >
+            Background
+          </span>
+        {/if}
         <span
           class="shrink-0 border border-border bg-raised px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase"
         >
@@ -70,18 +83,27 @@
         PID {runningProcess.pid} · Started {processStartedAt(runningProcess.startedAt)}
       </p>
     </div>
-    <button
-      type="button"
-      class="flex h-7 shrink-0 items-center gap-1.5 border border-danger/30 bg-danger/10 px-2 text-[0.6875rem] font-medium text-danger transition-colors hover:bg-danger/15 disabled:opacity-50"
-      disabled={stopping}
-      aria-label={`Stop ${name} process ${runningProcess.pid}`}
-      title={stopTitle}
-      onclick={() => onStop(runningProcess.pid)}
-    >
-      {#if stopping}
-        <CioSpinner size={12} class="animate-spin" />
-      {/if}
-      Stop
-    </button>
+    {#if isBackgroundCommand}
+      <span
+        class="shrink-0 border border-border bg-raised px-2 py-[0.3125rem] text-[0.625rem] font-medium text-muted"
+        title="The harness owns this command; it wakes the thread when the command finishes."
+      >
+        Harness-owned
+      </span>
+    {:else}
+      <button
+        type="button"
+        class="flex h-7 shrink-0 items-center gap-1.5 border border-danger/30 bg-danger/10 px-2 text-[0.6875rem] font-medium text-danger transition-colors hover:bg-danger/15 disabled:opacity-50"
+        disabled={stopping}
+        aria-label={`Stop ${name} process ${runningProcess.pid}`}
+        title={stopTitle}
+        onclick={() => onStop(runningProcess.pid)}
+      >
+        {#if stopping}
+          <CioSpinner size={12} class="animate-spin" />
+        {/if}
+        Stop
+      </button>
+    {/if}
   </div>
 </div>

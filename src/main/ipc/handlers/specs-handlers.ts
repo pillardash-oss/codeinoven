@@ -946,6 +946,21 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     // "Spec ready" (which also keeps it out of the done slice and blocks
     // thread cleanup). Guarded so an actively working thread is never clobbered.
     const thread = await threadManager.getThread(validProjectId, validThreadId)
+    // Accepting a report is a decision about a report that is actually awaiting
+    // review. Without these checks every surface that carried a complete action
+    // settled the audit by clearing its state, so a report could leave review
+    // without the user accepting it: the studio then offered nothing but
+    // Retract. An audit that is still working is never settled here, and a
+    // report is only accepted while it is the report under review.
+    const report = auditEngine.getActive(validProjectId, validThreadId)
+    if (thread) {
+      if (thread.auditState === 'running' || thread.auditState === 'reworking') {
+        throw new Error('The audit is still working. Accept its report when it is ready')
+      }
+      if (thread.auditState === 'report_ready' && (!report || report.id !== thread.activeAuditId)) {
+        throw new Error('This audit report is not ready to accept yet')
+      }
+    }
     if (thread && thread.status === 'spec') {
       await threadManager.setStatus(validProjectId, validThreadId, 'completed')
     }

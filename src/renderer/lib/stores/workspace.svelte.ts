@@ -9,6 +9,7 @@ import { SvelteSet } from 'svelte/reactivity'
 import { DEFAULT_SCOPE_BUCKET_ID, activeThreadRowId } from '$shared/types'
 import { threadStatusPolicy } from '$shared/thread-status-policy'
 import type { AgentSource } from '$lib/agent-sources'
+import type { AgentRunningProcess } from '$shared/types'
 import { contextSidebarState } from './context-sidebar.svelte'
 import { rendererRecovery, type SelectedThreadReference } from './renderer-recovery.svelte'
 import { contentThreadFamily, type ContentThreadFamily } from '$lib/content-view-threads'
@@ -204,15 +205,34 @@ class WorkspaceState {
   // ─── Sources (fed by ThreadView) ───────────────────────────────────────
   sources: AgentSource[] = $state([])
   sourceProcessCount = $state(0)
+  /**
+   * Commands the harness backgrounded for this thread and is still running.
+   *
+   * The thread's turn is over, so nothing else on screen says work continues;
+   * the harness wakes the thread itself when these finish. Read from the same
+   * process list the Sources panel shows, filtered to rows the harness owns.
+   */
+  backgroundCommandCount = $state(0)
   private sourceProcessCountRequestId = 0
   /** Last process count learned per thread, with when it was learned. */
-  private processCountsByThread = new Map<string, { count: number; readAt: number }>()
+  private processCountsByThread = new Map<
+    string,
+    { count: number; background: number; readAt: number }
+  >()
 
   /** A thread's process count when it was read recently enough to reuse. */
-  private freshProcessCount(projectId: string, threadId: string): number | null {
+  private freshProcessCount(
+    projectId: string,
+    threadId: string
+  ): { count: number; background: number } | null {
     const entry = this.processCountsByThread.get(threadVisitKey({ projectId, id: threadId }))
     if (!entry || Date.now() - entry.readAt > SOURCE_PROCESS_COUNT_TTL_MS) return null
-    return entry.count
+    return { count: entry.count, background: entry.background }
+  }
+
+  /** How many of these processes are harness-backgrounded commands. */
+  private static backgroundCommands(processes: AgentRunningProcess[]): number {
+    return processes.filter((process) => process.role === 'background-command').length
   }
 
   async refreshSourceProcessCount(
@@ -227,15 +247,18 @@ class WorkspaceState {
       // change broadcast still refreshes it the moment the set actually moves.
       this.sourceProcessCountRequestId += 1
       if (this.selectedThread?.projectId === projectId && this.selectedThread.id === threadId) {
-        this.sourceProcessCount = cached
+        this.sourceProcessCount = cached.count
+        this.backgroundCommandCount = cached.background
       }
       return
     }
     const requestId = ++this.sourceProcessCountRequestId
     try {
       const processes = await invoke('agent:listProcesses', projectId, threadId)
+      const background = WorkspaceState.backgroundCommands(processes)
       this.processCountsByThread.set(threadVisitKey({ projectId, id: threadId }), {
         count: processes.length,
+        background,
         readAt: Date.now()
       })
       if (
@@ -244,9 +267,13 @@ class WorkspaceState {
         this.selectedThread.id === threadId
       ) {
         this.sourceProcessCount = processes.length
+        this.backgroundCommandCount = background
       }
     } catch {
-      if (requestId === this.sourceProcessCountRequestId) this.sourceProcessCount = 0
+      if (requestId === this.sourceProcessCountRequestId) {
+        this.sourceProcessCount = 0
+        this.backgroundCommandCount = 0
+      }
     }
   }
 
@@ -333,7 +360,9 @@ class WorkspaceState {
     this.rememberContentViewThread(thread)
     // A count already read for this thread is shown straight away instead of
     // blanking the badge and scanning the process table again.
-    this.sourceProcessCount = this.freshProcessCount(thread.projectId, thread.id) ?? 0
+    const remembered = this.freshProcessCount(thread.projectId, thread.id)
+    this.sourceProcessCount = remembered?.count ?? 0
+    this.backgroundCommandCount = remembered?.background ?? 0
     // A worker/auditor child opens the coordinator's sidebar context: its own
     // row is the Sr. Engineer, and that is where the coordinator panel is docked.
     // A boot restore defers this: the context panel is a secondary surface, and

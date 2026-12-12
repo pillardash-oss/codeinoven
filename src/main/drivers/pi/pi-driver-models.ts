@@ -7,6 +7,7 @@ import type {
   ProviderModel
 } from '../../../lib/types'
 import { PI_THINKING_PRESETS } from '../../../lib/pi-thinking-presets'
+import { isFreeModelCost } from '../../../lib/model-cost'
 import { buildProcessEnvironmentAsync } from '../cli-environment'
 import {
   piNativeProviderIds,
@@ -27,6 +28,7 @@ import {
 import { PiRpcClient } from '../pi-rpc-client'
 import { piCustomProvidersExtension } from '../pi-providers-extension'
 import type { TitleModelCandidate } from '../persistent-cli-driver'
+import { piModelStoreSignature } from './pi-model-store'
 import { numberValue, record, stringValue } from './pi-values'
 
 /** A drive-letter or UNC path, which only Windows can address. */
@@ -134,6 +136,10 @@ export class PiModelCatalog {
         const modelId = stringValue(model['id'])
         if (!providerId || !modelId) continue
         const reasoning = model['reasoning'] === true
+        // Pi publishes the provider's own price for every model it lists, so a
+        // zero input price is the authoritative "free" signal the picker needs.
+        // An absent or non-numeric cost stays unknown rather than free.
+        const free = isFreeModelCost(model['cost'])
         const list = byProvider.get(providerId) ?? []
         list.push({
           id: modelId,
@@ -141,6 +147,7 @@ export class PiModelCatalog {
           name: stringValue(model['name']) ?? modelId,
           reasoning,
           ...(reasoning ? { thinkingPresets: THINKING_PRESETS } : {}),
+          ...(free ? { free: true } : {}),
           attachment: Array.isArray(model['input']) ? model['input'].includes('image') : true,
           toolcall: true,
           ...(numberValue(model['contextWindow'])
@@ -256,7 +263,12 @@ export class PiModelCatalog {
     const nativeModels = await piNativeProviderModelSignature(
       this.host.agentDirectory ? join(this.host.agentDirectory, 'models.json') : undefined
     ).catch(() => '')
-    return JSON.stringify([[...connected].sort(), overlayModels, nativeModels])
+    // Pi's own store is the third input: the catalog it fetched from upstream
+    // moves without any local configuration changing, and a model released after
+    // the bundled catalog was generated only reaches the picker when that move
+    // counts as drift.
+    const modelStore = await piModelStoreSignature(this.host.agentDirectory).catch(() => '')
+    return JSON.stringify([[...connected].sort(), overlayModels, nativeModels, modelStore])
   }
 
   /**

@@ -1,4 +1,4 @@
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { getConfigRoot, getAssistantPath } from './utils'
 import {
   ASSISTANT_CWD_DIR,
@@ -88,9 +88,9 @@ export function threadScratchDirectory(
 /** Where composer attachments for this thread should be written.
  *
  * A thread with a local project folder stages them in that project's own
- * scratch pad (`.cio/tmp/attachments`), one folder per thread. A conversation
- * with no folder of its own stages them in the scratch pad of the workspace it
- * runs in, so nothing it stages is scattered across app storage; because a
+ * data folder (`.cio/attachments`), one folder per thread, beside the scratch pad
+ * rather than inside it. A conversation with no folder of its own stages them
+ * beside the scratch pad of the workspace it runs in, so nothing it stages is scattered across app storage; because a
  * assistant's workspace is shared by every task in it, an assistant task keeps a
  * folder of its own inside the assistant's. */
 export function threadAttachmentDirectory(
@@ -98,12 +98,14 @@ export function threadAttachmentDirectory(
   scope: { projectId: string; threadId: string; assistantId?: string | null }
 ): string {
   if (project?.source === 'local' && project.path) {
-    return join(project.path, PROJECT_DATA_DIRECTORY, 'tmp', 'attachments', scope.threadId)
+    return join(project.path, PROJECT_DATA_DIRECTORY, 'attachments', scope.threadId)
   }
-  const scratchDirectory = threadScratchDirectory(project, scope)
+  // A sibling of the scratch pad, never inside it: agents are told to empty
+  // their scratch, and staged attachments must survive that.
+  const dataDirectory = dirname(threadScratchDirectory(project, scope))
   return scope.projectId === ASSISTANT_SPACE_ID
-    ? join(scratchDirectory, 'attachments', scope.threadId)
-    : join(scratchDirectory, 'attachments')
+    ? join(dataDirectory, 'attachments', scope.threadId)
+    : join(dataDirectory, 'attachments')
 }
 
 /**
@@ -196,7 +198,7 @@ export function threadOwnedDirectories(
     join(getConfigRoot(), 'projects', projectId, 'threads', threadId)
   )
   if (project?.source === 'local' && project.path) {
-    dirs.push(join(project.path, PROJECT_DATA_DIRECTORY, 'tmp', 'attachments', threadId))
+    dirs.push(join(project.path, PROJECT_DATA_DIRECTORY, 'attachments', threadId))
   }
   return dirs
 }

@@ -1206,6 +1206,208 @@ describe.skipIf(process.platform === 'win32')('ClaudeCodeDriver', () => {
   })
 
   /**
+   * A command the CLI moved to the background is the CLI's own job, not the
+   * turn's.
+   *
+   * The tool result that names it ends the call that started it, so nothing
+   * looks live any more and the model's next result used to close the turn's
+   * input. But the same process stays alive to run that command and wakes
+   * itself when it ends, and every approval in that wake needs this pipe. This
+   * is the shape of the incident it comes from: a 120s test command moved to the
+   * background, the model said "I'll commit once it reports back", and both
+   * commits then failed with `AbortError: Stream closed` because the CLI could
+   * no longer ask.
+   */
+  it('keeps the turn input open for a command the CLI moved to the background', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the shell tests',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    emitRecords(child, [
+      { type: 'system', subtype: 'init', session_id: 'native-1' },
+      assistantToolUseRecord('msg-bg', {
+        type: 'tool_use',
+        id: 'call-bg-1',
+        name: 'Bash',
+        input: { command: 'bun run test:unit' }
+      }),
+      toolResultRecord(
+        'call-bg-1',
+        'Command did not complete within its 120s timeout and was moved to the background ' +
+          '(ID: bgb993f39). Output is being written to: /tmp/tasks/bgb993f39.output'
+      ),
+      { type: 'result', subtype: 'success', session_id: 'native-1' }
+    ])
+    // The turn yielded, but the CLI is still running that command for it.
+    expect(child.stdin.end).not.toHaveBeenCalled()
+
+    // The command ends: the CLI resumes itself with a user message of its own.
+    emitRecords(child, [
+      {
+        type: 'user',
+        session_id: 'native-1',
+        message: {
+          role: 'user',
+          content: 'Background command "bun run test:unit" completed with exit code 0'
+        }
+      },
+      {
+        type: 'control_request',
+        request_id: 'permission-commit',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Bash',
+          input: { command: 'git add -A && git commit -m fix' }
+        }
+      }
+    ])
+    // The approval the wake needs is still deliverable: that is the whole point.
+    await driver.replyPermission('/project', 'permission-commit', 'once', undefined, sessionId)
+    expect(child.stdin.writableEnded).toBe(false)
+    expect(child.stdin.write).toHaveBeenCalled()
+
+    emitRecords(child, [{ type: 'result', subtype: 'success', session_id: 'native-1' }])
+    expect(child.stdin.end).toHaveBeenCalledOnce()
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * A backgrounded command that never reports is the one case the guard exists
+   * for: the CLI waits on a promise nothing will settle, so the turn shows
+   * working forever. The grace still ends it, exactly as it does for a silent
+   * background agent.
+   */
+  it('ends a turn whose backgrounded command never reports back', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the shell tests',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    vi.useFakeTimers()
+    try {
+      emitRecords(child, [
+        { type: 'system', subtype: 'init', session_id: 'native-1' },
+        assistantToolUseRecord('msg-bg', {
+          type: 'tool_use',
+          id: 'call-bg-1',
+          name: 'Bash',
+          input: { command: 'bun run test:unit', run_in_background: true }
+        }),
+        toolResultRecord(
+          'call-bg-1',
+          'Command running in background with ID: bgb1a2b3. Output is being written to: /tmp/tasks/bgb1a2b3.output'
+        ),
+        { type: 'result', subtype: 'success', session_id: 'native-1' }
+      ])
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(CLAUDE_LINGER_CLOSE_GRACE_MS - 1)
+      expect(child.stdin.end).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(child.stdin.end).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+    child.emit('exit', 0, null)
+  })
+
+  /**
+   * When the CLI reports that its permission stream was already closed, no card
+   * was ever shown and no wake can land any more: the failure is about the
+   * channel, not about the command.
+   *
+   * The turn must not keep waiting on a command it can no longer hear, so the
+   * background work is settled and the next result closes the turn instead of
+   * parking the process on a report that cannot arrive.
+   */
+  it('settles a backgrounded command when the CLI reports a closed permission stream', async () => {
+    const child = new FakeChild()
+    spawnMock.mockReturnValue(child as unknown as ChildProcess)
+    const driver = new ClaudeCodeDriver(await storage())
+    const sessionId = await driver.createSession('/project', 'Claude thread')
+    await driver.sendPrompt('/project', {
+      sessionId,
+      text: 'Run the shell tests, then commit',
+      attachments: [],
+      settings: {
+        harnessId: 'claude-code',
+        providerId: 'anthropic',
+        modelId: '',
+        thinkingLevel: 'low',
+        permissionLevel: 'auto_review'
+      }
+    })
+    emitRecords(child, [
+      { type: 'system', subtype: 'init', session_id: 'native-1' },
+      assistantToolUseRecord('msg-bg', {
+        type: 'tool_use',
+        id: 'call-bg-1',
+        name: 'Bash',
+        input: { command: 'bun run test:unit' }
+      }),
+      toolResultRecord(
+        'call-bg-1',
+        'Command did not complete within its 120s timeout and was moved to the background ' +
+          '(ID: bgb993f39). Output is being written to: /tmp/tasks/bgb993f39.output'
+      ),
+      { type: 'result', subtype: 'success', session_id: 'native-1' }
+    ])
+    expect(child.stdin.end).not.toHaveBeenCalled()
+
+    emitRecords(child, [
+      assistantToolUseRecord('msg-commit', {
+        type: 'tool_use',
+        id: 'call-commit-1',
+        name: 'Bash',
+        input: { command: 'git add -A && git commit -m fix' }
+      }),
+      {
+        type: 'user',
+        session_id: 'native-1',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'call-commit-1',
+              is_error: true,
+              content:
+                'Tool permission request failed: AbortError: Tool permission stream closed before response received'
+            }
+          ]
+        }
+      },
+      { type: 'result', subtype: 'success', session_id: 'native-1' }
+    ])
+    expect(child.stdin.end).toHaveBeenCalledOnce()
+    child.emit('exit', 0, null)
+  })
+
+  /**
    * A steer is part of the running turn, so it belongs on that turn's input.
    * Once the input is closed the words cannot land there any more, and the
    * message must become a new turn   which respawns the CLI and rebuilds its

@@ -8,6 +8,44 @@ const SETTLED_SUBAGENT_STATUSES: ReadonlySet<AgentToolStatus> = new Set([
   'aborted'
 ])
 
+type ToolPart = Extract<AgentPart, { type: 'tool' }>
+
+/**
+ * A later snapshot of a tool call, keeping what the earlier one already said.
+ *
+ * Some harnesses drop the arguments, the tool name and the action label from
+ * the snapshots that settle a call (OpenCode's progress and success events
+ * carry none of them). Taking such a snapshot whole left a finished row with no
+ * command, path or label, so the call kept only its status. A snapshot that
+ * omits one of these keeps the one already shown.
+ *
+ * The label goes with the arguments, never instead of them. A label is the
+ * arguments spelled in words, so a snapshot that dropped every argument still
+ * arrives wearing the bare name its empty input produces (`Shell`), and letting
+ * that non-empty string win erased the sentence the running snapshot had already
+ * shown   the call read `Shell` with no command beside it. A snapshot with no
+ * arguments therefore keeps the label it found, unless the harness itself
+ * states a title for the call, which is a label that needs no arguments.
+ */
+export function keepToolCallDetail(existing: ToolPart, incoming: ToolPart): ToolPart {
+  const droppedArguments =
+    Object.keys(incoming.state.input ?? {}).length === 0 &&
+    Object.keys(existing.state.input ?? {}).length > 0
+  const keepInput = droppedArguments
+  const keepTool = !incoming.tool && Boolean(existing.tool)
+  const statesItsOwnTitle = Boolean(incoming.state.title?.trim())
+  const keepLabel =
+    Boolean(existing.actionLabel) &&
+    (!incoming.actionLabel || (droppedArguments && !statesItsOwnTitle))
+  if (!keepInput && !keepTool && !keepLabel) return incoming
+  return {
+    ...incoming,
+    ...(keepTool ? { tool: existing.tool } : {}),
+    ...(keepLabel ? { actionLabel: existing.actionLabel } : {}),
+    ...(keepInput ? { state: { ...incoming.state, input: existing.state.input } } : {})
+  }
+}
+
 /**
  * Merge an incoming streamed part snapshot with the part already accumulated in
  * the consumer's cache (renderer store, or the durable working-trace fold).
@@ -33,13 +71,8 @@ export function mergeStreamedPart(existing: AgentPart, incoming: AgentPart): Age
   // harnesses drop the arguments that named the action from the snapshot that
   // settles the call. The row must not lose the words the user just read, so a
   // snapshot carrying no label keeps the one already shown.
-  if (
-    incoming.type === 'tool' &&
-    existing.type === 'tool' &&
-    !incoming.actionLabel &&
-    existing.actionLabel
-  ) {
-    return { ...incoming, actionLabel: existing.actionLabel }
+  if (incoming.type === 'tool' && existing.type === 'tool') {
+    return keepToolCallDetail(existing, incoming)
   }
   if (incoming.type === 'subagent' && existing.type === 'subagent') {
     return mergeSubagentSnapshot(existing, incoming)

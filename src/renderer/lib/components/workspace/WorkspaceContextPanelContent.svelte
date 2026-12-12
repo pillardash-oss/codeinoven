@@ -32,6 +32,7 @@
   import { LastKnown } from '$lib/last-known'
   import type { MainView } from '$lib/stores/renderer-recovery.svelte'
   import type { ConnectionSetupRequest } from '$lib/components/assistant/assistant-view'
+  import { isDockedTabOnScreen } from './context-panel-tab-guard'
   import { workspaceState } from '$lib/stores/workspace.svelte'
   import { scopeState } from '$lib/stores/scope.svelte'
   import {
@@ -126,19 +127,24 @@
     // only ever rendered for that project. A mismatch means the sidebar has not
     // followed the thread on screen yet (see `ensureDockedThread`), and drawing
     // the older project's panel in the meantime is what put another project's
-    // coordinator board on screen. Refusing the tab drops it instead.
-    if (activeProject && 'projectId' in tab && tab.projectId !== evidenceProjectId) {
-      // A spawned thread keeps the board of the row that created it, even when that
-      // row lives in another project: the tab names that row, and the open thread
-      // is the reason it is here at all.
-      const ownedBySpawner =
-        tab.kind === 'coordinator' &&
-        spawnerRow !== null &&
-        spawnerRow.projectId === tab.projectId &&
-        spawnerRow.threadId === tab.threadId
-      if (!ownedBySpawner) return null
-    }
-    return tab
+    // coordinator board on screen. The shared guard is what refuses that tab, and
+    // it keeps a mirrored device that its own dock owns: dropping a display tab
+    // for the wrong project left the person a highlighted tab and an empty body.
+    if (!('projectId' in tab)) return tab
+    const allowed = isDockedTabOnScreen(
+      {
+        kind: tab.kind,
+        projectId: tab.projectId,
+        threadId: 'threadId' in tab ? tab.threadId : undefined
+      },
+      {
+        dockedProjectId: contextSidebarState.dockedProjectId,
+        evidenceProjectId,
+        activeProjectId: activeProject?.id ?? null,
+        spawner: spawnerRow
+      }
+    )
+    return allowed ? tab : null
   })
 
   /**

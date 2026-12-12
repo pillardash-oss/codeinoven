@@ -21,6 +21,7 @@
   import CioPalette from '@pdslng/cio-icon/CioPalette.svelte'
   import CioPencil from '@pdslng/cio-icon/CioPencil.svelte'
   import CioRefresh from '@pdslng/cio-icon/CioRefresh.svelte'
+  import CioSearch from '@pdslng/cio-icon/CioSearch.svelte'
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
   import CioStore from '@pdslng/cio-icon/CioStore.svelte'
   import CioTarget from '@pdslng/cio-icon/CioTarget.svelte'
@@ -678,41 +679,62 @@
               class="z-50 max-h-72 w-64 overflow-y-auto border border-border bg-surface p-1 shadow-lg"
               aria-label={`Other ${board.gallery.noun}s in this project`}
             >
-              <DropdownMenu.RadioGroup
-                value={board.gallery.selected.directory}
-                onValueChange={(directory) => board.gallery.selectDesign(directory)}
-              >
-                {#each board.gallery.items as item (item.directory)}
-                  <DropdownMenu.RadioItem
-                    value={item.directory}
-                    class="flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-[0.6875rem] text-foreground outline-none data-highlighted:bg-elevated"
-                    title={item.directory}
-                  >
-                    <board.studio.WorkIcon size={12} class="shrink-0 text-dimmed" />
-                    <span class="min-w-0 flex-1 truncate">{item.name}</span>
-                    {#if item.missing}
-                      <span class="shrink-0 text-[0.625rem] text-warning">Not found</span>
-                    {/if}
-                    {#if item.creatorThreadId === board.gallery.selectionThreadId}
-                      <span
-                        class="shrink-0 bg-accent/15 px-1 text-[0.5625rem] font-semibold tracking-wide text-accent uppercase"
-                      >
-                        Current
-                      </span>
-                    {/if}
-                    <CioCheck
-                      size={12}
-                      class={[
-                        'shrink-0',
-                        item.directory === board.gallery.selected.directory
-                          ? 'text-primary'
-                          : 'invisible'
-                      ]}
-                      aria-hidden="true"
-                    />
-                  </DropdownMenu.RadioItem>
-                {/each}
-              </DropdownMenu.RadioGroup>
+              <div class="relative mb-1">
+                <CioSearch
+                  size={12}
+                  class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-dimmed"
+                />
+                <input
+                  type="text"
+                  placeholder={`Search ${board.gallery.noun}s`}
+                  aria-label={`Search ${board.gallery.noun}s`}
+                  bind:value={board.gallery.search}
+                  class="w-full border border-border bg-elevated py-1 pr-2 pl-7 text-[0.6875rem] text-foreground placeholder:text-dimmed focus:outline-none"
+                  onclick={(event) => event.stopPropagation()}
+                  onkeydown={(event) => event.stopPropagation()}
+                />
+              </div>
+              {#if board.gallery.visibleItems.length === 0}
+                <p class="px-2.5 py-2 text-[0.6875rem] text-dimmed">
+                  No {board.gallery.noun} matches "{board.gallery.search}".
+                </p>
+              {:else}
+                <DropdownMenu.RadioGroup
+                  value={board.gallery.selected.directory}
+                  onValueChange={(directory) => board.gallery.selectDesign(directory)}
+                >
+                  {#each board.gallery.visibleItems as item (item.directory)}
+                    <DropdownMenu.RadioItem
+                      value={item.directory}
+                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-[0.6875rem] text-foreground outline-none data-highlighted:bg-elevated"
+                      title={item.directory}
+                    >
+                      <board.studio.WorkIcon size={12} class="shrink-0 text-dimmed" />
+                      <span class="min-w-0 flex-1 truncate">{item.name}</span>
+                      {#if item.missing}
+                        <span class="shrink-0 text-[0.625rem] text-warning">Not found</span>
+                      {/if}
+                      {#if item.creatorThreadId === board.gallery.selectionThreadId}
+                        <span
+                          class="shrink-0 bg-accent/15 px-1 text-[0.5625rem] font-semibold tracking-wide text-accent uppercase"
+                        >
+                          Current
+                        </span>
+                      {/if}
+                      <CioCheck
+                        size={12}
+                        class={[
+                          'shrink-0',
+                          item.directory === board.gallery.selected.directory
+                            ? 'text-primary'
+                            : 'invisible'
+                        ]}
+                        aria-hidden="true"
+                      />
+                    </DropdownMenu.RadioItem>
+                  {/each}
+                </DropdownMenu.RadioGroup>
+              {/if}
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
@@ -1035,6 +1057,17 @@
                   {/each}
                 </DropdownMenu.SubContent>
               </DropdownMenu.Sub>
+              <DropdownMenu.Separator class="my-1 h-px bg-border" />
+              <DropdownMenu.Item
+                class="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-[0.6875rem] text-danger outline-none data-highlighted:bg-elevated data-disabled:pointer-events-none data-disabled:opacity-50"
+                disabled={board.gallery.selected.directory === '' ||
+                  board.gallery.selectedMissing ||
+                  board.studio.videoJobs.some((job) => job.state === 'running')}
+                onSelect={() => (board.gallery.deleteRequested = board.gallery.selectedItem)}
+              >
+                <CioTrash size={13} class="shrink-0" />
+                Delete this {board.gallery.noun}…
+              </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
@@ -1471,6 +1504,24 @@
     Remove {board.studio.removeRequested?.name ?? ''} from {board.studio.ownerLabel}'s {board
       .gallery.noun} panel? This removes its saved folder record. No files are deleted.
   </p>
+</ConfirmDialog>
+
+<ConfirmDialog
+  open={board.gallery.deleteRequested !== null}
+  title={`Delete this ${board.gallery.noun}?`}
+  confirmLabel={`Delete ${board.gallery.noun}`}
+  busy={board.gallery.deleteBusy}
+  onCancel={() => {
+    if (!board.gallery.deleteBusy) board.gallery.deleteRequested = null
+  }}
+  onConfirm={board.gallery.deleteWork}
+>
+  {#if board.gallery.deleteRequested}
+    <p>
+      Delete {board.gallery.deleteRequested.name} and everything in its folder? The folder moves to your
+      computer's trash, and its groups, history and records are removed from this project.
+    </p>
+  {/if}
 </ConfirmDialog>
 
 {#if board.gallery.fullscreenCompositionTab && shownFullscreenTab}

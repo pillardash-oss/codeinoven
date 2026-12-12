@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CioTerminal from '@pdslng/cio-icon/CioTerminal.svelte'
   import MediaActivityIndicator from '$lib/components/speech/MediaActivityIndicator.svelte'
   import RecordingIndicator from '$lib/components/speech/RecordingIndicator.svelte'
   import SpeakingIndicator from '$lib/components/speech/SpeakingIndicator.svelte'
@@ -19,7 +20,17 @@
   let { indicator }: Props = $props()
 </script>
 
-{#if indicator === 'display'}
+{#if indicator === 'background'}
+  <!-- The thread's turn is over; its harness is still running a command it
+       backgrounded and will wake the thread when it finishes. -->
+  <span
+    class="flex shrink-0 items-center text-muted"
+    title="Running a background command: this thread resumes when it finishes"
+    aria-label="Running a background command"
+  >
+    <CioTerminal size={12} />
+  </span>
+{:else if indicator === 'display'}
   <DisplayIndicator label="This thread has a device on mirror" />
 {:else if indicator === 'recording'}
   <RecordingIndicator label="Listening" />

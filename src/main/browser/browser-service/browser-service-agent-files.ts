@@ -1,4 +1,3 @@
-import { agentDialog } from '../../system/file-dialogs'
 import { nativeImage, type NativeImage, type WebContents } from 'electron'
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -17,10 +16,16 @@ import { asObject, safeOrigin } from './browser-service-common'
 /**
  * Files an agent moves in and out of a page: uploads and captures.
  *
- * An upload is either a native file chooser the user completes or an exact file the
- * agent named, and a capture is the page's own pixels sized to what a model can read.
- * Both are file-system work driven from a page, so both live here, apart from the
+ * An upload hands the page files the agent already named by absolute path, and a
+ * capture is the page's own pixels sized to what a model can read. Both are
+ * file-system work driven from a page, so both live here, apart from the
  * operation switch that calls them.
+ *
+ * An upload never opens a file chooser. A chooser is a window the user did not ask
+ * for, it takes the pointer out of whatever they were doing, and what it returns
+ * is whatever the human happened to click rather than the file the agent named.
+ * The one decision worth a human is which local bytes a site may read, so that one
+ * is put to the thread's permission card and answered there.
  */
 
 /**
@@ -37,7 +42,7 @@ export interface AgentFilesHost {
   readonly optionalAgentTarget: BrowserService['optionalAgentTarget']
   readonly runAgentScript: BrowserService['runAgentScript']
   readonly runAgentScriptIn: BrowserService['runAgentScriptIn']
-  readonly window: BrowserService['window']
+  readonly uploadApprover: BrowserService['uploadApprover']
 }
 
 /** Bytes one upload into a frame may carry, since it travels as script text. */
@@ -66,34 +71,28 @@ export function uploadMimeType(path: string): string {
   return known[extension] ?? 'application/octet-stream'
 }
 
-export function fileChooserFilters(accept: string): Array<{ name: string; extensions: string[] }> {
-  const extensions = [
-    ...new Set(
-      accept
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.startsWith('.') && !item.includes('*'))
-        .map((item) => item.slice(1).toLowerCase())
-        .filter((item) => /^[a-z0-9.+_-]+$/u.test(item))
-    )
-  ]
-  return extensions.length > 0 ? [{ name: 'Accepted file types', extensions }] : []
-}
-
 export class BrowserServiceAgentFiles {
   constructor(private readonly host: AgentFilesHost) {}
 
   /**
-   * Fill a page's file input through a narrow main-process action. Auto Review
-   * always asks the user to choose files in a native dialog; Full Access can use
-   * paths directly. The site never receives a file until this operation is
-   * called, and this operation never submits the surrounding form.
+   * Fill a page's file input with the exact files the agent named.
+   *
+   * The files come from the call, never from a chooser: an agent's upload is a
+   * statement about which file the page needs, and a native picker both steals
+   * the user's attention and cannot express the file the agent already chose. In
+   * Auto Review the file list goes to the thread's permission card first, so the
+   * user answers one question about which local bytes a site may read, with the
+   * site, the page and every path shown, and can ignore it from the notification
+   * without a window landing on top of their work. Full Access and Oven Mode are
+   * already granted and skip the card. The site never receives a file until this
+   * operation is called, and this operation never submits the surrounding form.
    */
   async uploadFiles(
     tabId: string,
     tab: BrowserTab,
     input: Record<string, unknown>,
-    permissionLevel: PermissionLevel | undefined
+    permissionLevel: PermissionLevel | undefined,
+    request: { projectId: string; threadId: string; sessionId?: string }
   ): Promise<Record<string, unknown>> {
     const contents = tab.view.webContents
     if (contents.isDestroyed()) throw new Error('The browser page is no longer available')
@@ -109,29 +108,46 @@ export class BrowserServiceAgentFiles {
       throw new Error('The selected browser element is not an enabled file input')
     }
     const multiple = inputState['multiple'] === true
-    const accept = typeof inputState['accept'] === 'string' ? inputState['accept'] : ''
     const requestedPaths = this.uploadPathInputs(input)
-    const suppliedPaths = isUnrestrictedLevel(permissionLevel) ? requestedPaths : []
-    let paths: string[]
-    if (suppliedPaths.length > 0) {
-      paths = await Promise.all(suppliedPaths.map((path) => this.resolveUploadPath(path)))
-      if (!multiple && paths.length > 1) {
-        throw new Error('This file input accepts one file at a time')
-      }
-    } else {
-      const filters = fileChooserFilters(accept)
-      const choice = await agentDialog.showOpenDialog(this.host.window, {
-        title: `Choose files for upload to ${safeOrigin(beforeUrl)}`,
-        buttonLabel: 'Upload',
-        properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
-        ...(filters.length > 0 ? { filters } : {})
-      })
-      if (choice.canceled || choice.filePaths.length === 0) {
-        return { uploaded: false, cancelled: true }
-      }
-      paths = await Promise.all(choice.filePaths.map((path) => this.resolveUploadPath(path)))
+    if (requestedPaths.length === 0) {
+      // A chooser here would be a window on the user's screen that the agent did
+      // not ask for and cannot see, so the call refuses and says what it needs.
+      throw new Error(
+        'An upload needs the files to attach: pass "paths" with the absolute paths of the files this input should receive (1 to 10). No file chooser is opened for an agent.'
+      )
+    }
+    const paths = await Promise.all(requestedPaths.map((path) => this.resolveUploadPath(path)))
+    if (!multiple && paths.length > 1) {
+      throw new Error('This file input accepts one file at a time')
     }
     if (paths.length > 10) throw new Error('A browser upload can include at most 10 files')
+
+    if (!isUnrestrictedLevel(permissionLevel)) {
+      const approver = this.host.uploadApprover
+      if (!approver) throw new Error('Browser upload approval is unavailable')
+      const decision = await approver({
+        projectId: request.projectId,
+        threadId: request.threadId,
+        ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
+        tabId,
+        origin: safeOrigin(beforeUrl),
+        pageUrl: beforeUrl,
+        paths,
+        action: `Hand ${paths.length === 1 ? 'this file' : 'these files'} to ${safeOrigin(beforeUrl)}:\n${paths.join('\n')}`
+      })
+      const approved = typeof decision === 'boolean' ? decision : decision.approved
+      if (!approved) {
+        const alternative = typeof decision === 'boolean' ? undefined : decision.alternative
+        return {
+          uploaded: false,
+          cancelled: true,
+          reason:
+            alternative === undefined
+              ? 'The user did not approve handing these files to the page.'
+              : `The user did not approve handing these files to the page: ${alternative}`
+        }
+      }
+    }
 
     if (
       contents.isDestroyed() ||

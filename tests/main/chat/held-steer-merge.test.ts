@@ -137,6 +137,50 @@ function heldSteer(overrides: Partial<HeldSteer> = {}): HeldSteer {
   }
 }
 
+describe('discardSteer', () => {
+  it('hands back the request the user recalls, with its annotations anchored', async () => {
+    const anchored: PromptReference & {
+      messageId: string
+      startOffset: number
+      endOffset: number
+    } = {
+      id: 'ref-1',
+      label: 'Selection 1',
+      text: 'a passage',
+      comment: 'This one matters',
+      messageId: 'assistant-1',
+      startOffset: 12,
+      endOffset: 21
+    }
+    const steer = heldSteer({
+      payload: payload({ text: 'first steer', promptReferences: [anchored] })
+    })
+    const { host, discard, broadcasts } = fakeHost(steer)
+    const unit = new ChatEngineTurnsSteer(host as unknown as ChatEngine)
+
+    const recalled = await unit.discardSteer('project-1', 'thread-1', 'message-1')
+
+    // The persisted row only keeps the text main validates; a recall restores
+    // the reference the user attached, so an annotation comes back where it was
+    // made instead of as bare text.
+    expect(recalled?.text).toBe('first steer')
+    expect(recalled?.promptReferences).toEqual([anchored])
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(host.state.heldSteers.size).toBe(0)
+    expect(broadcasts).toEqual([
+      { type: 'steer.discarded', sessionId: 'session-1', userMessageId: 'message-1' }
+    ])
+  })
+
+  it('answers null when the message is no longer held', async () => {
+    const { host } = fakeHost(heldSteer())
+    const unit = new ChatEngineTurnsSteer(host as unknown as ChatEngine)
+
+    expect(await unit.discardSteer('project-1', 'thread-2', 'message-1')).toBeNull()
+    expect(host.state.heldSteers.size).toBe(1)
+  })
+})
+
 describe('takeHeldSteerForMerge', () => {
   it('removes the earlier row and hands its payload back to fold in', async () => {
     const { host, discard, broadcasts } = fakeHost(heldSteer())

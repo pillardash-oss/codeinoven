@@ -33,6 +33,7 @@ import type {
   AgentMessage,
   AgentPart,
   AgentProviderIssue,
+  HeldSteerPayload,
   PromptAttachment,
   PromptAssignmentTaskReference,
   PromptProjectReference,
@@ -334,8 +335,14 @@ class ThreadMessagesStore {
     this.cache.removeUnsentMessage(projectId, threadId, messageId)
   }
 
-  async discardSteer(projectId: string, threadId: string, messageId: string): Promise<void> {
-    await invoke('agent:discardSteer', projectId, threadId, messageId)
+  /** Ask the engine to drop a held steer before it reaches the harness, and
+   *  answer the original request so recall can restore it whole. */
+  async discardSteer(
+    projectId: string,
+    threadId: string,
+    messageId: string
+  ): Promise<HeldSteerPayload | null> {
+    return invoke('agent:discardSteer', projectId, threadId, messageId)
   }
 
   clearLoadError(projectId: string, threadId: string): void {

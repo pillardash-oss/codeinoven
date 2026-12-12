@@ -38,7 +38,7 @@ import { ADB_CAPABILITY_SEARCH_QUERY } from '../../../lib/adb-skill'
 import { DESIGN_CAPABILITY_SEARCH_QUERY } from '../../../lib/design-skill'
 import { VIDEO_CAPABILITY_SEARCH_QUERY } from '../../../lib/video-skill'
 import { type McpClient } from '../../agents/mcp-stdio-client'
-import { gatewayHarnessTimeoutMs } from '../../../lib/gateway-timeout'
+import { gatewayHarnessTimeoutMs, type UtilityGatewayEndpoint } from '../../../lib/gateway-timeout'
 import { agentEnvLauncherScript } from '../../secrets/agent-env-launcher'
 import { Logger } from '../../system/logger'
 import {
@@ -46,6 +46,8 @@ import {
   envLauncherScriptPath,
   buildCuaSessionId,
   buildUtilityGatewayScript,
+  gatewayTokenFilePath,
+  gatewayEndpointFilePath,
   gatewayUtility
 } from '../utility-orchestration/utility-gateway-scripts'
 import type {
@@ -282,8 +284,37 @@ export class UtilityOrchestrationServiceTurnRuntime {
     )
     this.host.turns.set(id, { state, scriptPath, token })
     this.host.turnIdsByToken.set(token, id)
+    // The same token is published to a stable per-session file as well, because
+    // a harness can keep one gateway server alive past the turn that spawned it
+    // (a pinned OpenCode turn server, an ACP session's MCP servers they launched
+    // once). That server re-reads the file on every call, so a later turn's
+    // gateway   a steer's, or the turn a harness begins by itself   reaches a
+    // server whose environment is frozen at its launch.
+    const tokenFilePath = request.sessionId
+      ? await this.publishTokenFile(request.sessionId, token)
+      : undefined
+    // The token file heals a server that outlived its turn. The endpoint file
+    // heals the other half: a listener the app rebound to a new loopback port,
+    // and the deadline the app actually runs, so no transport gives up on a
+    // card the app is still showing.
+    const endpointFilePath = request.sessionId
+      ? await this.publishEndpointFile(request.sessionId, {
+          url: bridgeUrl,
+          token,
+          timeoutMs: gatewayHarnessTimeoutMs(
+            (await this.host.storage.getConfig()).questionTimeoutMs
+          )
+        })
+      : undefined
 
-    const gateway = gatewayUtility(request, this.host.storage.resolve(scriptPath), bridgeUrl, token)
+    const gateway = gatewayUtility(
+      request,
+      this.host.storage.resolve(scriptPath),
+      bridgeUrl,
+      token,
+      tokenFilePath,
+      endpointFilePath
+    )
     // One batching contract, worded for the tool surface this harness actually
     // has: naming code mode to a harness without a script runner is a rule the
     // model cannot follow, and every per-item call it then makes re-reads the
@@ -433,6 +464,35 @@ export class UtilityOrchestrationServiceTurnRuntime {
     }
   }
 
+  /**
+   * Publish one turn's token where a gateway server that outlives the turn
+   * re-reads it, and answer the absolute path for the harness to pass on.
+   */
+  private async publishTokenFile(sessionId: string, token: string): Promise<string> {
+    const key = gatewayTokenFilePath(sessionId)
+    await this.host.storage.writeRaw(key, token)
+    return this.host.storage.resolve(key)
+  }
+
+  /**
+   * Publish the live endpoint beside the token, in the same shape every other
+   * transport reads, and answer the absolute path for the harness to pass on.
+   *
+   * Rewritten on every turn with the URL the app is listening on right now, so a
+   * bridge spawned by a previous app instance   or by the turn before a steer
+   * followed this one   calls the live listener instead of a closed port, and
+   * waits as long as the app's own card deadline allows instead of an implicit
+   * transport timeout it never published.
+   */
+  private async publishEndpointFile(
+    sessionId: string,
+    endpoint: UtilityGatewayEndpoint
+  ): Promise<string> {
+    const key = gatewayEndpointFilePath(sessionId)
+    await this.host.storage.writeRaw(key, JSON.stringify(endpoint))
+    return this.host.storage.resolve(key)
+  }
+
   async cleanupTurn(id: string): Promise<void> {
     const turn = this.host.turns.get(id)
     if (!turn) return
@@ -452,6 +512,9 @@ export class UtilityOrchestrationServiceTurnRuntime {
     await this.host.cuaBridge.releaseDaemonClaim(turn.state.id)
     await this.host.storage.remove(turn.scriptPath)
     await this.host.storage.remove(envLauncherScriptPath(id)).catch(() => undefined)
+    // The token file stays: it is keyed by the session and rewritten by the next
+    // turn, which is how a gateway server the harness keeps alive across turns
+    // finds the live token. It holds a token this turn already retired.
     await this.host.units['orchestration'].audit(turn.state, 'turn.cleaned', {
       activatedUtilityIds: [...turn.state.activated.keys()]
     })

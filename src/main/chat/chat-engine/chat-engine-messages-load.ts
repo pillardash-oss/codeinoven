@@ -199,6 +199,21 @@ export class ChatEngineMessagesLoad {
     const rows = await this.host.threadManager
       .loadSubagentMessages(thread.projectId, thread.id, thread.sessionId)
       .catch(() => [])
+    return this.asConversationMessages(rows)
+  }
+
+  /** How much of a pawn's own conversation the session card reads at once. */
+  private static readonly PAWN_CONVERSATION_PAGE = 60
+
+  /**
+   * Rows captured under a session this thread owns, marked as its conversation.
+   *
+   * The capture stamps a child transcript with its session, so a row read back
+   * this way carries whatever visibility it was saved with. For the thread that
+   * owns the session they are the conversation itself, and both readers (the
+   * pawn thread and the card that opens its session) render them as such.
+   */
+  private asConversationMessages(rows: AgentMessage[]): AgentMessage[] {
     return rows.map((message) =>
       message.visibility === undefined || message.visibility === 'conversation'
         ? message
@@ -232,6 +247,25 @@ export class ChatEngineMessagesLoad {
       owner.threadId,
       sessionId
     )
+    // A pawn runs on a thread of its own, so the requested child session is
+    // that thread's own session and its transcript is the thread's
+    // conversation, already in this app's mirror. Probing the harness here
+    // made opening a live pawn wait on the provider's transcript flush (a file
+    // watch, then a timeout), which is the eternity the conversation screen
+    // used to spend. The live turn keeps streaming into the view through its
+    // events, so an empty mirror is a valid answer rather than a reason to
+    // block, and a settled pawn reads its captured rows in one DB read.
+    const ownerThread = await this.host.threadManager.getThread(projectId, owner.threadId)
+    if (ownerThread?.sessionId === sessionId) {
+      if (cached.length > 0) return this.asConversationMessages(cached)
+      const page = await this.host.threadManager.loadMessagePage(
+        projectId,
+        owner.threadId,
+        undefined,
+        ChatEngineMessagesLoad.PAWN_CONVERSATION_PAGE
+      )
+      return this.asConversationMessages(page.messages)
+    }
     if (cached.length > 0) {
       // The DB mirror is the store of truth for a settled sub-agent: reopen
       // must be a single DB read, not a harness probe. Only a still-running

@@ -119,9 +119,10 @@ async function markNativeActiveAccounts(
 
 /**
  * Account status, offered-provider catalogs, and explicit login/logout flows
- * for local harnesses. Login and logout commands are handed to the UI, which
- * runs them inside a user-visible embedded terminal   CodeInOven never mutates
- * a harness credential store on its own.
+ * for local harnesses. Login commands are handed to the UI, which runs them
+ * inside a user-visible embedded terminal. Logout uses the harness's own CLI
+ * command when it has one, and otherwise removes the stored credential from the
+ * harness's credential store directly (OpenCode, Cline, Pi, Antigravity).
  */
 export class ProviderAccountOrchestrator {
   private statusQueueTail: Promise<void> = Promise.resolve()
@@ -455,7 +456,8 @@ export class ProviderAccountOrchestrator {
     }
     if (definition.removeStoredCredential) {
       if (!providerId) throw new Error(`${harnessId} requires a provider to disconnect.`)
-      await definition.removeStoredCredential(providerId)
+      await definition.removeStoredCredential(providerId, environment)
+      await definition.verifyLogout?.(environment)
       return
     }
     if (!definition.logoutArgs) {

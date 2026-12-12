@@ -55,6 +55,17 @@ export interface AgentRunningProcess {
   cwd?: string | null
   /** TCP ports it listens on, best-effort: what a busy port is traced by. */
   ports?: number[]
+  /**
+   * What this row is, when it is not the harness root itself.
+   *
+   * `background-command` is a command a harness backgrounded inside its own
+   * process (opencode's shell tool): the thread has finished its turn but this
+   * command is still running, and the harness will wake the thread when it ends.
+   * The row exists so the window can say so, and it is not stoppable from the
+   * app, because the harness owns the job and its completion is what wakes the
+   * thread.
+   */
+  role?: 'harness' | 'background-command'
 }
 
 /**

@@ -35,6 +35,34 @@ describe('latestWorkingTraceParts', () => {
 
     expect(latestWorkingTraceParts([first, second])).toEqual([first, second])
   })
+
+  it('never renders a step marker, reason or not', () => {
+    // Regression: `step-finish` is bookkeeping carrying a step's tokens and
+    // cost, and drawing it printed the harness's own reason as a trace row
+    // (`Step complete · tool-calls`).
+    const stepStart: AgentPart = {
+      id: 'step-start',
+      messageID: 'message-1',
+      type: 'step-start'
+    }
+    const stepFinish: AgentPart = {
+      id: 'step-finish',
+      messageID: 'message-1',
+      type: 'step-finish',
+      reason: 'tool-calls',
+      tokens: {
+        input: 10,
+        output: 20,
+        reasoning: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 30
+      }
+    }
+    const work = toolPart('claude-tool-first', 'completed')
+
+    expect(latestWorkingTraceParts([stepStart, work, stepFinish])).toEqual([work])
+  })
 })
 
 describe('groupTraceIntoChains', () => {

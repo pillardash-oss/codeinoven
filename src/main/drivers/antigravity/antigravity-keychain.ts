@@ -177,6 +177,31 @@ export async function readAntigravityKeychainSecret(keychainPath?: string): Prom
 }
 
 /**
+ * Remove the CLI's stored token from a keychain: the user's login keychain when
+ * no path is given, an account's own keychain otherwise.
+ *
+ * A missing item is the normal answer for a keychain that never held one, so
+ * deleting twice is harmless and a logout stays idempotent.
+ */
+export async function deleteAntigravityKeychainSecret(keychainPath?: string): Promise<void> {
+  if (process.platform !== 'darwin') return
+  if (keychainPath !== undefined && !existsSync(keychainPath)) return
+  const args = [
+    'delete-generic-password',
+    '-s',
+    ANTIGRAVITY_KEYCHAIN_SERVICE,
+    '-a',
+    ANTIGRAVITY_KEYCHAIN_ACCOUNT
+  ]
+  if (keychainPath !== undefined) args.push(keychainPath)
+  try {
+    await runSecurity(SECURITY_BINARY, args, { maxBuffer: KEYCHAIN_OUTPUT_LIMIT })
+  } catch (error) {
+    Logger.dev('Antigravity keychain item could not be removed:', error)
+  }
+}
+
+/**
  * When the CLI's keychain item was last written, in epoch milliseconds, or null
  * when the keychain holds no item. Read from the item's attributes, never its
  * protected data, so this never raises a keychain access prompt.

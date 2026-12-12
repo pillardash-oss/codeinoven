@@ -1167,7 +1167,7 @@ export class ThreadManager {
       return { messages: [], hasOlder: false }
     }
     await this.recoverBrowserMessages(thread)
-    return this.transcripts.loadMessagePage(threadId, before, limit)
+    return this.transcripts.loadMessagePage(threadId, before, limit, thread.sessionId ?? undefined)
   }
 
   /** Repair interrupted browser history from the app-owned log, never by

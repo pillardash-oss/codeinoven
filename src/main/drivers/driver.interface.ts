@@ -582,6 +582,17 @@ export interface HarnessDriver {
    */
   releaseProjectResources?(projectPath: string): Promise<void> | void
 
+  /**
+   * Sessions whose turn has ended but which still have a command running in the
+   * background of the harness.
+   *
+   * Such a session owns no running turn, so nothing else can see it, yet the
+   * command dies with this process and its completion is what wakes the thread.
+   * A quit or an update install therefore interrupts it exactly as it interrupts
+   * a running turn, and the close/update prompts need to be told.
+   */
+  backgroundWorkSessions?(): string[]
+
   /** Whether this process already holds the native session writer. */
   hasSessionWriter?(projectPath: string, sessionId: string): boolean
 
@@ -1132,6 +1143,15 @@ export interface AgentProcessObserver {
     sessionId: string | undefined,
     pid: number | undefined,
     command: string,
-    cwd: string
+    cwd: string,
+    /**
+     * `background-command` marks a command the harness backgrounded inside its
+     * own process: the thread's turn is over but the command still runs, and the
+     * harness wakes the thread when it ends. The window lists it so the app does
+     * not read as finished while real work continues.
+     */
+    role?: 'background-command'
   ): void
+  /** Stop reporting a watched pid whose command finished on its own. */
+  unwatchProcess?(pid: number): void
 }

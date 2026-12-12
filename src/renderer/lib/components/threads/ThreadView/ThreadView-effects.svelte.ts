@@ -167,6 +167,14 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
       this.root.currentWorkingTraceAttribution.composerRestoreKey += 1
     })
 
+    // An audit review draft belongs to the report it was written for: leaving
+    // Spec Studio must not lose a half-written rework, and a different report
+    // must never inherit the previous report's notes.
+    $effect(() => {
+      const report = this.root.contextUsage.auditReport
+      this.root.submitSpecDecision.syncAuditReviewReport(report?.id, report?.version)
+    })
+
     $effect(() => {
       if (!this.root.currentWorkingTraceAttribution.threadModel.model) return
       if (this.root.currentWorkingTraceAttribution.threadModel.contextWindows.length === 0) return

@@ -10,6 +10,7 @@ import type {
   HarnessLoginOptions
 } from '../drivers/driver.interface'
 import { readOpenCodeV2StoredCredentials } from '../drivers/opencode-account-usage'
+import { removeAntigravityCredential } from './provider-account-antigravity-store'
 import { readClineStatus, removeClineCredential } from './provider-account-cline-store'
 import { readMuseStatus } from './provider-account-muse-store'
 import {
@@ -108,7 +109,7 @@ export interface AuthDefinition {
   /** Store an API key for one provider in the harness's own auth store. */
   setCredential?(providerId: string, apiKey: string): Promise<void>
   /** Remove one provider's stored credential (used for disconnect). */
-  removeStoredCredential?(providerId: string): Promise<void>
+  removeStoredCredential?(providerId: string, environment: NodeJS.ProcessEnv): Promise<void>
   /**
    * CodeInOven can run this harness's own sign-in flow in-app (Pi, through
    * pi-ai's `login()`). Advertised to the UI as `inAppLogin`, and preferred
@@ -296,7 +297,7 @@ export const AUTH_DEFINITIONS: AuthDefinition[] = [
     command: 'agy',
     readStatus: readAntigravityStatus,
     loginArgs: () => [],
-    logoutArgs: () => ['--print', '/logout'],
+    removeStoredCredential: (_providerId, environment) => removeAntigravityCredential(environment),
     verifyLogout: async (environment) => {
       const status = await readAntigravityStatus(undefined, environment)
       if (status.state !== 'unauthenticated') {

@@ -325,7 +325,7 @@ export async function revealLocalFile(projectId: string | undefined, url: string
  *
  * Main decides whether the file sits inside a project root, because attachments
  * live in app scratch space rather than in the project's own tree: a local
- * project keeps them in `.cio/tmp/attachments/<threadId>`, a chat keeps them
+ * project keeps them in `.cio/attachments/<threadId>`, a chat keeps them
  * under the config root. A file inside a project root is revealed in that
  * project's file tree; every other existing file goes to the OS file manager,
  * which is the only surface that can show it. `shell:revealExternalPath` takes

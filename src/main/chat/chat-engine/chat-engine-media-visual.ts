@@ -80,7 +80,7 @@ interface ImageDescriptorRunDecision {
 
 /**
  * Where an embedded image payload is written before dispatch. It sits in the
- * conversation's own scratch directory (the project's `.cio/tmp/attachments`,
+ * conversation's own scratch directory (the project's `.cio/attachments`,
  * or the equivalent folder of the workspace a chat runs in), exactly where the
  * composer stages pasted attachments, so it is gitignored and removed with the
  * thread.

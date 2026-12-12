@@ -10,6 +10,7 @@ import type {
 } from '../../lib/ipc/display'
 import { type CapturedFrame, type DisplayCapture, pngFrame } from './display-capture'
 import { captureCommand, captureText } from './display-exec'
+import { SIMCTL_PRIMARY_DISPLAY, simctlScreenshotArgs } from './display-ios-args'
 import {
   findSimulatorWindow,
   measureSimulatorSurface,
@@ -159,6 +160,15 @@ export class IosDisplayCapture implements DisplayCapture {
   /** The device's own name, which is what its window is titled. */
   private name: string | null = null
   private nameRequest: Promise<string> | null = null
+  /**
+   * The display selector this session must pass, once it knows it needs one.
+   *
+   * Undefined until a plain capture has said the device has more than one screen;
+   * null when a plain capture works, which is every single-screen device and every
+   * Xcode whose `simctl` predates `--display`. Once set, every frame of the session
+   * reuses it instead of paying for a second attempt each time.
+   */
+  private display: string | null | undefined = undefined
 
   constructor(
     readonly sourceId: string,
@@ -179,22 +189,37 @@ export class IosDisplayCapture implements DisplayCapture {
     const file = join(directory, 'frame.png')
     // `--mask=ignored` keeps a notched device's screenshot rectangular, which is
     // what a preview wants: a transparent corner band is not information.
-    const command = captureCommand(
-      SIMCTL,
-      ['simctl', 'io', this.sourceId, 'screenshot', '--type=png', '--mask=ignored', file],
-      SIMCTL_CAPTURE_TIMEOUT_MS
-    )
-    this.cancelled = command.cancel
-    try {
-      await command.promise
-      if (this.disposed) return null
-      const bytes = await readFile(file)
-      // The simulator wrote a PNG; those bytes are the frame. No decode, no
-      // re-encode, nothing rebuilt from pixels on this thread.
-      return pngFrame(bytes)
-    } finally {
-      this.cancelled = null
+    const capture = async (display: string | null): Promise<Buffer> => {
+      const command = captureCommand(
+        SIMCTL,
+        simctlScreenshotArgs(this.sourceId, file, display),
+        SIMCTL_CAPTURE_TIMEOUT_MS
+      )
+      this.cancelled = command.cancel
+      try {
+        await command.promise
+        return await readFile(file)
+      } finally {
+        this.cancelled = null
+      }
     }
+    let bytes: Buffer
+    try {
+      bytes = await capture(this.display ?? null)
+      if (this.display === undefined) this.display = null
+    } catch (error) {
+      // A device with an external display is not failing, it is ambiguous: ask for
+      // its own screen and keep asking for it for the rest of the session. Anything
+      // else keeps its own reason, so an unreachable device still says so.
+      if (this.display !== undefined) throw error
+      if (this.disposed) return null
+      bytes = await capture(SIMCTL_PRIMARY_DISPLAY)
+      this.display = SIMCTL_PRIMARY_DISPLAY
+    }
+    if (this.disposed) return null
+    // The simulator wrote a PNG; those bytes are the frame. No decode, no
+    // re-encode, nothing rebuilt from pixels on this thread.
+    return pngFrame(bytes)
   }
 
   /**

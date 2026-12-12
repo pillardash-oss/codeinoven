@@ -785,7 +785,7 @@ export async function prepareHarnessInvocation(
     // workspace whose scratch cannot be created (a path that no longer exists,
     // or one we may not write to) must not fail the launch: the child then
     // inherits the ambient temp directory instead of the whole turn dying.
-    const directory = resolve(options.cwd, '.cio', 'tmp')
+    const directory = resolve(options.cwd, '.cio', 'tmp', 'harness')
     try {
       await mkdir(directory, { recursive: true })
       env['TMPDIR'] = directory

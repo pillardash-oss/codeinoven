@@ -1,5 +1,6 @@
 import type { AgentPart } from '$shared/types'
 import { isCodeModeToolName } from '$shared/agent-interactions'
+import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
 import { subagentStatusIsTerminal } from './subagent-presentation'
 
@@ -63,14 +64,19 @@ function subagentIsSettled(part: SubagentPart): boolean {
  * advances, and keyed Svelte lists require those lifecycle IDs to be unique.
  *
  * Parts that render as nothing — empty text placeholders emitted at each step
- * start and step markers without a reason — are dropped first so the header
+ * start, and the step markers themselves — are dropped first so the header
  * count always matches the number of visible trace entries.
+ *
+ * A `step-finish` part is bookkeeping, not work: it carries the step's token and
+ * cost accounting, which usage readers consume, but it draws no row of its own.
+ * Rendering it printed the harness's own `reason` as a line of the trace
+ * (`Step complete · tool-calls`), which told the reader nothing the steps above
+ * it had not already shown.
  */
 export function latestWorkingTraceParts(parts: AgentPart[]): AgentPart[] {
   const renderable = parts.filter((part) => {
     if (part.type === 'text') return part.text.trim().length > 0
-    if (part.type === 'step-start') return false
-    if (part.type === 'step-finish') return Boolean(part.reason)
+    if (part.type === 'step-start' || part.type === 'step-finish') return false
     return true
   })
   const latestParts: AgentPart[] = []
@@ -200,6 +206,23 @@ export function traceChainMarkers(chain: TraceChain): TraceChainMarkers {
 }
 
 /**
+ * Whether a chain's reported text is drawn as prose in the trace body.
+ *
+ * Never while its turn is still working. The text an agent writes mid-run is a
+ * report on work in flight: drawing it put a finished-looking answer under a
+ * step list whose clock was still counting (a long analysis paragraph sat below
+ * the live steps, reading as the reply to a turn that had not replied yet). A
+ * running turn's newest words belong to the folded trace's writing line, and its
+ * answer belongs to the transcript, which draws it when the turn hands over.
+ *
+ * A settled chain keeps its text: there the prose is what the steps produced, and
+ * it is the reader's own fold that decides whether the steps above it are open.
+ */
+export function traceChainShowsOutput(input: { chain: TraceChain; busy: boolean }): boolean {
+  return input.chain.output !== null && !input.busy
+}
+
+/**
  * The wall-clock span an entire trace occupied: the earliest start to the
  * latest end across every entry it holds. This is what the trace header shows
  * as the turn's total duration, so it reads the same whether the work arrived
@@ -280,7 +303,11 @@ function moreCompleteWorkingPart(current: AgentPart, incoming: AgentPart): Agent
   ) {
     // Whichever side carries the terminal lifecycle state wins, regardless of
     // which list was passed as "preferred".
-    return isTerminalWorkingPart(incoming) ? incoming : current
+    const settled = isTerminalWorkingPart(incoming) ? incoming : current
+    const other = settled === incoming ? current : incoming
+    return settled.type === 'tool' && other.type === 'tool'
+      ? keepToolCallDetail(other, settled)
+      : settled
   }
   if (
     current.type === incoming.type &&

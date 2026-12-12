@@ -21,11 +21,12 @@ export type CioCleanupOwnerKind = 'project' | 'chat' | 'assistant' | 'browser' |
  * folders a run must keep.
  */
 export type CioCleanupCategoryId =
-  'scratch' | 'work' | 'specs' | 'git' | 'designs' | 'videos' | 'utilities'
+  'scratch' | 'attachments' | 'work' | 'specs' | 'git' | 'designs' | 'videos' | 'utilities'
 
 /** Every category, in the order the settings page lists them. */
 export const CIO_CLEANUP_CATEGORY_IDS: readonly CioCleanupCategoryId[] = [
   'scratch',
+  'attachments',
   'work',
   'specs',
   'git',

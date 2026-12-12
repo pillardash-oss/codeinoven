@@ -216,12 +216,20 @@ export class ThreadTranscriptStore {
   async loadMessagePage(
     threadId: string,
     before: ThreadMessageCursor | undefined,
-    limit: number
+    limit: number,
+    ownSessionId?: string
   ): Promise<ThreadMessagePage> {
     // The fork clause is chosen here, once per thread. It is the difference
     // between a tail page costing an indexed read and costing a scan of every
-    // message row in the database (see `buildLoadPageSql`).
-    const built = buildLoadPageSql(threadId, before, await this.inheritsHistory(threadId))
+    // message row in the database (see `buildLoadPageSql`). The thread's own
+    // session id joins the page too: a pawn's conversation is captured under
+    // it, and without it the fast open of a pawn thread reads nothing.
+    const built = buildLoadPageSql(
+      threadId,
+      before,
+      await this.inheritsHistory(threadId),
+      ownSessionId ? { id: ownSessionId, limit } : undefined
+    )
     const result = await this.db.queryMessagesViaWorker(built.sql, built.params, limit + 1)
     if (result.ok) {
       const hasOlder = result.messages.length > limit

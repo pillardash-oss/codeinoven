@@ -1720,31 +1720,57 @@ export function buildSaveSubagentStatements(
  * fork checkpoint" (see `AgentMessageRepo.inheritsHistory`). It decides between
  * the lineage shape, which is the only correct read for a fork, and the plain
  * threaded read, which is the only fast one everywhere else.
+ *
+ * `ownSession` names the thread's own harness session and the page limit. A
+ * pawn runs on a thread of its own, and its conversation is captured under
+ * that session id (the spawner's card reads it by session), so the thread's
+ * own page would otherwise hold none of it: the fast open came back empty and
+ * the screen fell back to re-parsing the whole harness session. Its own
+ * session's rows are this thread's conversation, so they join the page. Each
+ * arm stays index-ordered and is capped on its own, so the union never
+ * materializes a whole session to answer one page.
  */
 export function buildLoadPageSql(
   threadId: string,
   before: ThreadMessageCursor | undefined,
-  inheritsHistory: boolean
+  inheritsHistory: boolean,
+  ownSession?: { id: string; limit: number }
 ): { sql: string; params: unknown[] } {
   const cursor = before ? ` AND (created_at < ? OR (created_at = ? AND id < ?))` : ''
   const cursorParams: unknown[] = before ? [before.createdAt, before.createdAt, before.id] : []
-  if (!inheritsHistory) {
-    return {
-      sql: `SELECT ${MESSAGE_READ_COLUMNS} FROM agent_messages
+  // The WITH clause only parses at the head of a statement, so it is emitted
+  // once in front of the whole read and the arms below stay plain SELECTs.
+  const lineagePrefix = inheritsHistory ? `${MESSAGE_LINEAGE_CTE} ` : ''
+  const parentArm = inheritsHistory
+    ? `SELECT ${MESSAGE_READ_COLUMNS_JOINED} ${MESSAGE_LINEAGE_FROM}
+         AND session_id IS NULL
+         AND visibility IN ('conversation', 'working_trace')${cursor}`
+    : `SELECT ${MESSAGE_READ_COLUMNS} FROM agent_messages
          WHERE session_id IS NULL
            AND visibility IN ('conversation', 'working_trace')
-           AND ${MESSAGE_OWN_ROWS}${cursor}
-         ORDER BY created_at DESC, id DESC`,
-      params: [threadId, ...cursorParams]
+           AND ${MESSAGE_OWN_ROWS}${cursor}`
+  const parentParams: unknown[] = inheritsHistory
+    ? [threadId, threadId, ...cursorParams]
+    : [threadId, ...cursorParams]
+  if (!ownSession) {
+    return {
+      sql: `${lineagePrefix}${parentArm} ORDER BY created_at DESC, id DESC`,
+      params: parentParams
     }
   }
+  // One extra row per arm, so the caller can still tell that an arm has older
+  // rows when the page itself is exactly full.
+  const armLimit = ownSession.limit + 1
+  const ownArm = `SELECT ${MESSAGE_READ_COLUMNS} FROM agent_messages
+     WHERE thread_id = ? AND session_id = ?
+       AND visibility IN ('conversation', 'working_trace', 'subagent_trace')${cursor}
+     ORDER BY created_at DESC, id DESC`
   return {
-    sql: `${MESSAGE_LINEAGE_CTE}
-      SELECT ${MESSAGE_READ_COLUMNS_JOINED} ${MESSAGE_LINEAGE_FROM}
-         AND session_id IS NULL
-         AND visibility IN ('conversation', 'working_trace')${cursor}
-       ORDER BY created_at DESC, id DESC`,
-    // The clause names the leaf twice, then the cursor continues the page.
-    params: [threadId, threadId, ...cursorParams]
+    sql: `${lineagePrefix}SELECT ${MESSAGE_READ_COLUMNS} FROM (
+        SELECT * FROM (${parentArm} ORDER BY created_at DESC, id DESC LIMIT ?)
+        UNION ALL
+        SELECT * FROM (${ownArm} LIMIT ?)
+      ) ORDER BY created_at DESC, id DESC`,
+    params: [...parentParams, armLimit, threadId, ownSession.id, ...cursorParams, armLimit]
   }
 }

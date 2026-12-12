@@ -16,6 +16,7 @@
   import { DISPLAY_CONTROLS_BY_KIND } from '$shared/ipc/display'
   import { ipcErrorMessage } from '$lib/ipc-errors'
   import { displayPanel } from '$lib/stores/display-panel.svelte'
+  import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
   import CioVolumeDown from '$lib/components/icons/cio/CioVolumeDown.svelte'
   import CioVolumeUp from '$lib/components/icons/cio/CioVolumeUp.svelte'
   import { StageTouch } from './display-stage-touch.svelte'
@@ -238,6 +239,11 @@
     }
   }
 
+  /** Send the tab back to the chooser, for a device that is gone. */
+  function chooseAnotherTarget(): void {
+    contextSidebarState.rechooseDisplayTarget(tab.projectId, tab.threadId, tab.id)
+  }
+
   function toggleControl(): void {
     if (!inputReady) {
       if (postsIntoWindow) {
@@ -367,12 +373,25 @@
         {/if}
       </button>
     {:else}
-      <div class="m-auto flex h-full w-full items-center justify-center">
+      <div class="m-auto flex h-full w-full flex-col items-center justify-center gap-2">
         <p class="px-4 text-center text-[0.625rem] leading-relaxed text-dimmed" role="status">
           {session?.phase === 'failed'
             ? 'This target could not be read.'
             : 'Waiting for the first frame…'}
         </p>
+        {#if session?.phase === 'failed'}
+          <!-- A device that went away (a simulator shut down, a phone unplugged) has
+               nothing left to show here, so the tab offers the one thing that does
+               lead somewhere instead of leaving a dead picture behind. -->
+          <button
+            type="button"
+            class="cursor-pointer border border-border bg-elevated px-2 py-0.5 text-[0.625rem] font-medium text-foreground transition-colors hover:bg-overlay"
+            title="Mirror another device in this tab"
+            onclick={chooseAnotherTarget}
+          >
+            Choose another target
+          </button>
+        {/if}
       </div>
     {/if}
 

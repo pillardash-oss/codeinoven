@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs'
 import { DESIGN_EXPORT_FORMATS } from '../../lib/design/design-export'
 import { DESIGN_REVIEW_RUBRIC } from '../../lib/design/design-review'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { shell } from 'electron'
 import {
   DEFAULT_WORK_ROOTS,
   isAgentScratchDirectory,
@@ -45,7 +46,7 @@ import { DesignRepo } from '../database/repositories/design-repo'
 import { WorkGroupRepo } from '../database/repositories/work-group-repo'
 import { ThreadRepo } from '../database/repositories/thread-repo'
 import type { DirectoryPreviewService } from '../preview/directory-preview-service'
-import { resolveServedFolder } from '../preview/served-folder'
+import { isInsideProject, resolveServedFolder } from '../preview/served-folder'
 import { trustedIpcMain as ipcMain } from '../ipc/trusted-ipc-main'
 import { Logger } from '../system/logger'
 import { openVideoPreview } from '../video/video-preview-session'
@@ -263,6 +264,16 @@ export interface DesignServiceOptions {
     kind: AuthoredWorkKind,
     kinds: readonly AuthoredWorkKind[]
   ) => void
+  /**
+   * Mirror a deleted design or composition into live UI.
+   *
+   * The board that deleted it refreshes itself, but the folder is also a row in
+   * every other window's listing and switcher, so the removal is announced the
+   * same way a move is.
+   */
+  onWorkDeleted?: (projectId: string, kind: AuthoredWorkKind, directory: string) => void
+  /** Drop the screen arrangement of a design whose folder was deleted. */
+  screenBoards?: { forgetFolder(projectId: string, directory: string): Promise<void> }
   previews: DirectoryPreviewService
   browser: () => BrowserService | null
 }
@@ -523,6 +534,15 @@ export class DesignService {
           placement.root.path,
           placement.display
         )
+      }
+    )
+    ipcMain.handle(
+      'design:deleteWork',
+      async (_event, rawProjectId, rawThreadId, rawDirectory, rawKind) => {
+        const projectId = requireId(rawProjectId, 'project id')
+        const threadId = requireId(rawThreadId, 'thread id')
+        const kind = optionalKind(rawKind) ?? (await this.resolveKind(threadId))
+        return this.deleteWork(projectId, threadId, requirePath(rawDirectory), kind)
       }
     )
     ipcMain.handle(
@@ -1285,6 +1305,66 @@ export class DesignService {
         creatorThreadId: origins.get(item.directory) ?? null
       }))
     return { projectId, design: await list('design'), video: await list('video') }
+  }
+
+  /**
+   * Delete one design or composition folder and every record that names it.
+   *
+   * The folder is the work, so it is the only thing moved: it goes to the
+   * system trash rather than being erased, which is the same answer the project
+   * file explorer gives for a deleted entry, and the user can still recover it
+   * from the OS. Everything the app wrote about it is then dropped, because a
+   * record for a folder that no longer exists is what makes a deleted design come
+   * back as a missing row: the registry entry, the thread's current folder,
+   * origins, relocation aliases and path notices, the board grouping, the screen
+   * arrangement, the preview targets and the history.
+   *
+   * The folder must be exactly one level under one of this project's work roots.
+   * That check is here rather than in the caller because a relative spelling is
+   * only checked against the project by the preview resolver, and deleting a
+   * source folder because the model wrote `src` instead of a design path is the
+   * failure this refuses.
+   */
+  async deleteWork(
+    projectId: string,
+    threadId: string,
+    directory: string,
+    kind: AuthoredWorkKind
+  ): Promise<void> {
+    const placement = await this.placeFolder(projectId, threadId, directory, kind)
+    const target = placement.absolute
+    const roots = [
+      resolve(placement.root.path, DEFAULT_WORK_ROOTS[kind]),
+      ...projectWorkRootPaths(projectId, kind).map((root) => resolve(placement.root.path, root))
+    ]
+    const owningRoot = roots.find((root) => isInsideProject(root, target))
+    if (!owningRoot || relative(owningRoot, target).includes(sep)) {
+      throw new Error(
+        `This folder is not a ${kind === 'video' ? 'composition' : 'design'} folder of this project`
+      )
+    }
+    const info = await lstat(target).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      )
+        return null
+      throw error
+    })
+    if (!info?.isDirectory()) throw new Error('This folder no longer exists. Refresh the board.')
+    await shell.trashItem(target)
+    const display = placement.display
+    // The registry lock keeps a listing of the same project from reading the
+    // rows between the deletions and putting the design back.
+    await new WorkFolderRegistry(this.options.database).forgetDeleted(projectId, display)
+    const groups = this.workGroups.removeDirectory(projectId, kind, display)
+    this.options.onWorkGroupsChanged?.(projectId, kind, groups.updatedAt)
+    await this.history.discardFolder(projectId, display)
+    await this.options.screenBoards?.forgetFolder(projectId, display)
+    const abandoned = await this.previewTargets.forgetFolder(projectId, display)
+    await this.releasePreviewTargets(Promise.resolve(abandoned))
+    this.options.onWorkDeleted?.(projectId, kind, display)
   }
 
   /**

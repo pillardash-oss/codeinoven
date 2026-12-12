@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises'
-import { basename, dirname, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, resolve } from 'node:path'
 import { DEFAULT_WORK_ROOTS, normalizeWorkRoot } from '../../lib/design/work-roots'
 import type { AuthoredWorkKind, DesignEntry } from '../../lib/ipc/design'
 import { ASSISTANT_SPACE_ID } from '../../lib/types'
@@ -392,6 +392,45 @@ export class WorkFolderRegistry {
   /** Remove an unavailable record only. This operation never deletes files. */
   removeMissing(projectId: string, projectPath: string, directory: string): Promise<void> {
     return withWorkRegistryLock(projectId, () => this.remove(projectId, projectPath, directory))
+  }
+
+  /**
+   * Drop every record of one folder that was deliberately deleted from disk.
+   *
+   * Unlike {@link removeMissing} this does not check the disk: the folder is
+   * already gone, and the rows cleared here are exactly what would otherwise
+   * list a deleted design or composition again as a missing entry. Relocation
+   * aliases and path notices that point at it go too, so nothing later reads a
+   * move to a folder that no longer exists.
+   */
+  forgetDeleted(projectId: string, directory: string): Promise<void> {
+    return withWorkRegistryLock(projectId, async () => {
+      if (normalizeWorkRoot(directory) !== directory && !isAbsolute(directory)) {
+        throw new Error('Invalid work folder')
+      }
+      await this.save([
+        {
+          sql: 'DELETE FROM authored_work_folders WHERE project_id = ? AND directory = ?',
+          params: [projectId, directory]
+        },
+        {
+          sql: 'DELETE FROM thread_designs WHERE project_id = ? AND directory = ?',
+          params: [projectId, directory]
+        },
+        {
+          sql: 'DELETE FROM design_origins WHERE project_id = ? AND directory = ?',
+          params: [projectId, directory]
+        },
+        {
+          sql: 'DELETE FROM work_folder_relocations WHERE project_id = ? AND (directory = ? OR destination = ?)',
+          params: [projectId, directory, directory]
+        },
+        {
+          sql: 'DELETE FROM work_path_notices WHERE project_id = ? AND (directory = ? OR destination = ?)',
+          params: [projectId, directory, directory]
+        }
+      ])
+    })
   }
 
   private async remove(projectId: string, projectPath: string, directory: string): Promise<void> {

@@ -7,6 +7,7 @@ import { isThreadLiveWorking, statusBadgeForThread } from '$lib/thread-status-ba
 import { providerCatalog } from '$lib/stores/provider-catalog.svelte'
 import { ovens } from '$lib/stores/ovens.svelte'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
+import { effectiveThreadTitle } from '$lib/stores/draft-label'
 import { threadScopeBucket } from '$lib/threads/thread-scope'
 import { LOCAL_OVEN_ID } from '$shared/ovens'
 import { resolveModelProvider } from '$shared/provider-identity'
@@ -99,9 +100,12 @@ export function threadPaletteRow(input: ThreadPaletteRowInput): ActionDefinition
       ? ovens.identity(thread.settings.ovenId)
       : null
   const branch = thread.branch?.trim() || null
+  // The sidebar's own title: a fresh thread with a draft or a queued message
+  // reads by that label here too, instead of a wall of "New Thread" rows.
+  const title = effectiveThreadTitle(thread)
   return {
     id,
-    title: thread.title,
+    title,
     description: snippet
       ? `${container.label} · ${activityLabel} · ${snippet}`
       : `${container.label} · ${activityLabel}`,
@@ -128,6 +132,7 @@ export function threadPaletteRow(input: ThreadPaletteRowInput): ActionDefinition
     keywords: [
       container.label,
       thread.title,
+      ...(title !== thread.title ? [title] : []),
       ...(oven ? [oven.name] : []),
       ...(branch ? [branch] : []),
       ...(snippet ? [snippet] : [])

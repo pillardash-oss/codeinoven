@@ -1174,6 +1174,8 @@
               )}
             onReview={board.submitSpecDecision.reviewAudit}
             onComplete={board.submitSpecDecision.completeAudit}
+            bind:reviewOpen={board.submitSpecDecision.auditReviewOpen}
+            bind:reviewNotes={board.submitSpecDecision.auditReviewNotes}
             retractAvailable={board.submitSpecDecision.auditRetractAvailable}
             onRetract={board.submitSpecDecision.retractAudit}
             onOpenInEditor={board.buildSpecActionPrompt.openAuditInEditor}

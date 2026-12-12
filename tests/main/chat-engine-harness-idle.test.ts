@@ -37,6 +37,7 @@ import {
 const MINUTE = 60_000
 const PROJECT_ID = 'project-1'
 const PROJECT_PATH = '/work/project-1'
+const DISCOVERY_PATH = join('/work', 'project-1', 'eph-cwd', 'acp-catalog', 'acp-fixture')
 
 describe('HarnessIdleLedger', () => {
   it('releases a quiet harness while its neighbour keeps working', () => {
@@ -150,6 +151,39 @@ describe('idle reaper', () => {
     vi.setSystemTime(new Date(Date.parse('2026-01-01T00:00:00Z') + 11 * MINUTE))
     await reaper.reapIdleResources()
     expect(released).toEqual([`codex:${PROJECT_PATH}`])
+    vi.useRealTimers()
+  })
+
+  it('releases a runtime a discovery probe spawned in a path no session names', async () => {
+    const db = await createTestDb()
+    temporaryDatabases.push(db)
+    const engine = new ChatEngine(new StorageEngine(temporaryConfigRoot), db)
+
+    const released: string[] = []
+    engine.drivers.set('acp-fixture', {
+      id: 'acp-fixture',
+      name: 'acp-fixture',
+      releaseProjectResources: (projectPath: string) => {
+        released.push(`acp-fixture:${projectPath}`)
+      }
+    } as never)
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    // A catalog pass allocates resources without registering a session: nothing
+    // would ever name this path again, so tracking it has to arm the reaper on
+    // its own or the runtime it spawned is never handed back.
+    engine.units['turns'].trackProjectResourcePath(PROJECT_ID, 'acp-fixture', DISCOVERY_PATH)
+    expect(engine.state.idleReaperTimer).not.toBeNull()
+
+    const reaper = engine.units['lifecycle-shutdown']
+    await reaper.reapIdleResources()
+    expect(released).toEqual([])
+
+    vi.setSystemTime(new Date(Date.parse('2026-01-01T00:00:00Z') + 11 * MINUTE))
+    await reaper.reapIdleResources()
+    expect(released).toEqual([`acp-fixture:${DISCOVERY_PATH}`])
+    reaper.clearIdleReaper()
     vi.useRealTimers()
   })
 })

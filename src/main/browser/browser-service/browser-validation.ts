@@ -662,18 +662,34 @@ export function browserContextKey(projectId: string, threadId: string): string {
  * page the agent opened itself. Absent means the agent's own page when it has
  * one, and its `user` page otherwise.
  */
-export type BrowserUtilityPage = 'user' | 'strip' | 'agent'
+export type BrowserUtilityPage = 'user' | 'strip' | 'agent' | 'tab'
 
 /**
  * Validate the page one browser utility call asked for.
  *
  * The set is closed: an unknown value is a caller that meant something this
  * capability cannot address, and guessing would answer about the wrong page.
+ * `tab` is the explicit form that names a tab id, which is how an agent reaches a
+ * page it did not open and was not assigned: a tab the user has on screen.
  */
 export function validateUtilityPage(value: unknown): BrowserUtilityPage | null {
   if (value === undefined || value === null) return null
-  if (value === 'user' || value === 'strip' || value === 'agent') return value
-  throw new TypeError('Browser page must be "user", "strip" or "agent"')
+  if (value === 'user' || value === 'strip' || value === 'agent' || value === 'tab') return value
+  throw new TypeError('Browser page must be "user", "strip", "agent" or "tab"')
+}
+
+/**
+ * Validate the id of the tab a `page: "tab"` call names.
+ *
+ * A tab id is the browser's own opaque handle, so it is checked for shape only:
+ * the target still has to be a tab this browser belongs to before it answers.
+ */
+export function validateUtilityTabId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > 256) {
+    throw new TypeError('tabId must be the id of a browser tab')
+  }
+  return value.trim()
 }
 
 /**

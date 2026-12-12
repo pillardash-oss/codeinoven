@@ -741,10 +741,9 @@ export class AppSpotlightPalette extends BoardUnit<App> {
             const targets = scopeState.activeProjectId
               ? [scopeState.activeProjectId, INBOX_PROJECT_ID]
               : [INBOX_PROJECT_ID]
-            // Seed model pickers from local snapshots, then kick off a background
-            // harness probe automatically (after first paint) so the picker always
-            // has live data ready instead of fetching lazily on open.
-            void providerCatalog.init(targets, { refresh: true })
+            // Seed model pickers from local snapshots only. Harnesses are probed
+            // when the user opens a picker, never on their own at startup.
+            void providerCatalog.init(targets, { refresh: false })
             // Canonical-ordered harness list (registry order)   the model picker's
             // harness filter sorts against this so its chip order never depends on
             // catalog insertion order.

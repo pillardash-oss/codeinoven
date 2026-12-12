@@ -2,7 +2,8 @@ import { lstat, open, rm, stat, unlink } from 'fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'path'
 import type { SimpleGit } from 'simple-git'
 import { toPosixPath } from '../../../lib/paths'
-import type { GitDiff, GitFileChange, GitFileStatus } from '../../../lib/types'
+import type { GitDiff, GitFileChange } from '../../../lib/types'
+import { parseNameStatus } from './git-service-ranges'
 
 /** Upper bound on a single diff payload so the IPC contract never floods. */
 export const MAX_DIFF_BYTES = 500 * 1024
@@ -281,37 +282,84 @@ export async function untrackedComposeContext(
   return { text: sections.join('\n\n'), truncated }
 }
 
-/** Files changed by any commit-like ref (hash or `stash@{n}`), vs its first parent. */
-export async function diffVsParent(git: SimpleGit, ref: string): Promise<GitFileChange[]> {
-  const safeRef = ref.trim()
-  const result = await git.show([`${safeRef}^!`, '--stat', '--format='])
-  const lines = result.split('\n').filter((line) => line.trim())
-  const changes: GitFileChange[] = []
-  for (const line of lines) {
-    const match = /^(.+?)\s+\|\s+(\d+)\s+([+-]+)/u.exec(line)
-    if (match) {
-      const path = match[1]?.trim() ?? ''
-      const statusChar = match[3]?.[0] ?? 'M'
-      const status: GitFileStatus =
-        statusChar === '+' ? 'added' : statusChar === '-' ? 'deleted' : 'modified'
-      changes.push({ path, status, staged: false })
-    }
-  }
-  return changes
+/**
+ * The commit a ref compares against: its first parent, or null for a root
+ * commit whose whole tree is new.
+ *
+ * Read from stdout on purpose. `rev-parse --verify --quiet` prints nothing and
+ * exits non-zero for a root commit, and simple-git only rejects a raw command
+ * when it produced error output, so the promise is not a reliable existence
+ * signal here.
+ */
+export async function firstParentOf(git: SimpleGit, ref: string): Promise<string | null> {
+  const parent = await git.raw(['rev-parse', '--verify', '--quiet', `${ref}^`]).then(
+    (value) => value.trim(),
+    () => ''
+  )
+  return parent.length > 0 ? parent : null
 }
 
-/** Per-file diff for any commit-like ref (hash or `stash@{n}`), vs its first parent. */
+/**
+ * Files changed by any commit-like ref (hash or `stash@{n}`), against its first
+ * parent.
+ *
+ * Read from `--name-status -z` and never from the `--stat` summary. That
+ * summary is human text, and git drops or mangles entries in it: a binary file
+ * prints `Bin 8 -> 12 bytes`, a mode-only change prints `0`, a rename prints
+ * `old => new`, and a path with a non-ASCII character arrives escaped and
+ * quoted. A list parsed from those lines loses the binary and mode-only files
+ * entirely and hands the rest a path no diff can resolve, which is why an older
+ * commit showed a full file list but an empty diff for some of its rows.
+ *
+ * The parent is diffed explicitly instead of with `<ref>^!`, because `git show`
+ * prints a combined diff for a merge commit and nothing at all for
+ * `--name-status` there, while every per-file diff already compares against the
+ * first parent.
+ */
+export async function diffVsParent(git: SimpleGit, ref: string): Promise<GitFileChange[]> {
+  const safeRef = assertTreeIsh(ref.trim())
+  const parent = await firstParentOf(git, safeRef)
+  const output = parent
+    ? await git.raw(['diff', '--name-status', '-M', '-z', parent, safeRef])
+    : await git.raw([
+        'diff-tree',
+        '--root',
+        '-r',
+        '-M',
+        '--no-commit-id',
+        '--name-status',
+        '-z',
+        safeRef
+      ])
+  return parseNameStatus(output).map((entry) => ({
+    path: entry.path,
+    ...(entry.oldPath ? { oldPath: entry.oldPath } : {}),
+    status: entry.status,
+    staged: false
+  }))
+}
+
+/**
+ * Per-file diff for any commit-like ref (hash or `stash@{n}`), against its
+ * first parent.
+ *
+ * `oldPath` is the name the file had in the parent tree when git reports the
+ * change as a rename. It comes from the caller, which already read the commit's
+ * file list, because asking git again cannot answer it: a diff narrowed to the
+ * new path hides the source from rename detection and reports the file as
+ * brand new.
+ */
 export async function fileDiffVsParent(
   git: SimpleGit,
   directory: string,
   ref: string,
-  relativePath: string
+  relativePath: string,
+  renameSource?: string
 ): Promise<GitDiff> {
-  const safeRef = ref.trim()
+  const safeRef = assertTreeIsh(ref.trim())
   const safePath = assertRelativePath(directory, relativePath)
-  const parentRef = `${safeRef}^`
-  const parentExists = await refExists(git, parentRef)
-  if (!parentExists) {
+  const parentHash = await firstParentOf(git, safeRef)
+  if (parentHash === null) {
     // Root commit: the whole file is new, reuse the untracked/added shape.
     const blob = await readBlob(git, `${safeRef}:${safePath}`)
     if (!blob) return emptyDiff(safePath, false)
@@ -331,8 +379,16 @@ export async function fileDiffVsParent(
       truncated: blob.truncated
     }
   }
-  const content = await git.diff([parentRef, safeRef, '--', safePath])
-  const summary = await git.diffSummary([parentRef, safeRef, '--', safePath])
+  const parentRef = parentHash
+  // A renamed file exists under its old name in the parent tree, so diffing
+  // only the new path reported the whole file as added and left the side-by-side
+  // view without a before side. Both names go to git, which then reports the
+  // rename itself.
+  const parentPath =
+    renameSource === undefined ? safePath : assertRelativePath(directory, renameSource)
+  const diffPaths = parentPath === safePath ? [safePath] : [parentPath, safePath]
+  const content = await git.diff([parentRef, safeRef, '-M', '--', ...diffPaths])
+  const summary = await git.diffSummary([parentRef, safeRef, '-M', '--', ...diffPaths])
   const file = summary.files[0]
   const additions =
     file && 'insertions' in file && typeof file.insertions === 'number' ? file.insertions : 0
@@ -348,7 +404,7 @@ export async function fileDiffVsParent(
   let after: string | undefined
   let sideTruncated = false
   if (!binary) {
-    const beforeBlob = await readBlob(git, `${parentRef}:${safePath}`)
+    const beforeBlob = await readBlob(git, `${parentRef}:${parentPath}`)
     const afterBlob = await readBlob(git, `${safeRef}:${safePath}`)
     before = beforeBlob?.content
     after = afterBlob?.content

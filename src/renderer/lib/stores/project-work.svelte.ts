@@ -45,6 +45,19 @@ class ProjectWorkStore {
         }
         if (this.#states.has(projectId)) void this.refresh(projectId)
       })
+      subscribe('design:workDeleted', (projectId, kind, directory) => {
+        for (const [key, selected] of this.#selected) {
+          if (selected === directory && key.startsWith(`${projectId}:${kind}:`))
+            this.#selected.delete(key)
+        }
+        if (this.focusedDirectory(projectId, kind) === directory)
+          this.focusDirectory(projectId, kind, '')
+        for (const key of [...this.#states.keys()]) {
+          if (key === projectId) void this.refresh(projectId)
+          else if (key.startsWith(`${projectId}:`))
+            void this.refresh(projectId, key.slice(projectId.length + 1))
+        }
+      })
     }
   }
   /** Last answer per project, so the rail can draw before its own read settles. */

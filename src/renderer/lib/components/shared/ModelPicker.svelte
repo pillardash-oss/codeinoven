@@ -245,6 +245,13 @@
   $effect(() => {
     modelRuntime.ensure(modelRuntimeSelection)
   })
+  // Warm the catalog the moment the picker knows its project, not when the user
+  // finally opens it. `warm` reuses the copy this session already has and never
+  // blocks, so a picker that mounts on a cold project has its models in hand
+  // before the first click.
+  $effect(() => {
+    if (projectId) providerCatalog.warm(projectId)
+  })
 
   function refreshSelectedContext(): void {
     if (projectId) {

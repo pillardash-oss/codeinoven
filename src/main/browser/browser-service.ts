@@ -144,6 +144,16 @@ import { BrowserServiceViewLifecycle } from './browser-service/browser-service-v
 import { BrowserServiceStatusOverlay } from './browser-service/browser-service-status-overlay'
 import { BrowserServiceJars } from './browser-service/browser-service-jars'
 import { BrowserServiceConversationPages } from './browser-service/browser-service-conversation-pages'
+import type { BrowserAgentTabInfo } from './browser-service/browser-service-conversation-pages'
+
+export type { BrowserAgentTabInfo }
+import type {
+  BrowserUploadApproval,
+  BrowserUploadApprover,
+  BrowserUploadDecision
+} from './browser-service/browser-service-agent-approval'
+
+export type { BrowserUploadApproval, BrowserUploadApprover, BrowserUploadDecision }
 import {
   BrowserServiceWorkspacePreview,
   type WorkspacePreviewDeps,
@@ -537,6 +547,18 @@ export class BrowserService {
    * the feature is per live jar, not per app launch.
    */
   public readonly extensions: BrowserExtensionService
+  /**
+   * How an agent upload is put to the user, supplied by the app at boot.
+   *
+   * An upload decides which local bytes a site reads, which is the one browser
+   * decision a person owns. The chat engine raises it as the thread's permission
+   * card, so the request parks the thread on `awaiting_approval`, notifies, and
+   * is answered from the same queue as every other permission, instead of a
+   * native file chooser taking the pointer out of whatever the user was doing.
+   * When absent (a preview session with no conversation), an upload still never
+   * opens a chooser: it is refused with the reason.
+   */
+  public uploadApprover: BrowserUploadApprover | null = null
   // ─── The preload that lands in time ────────────────────────────────────────
 
   /** Where the page-tabs preload was written, or null before it has been, or if
@@ -816,6 +838,11 @@ export class BrowserService {
     this.configurationUnit.setSearchEngine(engine)
   }
 
+  /** Register the permission-card approver an agent upload asks through. */
+  setUploadApprover(approver: BrowserUploadApprover | null): void {
+    this.uploadApprover = approver
+  }
+
   setScrollbarTheme(theme: BrowserScrollbarTheme): void {
     this.configurationUnit.setScrollbarTheme(theme)
   }
@@ -889,9 +916,10 @@ export class BrowserService {
     tabId: string,
     tab: BrowserTab,
     input: Record<string, unknown>,
-    permissionLevel: PermissionLevel | undefined
+    permissionLevel: PermissionLevel | undefined,
+    request: { projectId: string; threadId: string; sessionId?: string }
   ): Promise<Record<string, unknown>> {
-    return this.agentFilesUnit.uploadFiles(tabId, tab, input, permissionLevel)
+    return this.agentFilesUnit.uploadFiles(tabId, tab, input, permissionLevel, request)
   }
 
   async captureScreenshot(
@@ -1756,13 +1784,43 @@ export class BrowserService {
   // browser-service-conversation-pages.ts
   // ---------------------------------------------------------------------------
 
+  /**
+   * The address a tab was last on, read from the stack kept for it.
+   *
+   * A tab put to sleep hands its stack over before its view goes, so this is what
+   * lets a page the user left open come back on its own address without the user
+   * opening it again.
+   */
+  tabHistoryUrlFor(tabId: string): string | null {
+    const record = this.tabHistory.recordFor(tabId)
+    if (!record) return null
+    const current = record.entries[record.index]?.url ?? record.entries.at(-1)?.url ?? ''
+    return current === '' ? null : current
+  }
+
   utilityTarget(input: {
     projectId: string
     threadId: string
     contextKey: string
     page: BrowserUtilityPage | null
+    tabId?: string | null
   }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
     return this.conversationPagesUnit.utilityTarget(input)
+  }
+
+  /**
+   * Every tab this browser has open for a conversation, with who owns it.
+   *
+   * This is what lets an agent see the strip instead of guessing at it: the pages
+   * the user has on screen, the page the conversation was given and the agent's own
+   * page, each with the id `page: "tab"` accepts.
+   */
+  agentTabList(input: {
+    projectId: string
+    threadId: string
+    contextKey: string
+  }): BrowserAgentTabInfo[] {
+    return this.conversationPagesUnit.agentTabList(input)
   }
 
   conversationBoxFor(projectId: string, threadId: string): string | null {
