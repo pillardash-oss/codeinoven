@@ -63,7 +63,13 @@ export type SpeechRuntimeResolutionResult =
   { ok: true; value: SpeechRuntimeResolution } | { ok: false; error: SpeechCompatibilityError }
 
 export type SpeechModelFamilyId =
-  'whisper' | 'parakeet' | 'kokoro' | 'qwen-cleanup' | 's1-cleanup' | 'sherpa-punctuation'
+  | 'whisper'
+  | 'parakeet'
+  | 'cohere-transcribe'
+  | 'kokoro'
+  | 'qwen-cleanup'
+  | 's1-cleanup'
+  | 'sherpa-punctuation'
 export type SpeechArtifactStatus = 'candidate' | 'qualified' | 'retired'
 
 export interface SpeechArtifactFile {

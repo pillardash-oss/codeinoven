@@ -144,7 +144,9 @@ export function capabilityFromArtifactId(artifactId: string): SpeechCapability |
     return 'cleanup'
   }
   if (tokens.has('tts') || tokens.has('kokoro')) return 'tts'
-  if (tokens.has('asr') || tokens.has('whisper') || tokens.has('parakeet')) return 'asr'
+  if (tokens.has('asr') || tokens.has('whisper') || tokens.has('parakeet') || tokens.has('cohere')) {
+    return 'asr'
+  }
   return null
 }
 
@@ -197,8 +199,9 @@ export function sortedForSubTab(
     'parakeet-tdt-v2-coreml': 3,
     'parakeet-tdt-v3-coreml': 4,
     'fluid-speech-mini-coreml': 5,
-    'whisper-base-mlx-4bit': 6,
-    'whisper-base-sherpa-int8': 7,
+    'cohere-transcribe-2-0-nano-coreml': 6,
+    'whisper-base-mlx-4bit': 7,
+    'whisper-base-sherpa-int8': 8,
     'kokoro-en-mlx-8bit': 1,
     'kokoro-en-sherpa-v0-19': 2,
     'qwen3-cleanup-gguf-0-6b': 1,
