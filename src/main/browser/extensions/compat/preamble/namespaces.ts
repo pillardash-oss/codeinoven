@@ -41,7 +41,7 @@ interface PreambleRuntime {
 }
 
 // `chrome.permissions` was absent from this runtime when this module was written
-// and is present now (measured on Electron 45.6.2): the namespace carries
+// and is present now (measured on Electron 45.7.0): the namespace carries
 // `contains`, `request`, `remove`, `getAll` and the host-access members.
 // Its own answers are what a password manager reads to decide whether it may talk
 // to its desktop app at all, and for this app they are wrong in the one direction

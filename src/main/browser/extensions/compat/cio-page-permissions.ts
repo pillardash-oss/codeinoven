@@ -84,7 +84,7 @@
   if (!chromeApi.runtime) return
   const existing = chromeApi.permissions
   // This runtime's extension pages do carry `chrome.permissions` (measured on
-  // Electron 45.6.2), and its own answers are why an extension cannot save an
+  // Electron 45.7.0), and its own answers are why an extension cannot save an
   // optional capability: `request` needs a user gesture and a prompt that never
   // appears, and `contains` answers `false` for a permission the page declared as
   // optional. The page is replaced rather than skipped, and the marker below is
