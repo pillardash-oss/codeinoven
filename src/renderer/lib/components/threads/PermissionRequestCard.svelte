@@ -4,12 +4,14 @@
   import CioEnter from '@pdslng/cio-icon/CioEnter.svelte'
   import CioShieldAlert from '@pdslng/cio-icon/CioShieldAlert.svelte'
   import { slide } from 'svelte/transition'
+  import { createSubscriber } from 'svelte/reactivity'
   import CardButton from '../shared/CardButton.svelte'
   import CardFoot from '../shared/CardFoot.svelte'
   import CardHead from '../shared/CardHead.svelte'
   import CardTag from '../shared/CardTag.svelte'
   import { cardFrameClass } from '../shared/card-frame'
   import { dismissSlide, foldSlide } from '../shared/card-motion'
+  import { formatRemaining } from '../shared/card-timer'
   import RichMarkdownEditor from '../shared/RichMarkdownEditor.svelte'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import VoiceInputButton from '../speech/VoiceInputButton.svelte'
@@ -62,6 +64,33 @@
   // The main process refuses a permanent grant for a critical permission, so the
   // card must not offer one: leaving it clickable only fails after the click.
   let permanentGrantBlocked = $derived(request.policy?.risk === 'critical')
+  // The deadline is the main process's own timer, delivered on the request: it
+  // is held while the user is active anywhere in the app, so an absent deadline
+  // is the hold, not a stopped clock. Time is an external system, so the
+  // countdown subscribes to it instead of tracking it in an effect, and the
+  // interval only runs while the timer is live.
+  let timerPaused = $derived(request.expiresAt === undefined)
+  const subscribeToClock = createSubscriber((update) => {
+    const timer = window.setInterval(update, 1_000)
+    return () => window.clearInterval(timer)
+  })
+  let remainingMs = $derived.by(() => {
+    const deadline = request.expiresAt
+    if (deadline === undefined) return null
+    subscribeToClock()
+    return Math.max(0, deadline - Date.now())
+  })
+  let remainingLabel = $derived(remainingMs === null ? 'Paused' : formatRemaining(remainingMs))
+  // The chip only claims urgency while the clock is actually running and the
+  // window is nearly gone; a paused timer is a state, not a warning.
+  let timerTone = $derived<'default' | 'paused' | 'urgent'>(
+    timerPaused ? 'paused' : remainingMs !== null && remainingMs <= 60_000 ? 'urgent' : 'default'
+  )
+  let timerTitle = $derived(
+    timerPaused
+      ? 'The countdown is paused while you work in the app'
+      : 'The request is automatically rejected when the time runs out'
+  )
 
   function alternativeSpeechTarget() {
     return alternativeEditor?.speechEditorTarget(alternativeSpeechTargetId) ?? null
@@ -138,9 +167,10 @@
     icon={CioShieldAlert}
     title="Permission requested"
     chip={{
-      text: 'Waiting',
-      tone: 'paused',
-      title: 'The run is held until this request is answered'
+      text: remainingLabel,
+      tone: timerTone,
+      title: timerTitle,
+      label: timerPaused ? 'The countdown is paused' : `Time remaining: ${remainingLabel}`
     }}
     foldLabel="permission request"
     bind:folded

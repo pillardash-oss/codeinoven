@@ -211,6 +211,12 @@ export interface PermissionRequest {
   patterns: string[]
   /** Arbitrary tool metadata (command, file path, ...). */
   metadata: Record<string, unknown>
+  /**
+   * Deadline of the card's own countdown, in epoch milliseconds. Absent while
+   * the countdown is held (the main process pauses it while the user is active
+   * anywhere in the app) and on a card that runs no timer at all.
+   */
+  expiresAt?: number
   policy?: {
     risk: 'low' | 'medium' | 'high' | 'critical'
     reason: string
