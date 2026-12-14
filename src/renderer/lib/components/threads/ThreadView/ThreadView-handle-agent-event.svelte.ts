@@ -451,6 +451,20 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
         )
         break
       }
+      case 'permission.updated': {
+        if (
+          event.sessionId !== this.sessionId &&
+          !this.root.unmirroredTraceStartTime.knownEphemeralSessionIds.has(event.sessionId)
+        )
+          return
+        // The deadline moves under the card (armed when the user goes idle,
+        // cleared while they are active), so the request keeps the timer the
+        // main process is actually running.
+        this.pendingPermissions = this.pendingPermissions.map((request) =>
+          request.id === event.requestId ? { ...request, expiresAt: event.expiresAt } : request
+        )
+        break
+      }
       case 'imageDescriptor.error': {
         if (event.projectId !== this.thread.projectId || event.threadId !== this.thread.id) return
         this.root.sources.pendingImageDescriptorError = event.request

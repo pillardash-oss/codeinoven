@@ -250,6 +250,13 @@ export type AgentEvent =
       reply: PermissionReply
     }
   | {
+      type: 'permission.updated'
+      sessionId: string
+      requestId: string
+      /** The card's current deadline; absent while the countdown is held. */
+      expiresAt?: number
+    }
+  | {
       type: 'question.asked'
       sessionId: string
       requestId: string

@@ -631,6 +631,7 @@
         onSearchKeydown={onOverflowKeydown}
       >
         {#each filteredOverflow as thread (thread.id)}
+          {@const status = statusBadgeForThread(thread, isThreadLiveWorking(thread))}
           <button
             type="button"
             role="menuitem"
@@ -638,6 +639,16 @@
             title={thread.title}
             onclick={() => pickOverflow(thread)}
           >
+            <StatusBadge
+              stage={status.stage}
+              tone={status.tone}
+              kind={status.kind}
+              variant={status.variant === 'icon' ? 'icon' : 'square'}
+              icon={status.icon}
+              hollow={status.stage === 'done'}
+              title={status.label}
+              class="shrink-0"
+            />
             <span class="min-w-0 flex-1 truncate">{thread.title}</span>
             <span class="shrink-0 text-[0.625rem] tabular-nums text-dimmed"
               >{formatCompactAge(thread.lastActivity, relativeTimeClock.now)}</span

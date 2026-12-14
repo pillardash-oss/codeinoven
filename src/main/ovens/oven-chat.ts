@@ -1397,6 +1397,18 @@ export class OvenChat {
         }, timeoutMs)
         timer.unref?.()
         timers.set(requestId, timer)
+        // The card was published before the timeout was known, so the deadline
+        // is sent as an update: the countdown on screen is the timer that runs.
+        const request = live.pending.get(requestId)?.request
+        if (!request) return
+        const expiresAt = Date.now() + timeoutMs
+        request.expiresAt = expiresAt
+        this.publish({
+          type: 'permission.updated',
+          sessionId: live.binding.session.id,
+          requestId,
+          expiresAt
+        })
       })
       .catch((error: unknown) =>
         Logger.error('Could not read the card timeout for an Oven permission:', error)

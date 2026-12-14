@@ -451,11 +451,23 @@ export class ChatEnginePermissions {
     await this.settlePermissionReply(pending, 'reject', 'policy:timeout', instruction)
   }
 
-  /** Publish the deadline on the card so the UI can show the same countdown. */
+  /**
+   * Publish the deadline on the card so the UI shows the same countdown.
+   *
+   * The request reaches the renderer before its timer is armed, so every change
+   * of the deadline is also sent as an update: a whole window once the user goes
+   * idle, and cleared again while they are active. Nothing is sent when the
+   * value did not move, because the hold re-checks on an interval.
+   */
   private reflectDeadline(pending: PendingPermissionInfo): void {
-    const policy = pending.request.policy
-    if (!policy) return
-    pending.request.policy = { ...policy, expiresAt: pending.expiresAt }
+    if (pending.request.expiresAt === pending.expiresAt) return
+    pending.request.expiresAt = pending.expiresAt
+    this.host.broadcast({
+      type: 'permission.updated',
+      sessionId: pending.request.sessionId,
+      requestId: pending.request.id,
+      ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt })
+    })
   }
 
   /** The configured human-card timeout, shared with questions and secret cards. */
