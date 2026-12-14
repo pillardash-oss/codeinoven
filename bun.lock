@@ -38,7 +38,7 @@
         "@eslint/js": "^10.0.1",
         "@lobehub/icons-static-svg": "^1.102.0",
         "@modelcontextprotocol/sdk": "^1.32.2",
-        "@pdslng/cio-icon": "^0.3.0",
+        "@pdslng/cio-icon": "^0.3.1",
         "@resvg/resvg-js": "^2.6.2",
         "@sveltejs/vite-plugin-svelte": "^7.3.1",
         "@tailwindcss/vite": "^4.3.5",
@@ -533,7 +533,7 @@
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
 
-    "@pdslng/cio-icon": ["@pdslng/cio-icon@0.3.0", "", { "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-Dk8ON2CjGvFxisCg4g6KYy6iSR6OwlhnY0H22VI0Bsxs/cP8mMzIFMIsXC5pI2uLpmn/i9PKFDeMAFbt8Is8zQ=="],
+    "@pdslng/cio-icon": ["@pdslng/cio-icon@0.3.1", "", { "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-0ad83pg2SMEJ4XUCwUBSVt2NSQK3U4Sgju+ST7jtHERyRdVUTC1OsPs792yyacIzRuPPGJH7j2T4Fhqo6Knlsw=="],
 
     "@peculiar/asn1-schema": ["@peculiar/asn1-schema@2.11.1", "", { "dependencies": { "@peculiar/utils": "^2.0.2", "asn1js": "^3.0.10", "tslib": "^2.8.1" } }, "sha512-jaU9OaCcbZUdyXx9hMETZB9xoNmxTGjOGFqd3cOwKFkpKnyKd9WxF3uqj4PvX4cyOMP9bSdHg5YyML2qtx/d/g=="],
 
