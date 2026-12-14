@@ -1,17 +1,20 @@
 import type { VideoCaption, VideoStudioDocument, VideoValue } from '../../lib/video/studio'
+import type { VideoProjectManifest } from '../../lib/video/project'
 import { FONT_STACKS } from '../../lib/app-fonts'
 import {
   VIDEO_CAPTION_APPEARANCE,
   type VideoCaptionAppearance,
   type VideoEditorSelection
 } from '../../lib/video/edit'
+import { reconcileVideoEditAudio } from '../../lib/video/legacy-audio'
 import { createVideoEditRenderer } from './video-edit-runtime'
 
 /** Authored compositions opt into this small runtime; nothing is drawn automatically. */
 function installVideoRuntime(
   editorFactory: typeof createVideoEditRenderer,
   fonts: Record<string, string>,
-  defaultAppearance: VideoCaptionAppearance
+  defaultAppearance: VideoCaptionAppearance,
+  reconcileAudio: typeof reconcileVideoEditAudio
 ): void {
   const clamp = (value: number, min = 0, max = 1): number => Math.max(min, Math.min(max, value))
   let studio: VideoStudioDocument = {
@@ -22,6 +25,7 @@ function installVideoRuntime(
     captionStyle: 'plain'
   }
   const parameters: Record<string, VideoValue> = Object.create(null)
+  let manifest: VideoProjectManifest | null = null
   const editor = editorFactory({
     seekMedia,
     mediaReady,
@@ -45,18 +49,19 @@ function installVideoRuntime(
       studio = await response.json()
     }
     for (const control of studio.controls) parameters[control.key] = control.value
-    if (!studio.audioTracks.length) {
-      const manifestResponse = await fetch('./composition.json', { cache: 'no-store' })
-      if (!manifestResponse.ok) throw new Error('Cannot read composition audio')
-      const manifest = await manifestResponse.json()
+    const manifestResponse = await fetch('./composition.json', { cache: 'no-store' })
+    if (manifestResponse.ok) manifest = await manifestResponse.json()
+    else if (!studio.audioTracks.length) throw new Error('Cannot read composition audio')
+    if (!studio.audioTracks.length && manifest) {
       studio.audioTracks = (manifest.audio ?? []).map((source: string) => ({
         source,
         start: 0,
         trim: 0,
-        duration: manifest.duration,
+        duration: manifest?.duration ?? studio.edit?.duration ?? 0,
         gain: 1
       }))
     }
+    studio = reconcileAudio(studio, manifest)
   })()
   // `ready` starts eagerly, so a composition that never awaits it still has its
   // saved parameters by the time it draws. Nothing holds it yet, though, so a
@@ -417,7 +422,7 @@ function installVideoRuntime(
     mediaReady,
     async setStudio(next: VideoStudioDocument, selection: VideoEditorSelection): Promise<void> {
       await ready
-      studio = next
+      studio = reconcileAudio(next, manifest)
       for (const key of Object.keys(parameters)) delete parameters[key]
       for (const control of studio.controls) parameters[control.key] = control.value
       editor.setSelection(selection)
@@ -510,7 +515,7 @@ function installVideoRuntime(
 
 /** Compiles to plain JS before being serialized; no package or network import in authored work. */
 export function videoRuntimeSource(): string {
-  return `${VIDEO_RUNTIME_MARKER}\n(${installVideoRuntime.toString()})(${createVideoEditRenderer.toString()},${JSON.stringify(FONT_STACKS)},${JSON.stringify(VIDEO_CAPTION_APPEARANCE)});\n`
+  return `${VIDEO_RUNTIME_MARKER}\n(${installVideoRuntime.toString()})(${createVideoEditRenderer.toString()},${JSON.stringify(FONT_STACKS)},${JSON.stringify(VIDEO_CAPTION_APPEARANCE)},${reconcileVideoEditAudio.toString()});\n`
 }
 
 /**
