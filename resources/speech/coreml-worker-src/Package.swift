@@ -9,7 +9,7 @@ let package = Package(
         .executable(name: "coreml-worker", targets: ["CoreMLWorker"])
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.15.5")
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.7")
     ],
     targets: [
         .executableTarget(

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentPart } from '../../../src/lib/types'
 import {
+  changeReadMount,
+  foldFeedsLiveTurn,
   groupTraceIntoChains,
   latestWorkingTraceParts,
   mergeTurnSubagents,
@@ -147,6 +149,85 @@ describe('shouldMountWorkingTrace', () => {
 
   it('keeps a live turn with parts mounted', () => {
     expect(shouldMountWorkingTrace(2, true)).toBe(true)
+  })
+})
+
+describe('changeReadMount', () => {
+  it('mounts a poll delta onto a fold that already holds its page', () => {
+    expect(changeReadMount({ foldPartCount: 15 })).toBe('merge')
+  })
+
+  it('reloads the newest page into a fold that holds nothing', () => {
+    // Regression: a change read is `what the log touched since the cursor`,
+    // so merging one into an empty fold mounted the three entries that moved as
+    // if they were the whole trace, while the header kept stating the full
+    // read's totals.
+    expect(changeReadMount({ foldPartCount: 0 })).toBe('reload')
+  })
+})
+
+describe('foldFeedsLiveTurn', () => {
+  /** The prompt that opened the turn, so a fold at or after it is this turn's. */
+  const promptCreatedAt = 1_700_000_000_000
+
+  it('draws the durable fold of a turn whose work is still unmirrored', () => {
+    // Regression: a delivered prompt with no assistant row yet used to drop the
+    // durable fold outright, so the trace drew whatever few rows the stale
+    // mirror held   three rows under a header stating ninety-two steps. The
+    // header totals ride beside every fold page (`totalSteps`, `turnSpan`,
+    // `turnCompacted`), so a body built without the fold can never match them.
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: true,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: promptCreatedAt,
+        promptCreatedAt
+      })
+    ).toBe(true)
+  })
+
+  it('draws the fold of a turn that already has an assistant row', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: false,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: promptCreatedAt,
+        promptCreatedAt
+      })
+    ).toBe(true)
+  })
+
+  it('holds the fold back while it still belongs to the turn before the prompt', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: true,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: promptCreatedAt - 60_000,
+        promptCreatedAt
+      })
+    ).toBe(false)
+  })
+
+  it('holds the fold back while no read has stated a boundary', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: true,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: null,
+        promptCreatedAt
+      })
+    ).toBe(false)
+  })
+
+  it('never draws a fold scoped to an earlier turn, pending or not', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: false,
+        foldBelongsToTurn: false,
+        foldBoundaryTs: promptCreatedAt + 1,
+        promptCreatedAt
+      })
+    ).toBe(false)
   })
 })
 
