@@ -20,6 +20,8 @@ export interface PreambleState {
   installed: string[]
   namespaces: string[]
   errors: string[]
+  /** Members this preamble replaced rather than added (see `overrideMember`). */
+  overridden?: string[]
   /** Written by `installSurfaceCapture`; the runtime's own pre-patch surface. */
   surface?: Record<string, string[]>
   userAgent?: string | null
@@ -155,18 +157,56 @@ export const answering =
   (...args: unknown[]): Promise<unknown> =>
     answerWith(args[args.length - 1], value)
 
+/**
+ * Replace one member of a namespace, whether the runtime has it or not.
+ *
+ * `ensureMember` is the rule and stays the rule: a preamble that overwrote the
+ * runtime's surface wholesale would be a second browser pretending to be the
+ * first. This exists for the one namespace where the runtime's own answer is not
+ * merely incomplete but the opposite of the truth (see `chrome.permissions` in
+ * `namespaces.ts`, which answers `false` for a permission the extension declares
+ * and can never grant it).
+ *
+ * An override is recorded on its own list rather than in `installed`, because the
+ * capability report is built from what the app added and this replaced something.
+ */
+export function overrideMember(
+  target: ChromeNamespace | undefined,
+  key: string,
+  value: unknown
+): void {
+  if (!target) return
+  try {
+    const replaced = key in target && target[key] !== undefined && target[key] !== null
+    Object.defineProperty(target, key, { value, configurable: true, writable: true })
+    if (replaced) {
+      const overridden = state.overridden || []
+      if (!overridden.includes(key)) overridden.push(key)
+      state.overridden = overridden
+      return
+    }
+    state.installed.push(key)
+  } catch (error) {
+    state.errors.push(key + ': ' + String(error))
+  }
+}
+
 /** One member of one namespace of one root, for the concern modules that patch. */
 export function installNamespaceOnRoot(
   root: ChromeRoot,
   name: string,
   members: ChromeNamespace,
-  events: string[]
+  events: string[],
+  override = false
 ): void {
   try {
     let namespace = namespaceOf(root, name)
     const created = !namespace
     if (!namespace) namespace = {}
-    for (const key of Object.keys(members || {})) ensureMember(namespace, key, members[key])
+    for (const key of Object.keys(members || {})) {
+      if (override) overrideMember(namespace, key, members[key])
+      else ensureMember(namespace, key, members[key])
+    }
     for (const key of events || []) ensureMember(namespace, key, makeEvent())
     if (created) {
       Object.defineProperty(root, name, { value: namespace, configurable: true, writable: true })
@@ -180,6 +220,16 @@ export function installNamespaceOnRoot(
 /** Guarantee one namespace on every root this runtime exposes. */
 export function ensureNamespace(name: string, members: ChromeNamespace, events: string[]): void {
   for (const root of roots) installNamespaceOnRoot(root, name, members, events)
+}
+
+/**
+ * Guarantee one namespace's members *replace* what the runtime already answers.
+ *
+ * Still additive about the namespace itself: it is created on a root that has none,
+ * and members it is not given are left exactly as the runtime has them.
+ */
+export function overrideNamespace(name: string, members: ChromeNamespace, events: string[]): void {
+  for (const root of roots) installNamespaceOnRoot(root, name, members, events, true)
 }
 
 /**
