@@ -1,4 +1,9 @@
-import { latestWorkingTraceParts, mergeWorkingParts } from '$lib/working-trace-parts'
+import {
+  latestWorkingTraceParts,
+  changeReadMount,
+  foldFeedsLiveTurn,
+  mergeWorkingParts
+} from '$lib/working-trace-parts'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import { invoke } from '$lib/ipc.svelte'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
@@ -834,15 +839,9 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       holdsClosingText,
       this.isTransparentTurnMessage
     )
-    const durable =
-      this.root.buildSpecActionPrompt.pendingLiveTurn || !this.foldBelongsToTurn(startIndex)
-        ? []
-        : streamWorkingPartsForTurn(
-            this.streamTrace.parts,
-            this.transcriptIndex,
-            startIndex,
-            holdsClosingText
-          )
+    const durable = !this.foldBelongsToTurn(startIndex)
+      ? []
+      : this.turnDurableParts(startIndex, holdsClosingText)
     const collected =
       this.streamTrace.parts.length > 0 && collectsDurable
         ? // The durable log is the turn's stream order, so it orders the body;
@@ -860,6 +859,41 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       return collected.filter((part) => part.type !== 'text' || part.phase === 'commentary')
     }
     return closingTextId ? collected.filter((part) => part.id !== closingTextId) : collected
+  }
+
+  /**
+   * The durable fold's share of one turn's trace, or nothing when the fold
+   * belongs to a turn this one is not.
+   *
+   * A delivered prompt whose turn has not opened in the mirror yet used to drop
+   * the fold outright, and that is what made a long run show three rows under a
+   * header stating ninety-two steps: the header keeps the fold's own totals
+   * (`totalSteps`, `turnSpan`, `turnCompacted`, which ride beside every page), so
+   * a body assembled from the stale mirror alone can never match them. The rule
+   * that actually protects the prompt is narrower than a pending turn: the fold
+   * must not render under a prompt it predates, and that is what
+   * `streamWorkingPartsForPendingTurn` tests by comparing the fold's boundary
+   * against the prompt that opened the turn. A fold that already belongs to this
+   * turn is this turn's work, pending or not, and dropping it emptied the trace
+   * of the very entries its header was counting.
+   */
+  turnDurableParts(startIndex: number, holdsClosingText: boolean): AgentPart[] {
+    const pending = this.root.buildSpecActionPrompt.pendingLiveTurn
+    const prompt = this.root.buildSpecActionPrompt.structureMessages[startIndex]
+    const feeds = foldFeedsLiveTurn({
+      pendingLiveTurn: Boolean(pending),
+      foldBelongsToTurn: this.foldBelongsToTurn(startIndex),
+      foldBoundaryTs: this.streamTrace.turnStartTs,
+      promptCreatedAt: prompt?.createdAt
+    })
+    if (!feeds) return []
+    if (pending) return this.streamWorkingPartsForPendingTurn()
+    return streamWorkingPartsForTurn(
+      this.streamTrace.parts,
+      this.transcriptIndex,
+      startIndex,
+      holdsClosingText
+    )
   }
 
   /**
@@ -976,6 +1010,13 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       // rewritten after the fact: remount the newest page instead of keeping
       // entries that no longer belong here.
       if (page.total < this.streamTrace.parts.length) {
+        await this.remountNewestStreamParts(generation)
+        return
+      }
+      // A change read is the delta since the last cursor, never a window: it
+      // carries what the log touched, not the newest page of the turn, so it may
+      // only be merged onto a fold that already holds one.
+      if (changeReadMount({ foldPartCount: this.streamTrace.parts.length }) === 'reload') {
         await this.remountNewestStreamParts(generation)
         return
       }

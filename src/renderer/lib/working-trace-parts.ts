@@ -243,6 +243,58 @@ export function shouldMountWorkingTrace(turnPartsLength: number, traceIsLive: bo
 }
 
 /**
+ * Whether a live turn's trace may render the durable fold.
+ *
+ * The fold is a thread-wide log scoped to the newest turn-opening prompt, and a
+ * trace header states that fold's own totals: its step count, its span, whether
+ * it compacted. A body assembled without it therefore cannot match its own
+ * header, and that is the shape of the defect this rule exists to prevent: a run
+ * reporting ninety-two steps over the three rows a stale message mirror still
+ * carried.
+ *
+ * Two things can make the fold the wrong list to draw:
+ *
+ * - It belongs to an earlier turn than the one being assembled. Its entries
+ *   would render under a prompt that postdates them.
+ * - A prompt was delivered whose turn has not opened in the mirror yet, and the
+ *   fold's boundary is still behind that prompt   the same disagreement, one
+ *   poll apart. Once the boundary reaches the prompt, the fold is that prompt's
+ *   own work and is exactly what the header is counting.
+ */
+export function foldFeedsLiveTurn(input: {
+  /** True while a delivered prompt has no assistant row in the mirror yet. */
+  pendingLiveTurn: boolean
+  /** True when the fold's boundary sits at or after this turn's own prompt. */
+  foldBelongsToTurn: boolean
+  /** The boundary the fold was read against, when a read stated one. */
+  foldBoundaryTs: number | null
+  /** Creation time of the prompt that opened the turn being assembled. */
+  promptCreatedAt: number | undefined
+}): boolean {
+  if (!input.foldBelongsToTurn) return false
+  if (!input.pendingLiveTurn) return true
+  if (input.foldBoundaryTs === null) return false
+  if (input.promptCreatedAt === undefined) return true
+  return input.foldBoundaryTs >= input.promptCreatedAt
+}
+
+/**
+ * How the live poll's change read may reach the mounted fold.
+ *
+ * A poll asks the log what it touched since its cursor, so the answer is a delta
+ * and never a window: it holds the entries that moved, not the turn. Merged onto
+ * a fold that already holds its page, that is exactly right. Merged onto a fold
+ * that holds nothing   a boundary the fold was reset for, a cache the thread was
+ * away long enough to lose   it mounts whatever three entries happened to move
+ * since the previous poll as if they were the whole trace, under a header whose
+ * totals come from the full read: three rows stating ninety-two steps. The page
+ * read is what says how big the turn is, so an empty fold takes that instead.
+ */
+export function changeReadMount(option: { foldPartCount: number }): 'merge' | 'reload' {
+  return option.foldPartCount === 0 ? 'reload' : 'merge'
+}
+
+/**
  * Fold one sub-agent lifecycle snapshot onto the previous one. A worker streams
  * partial activity (it starts before its model is known, its description is
  * refined, its output arrives at the end), so every later snapshot only fills
