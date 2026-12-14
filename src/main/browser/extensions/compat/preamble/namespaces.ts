@@ -25,6 +25,7 @@ import {
   ensureNamespace,
   makeEvent,
   noop,
+  overrideNamespace,
   state
 } from './context.ts'
 
@@ -39,14 +40,24 @@ interface PreambleRuntime {
   getManifest: () => Record<string, unknown> | undefined
 }
 
-// `chrome.permissions` is absent from this runtime entirely, and a password
-// manager cannot enable its own optional capability without it: Bitwarden asks
-// `chrome.permissions.request({permissions:['nativeMessaging']})` before it will
-// save "Unlock with biometrics", and a stub that always answers `false` is
-// exactly why the toggle never stuck. The declared manifest is the source of
-// truth: a permission the extension already declares   required or optional   is
-// one the app has, so a request for it is granted. `nativeMessaging` is a real
-// capability here now (see the native messaging section below), not a stub.
+// `chrome.permissions` was absent from this runtime when this module was written
+// and is present now (measured on Electron 45.7.0): the namespace carries
+// `contains`, `request`, `remove`, `getAll` and the host-access members.
+// Its own answers are what a password manager reads to decide whether it may talk
+// to its desktop app at all, and for this app they are wrong in the one direction
+// that matters: Bitwarden declares `nativeMessaging` as an **optional** permission,
+// so the runtime's `contains` answers `false` (`measured, .cio/tmp/nm-probe2`) and
+// its `request` can never grant it ("This function must be called during a user
+// gesture", and there is no prompt behind it). Bitwarden asks that one question
+// before every biometric call and settles on `NativeMessagingPermissionMissing`
+// when the answer is no, so "Unlock with biometrics" was unavailable and a locked
+// vault never asked for Touch ID   while the native port itself worked fine.
+//
+// So this namespace is installed with `overrideNamespace`, not `ensureNamespace`:
+// the declared manifest is the source of truth. A permission the extension declares
+//   required or optional   is one the app has, and a request for it is granted.
+// `nativeMessaging` is a real capability here (see the native messaging section
+// below), not a stub, and the host's own `allowed_origins` stays the gate.
 export function declaredPermissionNames(): Set<string> {
   const names = new Set<string>()
   try {
@@ -149,7 +160,8 @@ export function installNamespaces(): void {
     },
     ['onClicked', 'onClosed', 'onButtonClicked', 'onPermissionLevelChanged']
   )
-  ensureNamespace(
+  // Overridden, not filled in: see the comment above `declaredPermissionNames`.
+  overrideNamespace(
     'permissions',
     {
       contains: (details: unknown, callback: unknown) =>

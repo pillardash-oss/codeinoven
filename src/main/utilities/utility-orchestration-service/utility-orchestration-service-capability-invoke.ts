@@ -19,6 +19,7 @@ import {
 } from '../../../lib/utility-ids'
 import { FOLLOW_UP_OPERATIONS } from '../../../lib/follow-up'
 import { processDirectToolsForQuery } from '../../../lib/gateway-tools'
+import { gatewayToolsForQuery } from '../../../lib/gateway-tool-discovery'
 import { browserSearchEntry, matchesBrowserSearchIntent } from '../../../lib/browser-discovery'
 import type { ThreadSearchOptions } from '../../database/repositories/thread-repo'
 import {
@@ -398,12 +399,23 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
     // are intentionally left for the calling agent to evaluate against the
     // user's task; only an empty eligible set is an unambiguous absence verdict.
     const directTools = processDirectToolsForQuery(query ?? '')
+    // App-owned gateway tools are not utilities, so they never appear in the
+    // ranked list above: a query that names one is answered from the turn's own
+    // grants. Without this, a search for a tool the harness does not register
+    // natively (a pawn agent on pi) came back full of unrelated utilities with
+    // `notFound: false` and no mention of the tool, and the model concluded it
+    // did not exist.
+    const appTools = gatewayToolsForQuery(query ?? '', state.grantedTools)
     // A page question always names the in-app browser, even when the lexical
     // ranking would answer with something else: a model that could not find it
     // once opened its own chromium and a second dev server instead.
     const browserEntry = query && matchesBrowserSearchIntent(query) ? browserSearchEntry() : null
     // A process question is never "not found": the app owns those tools itself.
-    const notFound = ranked.length === 0 && directTools.length === 0 && browserEntry === null
+    const notFound =
+      ranked.length === 0 &&
+      directTools.length === 0 &&
+      appTools.length === 0 &&
+      browserEntry === null
     const matchType = notFound ? 'none' : fallback ? 'candidates' : 'direct'
     state.searched = true
     await this.host.units['orchestration'].audit(state, 'utility.searched', {
@@ -411,15 +423,20 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
       fallback,
       notFound,
       matchType,
-      resultIds: [...utilities.map(({ id }) => id), ...directTools.map(({ id }) => id)]
+      resultIds: [
+        ...utilities.map(({ id }) => id),
+        ...directTools.map(({ id }) => id),
+        ...appTools.map(({ id }) => id)
+      ]
     })
     return {
       utilities,
       ...(directTools.length > 0 ? { directTools } : {}),
+      ...(appTools.length > 0 ? { appTools } : {}),
       ...(browserEntry
         ? { browser: { ...browserEntry, active: state.activated.has(browserEntry.id) } }
         : {}),
-      fallback: directTools.length > 0 ? false : fallback,
+      fallback: directTools.length > 0 || appTools.length > 0 ? false : fallback,
       notFound,
       matchType,
       ...(fallback
