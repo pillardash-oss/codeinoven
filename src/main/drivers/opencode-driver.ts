@@ -36,6 +36,10 @@ import { buildProcessEnvironmentAsync } from './cli-environment'
 import { prependHistoryRecap } from './history-recap-prompt'
 import type { IsolatedSessionDriver, IsolatedSessionHandle } from './isolated-session'
 import { BaseUrlProviderService } from '../providers/base-url-provider-service'
+import {
+  clearLiveProviderModelCache,
+  overlayLiveProviderModels
+} from '../providers/live-provider-models'
 import { opencodeNativeProviderIds } from '../agents/native-provider-config-service'
 import { SecretsService } from '../secrets/secrets-service'
 import { buildTitlePrompt, HEARTBEAT_PROMPT, sanitizeGeneratedTitle } from '../chat/title-generator'
@@ -789,6 +793,10 @@ export class OpenCodeDriver implements HarnessDriver, IsolatedSessionDriver {
     }
   }
 
+  async refreshModelCatalog(): Promise<void> {
+    clearLiveProviderModelCache()
+  }
+
   async listProviders(projectPath: string): Promise<ProviderCatalog[]> {
     const connected = await this.connectedProviderIds()
     if (connected !== null && connected.size === 0) return []
@@ -813,9 +821,12 @@ export class OpenCodeDriver implements HarnessDriver, IsolatedSessionDriver {
       provider['models'] = models
       rawProviders.set(providerId, provider)
     }
-    const catalogs = [...rawProviders.values()]
-      .map((provider) => mapOpenCodeProvider(provider))
-      .filter((provider): provider is ProviderCatalog => provider !== null)
+    const catalogs = await overlayLiveProviderModels(
+      [...rawProviders.values()]
+        .map((provider) => mapOpenCodeProvider(provider))
+        .filter((provider): provider is ProviderCatalog => provider !== null),
+      async () => undefined
+    )
     if (!this.baseUrlProviders) return this.filterConnectedCatalogs(catalogs, connected)
     const customProviders = await this.baseUrlProviders.listEnabled(this.id)
     const customIds = new Set(customProviders.map((provider) => provider.id))

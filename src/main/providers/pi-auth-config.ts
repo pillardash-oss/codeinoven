@@ -71,6 +71,13 @@ export class PiAuthConfigService {
     return new Set(Object.keys(await this.readAll()))
   }
 
+  /** Stored API key for a provider, when its credential is an api-key entry. */
+  async apiKey(providerId: string): Promise<string | undefined> {
+    const entry = (await this.readAll())[providerId]
+    if (!entry || entry.type === 'oauth') return undefined
+    return typeof entry.key === 'string' && entry.key.trim().length > 0 ? entry.key : undefined
+  }
+
   /** Whether `providerId` holds a usable api-key or OAuth credential. */
   async hasCredential(providerId: string): Promise<boolean> {
     const entry = (await this.readAll())[providerId]
