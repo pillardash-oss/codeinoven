@@ -5,7 +5,7 @@ import { join } from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChildProcess } from 'child_process'
 import { StorageEngine } from '../../../src/main/storage/storage-engine'
-import type { AgentPart, ThreadSettings } from '../../../src/lib/types'
+import type { AgentEvent, AgentPart, ThreadSettings } from '../../../src/lib/types'
 import {
   AntigravityDriver,
   mapAntigravityUsage,
@@ -583,6 +583,122 @@ describe.skipIf(process.platform === 'win32')('AntigravityDriver', () => {
       setAntigravityBrainRootForTests(undefined)
     }
   })
+
+  it('maps an ask_question brain step to a question card and resumes with the user answer', async () => {
+    let driver: AntigravityDriver | undefined
+    try {
+      const brainRoot = await mkdtemp(join(tmpdir(), 'codeinoven-antigravity-question-'))
+      roots.push(brainRoot)
+      setAntigravityBrainRootForTests(brainRoot)
+      const conversationId = 'conv-question'
+      const turnChildren: FakeChild[] = []
+      spawnMock.mockImplementation((_command: string, args: string[]) => {
+        const child = new FakeChild()
+        if (args.includes('-p')) turnChildren.push(child)
+        if (args.includes('models')) {
+          queueMicrotask(() => {
+            child.stdout.emit('data', Buffer.from('claude-sonnet-4-6\n'))
+            child.emit('exit', 0, null)
+          })
+        }
+        return child as unknown as ChildProcess
+      })
+
+      driver = new AntigravityDriver(await storage())
+      const events: AgentEvent[] = []
+      driver.onEvent((event) => events.push(event))
+      const sessionId = await driver.createSession('/project', 'Antigravity question')
+      const settings: ThreadSettings = {
+        harnessId: 'antigravity',
+        providerId: 'google',
+        modelId: 'claude-sonnet-4-6',
+        thinkingLevel: 'high',
+        permissionLevel: 'auto_review'
+      }
+      await driver.sendPrompt('/project', {
+        sessionId,
+        text: 'Interview me',
+        attachments: [],
+        settings
+      })
+      expect(turnChildren).toHaveLength(1)
+      const first = turnChildren[0] as FakeChild
+      first.stdout.emit(
+        'data',
+        Buffer.from(JSON.stringify({ event: 'init', conversation_id: conversationId }) + '\n')
+      )
+
+      const logDir = join(brainRoot, conversationId, '.system_generated', 'logs')
+      const { mkdir, writeFile } = await import('fs/promises')
+      await mkdir(logDir, { recursive: true })
+      const questions = [
+        {
+          is_multi_select: false,
+          question: "How should Osai's Corner feel at first glance?",
+          options: ['(Recommended) Sharp & technical', 'Warm & conversational']
+        },
+        {
+          is_multi_select: true,
+          question: 'Where does this logo need to work hardest?',
+          options: ['YouTube avatar', 'Social profiles']
+        }
+      ]
+      await writeFile(
+        join(logDir, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          step_index: 33,
+          thinking: 'Interview first.',
+          tool_calls: [{ name: 'ask_question', args: { questions: JSON.stringify(questions) } }]
+        }) + '\n'
+      )
+
+      await vi.waitFor(
+        () => {
+          expect(events.some((event) => event.type === 'question.asked')).toBe(true)
+        },
+        { timeout: 5000 }
+      )
+      const asked = events.find((event) => event.type === 'question.asked')
+      if (!asked || asked.type !== 'question.asked') throw new Error('question event missing')
+      expect(asked.questions).toHaveLength(2)
+      expect(asked.questions[0]).toMatchObject({
+        prompt: "How should Osai's Corner feel at first glance?",
+        options: ['(Recommended) Sharp & technical', 'Warm & conversational']
+      })
+      expect(asked.questions[0]?.multiple).toBeUndefined()
+      expect(asked.questions[1]?.multiple).toBe(true)
+      expect(
+        events.some(
+          (event) =>
+            event.type === 'message.part.updated' &&
+            event.part.type === 'tool' &&
+            event.part.tool === 'ask_question'
+        )
+      ).toBe(true)
+      expect(first.killed).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(events.some((event) => event.type === 'session.idle')).toBe(false)
+
+      await driver.replyToQuestion('/project', sessionId, asked.requestId, [
+        ['Warm & conversational'],
+        ['YouTube avatar', 'Social profiles']
+      ])
+      expect(turnChildren).toHaveLength(2)
+      const turnCall = spawnMock.mock.calls
+        .filter(([, args]) => Array.isArray(args) && args.includes('-p'))
+        .at(-1)
+      const args = turnCall?.[1] as string[]
+      expect(args[args.indexOf('--conversation') + 1]).toBe(conversationId)
+      const prompt = args[args.indexOf('-p') + 1]
+      expect(prompt).toContain('The user answered Antigravity')
+      expect(prompt).toContain('1. Warm & conversational')
+      expect(prompt).toContain('2. YouTube avatar, Social profiles')
+    } finally {
+      driver?.dispose()
+      setAntigravityBrainRootForTests(undefined)
+    }
+  })
 })
 
 describe('Antigravity brain trace parser', () => {
@@ -595,6 +711,26 @@ describe('Antigravity brain trace parser', () => {
     expect(parseBrainTraceLine(line)).toEqual({
       stepIndex: 3,
       thinking: '**Reading the schema**\n\nThe plan requires care.'
+    })
+  })
+
+  it('extracts ask_question tool calls even without thinking text', () => {
+    const line = JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      step_index: 4,
+      tool_calls: [
+        {
+          name: 'ask_question',
+          args: { questions: '[{"question":"Pick one","options":["A","B"]}]' }
+        }
+      ]
+    })
+    expect(parseBrainTraceLine(line)).toEqual({
+      stepIndex: 4,
+      question: {
+        tool: 'ask_question',
+        input: { questions: '[{"question":"Pick one","options":["A","B"]}]' }
+      }
     })
   })
 

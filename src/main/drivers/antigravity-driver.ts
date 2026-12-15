@@ -14,6 +14,7 @@ import type {
 } from '../../lib/types'
 import { buildProcessEnvironmentAsync } from './cli-environment'
 import { isUnrestrictedLevel } from '../../lib/permission-level'
+import { normalizeAgentQuestions } from '../../lib/agent-interactions'
 import { toolActionLabel } from '../../lib/tool-action-label'
 import { attachmentReferences } from './attachment-reference'
 import { antigravityModelSlugs } from './antigravity-model-output'
@@ -25,13 +26,14 @@ import type {
   TitleModelCandidate
 } from './persistent-cli-driver'
 import { PersistentCliDriver } from './persistent-cli-driver'
-import type {
-  GenerateTitleOptions,
-  HarnessCapabilities,
-  PreparedUtilityRuntime,
-  SendPromptOptions,
-  UtilityRuntimeOverlay,
-  UtilityRuntimePreparationRequest
+import {
+  QuestionRequestGoneError,
+  type GenerateTitleOptions,
+  type HarnessCapabilities,
+  type PreparedUtilityRuntime,
+  type SendPromptOptions,
+  type UtilityRuntimeOverlay,
+  type UtilityRuntimePreparationRequest
 } from './driver.interface'
 import {
   ANTIGRAVITY_MCP_CONFIG_PATH,
@@ -449,6 +451,12 @@ interface AntigravityTurnState {
   timelineAnchor: number
   /** Cumulative reported step durations, advancing in agy's step order. */
   elapsedMs: number
+  /** Question-step calls already promoted from the brain transcript. */
+  promotedQuestions: Set<number>
+  /** Interaction request ids promoted from the brain transcript. */
+  questionRequestIds: Set<string>
+  /** Set when the driver deliberately stops agy at a question boundary. */
+  expectsProcessStop: boolean
 }
 
 function antigravityMessage(state: AntigravityTurnState): AgentMessage {
@@ -515,6 +523,26 @@ function textPart(state: AntigravityTurnState): Extract<AgentPart, { type: 'text
  * Returns the part only when the merge changed something, so replays of
  * already-applied brain entries emit nothing.
  */
+function brainQuestionPart(
+  state: AntigravityTurnState,
+  stepIndex: number,
+  tool: string,
+  input: Record<string, unknown>
+): Extract<AgentPart, { type: 'tool' }> {
+  const callId = `${state.messageId}:tool:${stepIndex}`
+  return {
+    type: 'tool',
+    id: callId,
+    messageID: state.messageId,
+    callID: callId,
+    tool,
+    actionLabel: toolActionLabel({ tool, input }) ?? 'Asked a question',
+    // The headless CLI auto-answers its own ask_question, so the question card
+    // carries the interaction; this trace row settles as soon as it is shown.
+    state: { status: 'completed', input }
+  }
+}
+
 function mergeBrainThinking(
   state: AntigravityTurnState,
   stepIndex: number,
@@ -828,6 +856,8 @@ export class AntigravityDriver extends PersistentCliDriver {
   }
 
   private turnStates = new Map<string, AntigravityTurnState>()
+  private continuationOptions = new Map<string, SendPromptOptions>()
+  private hiddenContinuationSessions = new Set<string>()
   /**
    * The last error agy reported per conversation. agy's `result` reports the
    * conversation's last recorded error rather than the run's own outcome, so
@@ -1101,9 +1131,17 @@ export class AntigravityDriver extends PersistentCliDriver {
       resultError: undefined,
       resultSeen: false,
       timelineAnchor: 0,
-      elapsedMs: 0
+      elapsedMs: 0,
+      promotedQuestions: new Set(),
+      questionRequestIds: new Set(),
+      expectsProcessStop: false
     }
     this.turnStates.set(session.id, turnState)
+    this.continuationOptions.set(session.id, {
+      ...options,
+      settings: { ...options.settings },
+      attachments: [...options.attachments]
+    })
     // agy persists the per-step thinking text to its brain transcript, which
     // the headless stream omits. Tail that transcript for the duration of the
     // turn so the working trace shows live thinking text. The conversation id
@@ -1143,7 +1181,9 @@ export class AntigravityDriver extends PersistentCliDriver {
       onProcessExit: () => {
         // Keep tailing briefly so thinking agy flushes at exit is captured.
         this.scheduleBrainTraceWatcherStop(session.id)
-      }
+      },
+      suppressIdle: () => turnState.questionRequestIds.size > 0,
+      isExpectedExit: () => turnState.expectsProcessStop
     }
   }
 
@@ -1255,17 +1295,58 @@ export class AntigravityDriver extends PersistentCliDriver {
         // as a phantom thinking card in the current message.
         const floor = watcher.turnState.firstStepIndex
         if (floor !== undefined && parsed.stepIndex < floor) continue
+        const parts: AgentPart[] = []
+        const events: SessionAgentEvent[] = []
         // A later brain entry for the same step is an agy-side revision; the
         // merge helper dedupes identical text and re-emits revised text.
-        const part = mergeBrainThinking(watcher.turnState, parsed.stepIndex, parsed.thinking)
-        if (!part) continue
+        if (parsed.thinking !== undefined) {
+          const part = mergeBrainThinking(watcher.turnState, parsed.stepIndex, parsed.thinking)
+          if (part) parts.push(part)
+        }
+        let questionRequestId: string | undefined
+        const question = parsed.question
+        if (question && !watcher.turnState.promotedQuestions.has(parsed.stepIndex)) {
+          watcher.turnState.promotedQuestions.add(parsed.stepIndex)
+          const part = brainQuestionPart(
+            watcher.turnState,
+            parsed.stepIndex,
+            question.tool,
+            question.input
+          )
+          questionRequestId = part.callID
+          watcher.turnState.questionRequestIds.add(questionRequestId)
+          parts.push(part)
+          events.push({
+            type: 'question.asked',
+            sessionId,
+            requestId: questionRequestId,
+            questions: normalizeAgentQuestions(question.input),
+            tool: { messageID: watcher.turnState.messageId, callID: part.callID }
+          })
+        }
+        if (parts.length === 0 && events.length === 0) continue
+        const partEvents: SessionAgentEvent[] = parts.map((part) => ({
+          type: 'message.part.updated',
+          sessionId,
+          part
+        }))
         this.applyParseResult(
           {
             messages: [antigravityMessage(watcher.turnState)],
-            events: [{ type: 'message.part.updated', sessionId, part }]
+            events: [...partEvents, ...events]
           },
           watcher.session
         )
+        if (questionRequestId) {
+          // agy's headless ask_question executor resolves itself with empty
+          // answers after a few seconds. Stop right here and resume from the
+          // user's actual answer instead of letting the empty auto-answer turn
+          // become the model's context.
+          watcher.turnState.expectsProcessStop = true
+          this.stopActiveProcess(sessionId)
+          this.stopBrainTraceWatcher(sessionId)
+          return
+        }
       }
     } catch (error) {
       // The transcript appears when agy first persists the run and may be
@@ -1274,12 +1355,101 @@ export class AntigravityDriver extends PersistentCliDriver {
     }
   }
 
+  /**
+   * Resume a question-blocked Antigravity turn with the user's answers. agy's
+   * headless `ask_question` executor never blocks; it auto-resolves with empty
+   * answers, so the driver stops the turn at the question boundary and restarts
+   * it with the user's answers woven into a continuation prompt.
+   */
+  override async replyToQuestion(
+    projectPath: string,
+    sessionId: string,
+    requestId: string,
+    answers: string[][]
+  ): Promise<void> {
+    const options = this.continuationOptions.get(sessionId)
+    if (!options) throw new QuestionRequestGoneError(sessionId, requestId, this.name)
+    const formatted = answers
+      .map((values, index) => `${index + 1}. ${values.join(', ')}`)
+      .join('\n')
+    await this.continueAfterQuestion(
+      projectPath,
+      sessionId,
+      `The user answered Antigravity's earlier ask_question prompt through CodeInOven:\n${formatted}\nContinue from these answers without asking the same question again.`
+    )
+  }
+
+  override async rejectQuestion(
+    projectPath: string,
+    sessionId: string,
+    requestId: string
+  ): Promise<void> {
+    const options = this.continuationOptions.get(sessionId)
+    if (!options) throw new QuestionRequestGoneError(sessionId, requestId, this.name)
+    await this.continueAfterQuestion(
+      projectPath,
+      sessionId,
+      "The user dismissed Antigravity's earlier ask_question prompt. Continue without that answer, or explain why the task cannot continue."
+    )
+  }
+
+  private async continueAfterQuestion(
+    projectPath: string,
+    sessionId: string,
+    text: string
+  ): Promise<void> {
+    const options = this.continuationOptions.get(sessionId)
+    if (!options) return
+    // Consume first so a double resolution (answer racing dismiss) never
+    // dispatches two continuation turns.
+    this.continuationOptions.delete(sessionId)
+    const continuationText = [
+      'Continue this CodeInOven-managed task without relying on Antigravity session memory.',
+      `Active task context:\n${options.text}`,
+      `New interaction result:\n${text}`
+    ].join('\n\n')
+    this.hiddenContinuationSessions.add(sessionId)
+    try {
+      await this.settleActiveProcess(sessionId)
+      const previousState = this.turnStates.get(sessionId)
+      if (previousState?.expectsProcessStop) this.turnStates.delete(sessionId)
+      await this.sendPrompt(projectPath, {
+        ...options,
+        sessionId,
+        text: continuationText,
+        attachments: [...options.attachments]
+      })
+    } finally {
+      this.hiddenContinuationSessions.delete(sessionId)
+    }
+  }
+
+  protected override appendUserMessage(
+    session: PersistentCliSession,
+    options: Pick<SendPromptOptions, 'text' | 'attachments' | 'userMessageId'>
+  ): void {
+    super.appendUserMessage(session, options)
+    if (!this.hiddenContinuationSessions.has(session.id)) return
+    const message = session.messages.findLast((candidate) => candidate.role === 'user')
+    if (message) message.visibility = 'hidden'
+  }
+
+  override async deleteSession(projectPath: string, sessionId: string): Promise<void> {
+    this.stopBrainTraceWatcher(sessionId)
+    this.continuationOptions.delete(sessionId)
+    this.hiddenContinuationSessions.delete(sessionId)
+    this.turnStates.delete(sessionId)
+    await super.deleteSession(projectPath, sessionId)
+  }
+
   dispose(): void {
     for (const sessionId of [...this.brainTraceWatchers.keys()]) {
       this.stopBrainTraceWatcher(sessionId)
     }
     this.brainTraceWatchers.clear()
     this.turnStates.clear()
+    this.continuationOptions.clear()
+    this.hiddenContinuationSessions.clear()
     this.conversationErrors.clear()
     this.modelVariants.clear()
     super.dispose()
