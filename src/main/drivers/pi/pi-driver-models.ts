@@ -29,6 +29,7 @@ import { PiRpcClient } from '../pi-rpc-client'
 import { piCustomProvidersExtension } from '../pi-providers-extension'
 import type { TitleModelCandidate } from '../persistent-cli-driver'
 import { piModelStoreSignature } from './pi-model-store'
+import { clearLiveProviderModelCache, overlayLiveProviderModels } from './pi-live-models'
 import { numberValue, record, stringValue } from './pi-values'
 
 /** A drive-letter or UNC path, which only Windows can address. */
@@ -168,10 +169,13 @@ export class PiModelCatalog {
         harnessId: 'pi',
         models
       }))
-      return this.filterConnectedCatalogs(
-        catalogs.length > 0 ? catalogs : structuredClone(PI_FALLBACK_CATALOG),
-        connected
+      if (catalogs.length === 0) {
+        return this.filterConnectedCatalogs(structuredClone(PI_FALLBACK_CATALOG), connected)
+      }
+      const liveCatalogs = await overlayLiveProviderModels(catalogs, (providerId) =>
+        this.host.authConfig.apiKey(providerId)
       )
+      return this.filterConnectedCatalogs(liveCatalogs, connected)
     } catch (error) {
       Logger.dev('Pi provider discovery failed, using fallback catalog', error)
       return this.filterConnectedCatalogs(structuredClone(PI_FALLBACK_CATALOG), connected)
@@ -286,6 +290,7 @@ export class PiModelCatalog {
    * still gets whatever the store holds.
    */
   async refreshModelCatalog(): Promise<void> {
+    clearLiveProviderModelCache()
     await runHarnessCommand('pi', ['update', '--models'], {
       env: await buildProcessEnvironmentAsync({
         ...process.env,
