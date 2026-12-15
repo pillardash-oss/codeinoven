@@ -627,8 +627,13 @@ export function mapAntigravityRecord(
       upsertPart(state, textPart(state))
     }
     state.resultSeen = true
-    state.resultError = rawError
-    let error = rawError
+    // Stopping the process on purpose at a question or steering boundary makes
+    // agy flush a result with an `interrupted` error. That stop is ours, not a
+    // failed turn, so it must not surface as an Agent output error or be
+    // remembered as the conversation's last error.
+    const deliberateStop = state.expectsProcessStop
+    state.resultError = deliberateStop ? undefined : rawError
+    let error = deliberateStop ? undefined : rawError
     // agy's `result` carries the conversation's last recorded error, not this
     // run's outcome. A run that produced its response has not failed, so an
     // error that merely repeats the previous turn's verdict is an echo of it
@@ -1313,7 +1318,9 @@ export class AntigravityDriver extends PersistentCliDriver {
             question.tool,
             question.input
           )
-          questionRequestId = part.callID
+          // Question request ids travel through renderer IPC, which accepts
+          // only [A-Za-z0-9._-]; the message-scoped tool call id carries colons.
+          questionRequestId = part.callID.replace(/[^a-zA-Z0-9._-]/gu, '-')
           watcher.turnState.questionRequestIds.add(questionRequestId)
           parts.push(part)
           events.push({

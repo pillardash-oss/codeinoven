@@ -623,6 +623,22 @@ describe.skipIf(process.platform === 'win32')('AntigravityDriver', () => {
       })
       expect(turnChildren).toHaveLength(1)
       const first = turnChildren[0] as FakeChild
+      // agy flushes an `interrupted` result when the driver kills it at the
+      // question boundary. Reproduce that flush so the driver must suppress it.
+      const exitFirst = first.kill.bind(first)
+      first.kill = () => {
+        first.stdout.emit(
+          'data',
+          Buffer.from(
+            JSON.stringify({
+              event: 'result',
+              conversation_id: conversationId,
+              result: { status: 'ERROR', error: 'interrupted' }
+            }) + '\n'
+          )
+        )
+        return exitFirst()
+      }
       first.stdout.emit(
         'data',
         Buffer.from(JSON.stringify({ event: 'init', conversation_id: conversationId }) + '\n')
@@ -661,6 +677,7 @@ describe.skipIf(process.platform === 'win32')('AntigravityDriver', () => {
       )
       const asked = events.find((event) => event.type === 'question.asked')
       if (!asked || asked.type !== 'question.asked') throw new Error('question event missing')
+      expect(asked.requestId).toMatch(/^[a-zA-Z0-9._-]+$/u)
       expect(asked.questions).toHaveLength(2)
       expect(asked.questions[0]).toMatchObject({
         prompt: "How should Osai's Corner feel at first glance?",
@@ -679,6 +696,10 @@ describe.skipIf(process.platform === 'win32')('AntigravityDriver', () => {
       expect(first.killed).toBe(true)
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(events.some((event) => event.type === 'session.idle')).toBe(false)
+      expect(events.some((event) => event.type === 'session.error')).toBe(false)
+      expect(
+        events.some((event) => event.type === 'message.completed' && event.error !== undefined)
+      ).toBe(false)
 
       await driver.replyToQuestion('/project', sessionId, asked.requestId, [
         ['Warm & conversational'],
