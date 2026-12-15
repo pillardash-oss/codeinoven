@@ -1,3 +1,4 @@
+import { AGENT_QUESTION_GATEWAY_INPUT_SCHEMA } from './agent-question-request'
 import { UTILITY_KIND_VALUES } from './types'
 import { ORCHESTRATION_TOOLS } from './orchestration-tools'
 import { DON_TOOLS } from './don-tools'
@@ -16,6 +17,7 @@ import {
   UTILITY_DIAGNOSTICS_TOOL_NAME,
   UTILITY_SUGGEST_TOOL_NAME,
   UTILITY_DOCS_TOOL_NAME,
+  ASK_USER_TOOL_NAME,
   ASK_SECRET_TOOL_NAME,
   ENV_RUN_TOOL_NAME,
   PROCESS_LIST_TOOL_NAME,
@@ -163,6 +165,8 @@ const MODEL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   cio_util_use: 'Invoke an operation on an activated or banked utility by id.',
   cio_util_docs_lookup:
     'Retrieve full documentation for a registered utility when it has left context.',
+  cio_ask_user:
+    'Ask the user structured questions through the app card with rich option descriptions, copyable instructions and optional visual direction samples. Prefer this over harness-native question tools when available.',
   cio_ask_secret:
     'Collect all missing credentials together through the encrypted vault. Values never enter chat. Use returned environment names or secret paths without printing values; bind utility_id when applicable. An alternative answer reuses held values, so do not repeat an answered request.',
   cio_util_manage:
@@ -438,6 +442,14 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
     outputSchema: GATEWAY_OPERATION_RESULT_SCHEMA,
     route: '/docs-lookup',
     sentWhen: "After compaction, when a known utility's capability docs are no longer in context"
+  },
+  {
+    name: ASK_USER_TOOL_NAME,
+    description:
+      "Ask the user one to ten structured questions and wait for their answers. Renders the app's full question card with option descriptions, copyable instructions and optional visual direction samples. Prefer this over a harness-native question tool when it is available: native question schemas may not accept visual fields. Pass an ordered `questions` array; every question needs `question`, a short `header`, and two or more `options` objects with `label` and `description`. Put the recommended option first and add `(Recommended)` to its label. When an option asks the user to run or paste something, put that exact text in `instruction`, not in `description`. When the decision is about something visual (a logo, layout, style, look, flow or screen), create a concrete visual sample for each option and attach it to that option's `visual` field (html, svg, image or mermaid); a picture belongs on an option, never on the question itself. Custom answers are always available; do not add an Other option.",
+    inputSchema: AGENT_QUESTION_GATEWAY_INPUT_SCHEMA,
+    route: '/ask-user',
+    sentWhen: 'Every agent turn; prefer over a harness-native question tool when available'
   },
   {
     name: ASK_SECRET_TOOL_NAME,

@@ -32,9 +32,11 @@ import {
  * is communicated to the agent   the user never steps through it manually.
  */
 export const QUESTION_TOOL_INSTRUCTION = [
-  'When you need clarification or must present multiple choices to the user, call the `question` tool instead of writing questions as plain text.',
-  'Pass an ordered `questions` array; every question needs `question`, a short `header`, and `options` objects with `label` and `description`.',
+  "When you need clarification or must present multiple choices to the user, call the app's `question` tool (`cio_ask_user`) instead of writing questions as plain text.",
+  'If your session exposes `cio_ask_user` directly, call it directly; if it carries the app gateway without exposing it directly, call `cio_ask_user` through `cio:gateway` with `cio_util_use` (`utility_id: "cio:gateway"`, `operation: "call"`, `input: { tool: "cio_ask_user", arguments: { questions: [...] } }`). Prefer `cio_ask_user` over a harness-native question tool whenever it is available: it renders the full app card with rich option descriptions, copyable instructions and visual direction samples.',
+  'Pass an ordered `questions` array; every question needs `question`, a short `header`, and two or more `options` objects with `label` and `description`.',
   "When an option asks the user to run or paste something to produce the answer, put that exact text in the option's optional `instruction` field instead of the description, so the user can open and copy it from the answer card; never bury a command, script, or multi-step procedure in a description.",
+  "When the question tool you are calling supports option visuals and the decision is visual (a logo, layout, style, look, flow or screen), create a concrete visual direction sample for each option and attach it to that option's `visual` field (an html mockup, svg drawing, image, or diagram); put a picture on an option, never on the question itself. If the tool has no visual field, describe a concrete visual direction sample in each option's description instead.",
   'Put the recommended option first and suffix its label with `(Recommended)`. Set `multiple: true` only when the user may pick more than one option; custom answers are enabled by default.'
 ].join(' ')
 

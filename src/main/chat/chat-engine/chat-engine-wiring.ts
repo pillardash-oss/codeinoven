@@ -223,6 +223,12 @@ export function wireChatEngine(
     engine.state.utilityOrchestration.setSecretRequestExecutor((input, context) =>
       engine.requestUtilitySecrets(input, context)
     )
+    // The app-owned structured question tool is a gateway tool too: its call
+    // blocks on the full question card, so the engine supplies the pending-card
+    // machinery and settles the promise with the user's answers.
+    engine.state.utilityOrchestration.setAgentQuestionExecutor((questions, context) =>
+      engine.requestAgentQuestion(questions, context)
+    )
     // Pi keeps one process across turns, so its launch environment cannot carry
     // project ENV edited later: the extension asks for it at every agent run.
     engine.state.utilityOrchestration.setSessionEnvironmentExecutor((context) =>
