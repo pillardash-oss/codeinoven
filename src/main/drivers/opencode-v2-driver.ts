@@ -34,6 +34,10 @@ import { prependHistoryRecap } from './history-recap-prompt'
 import { readOpenCodeAccountUsage } from './opencode-account-usage'
 import { runHarnessCommand } from './harness-runtime'
 import { BaseUrlProviderService } from '../providers/base-url-provider-service'
+import {
+  clearLiveProviderModelCache,
+  overlayLiveProviderModels
+} from '../providers/live-provider-models'
 import { SecretsService } from '../secrets/secrets-service'
 import { buildTitlePrompt, HEARTBEAT_PROMPT, sanitizeGeneratedTitle } from '../chat/title-generator'
 import {
@@ -47,7 +51,10 @@ import {
   startOpenCodeV2Server,
   type OpenCodeV2ServerHandle
 } from '../opencode-v2/opencode-v2-server'
-import { discoverOpenCodeV2ProviderCatalogs } from '../opencode-v2/opencode-v2-discovery'
+import {
+  discoverOpenCodeV2ProviderCatalogs,
+  invalidateOpenCodeV2DiscoveryCache
+} from '../opencode-v2/opencode-v2-discovery'
 import { OPENCODE_COMMAND } from '../../lib/opencode-version'
 import { mapOpenCodeV2Commands, openCodeV2ModelVariants } from './opencode-v2/v2-catalog'
 import { OpenCodeV2BackgroundWork } from './opencode-v2/v2-background-work'
@@ -911,12 +918,20 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     ]
   }
 
+  async refreshModelCatalog(): Promise<void> {
+    clearLiveProviderModelCache()
+    invalidateOpenCodeV2DiscoveryCache()
+  }
+
   async listProviders(projectPath: string): Promise<ProviderCatalog[]> {
-    const catalogs = await discoverOpenCodeV2ProviderCatalogs({
-      command: this.command,
-      cwd: projectPath,
-      env: await this.buildEnv()
-    })
+    const catalogs = await overlayLiveProviderModels(
+      await discoverOpenCodeV2ProviderCatalogs({
+        command: this.command,
+        cwd: projectPath,
+        env: await this.buildEnv()
+      }),
+      async () => undefined
+    )
     if (!this.baseUrlProviders) return catalogs
     const custom = await this.baseUrlProviders.listEnabled(this.id)
     if (custom.length === 0) return catalogs

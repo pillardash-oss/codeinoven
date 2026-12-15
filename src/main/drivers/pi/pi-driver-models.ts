@@ -29,7 +29,10 @@ import { PiRpcClient } from '../pi-rpc-client'
 import { piCustomProvidersExtension } from '../pi-providers-extension'
 import type { TitleModelCandidate } from '../persistent-cli-driver'
 import { piModelStoreSignature } from './pi-model-store'
-import { clearLiveProviderModelCache, overlayLiveProviderModels } from './pi-live-models'
+import {
+  clearLiveProviderModelCache,
+  overlayLiveProviderModels
+} from '../../providers/live-provider-models'
 import { numberValue, record, stringValue } from './pi-values'
 
 /** A drive-letter or UNC path, which only Windows can address. */

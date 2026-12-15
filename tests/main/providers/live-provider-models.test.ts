@@ -4,7 +4,7 @@ import type { ProviderCatalog } from '../../../src/lib/types'
 import {
   clearLiveProviderModelCache,
   overlayLiveProviderModels
-} from '../../../src/main/drivers/pi/pi-live-models'
+} from '../../../src/main/providers/live-provider-models'
 
 function catalogWithDeepSeek(): ProviderCatalog {
   return {

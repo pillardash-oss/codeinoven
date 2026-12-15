@@ -1,6 +1,6 @@
-import type { ProviderCatalog, ProviderModel } from '../../../lib/types'
-import { PI_THINKING_PRESETS } from '../../../lib/pi-thinking-presets'
-import { numberValue, record, stringValue } from './pi-values'
+import type { ProviderCatalog, ProviderModel } from '../../lib/types'
+import { PI_THINKING_PRESETS } from '../../lib/pi-thinking-presets'
+import { numberValue, record, stringValue } from '../drivers/pi/pi-values'
 
 /**
  * Provider endpoints that publish a model list fresher than Pi's own catalog.
