@@ -44,6 +44,7 @@ import type {
   PawnToolContext,
   VideoCapabilityExecutor,
   ScopeToolExecutor,
+  AgentQuestionRequestContext,
   SecretRequestContext,
   McpSignInContext,
   UtilitySuggestionContext
@@ -571,6 +572,12 @@ export class ChatEngine {
     context: SecretRequestContext
   ): Promise<AgentSecretResolution> {
     return this.units['secrets'].requestUtilitySecrets(input, context)
+  }
+  async requestAgentQuestion(
+    questions: import('../../lib/types').AgentQuestion[],
+    context: AgentQuestionRequestContext
+  ): Promise<import('../../lib/agent-question-request').AgentQuestionGatewayResolution> {
+    return this.units['questions-ask'].requestAgentQuestion(questions, context)
   }
   async requestUtilitySuggestion(
     entry: AgentUtilitySuggestionEntry,

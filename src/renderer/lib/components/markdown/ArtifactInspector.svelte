@@ -728,6 +728,21 @@ ${appInteractiveElementRules()}`
     }
   })
 
+  /**
+   * Flush the inline picture to the drawing it actually holds.
+   *
+   * The measurement is always taken against the authored canvas, never the live
+   * (possibly already trimmed) attribute, so measuring again after a font or
+   * picture lands can grow the canvas back as well as shrink it. A measurement
+   * taken before that content settles used to leave the picture short of its own
+   * drawing until the viewer restored the authored canvas and flushed it again.
+   */
+  function fitInlineSvg(): void {
+    if (fill || kind !== 'svg') return
+    const svg = stageEl?.querySelector('svg')
+    if (svg instanceof SVGSVGElement) flushSvgViewBox(svg, svgSourceViewBox)
+  }
+
   // In the conversation the picture is flushed to its drawing. The message
   // column already owns the gutter, so a canvas an artifact padded inside its own
   // viewBox would read as a second inset, and the picture would sit narrower than
@@ -747,7 +762,11 @@ ${appInteractiveElementRules()}`
       if (svgSourceViewBox !== null) svg.setAttribute('viewBox', svgSourceViewBox)
       return
     }
-    flushSvgViewBox(svg)
+    flushSvgViewBox(svg, svgSourceViewBox)
+    // A first pass can run before the column has laid the picture out. Repeat on
+    // the next frame, once it has a box to measure.
+    const frame = requestAnimationFrame(() => fitInlineSvg())
+    return () => cancelAnimationFrame(frame)
   })
 
   /**
@@ -779,15 +798,32 @@ ${appInteractiveElementRules()}`
     const filling = fill
     if (!stage || mounted === 0) return
     void filling
+    let active = true
+    const settle = (): void => {
+      if (!active) return
+      // Fonts and pictures load after the first frame and widen the drawing; a
+      // resize or a move between homes changes the box it is measured in. Each
+      // one flushes the picture again against its authored canvas.
+      if (!filling) fitInlineSvg()
+      measureToken += 1
+    }
     // Deferred a tick rather than bumped here: reading the token to add one to it
     // inside this effect would make the effect depend on its own write, which
     // never settles.
-    void tick().then(() => (measureToken += 1))
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => (measureToken += 1))
-    observer.observe(stage)
-    for (const child of Array.from(stage.children)) observer.observe(child)
-    return () => observer.disconnect()
+    void tick().then(settle)
+    stage.addEventListener('load', settle, true)
+    void document.fonts?.ready.then(settle)
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(settle)
+      observer.observe(stage)
+      for (const child of Array.from(stage.children)) observer.observe(child)
+    }
+    return () => {
+      active = false
+      stage.removeEventListener('load', settle, true)
+      observer?.disconnect()
+    }
   })
 
   // A zoom or a pan moves every element the pins, the hover box and the open

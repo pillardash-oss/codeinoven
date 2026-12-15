@@ -1,4 +1,4 @@
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { Logger } from '../../system/logger'
 import {
   BRAINSTORM_CREATE_DOCUMENT_ANSWER,
@@ -11,9 +11,12 @@ import { InactiveQuestionTurnError, QuestionRequestGoneError } from '../../drive
 import type { HarnessDriver } from '../../drivers/driver.interface'
 import { utilitySuggestionResolution } from '../../../lib/utility-suggestion'
 import { mcpSignInResolution } from '../../../lib/mcp-sign-in'
+import type { AgentQuestionGatewayResolution } from '../../../lib/agent-question-request'
+import type { AgentQuestionRequestContext } from '../../utilities/utility-orchestration-service'
 import type {
   AgentEvent,
   AgentMessage,
+  AgentQuestion,
   AgentQuestionResolution,
   AgentSecretDraft,
   PendingAgentQuestionRequest,
@@ -26,6 +29,7 @@ import { DEFAULT_QUESTION_TIMEOUT_MS } from './chat-engine-constants'
 import { broadcastThreadMessagesChanged } from '../thread-events'
 import {
   assertQuestionIndex,
+  inactiveQuestionDecision,
   recommendedQuestionAnswer,
   isSecretQuestion,
   validateQuestionAnswers
@@ -35,6 +39,100 @@ import { ChatEngine } from '../chat-engine'
 /** ChatEngine questions-ask: one concern, moved verbatim from the composition root. */
 export class ChatEngineQuestionsAsk {
   constructor(private readonly host: ChatEngine) {}
+
+  /**
+   * Surface one app-owned `cio_ask_user` card and wait for the user's answers.
+   *
+   * The gateway tool call stays open while the card is on screen, so the tool
+   * result carries the user's real answers back to the model and the same turn
+   * continues. This is the rich question path for harnesses whose native
+   * question tool cannot carry option descriptions, instructions or visuals.
+   */
+  async requestAgentQuestion(
+    questions: AgentQuestion[],
+    context: AgentQuestionRequestContext
+  ): Promise<AgentQuestionGatewayResolution> {
+    const requestId = `cio-question-${randomUUID()}`
+    const pending = this.host.registerPendingQuestion(
+      context.harnessId,
+      context.projectId,
+      context.threadId,
+      context.projectPath,
+      {
+        requestId,
+        sessionId: context.sessionId,
+        questions
+      },
+      await this.host.units['questions'].pendingQuestionTimeoutMs()
+    )
+    const settled = new Promise<AgentQuestionGatewayResolution>((resolve) => {
+      pending.settleAgentQuestion = resolve
+    })
+    await this.host.threadManager.setStatus(
+      context.projectId,
+      context.threadId,
+      'awaiting_approval',
+      {
+        read: false
+      }
+    )
+    this.host.broadcast({
+      type: 'question.asked',
+      sessionId: context.sessionId,
+      requestId,
+      questions: pending.request.questions
+    })
+    const resolution = await settled
+    const driver = this.host.units['turns-dispatch'].driverForRuntime(
+      context.harnessId,
+      this.host.sessionRegistry.get(context.sessionId)?.accountId
+    )
+    if (
+      pending.resumeAgentQuestionAfterSettlement &&
+      driver &&
+      !this.questionAnswerCanReachLiveTurn(pending, driver)
+    ) {
+      await this.resumeAfterInactiveAgentQuestion(pending, resolution)
+    }
+    return resolution
+  }
+
+  /** Resume the thread when a gateway question card settles after its turn ended. */
+  private async resumeAfterInactiveAgentQuestion(
+    pending: PendingQuestionInfo,
+    resolution: AgentQuestionGatewayResolution
+  ): Promise<void> {
+    await this.host.units['turns-sessions'].awaitInactiveResumeIdleFinalization(pending)
+    await this.host.units['questions']
+      .settleUnresumableQuestionTurn(pending.request.sessionId)
+      .catch((error: unknown) => Logger.error('Gateway question turn settlement failed:', error))
+    const thread = await this.host.threadManager.getThread(
+      pending.request.projectId,
+      pending.request.threadId
+    )
+    if (!thread?.settings) {
+      throw new Error(`Thread settings are unavailable: ${pending.request.threadId}`)
+    }
+    const decision = inactiveQuestionDecision(
+      pending.request.questions,
+      resolution.status === 'dismissed' ? 'dismissed' : 'answered',
+      resolution.status === 'dismissed' ? undefined : resolution.answers
+    )
+    await this.host.sendPrompt(
+      pending.request.projectId,
+      pending.request.threadId,
+      thread.settings,
+      decision.prompt,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'internal',
+      resolution.status === 'answered' ? undefined : decision.presentation
+    )
+  }
 
   /** Answer a pending question from the agent. */
   async answerQuestion(
@@ -70,6 +168,26 @@ export class ChatEngineQuestionsAsk {
         safeAnswers,
         async () => {
           pending.settleMcpSignIn?.(mcpSignInResolution(safeAnswers))
+        }
+      )
+      return
+    }
+    // An app-owned `cio_ask_user` request has no harness dialog behind it: the
+    // tool call is waiting on the gateway promise, so the submitted answers
+    // settle it directly and the agent continues in the same turn.
+    if (pending.settleAgentQuestion) {
+      pending.resumeAgentQuestionAfterSettlement = true
+      await this.persistQuestionAnswer(pending, safeAnswers)
+      const answers = safeAnswers.map((values) => [...values])
+      await this.host.units['questions'].resolvePendingQuestion(
+        pending,
+        'answered',
+        safeAnswers,
+        async () => {
+          pending.settleAgentQuestion?.({
+            status: 'answered',
+            answers
+          } satisfies AgentQuestionGatewayResolution)
         }
       )
       return
@@ -270,6 +388,21 @@ export class ChatEngineQuestionsAsk {
         undefined,
         async () => {
           pending.settleSecret?.({ status: 'dismissed', secrets: [] })
+        }
+      )
+      return
+    }
+    if (pending.settleAgentQuestion) {
+      pending.resumeAgentQuestionAfterSettlement = true
+      await this.host.units['questions'].resolvePendingQuestion(
+        pending,
+        'dismissed',
+        undefined,
+        async () => {
+          pending.settleAgentQuestion?.({
+            status: 'dismissed',
+            answers: pending.request.questions.map(() => [])
+          } satisfies AgentQuestionGatewayResolution)
         }
       )
       return

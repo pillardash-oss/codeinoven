@@ -5,6 +5,7 @@ import type { HarnessDriver, StructuredOutputRequest } from '../../drivers/drive
 import type { AuxiliaryModelCandidate } from '../../drivers/driver.interface'
 import type { ResolvedImageEntry } from '../../providers/image-descriptor-provider'
 import type { AgentSecretResolution } from '../../utilities/agent-secret-service'
+import type { AgentQuestionGatewayResolution } from '../../../lib/agent-question-request'
 import type { UtilitySuggestionResolution } from '../../../lib/utility-suggestion'
 import type { AgentMcpSignInResolution } from '../../../lib/mcp-sign-in'
 import type {
@@ -413,6 +414,14 @@ export interface PendingQuestionInfo {
    * finally resumes the session (the worker roster a transfer hands over).
    */
   transferNote?: string
+  /**
+   * Set for an app-owned `cio_ask_user` request. The gateway tool call that
+   * asked is still open, so the user's answers settle it here instead of going
+   * through a harness.
+   */
+  settleAgentQuestion?: (resolution: AgentQuestionGatewayResolution) => void
+  /** The gateway question card was answered, dismissed, or timed out. */
+  resumeAgentQuestionAfterSettlement?: boolean
   /**
    * Set for an app-owned `cio_ask_secret` request. The gateway tool call that
    * asked is still open, so it settles here instead of being answered through a
