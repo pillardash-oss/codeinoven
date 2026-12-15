@@ -129,12 +129,21 @@ function isCanvasFill(
   return stroke === '' || stroke === 'none'
 }
 
-/** The authored canvas, read from the `viewBox` the artifact declared. */
-function canvasOf(svg: SVGSVGElement): SvgContentBox | null {
-  if (!svg.hasAttribute('viewBox')) return null
-  const box = svg.viewBox.baseVal
-  if (box.width <= 0 || box.height <= 0) return null
-  return { x: box.x, y: box.y, width: box.width, height: box.height }
+/** A numeric `viewBox` string (`minX minY width height`), when it is one. */
+export function parseSvgViewBox(value: string | null | undefined): SvgContentBox | null {
+  if (value === null || value === undefined) return null
+  const parts = value.trim().split(/[\s,]+/u)
+  if (parts.length !== 4) return null
+  const [x, y, width, height] = parts.map(Number)
+  if ([x, y, width, height].some((part) => !Number.isFinite(part))) return null
+  if (width <= 0 || height <= 0) return null
+  return { x, y, width, height }
+}
+
+/** The authored canvas: the explicit source when given, else the live attribute. */
+function canvasOf(svg: SVGSVGElement, authoredViewBox?: string | null): SvgContentBox | null {
+  if (authoredViewBox !== undefined) return parseSvgViewBox(authoredViewBox)
+  return parseSvgViewBox(svg.getAttribute('viewBox'))
 }
 
 /**
@@ -144,8 +153,11 @@ function canvasOf(svg: SVGSVGElement): SvgContentBox | null {
  * A `null` answer is the ordinary case for an artifact authored flush: there is
  * nothing to trim, and the picture keeps its own canvas.
  */
-export function svgContentBox(svg: SVGSVGElement): SvgContentBox | null {
-  const canvas = canvasOf(svg)
+export function svgContentBox(
+  svg: SVGSVGElement,
+  authoredViewBox?: string | null
+): SvgContentBox | null {
+  const canvas = canvasOf(svg, authoredViewBox)
   if (!canvas) return null
   const screen = svg.getScreenCTM()
   // An artifact that is not laid out (detached, or still hidden) has no box to
@@ -177,12 +189,14 @@ export function svgContentBox(svg: SVGSVGElement): SvgContentBox | null {
  * artifact's source, so the source the reader copies, and the picture the
  * expanded viewer shows, stay exactly what the artifact declared.
  */
-export function flushSvgViewBox(svg: SVGSVGElement): void {
-  const box = svgContentBox(svg)
-  if (!box) return
+export function flushSvgViewBox(svg: SVGSVGElement, authoredViewBox?: string | null): void {
+  const box = svgContentBox(svg, authoredViewBox)
   const round = (value: number) => Math.round(value * 100) / 100
-  svg.setAttribute(
-    'viewBox',
-    `${round(box.x)} ${round(box.y)} ${round(box.width)} ${round(box.height)}`
-  )
+  const next = box
+    ? `${round(box.x)} ${round(box.y)} ${round(box.width)} ${round(box.height)}`
+    : authoredViewBox
+  if (next === null || next === undefined) return
+  // Writing the authored canvas back when nothing needs trimming makes the pass
+  // idempotent: a re-measure never measures against the last trimmed viewBox.
+  if (svg.getAttribute('viewBox') !== next) svg.setAttribute('viewBox', next)
 }
