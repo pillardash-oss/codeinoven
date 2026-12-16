@@ -931,7 +931,8 @@ export class AntigravityDriver extends PersistentCliDriver {
     if (!sessionHome) return
     await linkAntigravityProfile(
       this.resolveRuntimePlaceholders(sessionHome, runtime),
-      this.antigravityHome()
+      this.antigravityHome(),
+      homedir()
     )
   }
 

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { copyFile, link, lstat, mkdir, readFile, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import type { McpUtilityConfig, ResolvedUtility } from '../../../lib/types/utility'
 import {
   UTILITY_ACTIVATE_TOOL_NAME,
@@ -174,29 +175,42 @@ async function linkInto(target: string, linkPath: string, kind: 'file' | 'dir'):
 }
 
 /**
- * Build the turn's HOME: the CLI profile, the macOS login keychain and the
- * non-MCP parts of the global config are linked through from the real home, so
- * the only thing the turn overrides is its own `mcp_config.json`. The keychain
- * is not optional: without it the CLI finds no credential store under the
- * redirected HOME and macOS answers that miss with a keychain-reset alert.
+ * Build the turn's HOME: the CLI profile and the macOS login keychain are
+ * linked through from the account and user homes, so the only thing the turn
+ * overrides is its own `mcp_config.json`. The keychain is not optional: without
+ * it the CLI finds no credential store under the redirected HOME and macOS
+ * answers that miss with a keychain-reset alert.
+ *
+ * A managed account keeps its own `HOME` container, so the CLI profile comes
+ * from `accountHome` while the user's git identity and SSH keys still come from
+ * `userHome`. Reading all three from the container hid `~/.gitconfig` and left
+ * agy unable to commit ("Author identity unknown").
  */
-export async function linkAntigravityProfile(sessionHome: string, realHome: string): Promise<void> {
+export async function linkAntigravityProfile(
+  sessionHome: string,
+  accountHome: string,
+  userHome: string = homedir()
+): Promise<void> {
   const gemini = join(sessionHome, '.gemini')
   await mkdir(join(gemini, 'config'), { recursive: true })
-  await linkMacosLoginKeychain(sessionHome, realHome)
-  const realGemini = join(realHome, '.gemini')
-  await linkInto(join(realGemini, 'antigravity-cli'), join(gemini, 'antigravity-cli'), 'dir')
+  await linkMacosLoginKeychain(sessionHome, userHome)
+  const accountGemini = join(accountHome, '.gemini')
+  await linkInto(join(accountGemini, 'antigravity-cli'), join(gemini, 'antigravity-cli'), 'dir')
   await linkInto(
-    join(realGemini, 'config', 'config.json'),
+    join(accountGemini, 'config', 'config.json'),
     join(gemini, 'config', 'config.json'),
     'file'
   )
-  await linkInto(join(realGemini, 'config', 'projects'), join(gemini, 'config', 'projects'), 'dir')
+  await linkInto(
+    join(accountGemini, 'config', 'projects'),
+    join(gemini, 'config', 'projects'),
+    'dir'
+  )
   // Git reads its identity and settings from HOME, so without these a turn
   // cannot commit ("Author identity unknown") and cannot reach SSH remotes.
-  await linkInto(join(realHome, '.gitconfig'), join(sessionHome, '.gitconfig'), 'file')
-  await linkInto(join(realHome, '.config', 'git'), join(sessionHome, '.config', 'git'), 'dir')
-  await linkInto(join(realHome, '.ssh'), join(sessionHome, '.ssh'), 'dir')
+  await linkInto(join(userHome, '.gitconfig'), join(sessionHome, '.gitconfig'), 'file')
+  await linkInto(join(userHome, '.config', 'git'), join(sessionHome, '.config', 'git'), 'dir')
+  await linkInto(join(userHome, '.ssh'), join(sessionHome, '.ssh'), 'dir')
 }
 
 /**
