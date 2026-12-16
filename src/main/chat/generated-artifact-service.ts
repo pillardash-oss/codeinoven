@@ -1,5 +1,5 @@
 import { GLOBAL_BROWSER_PROJECT_ID } from '../../lib/ipc/browser'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { lstat, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { toPosixPath } from '../../lib/paths'
@@ -257,10 +257,24 @@ function promptPath(path: string): string {
 }
 
 async function atomicWriteBuffer(path: string, bytes: Buffer): Promise<void> {
-  const temporaryPath = `${path}.${process.pid}.${createHash('sha1').update(path).digest('hex').slice(0, 12)}.tmp`
+  // Every write owns a unique temporary file. Concurrent materializations of
+  // the same artifact used to share one temporary path, so the loser's cleanup
+  // removed the winner's file before its rename and failed with ENOENT.
+  const temporaryPath = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   try {
     await writeFile(temporaryPath, bytes, { flag: 'wx', mode: 0o600 })
-    await rename(temporaryPath, path)
+    try {
+      await rename(temporaryPath, path)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      // On Windows a concurrent writer that finished first makes rename fail
+      // instead of replacing the destination; that destination is the result.
+      if ((code === 'EEXIST' || code === 'EPERM') && (await regularFile(path))) {
+        await rm(temporaryPath, { force: true }).catch(() => undefined)
+        return
+      }
+      throw error
+    }
   } catch (error) {
     await rm(temporaryPath, { force: true }).catch(() => undefined)
     throw error
