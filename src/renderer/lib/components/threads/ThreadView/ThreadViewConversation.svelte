@@ -1154,9 +1154,15 @@
             steeredPromptIndex !== null &&
             steeredChanges.length > 0 &&
             steeredChanges.length < turnCheckpoint.changes.length}
+          {@const closingContentVisible =
+            closesReply &&
+            (turnAuditReport !== null ||
+              hasDeliveredClosingText ||
+              checkpointCardVisible ||
+              steeredChangeCardVisible)}
 
-          {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || (closesReply && (turnAuditReport !== null || hasDeliveredClosingText || checkpointCardVisible || steeredChangeCardVisible))}
-            <div class="group mb-6 flex min-w-0 flex-col">
+          {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || closingContentVisible}
+            <div class="group flex min-w-0 flex-col {closingContentVisible ? 'mb-6' : ''}">
               {#if !groupThread}
                 {#each traceSegmentsAbove as segment (segment.segmentIndex)}
                   <ThreadViewConversationTurnTrace {board} {segment} traceMsg={msg} />
