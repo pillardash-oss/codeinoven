@@ -470,6 +470,43 @@
     root.scrollTop = headerOffset
   }
 
+  /** True when the oldest mounted trace row is inside the visible area of its
+   *  paging scroller. A full-width trace can be shorter than the transcript
+   *  viewport (it has no scroller of its own), so a scroll event never fires
+   *  when the reader wheels up over its rows: the wheel gesture itself has to
+   *  ask for the older page. */
+  function oldestMountedWorkVisible(): boolean {
+    const root = pagingRoot
+    const body = traceBodyEl
+    if (!root || !body) return false
+    const oldest = body.firstElementChild
+    if (!oldest) return true
+    const rootRect = root.getBoundingClientRect()
+    const oldestRect = oldest.getBoundingClientRect()
+    return oldestRect.bottom > rootRect.top && oldestRect.top < rootRect.bottom
+  }
+
+  // A wheel-up over the trace itself asks for older steps even when the
+  // transcript has nothing to scroll. One page per gesture burst: the page
+  // prepends above the reader (the transcript compensates their scrollTop), so
+  // loading on every wheel tick of one flick would keep cancelling the gesture.
+  let lastWheelOlderAt = 0
+  $effect(() => {
+    const el = traceRootEl
+    if (!el || !isOpen) return
+    const onWheel = (event: WheelEvent): void => {
+      if (event.deltaY >= 0) return
+      if (!active || !olderPartsAvailable || !onLoadOlderParts) return
+      if (!oldestMountedWorkVisible()) return
+      const now = Date.now()
+      if (now - lastWheelOlderAt < 250) return
+      lastWheelOlderAt = now
+      void pullOlderPage(true)
+    }
+    el.addEventListener('wheel', onWheel, { passive: true })
+    return () => el.removeEventListener('wheel', onWheel)
+  })
+
   // The transcript scroller drives a full-width trace, and a height-bounded
   // reply body drives its own. Reaching the top of the mounted work on a
   // scroll-up loads one older page; following the live tail and keeping the

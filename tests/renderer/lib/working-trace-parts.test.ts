@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentPart } from '../../../src/lib/types'
 import {
+  changeReadHasOlder,
   changeReadMount,
   foldFeedsLiveTurn,
   groupTraceIntoChains,
   latestWorkingTraceParts,
   mergeTurnSubagents,
+  mountedTracePartCount,
   shouldMountWorkingTrace,
   type SubagentPart
 } from '../../../src/renderer/lib/working-trace-parts'
@@ -154,7 +156,7 @@ describe('shouldMountWorkingTrace', () => {
 
 describe('changeReadMount', () => {
   it('mounts a poll delta onto a fold that already holds its page', () => {
-    expect(changeReadMount({ foldPartCount: 15 })).toBe('merge')
+    expect(changeReadMount({ foldPartCount: 15, windowLoaded: true })).toBe('merge')
   })
 
   it('reloads the newest page into a fold that holds nothing', () => {
@@ -162,7 +164,48 @@ describe('changeReadMount', () => {
     // so merging one into an empty fold mounted the three entries that moved as
     // if they were the whole trace, while the header kept stating the full
     // read's totals.
-    expect(changeReadMount({ foldPartCount: 0 })).toBe('reload')
+    expect(changeReadMount({ foldPartCount: 0, windowLoaded: false })).toBe('reload')
+  })
+
+  it('reloads a fold grown only by live events, with no window behind it', () => {
+    // Regression: live part events filled the cache with the five parts that
+    // streamed after a return, and the poll merged its delta onto those rows
+    // forever because the fold was not empty.
+    expect(changeReadMount({ foldPartCount: 5, windowLoaded: false })).toBe('reload')
+  })
+})
+
+describe('changeReadHasOlder', () => {
+  it('re-enables paging when the fold holds fewer trace parts than the turn', () => {
+    // Regression: a change read carried the total (52) but not `hasOlder`, so
+    // a five-row fold with a 52-step header never asked for older pages.
+    const parts = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed'),
+      toolPart('part-4', 'completed'),
+      toolPart('part-5', 'completed')
+    ]
+    expect(changeReadHasOlder({ total: 52, parts })).toBe(true)
+  })
+
+  it('reports no older work once the fold holds every trace part', () => {
+    const parts = [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+    expect(changeReadHasOlder({ total: 2, parts })).toBe(false)
+  })
+
+  it('ignores task-list parts checked in beside the trace', () => {
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'message-1',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'todowrite',
+      state: { status: 'completed', input: {} }
+    }
+    const parts = [toolPart('part-1', 'completed'), todo]
+    expect(mountedTracePartCount(parts)).toBe(1)
+    expect(changeReadHasOlder({ total: 2, parts })).toBe(true)
   })
 })
 

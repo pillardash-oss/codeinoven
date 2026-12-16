@@ -3,6 +3,7 @@ import { isCodeModeToolName } from '$shared/agent-interactions'
 import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
 import { subagentStatusIsTerminal } from './subagent-presentation'
+import { isTodoToolPart } from '$lib/agent-todos'
 
 export type SubagentPart = Extract<AgentPart, { type: 'subagent' }>
 export type TraceTextPart = Extract<AgentPart, { type: 'text' }>
@@ -290,8 +291,39 @@ export function foldFeedsLiveTurn(input: {
  * totals come from the full read: three rows stating ninety-two steps. The page
  * read is what says how big the turn is, so an empty fold takes that instead.
  */
-export function changeReadMount(option: { foldPartCount: number }): 'merge' | 'reload' {
+export function changeReadMount(option: {
+  foldPartCount: number
+  windowLoaded?: boolean
+}): 'merge' | 'reload' {
+  if (option.windowLoaded === false) return 'reload'
   return option.foldPartCount === 0 ? 'reload' : 'merge'
+}
+
+/**
+ * How many trace parts the mounted fold holds, ignoring the task-list parts
+ * that ride beside a page and never render in the trace.
+ */
+export function mountedTracePartCount(parts: readonly AgentPart[]): number {
+  let count = 0
+  for (const part of parts) {
+    if (!isTodoToolPart(part)) count += 1
+  }
+  return count
+}
+
+/**
+ * Whether the durable fold holds trace entries older than the mounted ones.
+ *
+ * A change read ships the fold's total but not a window, so it cannot say
+ * `hasOlder` directly. The client can still prove there are older entries from
+ * the total alone: every folded part has a unique id and the mounted fold is
+ * deduped by id, so a total larger than the mounted trace count means entries
+ * are missing. Without this a fold that grew from live events (or a trimmed
+ * cache) kept `hasOlder` false forever, which disabled the trace's lazy paging
+ * while its header reported the whole turn's step count.
+ */
+export function changeReadHasOlder(input: { total: number; parts: readonly AgentPart[] }): boolean {
+  return input.total > mountedTracePartCount(input.parts)
 }
 
 /**
