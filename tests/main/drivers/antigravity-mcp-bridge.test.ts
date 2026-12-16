@@ -44,6 +44,30 @@ describe.skipIf(process.platform === 'win32')('linkAntigravityProfile', () => {
     )
   })
 
+  it('links the macOS keychain from the account home, not the user home', async () => {
+    const root = await tempRoot()
+    const sessionHome = join(root, 'session')
+    const accountHome = join(root, 'account')
+    const userHome = join(root, 'user')
+
+    await mkdir(join(accountHome, '.gemini', 'antigravity-cli'), { recursive: true })
+    await mkdir(join(accountHome, 'Library', 'Keychains'), { recursive: true })
+    await mkdir(join(accountHome, 'Library', 'Preferences'), { recursive: true })
+    await writeFile(join(accountHome, 'Library', 'Preferences', 'com.apple.security.plist'), '')
+    await mkdir(join(userHome, 'Library', 'Keychains'), { recursive: true })
+    await mkdir(join(userHome, 'Library', 'Preferences'), { recursive: true })
+    await writeFile(join(userHome, 'Library', 'Preferences', 'com.apple.security.plist'), '')
+
+    await linkAntigravityProfile(sessionHome, accountHome, userHome)
+
+    expect(await readlink(join(sessionHome, 'Library', 'Keychains'))).toBe(
+      join(accountHome, 'Library', 'Keychains')
+    )
+    expect(
+      await readlink(join(sessionHome, 'Library', 'Preferences', 'com.apple.security.plist'))
+    ).toBe(join(accountHome, 'Library', 'Preferences', 'com.apple.security.plist'))
+  })
+
   it('keeps the account profile when the user has no git identity file', async () => {
     const root = await tempRoot()
     const sessionHome = join(root, 'session')
