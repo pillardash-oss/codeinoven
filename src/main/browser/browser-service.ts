@@ -145,6 +145,8 @@ import { BrowserServiceStatusOverlay } from './browser-service/browser-service-s
 import { BrowserServiceJars } from './browser-service/browser-service-jars'
 import { BrowserServiceConversationPages } from './browser-service/browser-service-conversation-pages'
 import type { BrowserAgentTabInfo } from './browser-service/browser-service-conversation-pages'
+import { threadScratchDirectory } from '../../lib/thread-storage-paths'
+import type { BrowserDownload } from '../../lib/ipc-contract'
 
 export type { BrowserAgentTabInfo }
 import type {
@@ -1276,7 +1278,39 @@ export class BrowserService {
   }
 
   private ownerTabForContents(contentsId: number): BrowserDownloadOwner | null {
-    return this.tabsUnit.ownerTabForContents(contentsId)
+    const owner = this.tabsUnit.tabForContents(contentsId)
+    if (!owner) return null
+    return {
+      projectId: owner.tab.projectId,
+      boxId: owner.tab.boxId,
+      agentDownloadDirectory: this.agentDownloadDirectoryFor(owner.id, owner.tab)
+    }
+  }
+
+  /**
+   * The scratch pad of the conversation driving one page, when an agent is the one
+   * working on it.
+   *
+   * A download started from a page an agent opened, a page bound to a browser
+   * assistant's conversation, or a page an agent is reading is part of the agent's
+   * work: it is saved silently into that conversation's `.cio/tmp/downloads`
+   * instead of putting a save dialog on the user's screen. A download from a tab
+   * the agent has not touched is the user's own and keeps the dialog.
+   */
+  private agentDownloadDirectoryFor(tabId: string, tab: BrowserTab): string | null {
+    const agentDriven =
+      [...this.agentTabIds.values()].includes(tabId) ||
+      [...this.assistantPageTabIds.values()].includes(tabId) ||
+      this.agentTabClaimOwners.has(tabId) ||
+      this.agentTabLastUsed.has(tabId)
+    if (!agentDriven) return null
+    const thread = this.threads.get(tab.threadId)
+    const project = this.projects.get(tab.projectId)
+    return threadScratchDirectory(project, {
+      projectId: tab.projectId,
+      threadId: tab.threadId,
+      assistantId: thread?.assistantId ?? null
+    })
   }
 
   requireTab(tabId: string): BrowserTab {
@@ -1821,6 +1855,23 @@ export class BrowserService {
     contextKey: string
   }): BrowserAgentTabInfo[] {
     return this.conversationPagesUnit.agentTabList(input)
+  }
+
+  /** The tab ids whose downloads belong to one conversation. */
+  conversationTabIds(input: { projectId: string; threadId: string; contextKey: string }): string[] {
+    return this.conversationPagesUnit.conversationTabIds(input)
+  }
+
+  /**
+   * The downloads this conversation's pages started, newest last.
+   *
+   * An agent's download is saved silently into the conversation's scratch pad
+   * instead of opening a save dialog, so this is how the agent learns the path the
+   * file landed on and whether the transfer finished.
+   */
+  downloadsForConversation(projectId: string, tabIds: readonly string[]): BrowserDownload[] {
+    const scope = new Set(tabIds)
+    return this.downloads.list(projectId).filter((download) => scope.has(download.tabId))
   }
 
   conversationBoxFor(projectId: string, threadId: string): string | null {

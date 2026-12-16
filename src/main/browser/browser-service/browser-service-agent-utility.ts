@@ -134,6 +134,8 @@ export interface AgentUtilityHost {
   readonly clickAgentTarget: BrowserService['clickAgentTarget']
   readonly conversationBoxFor: BrowserService['conversationBoxFor']
   readonly conversationScope: BrowserService['conversationScope']
+  readonly conversationTabIds: BrowserService['conversationTabIds']
+  readonly downloadsForConversation: BrowserService['downloadsForConversation']
   readonly ensureTab: BrowserService['ensureTab']
   readonly isRelaxed: BrowserService['isRelaxed']
   readonly load: BrowserService['load']
@@ -301,6 +303,28 @@ export class BrowserServiceAgentUtility {
         projectId,
         threadId,
         tabs: this.host.agentTabList({ projectId, threadId, contextKey }),
+        ...this.host.threadBrowserHint(projectId, threadId, null, contextKey)
+      }
+    }
+    // What this conversation's pages downloaded, with the path each file landed
+    // on: an agent-driven download is saved into the scratch pad with no dialog,
+    // so this is how the agent finds the file it just asked for.
+    if (operation === 'downloads') {
+      const tabIds = this.host.conversationTabIds({ projectId, threadId, contextKey })
+      return {
+        projectId,
+        threadId,
+        downloads: this.host.downloadsForConversation(projectId, tabIds).map((download) => ({
+          id: download.id,
+          url: download.url,
+          fileName: download.fileName,
+          savePath: download.savePath,
+          state: download.state,
+          receivedBytes: download.receivedBytes,
+          totalBytes: download.totalBytes,
+          error: download.error,
+          startedAt: download.startedAt
+        })),
         ...this.host.threadBrowserHint(projectId, threadId, null, contextKey)
       }
     }

@@ -35,6 +35,7 @@ import {
   type MenuItemConstructorOptions,
   type Session
 } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserDownload, BrowserDownloadState } from '../../../lib/ipc-contract'
 import { Logger } from '../../system/logger'
@@ -48,6 +49,7 @@ import {
   stagedDownloadPath
 } from './browser-download-files'
 import { downloadFileName } from './browser-download-name'
+import { AGENT_DOWNLOAD_FOLDER, agentDownloadPath } from './browser-download-destination'
 import {
   extensionDownloadItem,
   type BrowserDownloadExtensionItem
@@ -129,6 +131,17 @@ interface PendingAdoption {
 export interface BrowserDownloadOwner {
   projectId: string
   boxId: string | null
+  /**
+   * The scratch pad of the conversation driving the page, when an agent is the
+   * one working on it.
+   *
+   * Set for a download from a page an agent opened, is reading, or belongs to a
+   * browser assistant's conversation. Such a download is saved there silently (in
+   * its `downloads/` folder) instead of putting a save dialog on the user's
+   * screen in the middle of the agent's work. A download from the user's own tab
+   * leaves this null and keeps the dialog that asks them where to put the file.
+   */
+  agentDownloadDirectory?: string | null
 }
 
 /** The `chrome.downloads` event names an installed download manager listens on. */
@@ -366,7 +379,8 @@ export class BrowserDownloadManager {
         owner?.projectId ?? projectId,
         item,
         contents?.id,
-        owner?.boxId ?? jarBoxId
+        owner?.boxId ?? jarBoxId,
+        owner
       )
     })
   }
@@ -630,7 +644,8 @@ export class BrowserDownloadManager {
     projectId: string,
     item: DownloadItem,
     contentsId?: number,
-    boxId: string | null = null
+    boxId: string | null = null,
+    owner: BrowserDownloadOwner | null = null
   ): void {
     const url = item.getURL().slice(0, MAX_BROWSER_URL_LENGTH)
     const savePath = item.getSavePath()
@@ -662,8 +677,15 @@ export class BrowserDownloadManager {
       // browser's copy and fetches the file itself. Asking the user where to put a
       // file that is about to be discarded would be a dialog that closes itself.
       const watched = this.downloadWatcher?.(projectId, boxId) === true
+      const agentDirectory = owner?.agentDownloadDirectory ?? null
       if (watched) {
         item.setSavePath(join(app.getPath('downloads'), safeBasename(item.getFilename())))
+      } else if (agentDirectory !== null && agentDirectory !== '') {
+        // The agent asked for this file on a page it is driving: put it in its own
+        // scratch pad and keep the dialog out of the user's way. The path is what
+        // the record and the `downloads` answer carry, so the agent can read it.
+        mkdirSync(join(agentDirectory, AGENT_DOWNLOAD_FOLDER), { recursive: true })
+        item.setSavePath(agentDownloadPath(agentDirectory, item.getFilename()))
       } else {
         item.setSaveDialogOptions({
           title: 'Save downloaded file',

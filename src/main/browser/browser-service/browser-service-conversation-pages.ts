@@ -285,6 +285,30 @@ export class BrowserServiceConversationPages {
     return this.host.agentPageTargets.get(contextKey) ?? null
   }
 
+  /**
+   * The tabs whose downloads belong to this conversation's own browser work.
+   *
+   * Used to scope the download list an agent reads: a project's threads share one
+   * strip, so the project's whole download list would show a sibling thread's
+   * files, and the conversation only needs the ones from pages it owns, was given,
+   * or is reading.
+   */
+  conversationTabIds(input: { projectId: string; threadId: string; contextKey: string }): string[] {
+    const ids = new Set<string>()
+    const owned = this.host.agentTabIds.get(input.contextKey)
+    if (owned) ids.add(owned)
+    const pinned = this.host.agentUserPageTabIds.get(input.contextKey)
+    if (pinned) ids.add(pinned)
+    const assigned = this.liveConversationPage(input.projectId, input.threadId)
+    if (assigned) ids.add(assigned.tabId)
+    const bound = this.host.assistantPageTabIds.get(input.threadId)
+    if (bound) ids.add(bound)
+    for (const [tabId, owner] of this.host.agentTabClaimOwners) {
+      if (owner.projectId === input.projectId && owner.threadId === input.threadId) ids.add(tabId)
+    }
+    return [...ids]
+  }
+
   /** The tab one browser utility call resolves to, before the ledger is updated. */
   private resolveTarget(input: {
     projectId: string
