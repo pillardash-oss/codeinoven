@@ -442,6 +442,28 @@
     }
     return false
   }
+  /** The consecutive inline-artifact messages starting at `index`. */
+  function inlineArtifactRun(messages: AgentMessage[], index: number): AgentMessage[] {
+    const run: AgentMessage[] = []
+    for (let cursor = index; cursor < messages.length; cursor += 1) {
+      const message = messages[cursor]
+      if (!message?.inlineArtifact) break
+      if (!citedRowAbsorbed(message.id)) run.push(message)
+    }
+    return run
+  }
+
+  /** Whether `index` starts an uninterrupted artifact row. */
+  function inlineArtifactRunStart(messages: AgentMessage[], index: number): boolean {
+    const message = messages[index]
+    if (!message?.inlineArtifact || citedRowAbsorbed(message.id)) return false
+    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+      const previous = messages[cursor]
+      if (!previous?.inlineArtifact) return true
+      if (!citedRowAbsorbed(previous.id)) return false
+    }
+    return true
+  }
 </script>
 
 <div
@@ -559,65 +581,79 @@
             latestOnly
           />
         {/if}
-        {@const citedParts = msg.parts.filter(
-          (part): part is Extract<AgentPart, { type: 'cited' }> => part.type === 'cited'
-        )}
         {#if msg.inlineArtifact && citedRowAbsorbed(msg.id)}
           <!-- The turn's report rows are drawn by its changes card above, so this
                row has nothing left of its own to say. -->
         {:else if msg.inlineArtifact}
-          <div id={`msg-${msg.id}`} class="message-block min-w-0 w-full space-y-2">
-            {#each msg.parts as part (part.id)}
-              {#if part.type === 'text'}
-                <DeferredMarkdownView
-                  text={part.text}
-                  citationThread={board.unmirroredTraceStartTime.citationThreadContext}
-                  annotationScope={{
-                    projectId: board.handleAgentEvent.thread.projectId,
-                    threadId: board.handleAgentEvent.thread.id
-                  }}
-                />
-              {:else if part.type === 'file' && isImageMime(part.mime)}
-                <!-- An artifact picture is shown plain here: its marks, its
-                         pen and its numbered badges are drawn in the expanded
-                         viewer, which is what its expand affordance opens. -->
-                <InlineImageFigure
-                  url={part.url}
-                  mime={part.mime}
-                  filename={part.filename ?? 'Image'}
-                  imageUrls={board.state.imageUrls}
-                  onExpand={() => board.editVideoNote.openMessageViewer(msg, part)}
-                />
-              {:else if part.type === 'file' && isVideoMime(part.mime)}
-                <InlineMediaFigure
-                  src={part.url}
-                  kind="video"
-                  filename={part.filename ?? 'Video'}
-                  onExpand={(startAt, playing) =>
-                    board.editVideoNote.openMessageViewer(msg, part, startAt, playing)}
-                />
-              {:else if part.type === 'file' && isAudioMime(part.mime)}
-                <InlineMediaFigure
-                  src={part.url}
-                  kind="audio"
-                  filename={part.filename ?? 'Media'}
-                  onExpand={() => board.editVideoNote.openMessageViewer(msg, part)}
-                />
-              {:else if part.type === 'cited' && citedParts[0]?.id === part.id}
-                <CitedEntryCard
-                  entries={citedParts.map((cited) => ({
-                    name: cited.name,
-                    path: cited.path,
-                    kind: cited.kind,
-                    modifiedAt: cited.modifiedAt,
-                    ...(cited.work ? { work: cited.work } : {})
-                  }))}
-                  projectId={board.handleAgentEvent.thread.projectId}
-                  threadId={board.handleAgentEvent.thread.id}
-                />
-              {/if}
-            {/each}
-          </div>
+          {#if inlineArtifactRunStart(board.composerScope.visibleMessages, msgIndex)}
+            <div class="flex flex-wrap items-start justify-center gap-4">
+              {#each inlineArtifactRun(board.composerScope.visibleMessages, msgIndex) as artifactMsg (artifactMsg.id)}
+                {@const artifactCitedParts = artifactMsg.parts.filter(
+                  (part): part is Extract<AgentPart, { type: 'cited' }> => part.type === 'cited'
+                )}
+                <div
+                  id={`msg-${artifactMsg.id}`}
+                  class="message-block min-w-0 max-w-full space-y-2"
+                >
+                  {#each artifactMsg.parts as part (part.id)}
+                    {#if part.type === 'text'}
+                      <DeferredMarkdownView
+                        text={part.text}
+                        citationThread={board.unmirroredTraceStartTime.citationThreadContext}
+                        annotationScope={{
+                          projectId: board.handleAgentEvent.thread.projectId,
+                          threadId: board.handleAgentEvent.thread.id
+                        }}
+                      />
+                    {:else if part.type === 'file' && isImageMime(part.mime)}
+                      <!-- An artifact picture is shown plain here: its marks, its
+                               pen and its numbered badges are drawn in the expanded
+                               viewer, which is what its expand affordance opens. -->
+                      <InlineImageFigure
+                        url={part.url}
+                        mime={part.mime}
+                        filename={part.filename ?? 'Image'}
+                        imageUrls={board.state.imageUrls}
+                        onExpand={() => board.editVideoNote.openMessageViewer(artifactMsg, part)}
+                      />
+                    {:else if part.type === 'file' && isVideoMime(part.mime)}
+                      <InlineMediaFigure
+                        src={part.url}
+                        kind="video"
+                        filename={part.filename ?? 'Video'}
+                        onExpand={(startAt, playing) =>
+                          board.editVideoNote.openMessageViewer(
+                            artifactMsg,
+                            part,
+                            startAt,
+                            playing
+                          )}
+                      />
+                    {:else if part.type === 'file' && isAudioMime(part.mime)}
+                      <InlineMediaFigure
+                        src={part.url}
+                        kind="audio"
+                        filename={part.filename ?? 'Media'}
+                        onExpand={() => board.editVideoNote.openMessageViewer(artifactMsg, part)}
+                      />
+                    {:else if part.type === 'cited' && artifactCitedParts[0]?.id === part.id}
+                      <CitedEntryCard
+                        entries={artifactCitedParts.map((cited) => ({
+                          name: cited.name,
+                          path: cited.path,
+                          kind: cited.kind,
+                          modifiedAt: cited.modifiedAt,
+                          ...(cited.work ? { work: cited.work } : {})
+                        }))}
+                        projectId={board.handleAgentEvent.thread.projectId}
+                        threadId={board.handleAgentEvent.thread.id}
+                      />
+                    {/if}
+                  {/each}
+                </div>
+              {/each}
+            </div>
+          {/if}
         {:else if msg.role === 'user'}
           {#if !board.unmirroredTraceStartTime.isAssignmentAuditorThread && !isActivityOnlyUserMessage(msg)}
             <!-- The whole block travels, the ledger row and the action row

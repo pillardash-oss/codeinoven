@@ -42,10 +42,11 @@ export function artifactNeedsCodeFallback(code: string): boolean {
 /**
  * How tall an inline artifact picture may be drawn in the conversation.
  *
- * The same ceiling the inline picture and media figures carry (`max-h-96`): an
- * artifact is shown whole, and the expanded viewer is where it is seen big.
+ * An artifact is shown whole at its own shape, not poured across the message
+ * column, and the expanded viewer is where it is seen big. Twenty rem also lets
+ * two square artifacts sit side by side in the reading column with their gap.
  */
-const ARTIFACT_PICTURE_MAX_HEIGHT = '24rem'
+const ARTIFACT_PICTURE_MAX_HEIGHT = '20rem'
 
 /**
  * The shape an SVG artifact asks to be drawn in, or `null` when it states none.
@@ -72,14 +73,15 @@ export function svgArtifactIntrinsicRatio(code: string): number | null {
 
 /**
  * The box an inline artifact picture is drawn in: the artifact's own shape, at
- * the largest size that fits both the message column and the height ceiling.
+ * the largest size that fits both the available width and the height ceiling.
  *
- * `max-width` is what keeps the box honest when the ceiling is the binding
- * constraint, so a portrait composition is drawn at the width its own shape
- * gives it rather than inside a box wider than the picture.
+ * The width is stated so the picture occupies its own shape rather than the
+ * whole column; `max-width:100%` and `aspect-ratio` let a narrower row shrink
+ * it while keeping that shape, and a flex row wraps when the boxes no longer
+ * fit side by side.
  */
 export function artifactPictureFrameStyle(ratio: number): string {
-  return `aspect-ratio:${ratio};max-height:${ARTIFACT_PICTURE_MAX_HEIGHT};max-width:min(100%,calc(${ARTIFACT_PICTURE_MAX_HEIGHT} * ${ratio}));`
+  return `width:calc(${ARTIFACT_PICTURE_MAX_HEIGHT} * ${ratio});max-width:100%;aspect-ratio:${ratio};`
 }
 
 /** One attribute off an already-matched opening tag, in either quote style. */

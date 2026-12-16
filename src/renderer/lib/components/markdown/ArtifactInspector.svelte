@@ -4,7 +4,6 @@
   import ResponseAnnotationComment from '../chats/ResponseAnnotationComment.svelte'
   import AnnotationIndicator from '../shared/AnnotationIndicator.svelte'
   import { artifactThemeStyles } from './artifact-theme'
-  import { flushSvgViewBox } from './artifact-flush-svg'
   import { sanitizedHtmlArtifactDocument, sanitizedSvgArtifact } from './artifact'
   import { ARTIFACT_STAGE_CLASS, ARTIFACT_STAGE_ID, type ArtifactKind } from './artifact'
   import {
@@ -676,8 +675,6 @@ ${appInteractiveElementRules()}`
   let appliedSource: string | null = null
   /** Bumped when the artifact's own DOM is rebuilt, so the layout passes re-run. */
   let mountToken = $state(0)
-  /** The canvas the artifact declared, kept so the viewer can restore it. */
-  let svgSourceViewBox: string | null = null
   /**
    * Which sides of the viewer's own inset the artifact's page leaves bare.
    *
@@ -698,7 +695,6 @@ ${appInteractiveElementRules()}`
     if (kind === 'svg') {
       sourceSheet.textContent = ''
       stage.innerHTML = svgMarkup(code)
-      svgSourceViewBox = stage.querySelector('svg')?.getAttribute('viewBox') ?? null
       mountToken += 1
       return
     }
@@ -726,47 +722,6 @@ ${appInteractiveElementRules()}`
       bottom: side(style.paddingBottom),
       left: side(style.paddingLeft)
     }
-  })
-
-  /**
-   * Flush the inline picture to the drawing it actually holds.
-   *
-   * The measurement is always taken against the authored canvas, never the live
-   * (possibly already trimmed) attribute, so measuring again after a font or
-   * picture lands can grow the canvas back as well as shrink it. A measurement
-   * taken before that content settles used to leave the picture short of its own
-   * drawing until the viewer restored the authored canvas and flushed it again.
-   */
-  function fitInlineSvg(): void {
-    if (fill || kind !== 'svg') return
-    const svg = stageEl?.querySelector('svg')
-    if (svg instanceof SVGSVGElement) flushSvgViewBox(svg, svgSourceViewBox)
-  }
-
-  // In the conversation the picture is flushed to its drawing. The message
-  // column already owns the gutter, so a canvas an artifact padded inside its own
-  // viewBox would read as a second inset, and the picture would sit narrower than
-  // every other message in the thread. The viewer is the artifact's page, so
-  // there the authored canvas comes back and the padding is the viewer's own.
-  $effect(() => {
-    const mounted = mountToken
-    const flush = !fill
-    const stage = stageEl
-    if (!stage || kind !== 'svg') return
-    // The canvas is re-measured once per mount, never once per zoom or resize:
-    // this effect is about which canvas is drawn, not where it has been scrolled.
-    void mounted
-    const svg = stage.querySelector('svg')
-    if (!(svg instanceof SVGSVGElement)) return
-    if (!flush) {
-      if (svgSourceViewBox !== null) svg.setAttribute('viewBox', svgSourceViewBox)
-      return
-    }
-    flushSvgViewBox(svg, svgSourceViewBox)
-    // A first pass can run before the column has laid the picture out. Repeat on
-    // the next frame, once it has a box to measure.
-    const frame = requestAnimationFrame(() => fitInlineSvg())
-    return () => cancelAnimationFrame(frame)
   })
 
   /**
@@ -801,10 +756,6 @@ ${appInteractiveElementRules()}`
     let active = true
     const settle = (): void => {
       if (!active) return
-      // Fonts and pictures load after the first frame and widen the drawing; a
-      // resize or a move between homes changes the box it is measured in. Each
-      // one flushes the picture again against its authored canvas.
-      if (!filling) fitInlineSvg()
       measureToken += 1
     }
     // Deferred a tick rather than bumped here: reading the token to add one to it

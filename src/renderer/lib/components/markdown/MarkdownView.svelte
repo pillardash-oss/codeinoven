@@ -7,7 +7,7 @@
   import DeferredMermaidDiagram from './DeferredMermaidDiagram.svelte'
   import FileCitationContextMenu from './FileCitationContextMenu.svelte'
   import DeferredArtifactCard from './DeferredArtifactCard.svelte'
-  import { artifactKindForLang, artifactNeedsCodeFallback } from './artifact'
+  import { artifactKindForLang, artifactNeedsCodeFallback, type ArtifactKind } from './artifact'
   import {
     blockHtml,
     fileCitationTarget,
@@ -354,6 +354,60 @@
     return token.type === 'code'
   }
 
+  interface ArtifactNode {
+    code: string
+    kind: ArtifactKind
+  }
+
+  /** The artifact an artifact fence renders, or `null` for any other node. */
+  function artifactOfNode(node: MarkdownNode): ArtifactNode | null {
+    if (node.kind !== 'token' || !isCodeToken(node.token)) return null
+    const language = node.token.lang?.split(/\s+/)[0]?.toLowerCase()
+    const kind = artifactKindForLang(language)
+    if (!kind || !isCompleteFence(node.token) || artifactNeedsCodeFallback(node.token.text)) {
+      return null
+    }
+    return { code: node.token.text, kind }
+  }
+
+  function isSpaceNode(node: MarkdownNode): boolean {
+    return node.kind === 'token' && node.token.type === 'space'
+  }
+
+  /** The consecutive artifact fences starting at `index`, ignoring blank space. */
+  function artifactRunAt(nodes: MarkdownNode[], index: number): ArtifactNode[] {
+    const first = nodes[index]
+    if (!first) return []
+    const firstArtifact = artifactOfNode(first)
+    if (!firstArtifact) return []
+    const run = [firstArtifact]
+    for (let cursor = index + 1; cursor < nodes.length; cursor += 1) {
+      const node = nodes[cursor]
+      if (!node) break
+      const artifact = artifactOfNode(node)
+      if (artifact) {
+        run.push(artifact)
+        continue
+      }
+      if (isSpaceNode(node)) continue
+      break
+    }
+    return run
+  }
+
+  /** Whether `index` starts a row of consecutive artifact fences. */
+  function artifactRunStart(nodes: MarkdownNode[], index: number): boolean {
+    const node = nodes[index]
+    if (!node || !artifactOfNode(node)) return false
+    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+      const previous = nodes[cursor]
+      if (!previous) break
+      if (isSpaceNode(previous)) continue
+      return artifactOfNode(previous) === null
+    }
+    return true
+  }
+
   function isListToken(token: Token): token is Tokens.List {
     return token.type === 'list'
   }
@@ -568,7 +622,15 @@
       {#if language === 'mermaid' && isCompleteFence(node.token)}
         <DeferredMermaidDiagram code={node.token.text} onAnnotate={onAnnotateMermaid} />
       {:else if artifactKind && isCompleteFence(node.token) && !artifactNeedsCodeFallback(node.token.text)}
-        <DeferredArtifactCard code={node.token.text} kind={artifactKind} {annotationScope} />
+        {#if artifactRunStart(nodes, index)}
+          <div class="flex flex-wrap items-start justify-center gap-4">
+            {#each artifactRunAt(nodes, index) as artifact, artifactIndex (artifactIndex)}
+              <div class="min-w-0 max-w-full">
+                <DeferredArtifactCard code={artifact.code} kind={artifact.kind} {annotationScope} />
+              </div>
+            {/each}
+          </div>
+        {/if}
       {:else}
         <CodeBlock code={node.token.text} lang={language} />
       {/if}
