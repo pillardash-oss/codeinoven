@@ -1363,7 +1363,7 @@
                     })}
                   {/if}
                   {#if checkpointCardVisible}
-                    <div class="mt-3">
+                    <div class="mt-4">
                       <!-- The run's change card only exists once a run has settled
                            with changes to show, so it loads when that happens
                            instead of riding the first screen. -->
@@ -1401,7 +1401,7 @@
                         ...turnCheckpoint,
                         changes: steeredChanges
                       }}
-                      <div class="mt-3">
+                      <div class="mt-4">
                         {#await loadCachedPanelModule('module:lib/components/threads/RunChangesCard.svelte', () => import('../RunChangesCard.svelte')) then { default: RunChangesCard }}
                           <RunChangesCard
                             checkpoint={steeredCheckpoint}
@@ -1430,7 +1430,7 @@
 
                   {#if hasDeliveredClosingText && (!board.switchProject.busy || !isLatest)}
                     <!-- Footer shown once per turn on the last assistant message -->
-                    <div class="mt-1 flex flex-col" data-message-actions>
+                    <div class="mt-4 flex flex-col" data-message-actions>
                       <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <div class="flex shrink-0 items-center gap-0.5">
                           <button
