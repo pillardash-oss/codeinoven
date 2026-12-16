@@ -113,7 +113,7 @@
 </script>
 
 <div
-  class="group/trace relative flex items-center gap-x-2 py-1 text-left text-[0.6875rem] font-medium text-muted"
+  class="group/trace relative flex min-w-0 items-center gap-x-2 py-1 text-left text-[0.6875rem] font-medium text-muted"
 >
   <!-- Each cluster keeps its own rule, on one line: the title's rule closes the
        summary and the attribution's rule closes the metadata, both stretched to
@@ -129,7 +129,7 @@
     onclick={onToggle}
   ></button>
   <div
-    class="pointer-events-none relative inline-flex flex-none items-center gap-x-1.5 self-stretch border-b border-border pb-1 transition-colors group-hover/trace:border-border-strong group-hover/trace:text-foreground"
+    class="pointer-events-none relative inline-flex min-w-0 flex-auto items-center gap-x-1.5 self-stretch overflow-hidden border-b border-border pb-1 transition-colors group-hover/trace:border-border-strong group-hover/trace:text-foreground"
   >
     <!-- The icon keeps the left gutter shared with every step below, so the orb
          and the cog sit on the same edge as the thinking and tool marks. -->
@@ -140,10 +140,10 @@
         <CioTools size={12} />
       {/if}
     </span>
-    <span class="whitespace-nowrap">{headerLabel}</span>
+    <span class="shrink-0 whitespace-nowrap">{headerLabel}</span>
     {#if measureLabel}
       <span
-        class="whitespace-nowrap text-[0.625rem] tabular-nums text-dimmed transition-colors group-hover/trace:text-foreground"
+        class="shrink-0 whitespace-nowrap text-[0.625rem] tabular-nums text-dimmed transition-colors group-hover/trace:text-foreground"
       >
         {measureLabel}
       </span>
@@ -151,10 +151,10 @@
     {#if hasCompaction || subagentCount > 0}
       <!-- Only the sub-agent dropdown takes the click; the plain badges let it
            fall through to the line's own toggle. -->
-      <span class="relative z-10 flex items-center gap-1.5">
+      <span class="relative z-10 flex min-w-0 items-center gap-1.5">
         {#if hasCompaction}
           <span
-            class="flex items-center gap-1 bg-dimmed/10 px-1.5 py-0.5 text-[0.5625rem]"
+            class="flex shrink-0 items-center gap-1 bg-dimmed/10 px-1.5 py-0.5 text-[0.5625rem]"
             title="This trace includes compacted context. Forking from here restores the compaction summary."
             aria-label="Compacted context. Forking from here restores the compaction summary."
           >
@@ -163,7 +163,7 @@
           </span>
         {/if}
         {#if subagentCount > 0}
-          <span class="pointer-events-auto">
+          <span class="pointer-events-auto flex min-w-0 max-w-56">
             <WorkingTraceSubagentBadge
               {coarsePointer}
               {title}
@@ -184,7 +184,7 @@
        keeps its steps and time, never the model chips. -->
   {#if modelLabel && !hideAttribution && live}
     <div
-      class="pointer-events-none relative ml-auto inline-flex min-w-0 items-center self-stretch border-b border-border pb-1 transition-colors group-hover/trace:border-border-strong"
+      class="pointer-events-none relative ml-auto inline-flex min-w-0 max-w-[50%] shrink-0 items-center self-stretch overflow-hidden border-b border-border pb-1 transition-colors group-hover/trace:border-border-strong"
     >
       <WorkingTraceMetadata
         {modelLabel}
