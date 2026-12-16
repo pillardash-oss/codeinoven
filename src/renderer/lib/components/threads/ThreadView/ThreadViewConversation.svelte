@@ -1164,9 +1164,13 @@
           {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || closingContentVisible}
             <div class="group flex min-w-0 flex-col {closingContentVisible ? 'mb-6' : ''}">
               {#if !groupThread}
-                {#each traceSegmentsAbove as segment (segment.segmentIndex)}
-                  <ThreadViewConversationTurnTrace {board} {segment} traceMsg={msg} />
-                {/each}
+                {#if traceSegmentsAbove.length > 0}
+                  <div class="flex min-w-0 flex-col {closingContentVisible ? 'mb-4' : ''}">
+                    {#each traceSegmentsAbove as segment (segment.segmentIndex)}
+                      <ThreadViewConversationTurnTrace {board} {segment} traceMsg={msg} />
+                    {/each}
+                  </div>
+                {/if}
               {:else}
                 {#each traceSegmentsAbove as segment (segment.segmentIndex)}
                   {#if groupSliceDraws(segment)}
