@@ -593,7 +593,9 @@
                 )}
                 <div
                   id={`msg-${artifactMsg.id}`}
-                  class="message-block min-w-0 max-w-full space-y-2"
+                  class="message-block min-w-0 max-w-full space-y-2 {artifactCitedParts.length > 0
+                    ? 'w-full'
+                    : ''}"
                 >
                   {#each artifactMsg.parts as part (part.id)}
                     {#if part.type === 'text'}
