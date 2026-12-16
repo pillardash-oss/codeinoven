@@ -54,6 +54,10 @@
     threadId: string
     /** Picks already made on this artifact, in composer order. */
     picks: ResponseReferenceAnchor[]
+    /** Place of this artifact among the artifacts in its message, when known. */
+    artifactOrdinal?: number
+    /** How many artifacts the message rendered, when known. */
+    artifactTotal?: number
     /** A pick whose comment the user asked to edit from the composer. */
     editingId: string | null
     /** The comment editor closed, so the caller can clear its request. */
@@ -83,6 +87,8 @@
     projectId,
     threadId,
     picks,
+    artifactOrdinal,
+    artifactTotal,
     editingId,
     onEditClosed,
     onExit,
@@ -224,8 +230,11 @@
   function targetUnderPointer(event: Event): Element | null {
     // The stage is the document's own box rather than an element of the
     // artifact, so a pointer in its padding is pointing at the artifact itself
-    // and the pick falls back to the stage.
-    const stage = kind === 'html' ? stageRoot() : null
+    // and the pick falls back to the artifact root: the stage for an HTML
+    // document, the `<svg>` for a picture. Returning the stage itself for an
+    // SVG made a comment on the margin describe the synthetic wrapper instead
+    // of the picture the user was looking at.
+    const stage = stageRoot()
     for (const node of event.composedPath()) {
       if (node === host) return null
       if (node instanceof Element) return node === stage ? null : node
@@ -319,8 +328,12 @@
   }
 
   function ancestorNames(element: Element, root: Element): string[] {
+    // The root is the artifact's whole document. A pick on the root itself has
+    // no ancestors inside the artifact, and climbing past the root would leak
+    // the app's own wrapper elements (the synthetic stage and its host) into
+    // the descriptor as if they were part of the user's markup.
     const names: string[] = []
-    let current = element.parentElement
+    let current = element === root ? null : element.parentElement
     while (current && names.length < 6) {
       names.unshift(shortName(current))
       if (current === root) break
@@ -461,9 +474,16 @@
   async function addPick(target: ArtifactInspectorTarget): Promise<void> {
     const id = crypto.randomUUID()
     const current = responseReferencesState.forThread(projectId, threadId)
+    const position =
+      artifactOrdinal !== undefined && artifactTotal !== undefined
+        ? { ordinal: artifactOrdinal, total: artifactTotal }
+        : undefined
     responseReferencesState.setForThread(projectId, threadId, [
       ...current,
-      artifactElementReference(id, target, artifactKey, kind)
+      artifactElementReference(id, target, artifactKey, kind, {
+        source: code,
+        ...(position ? { position } : {})
+      })
     ])
     // The store caps how many references a thread holds, so a pick beyond the
     // cap never opens an editor for a reference that was not kept.

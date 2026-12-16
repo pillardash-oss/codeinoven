@@ -23,6 +23,25 @@ const MAX_ELEMENT_TEXT = 400
 /** Ceiling on how many ancestors the context line names. */
 const MAX_ANCESTORS = 6
 
+/** Ceiling on the artifact source fingerprint carried by a descriptor. */
+const MAX_SOURCE_EXCERPT = 320
+
+/** Where an artifact sits in the message that rendered it. */
+export interface ArtifactReferencePosition {
+  /** 1-based position among the artifacts in the message. */
+  ordinal: number
+  /** How many artifacts the message rendered. */
+  total: number
+}
+
+/** Extra context that names which artifact among several a pick came from. */
+export interface ArtifactReferenceContext {
+  /** The artifact's source, so the model can match it to the conversation. */
+  source?: string
+  /** Its place among the message's artifacts, when the renderer knows it. */
+  position?: ArtifactReferencePosition
+}
+
 /** One element picked inside an inline artifact. */
 export interface ArtifactInspectorTarget {
   /** CSS path from the artifact's own root to the picked element. */
@@ -83,27 +102,65 @@ function artifactSurfaceName(kind: ArtifactKind): string {
 }
 
 /**
+ * A short piece of an artifact's source that lets the model tell it apart from
+ * the other artifacts in the conversation.
+ *
+ * The opening alone is not enough for two large artifacts that share a header,
+ * so a long source keeps its tail as well. Whitespace is collapsed because the
+ * descriptor is a single readable line, not a code block.
+ */
+function artifactSourceExcerpt(source: string): string {
+  const compact = source.replace(/\s+/gu, ' ').trim()
+  if (compact.length <= MAX_SOURCE_EXCERPT) return compact
+  const head = compact.slice(0, MAX_SOURCE_EXCERPT - 70)
+  const tail = compact.slice(-60)
+  return `${head} ... ${tail}`
+}
+
+/**
  * The descriptor the model reads inside `<element>`.
  *
  * Plain `key: value` lines rather than JSON, because the same text is shown in
  * the composer popover and a block of readable lines is what a human wants
  * there too. The `rendered in:` line exists so the model knows the selector is
  * resolved against an inline artifact in the conversation rather than a page.
+ *
+ * A conversation can hold several artifacts that look alike, so a reference
+ * also names the artifact it was picked from: its stable key, its place in the
+ * message when known, and the opening of its source. Without that the model
+ * only sees "an inline artifact" and cannot tell which one the comment is on.
  */
 export function artifactElementDescriptor(
   target: ArtifactInspectorTarget,
-  kind: ArtifactKind
+  kind: ArtifactKind,
+  artifact?: { key?: string } & ArtifactReferenceContext
 ): string {
   const surface = artifactSurfaceName(kind)
   const short = shortTargetName(target)
   const ancestors = target.ancestors.slice(0, MAX_ANCESTORS)
   const context = ancestors.length > 0 ? `${ancestors.join(' > ')} > ${short}` : null
+  const key = artifact?.key
+  const position = artifact?.position
+  const artifactLine =
+    key || position
+      ? [
+          'artifact:',
+          `inline ${surface} artifact`,
+          key ? `key ${key}` : null,
+          position ? `(${position.ordinal} of ${position.total} in its message)` : null
+        ]
+          .filter((part): part is string => part !== null)
+          .join(' ')
+      : null
+  const source = artifact?.source ? artifactSourceExcerpt(artifact.source) : null
   const lines = [
     `${surface} artifact element: ${short}`,
     `selector: ${target.selector}`,
     context ? `context: ${context}` : null,
     `size: ${Math.round(target.rect.width)}x${Math.round(target.rect.height)}`,
     `rendered in: an inline ${surface} artifact in this conversation`,
+    artifactLine,
+    source ? `artifact source: ${JSON.stringify(source)}` : null,
     target.text ? `text: ${JSON.stringify(target.text)}` : null
   ].filter((line): line is string => line !== null)
   return lines.join('\n').slice(0, MAX_DESCRIPTOR_LENGTH)
@@ -119,14 +176,15 @@ export function artifactElementReference(
   id: string,
   target: ArtifactInspectorTarget,
   artifactKey: string,
-  kind: ArtifactKind
+  kind: ArtifactKind,
+  artifact?: ArtifactReferenceContext
 ): ResponseReferenceAnchor {
   return {
     id,
     kind: artifactReferenceKind(kind),
-    // Renumbered to `Design element N` with its position when it is stored.
-    label: 'Design element',
-    text: artifactElementDescriptor(target, kind),
+    // Renumbered to `Artifact element N` with its position when it is stored.
+    label: 'Artifact element',
+    text: artifactElementDescriptor(target, kind, { key: artifactKey, ...artifact }),
     selector: target.selector,
     artifactKey
   }

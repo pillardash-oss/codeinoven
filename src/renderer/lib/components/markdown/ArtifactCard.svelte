@@ -38,9 +38,13 @@
      * no pick affordance.
      */
     annotationScope?: { projectId: string; threadId: string }
+    /** Place of this artifact among the artifacts in its message, when known. */
+    artifactOrdinal?: number
+    /** How many artifacts the message rendered, when known. */
+    artifactTotal?: number
   }
 
-  let { code, kind, annotationScope }: Props = $props()
+  let { code, kind, annotationScope, artifactOrdinal, artifactTotal }: Props = $props()
 
   let copied = $state(false)
   let expanded = $state(false)
@@ -359,6 +363,8 @@
         projectId={annotationScope?.projectId ?? ''}
         threadId={annotationScope?.threadId ?? ''}
         {picks}
+        {artifactOrdinal}
+        {artifactTotal}
         editingId={inspectorEditingId}
         onEditClosed={releaseFocusRequest}
         {panZoom}

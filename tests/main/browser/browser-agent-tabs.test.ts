@@ -184,6 +184,30 @@ describe('the tabs an agent is told about', () => {
   })
 })
 
+describe('the tabs whose downloads belong to one conversation', () => {
+  it('covers the page it owns, the one it was given and the ones it is reading', () => {
+    const { pages, host } = makePages({
+      tabs: { 'tab-agent': fakeTab({ url: 'https://example.com/a' }) }
+    })
+    host.agentTabIds.set(CONTEXT_KEY, 'tab-agent')
+    host.agentUserPageTabIds.set(CONTEXT_KEY, 'tab-given')
+    host.agentTabClaimOwners.set('tab-read', { projectId: PROJECT_ID, threadId: THREAD_ID })
+    host.agentTabClaimOwners.set('tab-sibling', { projectId: PROJECT_ID, threadId: 'thread-two' })
+
+    const ids = pages.conversationTabIds({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY
+    })
+
+    expect(ids).toContain('tab-agent')
+    expect(ids).toContain('tab-given')
+    expect(ids).toContain('tab-read')
+    expect(ids).not.toContain('tab-sibling')
+  })
+})
+
+/** A "browser tab" project thread keeps its downloads to itself. */
 describe('the page an agent owns after it was put to sleep', () => {
   it('is mounted again on the address the conversation last used', () => {
     const { pages, host, loads, mounted } = makePages({ tabs: {} })
