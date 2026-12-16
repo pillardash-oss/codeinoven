@@ -52,10 +52,11 @@
     /** The parallel preparation steps behind that note: install the harness,
      *  install git, clone the checkout. Each reports its own state. */
     steps?: OvenPrepareStep[] | null
-    /** What this trace is, in the header. Defaults to "Working Trace". A trace
-     *  that belongs to another session   an Assignment draft offshoot bubbled
-     *  up into its coordinator thread   names itself here, so it never reads as
-     *  a second copy of the turn's own trace above it. */
+    /** What this trace is, in the header. Defaults to "Worked" once settled
+     *  and "Working" while live. A trace that belongs to another session   an
+     *  Assignment draft offshoot bubbled up into its coordinator thread   names
+     *  itself here, so it never reads as a second copy of the turn's own trace
+     *  above it. */
     headerLabel?: string
     initialOpen?: boolean
     /**
@@ -202,7 +203,7 @@
     foreignRun = false,
     note = null,
     steps = null,
-    headerLabel = 'Working Trace',
+    headerLabel = 'Worked',
     initialOpen = false,
     folded,
     initialUserOpened = false,
