@@ -1122,8 +1122,40 @@
                   absIndex
                 )
               : null}
+          {@const turnClosingText = getTurnFinalText(
+            board.loadOlderMessages.messages,
+            absIndex,
+            board.pollStreamParts.isTransparentTurnMessage
+          )}
+          {@const rawClosingText = turnClosingText?.text ?? messageText(msg)}
+          {@const deliveredClosingText = conversationAnswerText(
+            textScope,
+            rawClosingText,
+            !msg.completedAt
+          )}
+          {@const hasDeliveredClosingText = deliveredClosingText.trim().length > 0}
+          {@const checkpointCardVisible =
+            !board.props.chatMode &&
+            turnCheckpoint !== null &&
+            turnCheckpoint.changes.length > 0 &&
+            (board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false)}
+          {@const steeredPromptIndex =
+            board.pollStreamParts.transcriptIndex.steerCard[absIndex] ?? null}
+          {@const steeredChanges =
+            !board.props.chatMode && turnCheckpoint && steeredPromptIndex !== null
+              ? changesBeforeSteer(
+                  turnCheckpoint,
+                  board.pollStreamParts.transcriptIndex.messageIndexById,
+                  steeredPromptIndex
+                )
+              : []}
+          {@const steeredChangeCardVisible =
+            turnCheckpoint !== null &&
+            steeredPromptIndex !== null &&
+            steeredChanges.length > 0 &&
+            steeredChanges.length < turnCheckpoint.changes.length}
 
-          {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || closesReply}
+          {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || (closesReply && (turnAuditReport !== null || hasDeliveredClosingText || checkpointCardVisible || steeredChangeCardVisible))}
             <div class="group mb-6 flex min-w-0 flex-col">
               {#if !groupThread}
                 {#each traceSegmentsAbove as segment (segment.segmentIndex)}
@@ -1168,26 +1200,15 @@
                     {/if}
                   {/if}
                 {:else}
-                  {@const turnClosingText = getTurnFinalText(
-                    board.loadOlderMessages.messages,
-                    absIndex,
-                    board.pollStreamParts.isTransparentTurnMessage
-                  )}
                   {@const turnClosingVisible = board.pollStreamParts.closingStatementVisible(
                     absIndex,
                     isLatest
-                  )}
-                  {@const rawClosingText = turnClosingText?.text ?? messageText(msg)}
-                  {@const deliveredClosingText = conversationAnswerText(
-                    textScope,
-                    rawClosingText,
-                    !msg.completedAt
                   )}
                   <!-- A group reply renders from its first streamed word instead of
                        waiting for the turn to hand the floor back: hiding the
                        bubble withheld the whole answer while the agent was still
                        writing it, so the message simply vanished mid-stream. -->
-                  {#if (turnClosingText && (groupThread || turnClosingVisible)) || pinnedAboveHeldSteer}
+                  {#if ((turnClosingText && (groupThread || turnClosingVisible)) || pinnedAboveHeldSteer) && hasDeliveredClosingText}
                     {@const isReadingThisTurn =
                       'messageId' in speechController.playback &&
                       speechController.playback.messageId === msg.id &&
@@ -1331,7 +1352,7 @@
                       card: board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false
                     })}
                   {/if}
-                  {#if !board.props.chatMode && turnCheckpoint && turnCheckpoint.changes.length > 0 && (board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false)}
+                  {#if checkpointCardVisible}
                     <div class="mt-3">
                       <!-- The run's change card only exists once a run has settled
                            with changes to show, so it loads when that happens
@@ -1364,15 +1385,8 @@
                   <!-- A steered turn reports what it had already changed before
                            the steer, above the steered message; the turn's own card at
                            its end repeats those files with everything after them. -->
-                  {@const steeredPromptIndex =
-                    board.pollStreamParts.transcriptIndex.steerCard[absIndex] ?? null}
                   {#if !board.props.chatMode && turnCheckpoint && steeredPromptIndex !== null}
-                    {@const steeredChanges = changesBeforeSteer(
-                      turnCheckpoint,
-                      board.pollStreamParts.transcriptIndex.messageIndexById,
-                      steeredPromptIndex
-                    )}
-                    {#if steeredChanges.length > 0 && steeredChanges.length < turnCheckpoint.changes.length}
+                    {#if steeredChangeCardVisible}
                       {@const steeredCheckpoint = {
                         ...turnCheckpoint,
                         changes: steeredChanges
@@ -1404,7 +1418,7 @@
                     {/if}
                   {/if}
 
-                  {#if !board.switchProject.busy || !isLatest}
+                  {#if hasDeliveredClosingText && (!board.switchProject.busy || !isLatest)}
                     <!-- Footer shown once per turn on the last assistant message -->
                     <div class="mt-1 flex flex-col" data-message-actions>
                       <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
