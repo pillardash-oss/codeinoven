@@ -20,7 +20,11 @@
   import PanZoomToolbar from '../ui/PanZoomToolbar.svelte'
   import Modal from '../ui/Modal.svelte'
   import CodeBlock from './CodeBlock.svelte'
-  import type { ArtifactKind } from './artifact'
+  import {
+    artifactPictureFrameStyle,
+    svgArtifactIntrinsicRatio,
+    type ArtifactKind
+  } from './artifact'
 
   interface Props {
     code: string
@@ -64,6 +68,16 @@
 
   const label = $derived(kind === 'html' ? 'HTML artifact' : 'SVG artifact')
   const artifactKey = $derived(artifactKeyFor(kind, code))
+  /**
+   * The inline box an SVG artifact is drawn in: its own shape rather than the
+   * whole message column. An HTML artifact is a flowing document and keeps the
+   * width its row gives it; an SVG that states no shape fills that width too.
+   */
+  const inlinePictureStyle = $derived.by(() => {
+    if (kind !== 'svg' || showSource) return undefined
+    const ratio = svgArtifactIntrinsicRatio(code)
+    return ratio === null ? undefined : artifactPictureFrameStyle(ratio)
+  })
   const wrapped = $derived(wrapTextState.wrapped)
   /** Inspection is offered on both kinds: an element of a picture or of a
    *  document is the same decision, and both send a CSS path to that element. */
@@ -219,8 +233,13 @@
 
 <!-- The artifact's home in the conversation. It carries no box of its own: the
      artifact is part of the message column, so it draws in the same surface the
-     message does rather than inside a framed preview. -->
-<div bind:this={inlineHome} class="relative"></div>
+     message does rather than inside a framed preview. A picture still takes its
+     own shape there, so multiple artifacts can sit side by side and wrap. -->
+<div
+  bind:this={inlineHome}
+  class={['relative max-w-full', showSource && 'w-full']}
+  style={inlinePictureStyle}
+></div>
 
 {#snippet viewToggle(withExpand: boolean)}
   <div class="flex items-center" role="group" aria-label="{label} view">

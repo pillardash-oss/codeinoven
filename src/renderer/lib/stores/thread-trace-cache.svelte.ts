@@ -67,6 +67,10 @@ export class ThreadTraceState {
   cursor = $state<number | null>(null)
   /** Which logical turn this fold belongs to, from the page that delivered it. */
   turnStartTs = $state<number | null>(null)
+  /** True once a durable window read has seeded this fold. Live events alone
+   *  grow a partial fold from whatever arrived after mount, so the first poll's
+   *  change read must not treat it as a loaded page. */
+  windowLoaded = $state(false)
   /** When a durable window last fed this fold, as a wall clock reading. A hover
    *  preload reads the same window again once this is stale, so a fold warmed a
    *  moment ago is reused instead of re-read on every pointer pass. */
@@ -96,6 +100,7 @@ export class ThreadTraceState {
     this.todoTurnStart = boundary
     this.cursor = page.cursor
     this.windowReadAt = Date.now()
+    this.windowLoaded = true
   }
 
   /** Replace the mounted parts, keeping the cache bounded from the old end. */
@@ -159,6 +164,7 @@ export class ThreadTraceState {
     this.cursor = null
     this.turnStartTs = null
     this.windowReadAt = null
+    this.windowLoaded = false
   }
 }
 

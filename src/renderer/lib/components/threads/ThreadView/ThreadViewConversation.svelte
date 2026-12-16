@@ -442,6 +442,28 @@
     }
     return false
   }
+  /** The consecutive inline-artifact messages starting at `index`. */
+  function inlineArtifactRun(messages: AgentMessage[], index: number): AgentMessage[] {
+    const run: AgentMessage[] = []
+    for (let cursor = index; cursor < messages.length; cursor += 1) {
+      const message = messages[cursor]
+      if (!message?.inlineArtifact) break
+      if (!citedRowAbsorbed(message.id)) run.push(message)
+    }
+    return run
+  }
+
+  /** Whether `index` starts an uninterrupted artifact row. */
+  function inlineArtifactRunStart(messages: AgentMessage[], index: number): boolean {
+    const message = messages[index]
+    if (!message?.inlineArtifact || citedRowAbsorbed(message.id)) return false
+    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+      const previous = messages[cursor]
+      if (!previous?.inlineArtifact) return true
+      if (!citedRowAbsorbed(previous.id)) return false
+    }
+    return true
+  }
 </script>
 
 <div
@@ -559,65 +581,79 @@
             latestOnly
           />
         {/if}
-        {@const citedParts = msg.parts.filter(
-          (part): part is Extract<AgentPart, { type: 'cited' }> => part.type === 'cited'
-        )}
         {#if msg.inlineArtifact && citedRowAbsorbed(msg.id)}
           <!-- The turn's report rows are drawn by its changes card above, so this
                row has nothing left of its own to say. -->
         {:else if msg.inlineArtifact}
-          <div id={`msg-${msg.id}`} class="message-block min-w-0 w-full space-y-2">
-            {#each msg.parts as part (part.id)}
-              {#if part.type === 'text'}
-                <DeferredMarkdownView
-                  text={part.text}
-                  citationThread={board.unmirroredTraceStartTime.citationThreadContext}
-                  annotationScope={{
-                    projectId: board.handleAgentEvent.thread.projectId,
-                    threadId: board.handleAgentEvent.thread.id
-                  }}
-                />
-              {:else if part.type === 'file' && isImageMime(part.mime)}
-                <!-- An artifact picture is shown plain here: its marks, its
-                         pen and its numbered badges are drawn in the expanded
-                         viewer, which is what its expand affordance opens. -->
-                <InlineImageFigure
-                  url={part.url}
-                  mime={part.mime}
-                  filename={part.filename ?? 'Image'}
-                  imageUrls={board.state.imageUrls}
-                  onExpand={() => board.editVideoNote.openMessageViewer(msg, part)}
-                />
-              {:else if part.type === 'file' && isVideoMime(part.mime)}
-                <InlineMediaFigure
-                  src={part.url}
-                  kind="video"
-                  filename={part.filename ?? 'Video'}
-                  onExpand={(startAt, playing) =>
-                    board.editVideoNote.openMessageViewer(msg, part, startAt, playing)}
-                />
-              {:else if part.type === 'file' && isAudioMime(part.mime)}
-                <InlineMediaFigure
-                  src={part.url}
-                  kind="audio"
-                  filename={part.filename ?? 'Media'}
-                  onExpand={() => board.editVideoNote.openMessageViewer(msg, part)}
-                />
-              {:else if part.type === 'cited' && citedParts[0]?.id === part.id}
-                <CitedEntryCard
-                  entries={citedParts.map((cited) => ({
-                    name: cited.name,
-                    path: cited.path,
-                    kind: cited.kind,
-                    modifiedAt: cited.modifiedAt,
-                    ...(cited.work ? { work: cited.work } : {})
-                  }))}
-                  projectId={board.handleAgentEvent.thread.projectId}
-                  threadId={board.handleAgentEvent.thread.id}
-                />
-              {/if}
-            {/each}
-          </div>
+          {#if inlineArtifactRunStart(board.composerScope.visibleMessages, msgIndex)}
+            <div class="flex flex-wrap items-start justify-start gap-4">
+              {#each inlineArtifactRun(board.composerScope.visibleMessages, msgIndex) as artifactMsg (artifactMsg.id)}
+                {@const artifactCitedParts = artifactMsg.parts.filter(
+                  (part): part is Extract<AgentPart, { type: 'cited' }> => part.type === 'cited'
+                )}
+                <div
+                  id={`msg-${artifactMsg.id}`}
+                  class="message-block min-w-0 max-w-full space-y-2"
+                >
+                  {#each artifactMsg.parts as part (part.id)}
+                    {#if part.type === 'text'}
+                      <DeferredMarkdownView
+                        text={part.text}
+                        citationThread={board.unmirroredTraceStartTime.citationThreadContext}
+                        annotationScope={{
+                          projectId: board.handleAgentEvent.thread.projectId,
+                          threadId: board.handleAgentEvent.thread.id
+                        }}
+                      />
+                    {:else if part.type === 'file' && isImageMime(part.mime)}
+                      <!-- An artifact picture is shown plain here: its marks, its
+                               pen and its numbered badges are drawn in the expanded
+                               viewer, which is what its expand affordance opens. -->
+                      <InlineImageFigure
+                        url={part.url}
+                        mime={part.mime}
+                        filename={part.filename ?? 'Image'}
+                        imageUrls={board.state.imageUrls}
+                        onExpand={() => board.editVideoNote.openMessageViewer(artifactMsg, part)}
+                      />
+                    {:else if part.type === 'file' && isVideoMime(part.mime)}
+                      <InlineMediaFigure
+                        src={part.url}
+                        kind="video"
+                        filename={part.filename ?? 'Video'}
+                        onExpand={(startAt, playing) =>
+                          board.editVideoNote.openMessageViewer(
+                            artifactMsg,
+                            part,
+                            startAt,
+                            playing
+                          )}
+                      />
+                    {:else if part.type === 'file' && isAudioMime(part.mime)}
+                      <InlineMediaFigure
+                        src={part.url}
+                        kind="audio"
+                        filename={part.filename ?? 'Media'}
+                        onExpand={() => board.editVideoNote.openMessageViewer(artifactMsg, part)}
+                      />
+                    {:else if part.type === 'cited' && artifactCitedParts[0]?.id === part.id}
+                      <CitedEntryCard
+                        entries={artifactCitedParts.map((cited) => ({
+                          name: cited.name,
+                          path: cited.path,
+                          kind: cited.kind,
+                          modifiedAt: cited.modifiedAt,
+                          ...(cited.work ? { work: cited.work } : {})
+                        }))}
+                        projectId={board.handleAgentEvent.thread.projectId}
+                        threadId={board.handleAgentEvent.thread.id}
+                      />
+                    {/if}
+                  {/each}
+                </div>
+              {/each}
+            </div>
+          {/if}
         {:else if msg.role === 'user'}
           {#if !board.unmirroredTraceStartTime.isAssignmentAuditorThread && !isActivityOnlyUserMessage(msg)}
             <!-- The whole block travels, the ledger row and the action row
@@ -1086,13 +1122,55 @@
                   absIndex
                 )
               : null}
+          {@const turnClosingText = getTurnFinalText(
+            board.loadOlderMessages.messages,
+            absIndex,
+            board.pollStreamParts.isTransparentTurnMessage
+          )}
+          {@const rawClosingText = turnClosingText?.text ?? messageText(msg)}
+          {@const deliveredClosingText = conversationAnswerText(
+            textScope,
+            rawClosingText,
+            !msg.completedAt
+          )}
+          {@const hasDeliveredClosingText = deliveredClosingText.trim().length > 0}
+          {@const checkpointCardVisible =
+            !board.props.chatMode &&
+            turnCheckpoint !== null &&
+            turnCheckpoint.changes.length > 0 &&
+            (board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false)}
+          {@const steeredPromptIndex =
+            board.pollStreamParts.transcriptIndex.steerCard[absIndex] ?? null}
+          {@const steeredChanges =
+            !board.props.chatMode && turnCheckpoint && steeredPromptIndex !== null
+              ? changesBeforeSteer(
+                  turnCheckpoint,
+                  board.pollStreamParts.transcriptIndex.messageIndexById,
+                  steeredPromptIndex
+                )
+              : []}
+          {@const steeredChangeCardVisible =
+            turnCheckpoint !== null &&
+            steeredPromptIndex !== null &&
+            steeredChanges.length > 0 &&
+            steeredChanges.length < turnCheckpoint.changes.length}
+          {@const closingContentVisible =
+            closesReply &&
+            (turnAuditReport !== null ||
+              hasDeliveredClosingText ||
+              checkpointCardVisible ||
+              steeredChangeCardVisible)}
 
-          {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || closesReply}
-            <div class="group mb-6 flex min-w-0 flex-col">
+          {#if traceSegmentsAbove.length > 0 || questionParts.length > 0 || closingContentVisible}
+            <div class="group flex min-w-0 flex-col {closingContentVisible ? 'mb-6' : ''}">
               {#if !groupThread}
-                {#each traceSegmentsAbove as segment (segment.segmentIndex)}
-                  <ThreadViewConversationTurnTrace {board} {segment} traceMsg={msg} />
-                {/each}
+                {#if traceSegmentsAbove.length > 0}
+                  <div class="flex min-w-0 flex-col {closingContentVisible ? 'mb-4' : ''}">
+                    {#each traceSegmentsAbove as segment (segment.segmentIndex)}
+                      <ThreadViewConversationTurnTrace {board} {segment} traceMsg={msg} />
+                    {/each}
+                  </div>
+                {/if}
               {:else}
                 {#each traceSegmentsAbove as segment (segment.segmentIndex)}
                   {#if groupSliceDraws(segment)}
@@ -1132,26 +1210,15 @@
                     {/if}
                   {/if}
                 {:else}
-                  {@const turnClosingText = getTurnFinalText(
-                    board.loadOlderMessages.messages,
-                    absIndex,
-                    board.pollStreamParts.isTransparentTurnMessage
-                  )}
                   {@const turnClosingVisible = board.pollStreamParts.closingStatementVisible(
                     absIndex,
                     isLatest
-                  )}
-                  {@const rawClosingText = turnClosingText?.text ?? messageText(msg)}
-                  {@const deliveredClosingText = conversationAnswerText(
-                    textScope,
-                    rawClosingText,
-                    !msg.completedAt
                   )}
                   <!-- A group reply renders from its first streamed word instead of
                        waiting for the turn to hand the floor back: hiding the
                        bubble withheld the whole answer while the agent was still
                        writing it, so the message simply vanished mid-stream. -->
-                  {#if (turnClosingText && (groupThread || turnClosingVisible)) || pinnedAboveHeldSteer}
+                  {#if ((turnClosingText && (groupThread || turnClosingVisible)) || pinnedAboveHeldSteer) && hasDeliveredClosingText}
                     {@const isReadingThisTurn =
                       'messageId' in speechController.playback &&
                       speechController.playback.messageId === msg.id &&
@@ -1295,8 +1362,8 @@
                       card: board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false
                     })}
                   {/if}
-                  {#if !board.props.chatMode && turnCheckpoint && turnCheckpoint.changes.length > 0 && (board.pollStreamParts.transcriptIndex.checkpointCard[absIndex] ?? false)}
-                    <div class="mt-3">
+                  {#if checkpointCardVisible}
+                    <div class="mt-4">
                       <!-- The run's change card only exists once a run has settled
                            with changes to show, so it loads when that happens
                            instead of riding the first screen. -->
@@ -1328,20 +1395,13 @@
                   <!-- A steered turn reports what it had already changed before
                            the steer, above the steered message; the turn's own card at
                            its end repeats those files with everything after them. -->
-                  {@const steeredPromptIndex =
-                    board.pollStreamParts.transcriptIndex.steerCard[absIndex] ?? null}
                   {#if !board.props.chatMode && turnCheckpoint && steeredPromptIndex !== null}
-                    {@const steeredChanges = changesBeforeSteer(
-                      turnCheckpoint,
-                      board.pollStreamParts.transcriptIndex.messageIndexById,
-                      steeredPromptIndex
-                    )}
-                    {#if steeredChanges.length > 0 && steeredChanges.length < turnCheckpoint.changes.length}
+                    {#if steeredChangeCardVisible}
                       {@const steeredCheckpoint = {
                         ...turnCheckpoint,
                         changes: steeredChanges
                       }}
-                      <div class="mt-3">
+                      <div class="mt-4">
                         {#await loadCachedPanelModule('module:lib/components/threads/RunChangesCard.svelte', () => import('../RunChangesCard.svelte')) then { default: RunChangesCard }}
                           <RunChangesCard
                             checkpoint={steeredCheckpoint}
@@ -1368,9 +1428,9 @@
                     {/if}
                   {/if}
 
-                  {#if !board.switchProject.busy || !isLatest}
+                  {#if hasDeliveredClosingText && (!board.switchProject.busy || !isLatest)}
                     <!-- Footer shown once per turn on the last assistant message -->
-                    <div class="mt-1 flex flex-col" data-message-actions>
+                    <div class="mt-4 flex flex-col" data-message-actions>
                       <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <div class="flex shrink-0 items-center gap-0.5">
                           <button

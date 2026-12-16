@@ -78,17 +78,24 @@
      the trace header so it stays on screen whether the trace is folded or not.
      One nowrap cluster that truncates its longest label: letting it break
      inside itself split the attribution over two rules. -->
-<span class="flex min-w-0 items-center gap-x-1.5 whitespace-nowrap text-[0.5625rem] text-dimmed">
+<span
+  class="flex min-w-0 max-w-full items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-[0.5625rem] text-dimmed"
+>
   {#if harnessId}
-    <span class="flex shrink-0 items-center gap-1">
-      <AgentIcon agentId={harnessId} size={14} />
-      {#if harnessName}<span>{harnessName}</span>{/if}
+    <span class="flex min-w-0 items-center gap-1">
+      <AgentIcon agentId={harnessId} size={14} class="shrink-0" />
+      {#if harnessName}<span class="truncate">{harnessName}</span>{/if}
     </span>
     <span class="shrink-0">·</span>
   {/if}
   {#if showProviderMark}
-    <span class="flex shrink-0 items-center gap-1" title={`Provider: ${providerName ?? ''}`}>
-      <VendorIcon name={providerName ?? ''} id={providerId ?? undefined} size={11} />
+    <span class="flex min-w-0 items-center gap-1" title={`Provider: ${providerName ?? ''}`}>
+      <VendorIcon
+        name={providerName ?? ''}
+        id={providerId ?? undefined}
+        size={11}
+        class="shrink-0"
+      />
       <span class="truncate">{providerName}</span>
     </span>
     <span class="shrink-0">·</span>

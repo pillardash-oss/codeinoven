@@ -1,5 +1,6 @@
 import {
   latestWorkingTraceParts,
+  changeReadHasOlder,
   changeReadMount,
   foldFeedsLiveTurn,
   mergeWorkingParts
@@ -968,8 +969,14 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  with whatever appears after it. */
   async pollStreamParts(): Promise<void> {
     const { projectId, id } = this.root.handleAgentEvent.thread
-    const generation = ++this.streamPartsLoadGeneration
     const cursor = this.streamTrace.cursor
+    const changePoll = cursor !== null
+    // A change poll is additive and must not cancel the mount's window read.
+    // Only a read that replaces the window (or a reset) advances this token.
+    const generation = changePoll
+      ? this.streamPartsLoadGeneration
+      : ++this.streamPartsLoadGeneration
+    const foldVersion = this.streamFoldVersion
     try {
       const page = await invoke(
         'thread:loadStreamParts',
@@ -977,11 +984,16 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         id,
         cursor === null ? { limit: WORKING_TRACE_PAGE_SIZE } : { changedSince: cursor }
       )
-      if (!this.root.loadOlderMessages.alive || generation !== this.streamPartsLoadGeneration)
+      if (!this.root.loadOlderMessages.alive) return
+      if (changePoll) {
+        if (foldVersion !== this.streamFoldVersion) return
+      } else if (generation !== this.streamPartsLoadGeneration) {
         return
+      }
       if (page.kind === 'window') {
         if (this.foldBoundaryMoved(page)) {
-          await this.handleFoldBoundaryMove(page.turnStartTs as number, generation)
+          const nextGeneration = ++this.streamPartsLoadGeneration
+          await this.handleFoldBoundaryMove(page.turnStartTs as number, nextGeneration)
           return
         }
         // No cursor yet (a mount read that has not landed): adopt the window.
@@ -992,13 +1004,15 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         this.olderReadCursor = null
         this.applyTurnSnapshot(page)
         this.streamTrace.cursor = page.cursor
+        this.streamTrace.windowLoaded = true
         return
       }
       // A completed-turn read is a different request shape; the poll never asks
       // for one, so anything but a window or a change is not this reader's.
       if (page.kind === 'completedTurns') return
       if (this.foldBoundaryMoved(page)) {
-        await this.handleFoldBoundaryMove(page.turnStartTs as number, generation)
+        const nextGeneration = ++this.streamPartsLoadGeneration
+        await this.handleFoldBoundaryMove(page.turnStartTs as number, nextGeneration)
         return
       }
       this.streamTrace.turnStartTs = page.turnStartTs ?? this.streamTrace.turnStartTs
@@ -1010,18 +1024,30 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       // rewritten after the fact: remount the newest page instead of keeping
       // entries that no longer belong here.
       if (page.total < this.streamTrace.parts.length) {
-        await this.remountNewestStreamParts(generation)
+        await this.remountNewestStreamParts(++this.streamPartsLoadGeneration)
         return
       }
       // A change read is the delta since the last cursor, never a window: it
       // carries what the log touched, not the newest page of the turn, so it may
-      // only be merged onto a fold that already holds one.
-      if (changeReadMount({ foldPartCount: this.streamTrace.parts.length }) === 'reload') {
-        await this.remountNewestStreamParts(generation)
+      // only be merged onto a fold that already holds one. A fold grown only by
+      // live events has no window behind it and must mount the newest page.
+      if (
+        changeReadMount({
+          foldPartCount: this.streamTrace.parts.length,
+          windowLoaded: this.streamTrace.windowLoaded
+        }) === 'reload'
+      ) {
+        await this.remountNewestStreamParts(++this.streamPartsLoadGeneration)
         return
       }
       if (page.parts.length > 0)
         this.streamTrace.setParts(mergeWorkingParts(this.streamTrace.parts, page.parts))
+      // The change read knows the fold's total. If the mounted fold holds fewer
+      // entries than that, older pages exist and the trace must be allowed to
+      // scroll them in; without this a partial fold never re-enabled paging.
+      if (changeReadHasOlder({ total: page.total, parts: this.streamTrace.parts })) {
+        this.streamTrace.hasOlder = true
+      }
     } catch {
       // Transient read failure   keep what we have and try again next tick.
     }
@@ -1095,6 +1121,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
     this.olderReadCursor = null
     this.applyTurnSnapshot(page)
     this.streamTrace.cursor = page.cursor
+    this.streamTrace.windowLoaded = true
   }
 
   /** Pull the next older durable page for the trace's own inner-scroll paging,

@@ -74,7 +74,7 @@
 {#if coarsePointer}
   <button
     type="button"
-    class="flex items-center gap-1 border border-border bg-dimmed/10 px-1.5 py-1 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase transition-colors active:bg-dimmed/20"
+    class="flex min-w-0 max-w-full items-center gap-1 border border-border bg-dimmed/10 px-1.5 py-1 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase transition-colors active:bg-dimmed/20"
     aria-label={title}
     {title}
     onclick={(e: MouseEvent) => {
@@ -83,13 +83,13 @@
       onOpenSheet()
     }}
   >
-    {@render modelMark(10)}
-    {label}
+    {@render modelMark(10, 'shrink-0')}
+    <span class="min-w-0 truncate">{label}</span>
   </button>
 {:else}
   <DropdownMenu.Root>
     <DropdownMenu.Trigger
-      class="flex items-center gap-1 border border-border bg-dimmed/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase transition-colors hover:bg-dimmed/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-border"
+      class="flex min-w-0 max-w-full items-center gap-1 border border-border bg-dimmed/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase transition-colors hover:bg-dimmed/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-border"
       aria-label={title}
       {title}
       onclick={(e: MouseEvent) => {
@@ -97,8 +97,8 @@
         e.stopPropagation()
       }}
     >
-      {@render modelMark(10)}
-      {label}
+      {@render modelMark(10, 'shrink-0')}
+      <span class="min-w-0 truncate">{label}</span>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <DropdownMenu.Content

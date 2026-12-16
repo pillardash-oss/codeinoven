@@ -66,10 +66,10 @@ describe('svgArtifactIntrinsicRatio', () => {
 })
 
 describe('artifactPictureFrameStyle', () => {
-  it('boxes a picture in its own shape, within the column and the ceiling', () => {
+  it('boxes a picture in its own shape, within the row and the ceiling', () => {
     const style = artifactPictureFrameStyle(2)
     expect(style).toContain('aspect-ratio:2')
-    expect(style).toContain('max-height:24rem')
-    expect(style).toContain('max-width:min(100%,calc(24rem * 2))')
+    expect(style).toContain('width:calc(20rem * 2)')
+    expect(style).toContain('max-width:100%')
   })
 })
