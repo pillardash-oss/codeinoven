@@ -129,7 +129,7 @@
     onclick={onToggle}
   ></button>
   <div
-    class="pointer-events-none relative inline-flex min-w-0 flex-initial items-center gap-x-1.5 self-stretch overflow-hidden border-b border-border pb-1 transition-colors group-hover/trace:border-border-strong group-hover/trace:text-foreground"
+    class="pointer-events-none relative inline-flex min-w-0 flex-initial items-center gap-x-1.5 overflow-hidden transition-colors group-hover/trace:text-foreground"
   >
     <!-- The icon keeps the left gutter shared with every step below, so the orb
          and the cog sit on the same edge as the thinking and tool marks. -->
@@ -184,7 +184,7 @@
        keeps its steps and time, never the model chips. -->
   {#if modelLabel && !hideAttribution && live}
     <div
-      class="pointer-events-none relative ml-auto inline-flex min-w-0 max-w-[50%] shrink-0 items-center self-stretch overflow-hidden border-b border-border pb-1 transition-colors group-hover/trace:border-border-strong"
+      class="pointer-events-none relative ml-auto inline-flex min-w-0 max-w-[50%] shrink-0 items-center overflow-hidden"
     >
       <WorkingTraceMetadata
         {modelLabel}
