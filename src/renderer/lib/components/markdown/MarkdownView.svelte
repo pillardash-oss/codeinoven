@@ -623,7 +623,7 @@
         <DeferredMermaidDiagram code={node.token.text} onAnnotate={onAnnotateMermaid} />
       {:else if artifactKind && isCompleteFence(node.token) && !artifactNeedsCodeFallback(node.token.text)}
         {#if artifactRunStart(nodes, index)}
-          <div class="flex flex-wrap items-start justify-center gap-4">
+          <div class="flex flex-wrap items-start justify-start gap-4">
             {#each artifactRunAt(nodes, index) as artifact, artifactIndex (artifactIndex)}
               <div class="min-w-0 max-w-full">
                 <DeferredArtifactCard code={artifact.code} kind={artifact.kind} {annotationScope} />

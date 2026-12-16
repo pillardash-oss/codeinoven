@@ -586,7 +586,7 @@
                row has nothing left of its own to say. -->
         {:else if msg.inlineArtifact}
           {#if inlineArtifactRunStart(board.composerScope.visibleMessages, msgIndex)}
-            <div class="flex flex-wrap items-start justify-center gap-4">
+            <div class="flex flex-wrap items-start justify-start gap-4">
               {#each inlineArtifactRun(board.composerScope.visibleMessages, msgIndex) as artifactMsg (artifactMsg.id)}
                 {@const artifactCitedParts = artifactMsg.parts.filter(
                   (part): part is Extract<AgentPart, { type: 'cited' }> => part.type === 'cited'
