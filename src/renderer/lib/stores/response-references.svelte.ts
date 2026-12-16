@@ -302,7 +302,9 @@ class ResponseReferencesState {
                 ? `Mark ${index + 1}`
                 : reference.kind === 'page'
                   ? `Page element ${index + 1}`
-                  : `Design element ${index + 1}`
+                  : reference.kind === 'svg' || reference.kind === 'html'
+                    ? `Artifact element ${index + 1}`
+                    : `Design element ${index + 1}`
       }))
       this.references[key] = stored
     }
