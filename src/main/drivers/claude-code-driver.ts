@@ -748,6 +748,13 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
       '--settings',
       JSON.stringify({ showThinkingSummaries: true, fastMode: fastInference, ...(envHook ?? {}) })
     )
+    if (
+      options.readOnly &&
+      options.allowedTools?.every((tool) => ['read', 'glob', 'grep'].includes(tool)) &&
+      options.allowedTools.includes('read')
+    ) {
+      args.push('--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'user')
+    }
     if (options.systemPrompt) args.push('--append-system-prompt', options.systemPrompt)
     if (options.allowedTools !== undefined)
       args.push('--tools', options.allowedTools.map(claudeToolName).join(','))

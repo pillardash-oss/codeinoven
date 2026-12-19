@@ -29,6 +29,7 @@
   import { traceStepExpansion } from '$lib/stores/trace-step-expansion.svelte'
   import LongTextBlock from '../markdown/LongTextBlock.svelte'
   import InlineToolDiff from './InlineToolDiff.svelte'
+  import { inlineEdits } from './inline-edits.svelte'
   import {
     checkpointPathsForTool,
     checkpointToolDiff,
@@ -70,9 +71,15 @@
    * steps arriving   and local state died with the row, which is how the call
    * being inspected snapped shut on the agent's next step.
    */
-  const open = $derived(traceStepExpansion.isOpen(scope, part.id))
+  const fileDiffs = $derived(toolFileDiffs(part))
+  // Checkpoints span a whole turn. Only auto-expand this action's own changes.
+  const inline = $derived(
+    inlineEdits.enabled && part.state.status === 'completed' && fileDiffs.length > 0
+  )
+  const foldKey = $derived(inline ? `inline-fold:${part.id}` : part.id)
+  const open = $derived(traceStepExpansion.isOpen(scope, foldKey) !== inline)
   function toggle(): void {
-    traceStepExpansion.setOpen(scope, part.id, !open)
+    traceStepExpansion.setOpen(scope, foldKey, inline ? open : !open)
   }
   const clock = new ElapsedTimer()
   let checkpointDiffs = $state<ToolFileDiff[]>([])
@@ -81,7 +88,6 @@
   let start = $derived(part.state.time?.start)
   let end = $derived(part.state.time?.end)
   let isRunning = $derived(part.state.status === 'running')
-  const fileDiffs = $derived(toolFileDiffs(part))
   const displayDiffs = $derived(fileDiffs.length > 0 ? fileDiffs : checkpointDiffs)
 
   $effect(() => {

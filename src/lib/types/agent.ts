@@ -47,6 +47,8 @@ export interface AgentDefaultsConfig {
 
 /** Per-thread agent configuration. Active-thread settings seed siblings; last-used is the fallback. */
 export interface ThreadSettings {
+  /** Per-send restriction, removed before persisting thread defaults. */
+  planMode?: boolean
   /**
    * When the app posted its one app-owned opening turn on an orchestrator
    * thread. It is durable on purpose: the orchestrator introduces itself once

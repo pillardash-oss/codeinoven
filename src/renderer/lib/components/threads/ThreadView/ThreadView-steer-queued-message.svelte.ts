@@ -429,6 +429,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     const pendingProjectReferences = this.queuedProjectReferences
     const pendingPresentation = this.queuedPresentation
     const pendingTaskReferences = this.queuedTaskReferences
+    const pendingPlan = this.queuedPlan
     const pendingStartAfterThreads = this.queuedStartAfterThreads
     if (!pending && !this.queuedHasContent) return
     if (!force && pendingStartAfterThreads.length > 0) {
@@ -478,7 +479,10 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
         // Not restorable: a failed send already leaves the message on screen
         // with its error, so restoring a draft as well would show the same
         // words twice and invite a double send.
-        false
+        false,
+        [],
+        undefined,
+        pendingPlan
       )
     } finally {
       // The attempt owns this message from here on. A send that finds the
@@ -583,6 +587,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     this.queuedProjectReferences = head.projectReferences
     this.queuedPresentation = head.presentation
     this.queuedTaskReferences = head.taskReferences
+    this.queuedPlan = head.planMode === true
     this.queuedStartAfterThreads = head.startAfterThreads
     this.queuedHasContent =
       head.text !== '' ||
@@ -619,6 +624,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
   queuedPresentation = $state<UserMessagePresentation | undefined>()
 
   queuedTaskReferences = $state<PromptAssignmentTaskReference[]>([])
+  private queuedPlan = false
 
   queuedStartAfterThreads = $state<StartAfterThreadReference[]>([])
 
@@ -644,6 +650,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
    * real thread (a browser tab's assistant) can queue too.
    */
   parkComposerSend(send: {
+    planMode?: boolean
     text: string
     attachments: PromptAttachment[]
     promptContext?: string
@@ -670,6 +677,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       this.root.handleAgentEvent.thread.id,
       {
         text: send.text,
+        planMode: send.planMode,
         attachments: send.attachments,
         promptContext: send.promptContext,
         promptReferences: send.promptReferences,
@@ -722,6 +730,26 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     const taskReferences = this.queuedTaskReferences
     if ((!msg && !this.queuedHasContent) || this.root.harnessUsage.specFormulating) return
 
+    // The steer-only IPC has no settings. Plan needs the settings-bearing send.
+    if (this.queuedPlan && this.root.switchProject.busy) {
+      this.clearQueuedState()
+      await this.root.handleAgentEvent.sendMessage(
+        msg,
+        attachments,
+        undefined,
+        true,
+        promptContext,
+        promptReferences,
+        projectReferences,
+        presentation,
+        taskReferences,
+        false,
+        [],
+        undefined,
+        true
+      )
+      return
+    }
     if (!this.root.switchProject.busy) {
       await this.handleIdleAttention(true)
       return
@@ -824,6 +852,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       ? (queue.find((queued) => queued.id === entryId) ?? null)
       : (queue[0] ?? null)
     if (!entry) return
+    if (entry.planMode) localStorage.setItem(`cio:plan:${projectId}:${id}`, '1')
     rendererRecovery.setDraft(
       projectId,
       id,
@@ -898,6 +927,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
         projectReferences: this.queuedProjectReferences,
         presentation: this.queuedPresentation,
         taskReferences: this.queuedTaskReferences,
+        planMode: this.queuedPlan,
         startAfterThreads: this.queuedStartAfterThreads
       }
     )
