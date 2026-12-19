@@ -7,6 +7,7 @@ import {
   type StartAfterThreadReference
 } from '$lib/stores/renderer-recovery.svelte'
 import { threadMessages } from '$lib/stores/thread-messages.svelte'
+import { setComposerReadOnly } from '$lib/stores/composer-mode'
 import { claimQueuedMessage, releaseQueuedMessage } from '$lib/stores/queued-message-claim'
 import { queuedResourceWait } from '$lib/stores/queued-resource-wait.svelte'
 import type { ThreadResourceGateAnswer } from '$shared/resource-admission'
@@ -709,6 +710,20 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
    * that second path the button did nothing on a low-resource card.
    */
   async steerQueuedMessage(entryId?: string): Promise<void> {
+    // A steer inherits the running turn's permissions. Keep the original row
+    // and its position until it can start a turn with its own permissions.
+    if (this.root.switchProject.busy) {
+      const { projectId, id } = this.root.handleAgentEvent.thread
+      const readOnly = entryId
+        ? rendererRecovery.queuedMessagesFor(projectId, id).find((row) => row.id === entryId)
+            ?.planMode
+        : this.queuedPlan
+      if (readOnly) {
+        this.root.handleAgentEvent.errorMessage =
+          'Read-only messages stay queued until the current turn finishes.'
+        return
+      }
+    }
     // Send now on a row that is not the head: the queue is a FIFO and the send
     // path always leaves from its head, so the chosen message moves to the front
     // and the rest keep their order behind it. Only this one message leaves.
@@ -730,26 +745,6 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     const taskReferences = this.queuedTaskReferences
     if ((!msg && !this.queuedHasContent) || this.root.harnessUsage.specFormulating) return
 
-    // The steer-only IPC has no settings. Plan needs the settings-bearing send.
-    if (this.queuedPlan && this.root.switchProject.busy) {
-      this.clearQueuedState()
-      await this.root.handleAgentEvent.sendMessage(
-        msg,
-        attachments,
-        undefined,
-        true,
-        promptContext,
-        promptReferences,
-        projectReferences,
-        presentation,
-        taskReferences,
-        false,
-        [],
-        undefined,
-        true
-      )
-      return
-    }
     if (!this.root.switchProject.busy) {
       await this.handleIdleAttention(true)
       return
@@ -852,7 +847,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       ? (queue.find((queued) => queued.id === entryId) ?? null)
       : (queue[0] ?? null)
     if (!entry) return
-    if (entry.planMode) localStorage.setItem(`cio:plan:${projectId}:${id}`, '1')
+    setComposerReadOnly(projectId, id, entry.planMode === true)
     rendererRecovery.setDraft(
       projectId,
       id,

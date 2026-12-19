@@ -146,17 +146,6 @@ export function buildOpenCodeV2PermissionRuleset(
     return [{ action: '*', resource: '*', effect: 'allow' }]
   }
   const rules: OpenCodeV2PermissionRule[] = []
-  // A planning session must also deny unrecognised actions, including MCP tools.
-  if (
-    opts.readOnly &&
-    opts.allowedTools?.includes('read') &&
-    opts.allowedTools.every((tool) => ['read', 'glob', 'grep'].includes(tool))
-  ) {
-    return [
-      { action: '*', resource: '*', effect: 'deny' },
-      ...opts.allowedTools.map((action) => ({ action, resource: '*', effect: 'allow' as const }))
-    ]
-  }
   if (opts.allowedTools === undefined) {
     rules.push({
       action: 'external_directory',

@@ -4,10 +4,16 @@
   import Switch from '../ui/Switch.svelte'
   import { inlineEdits } from '../threads/inline-edits.svelte'
   let {
+    canPlan,
     planning,
     disabled,
     onChange
-  }: { planning: boolean; disabled: boolean; onChange: (plan: boolean) => void } = $props()
+  }: {
+    canPlan: boolean
+    planning: boolean
+    disabled: boolean
+    onChange: (plan: boolean) => void
+  } = $props()
   let open = $state(false)
   const triggerId = $props.id()
   function close() {
@@ -27,10 +33,12 @@
     id={triggerId}
     class="flex h-8 items-center gap-1 px-2 text-[0.6875rem] text-muted hover:bg-elevated hover:text-foreground"
     aria-expanded={open}
-    title="Thread mode"
+    title={canPlan ? 'Thread mode' : 'Edit display options'}
     onclick={() => (open = !open)}
   >
-    {#if planning}<CioShield size={12} />Read-only{:else}<CioArrowUp size={12} />Write{/if}
+    {#if !canPlan}Edits{:else if planning}<CioShield size={12} />Read-only{:else}<CioArrowUp
+        size={12}
+      />Write{/if}
   </button>
   {#if open}
     <button
@@ -42,7 +50,7 @@
       onclick={close}
     ></button>
     <div class="absolute bottom-9 left-0 z-40 w-48 border bg-surface p-1 text-xs shadow-lg">
-      {#each [true, false] as readOnly (readOnly)}
+      {#each canPlan ? [true, false] : [] as readOnly (readOnly)}
         <button
           type="button"
           {disabled}
@@ -56,7 +64,9 @@
           {#if readOnly}<CioShield size={12} />Read-only{:else}<CioArrowUp size={12} />Write{/if}
         </button>
       {/each}
-      {#if disabled}<p class="px-2 py-1 text-dimmed">Finish the turn to switch modes.</p>{/if}
+      {#if canPlan && disabled}<p class="px-2 py-1 text-dimmed">
+          Finish the turn to switch modes.
+        </p>{/if}
       <div class="border-t p-2">
         <Switch
           label="Show edits inline"

@@ -21,6 +21,9 @@
   import ChatComposerOvenSetupCard from './ChatComposerOvenSetupCard.svelte'
   import ChatComposerPermissionPicker from './ChatComposerPermissionPicker.svelte'
   import ComposerModePicker from './ComposerModePicker.svelte'
+  import { composerReadOnly, setComposerReadOnly } from '$lib/stores/composer-mode'
+  import { supportsReadOnlyTurn } from '$shared/read-only-turn'
+  import { isRemoteOvenId } from '$shared/ovens'
   import ChatComposerPlusMenu from './ChatComposerPlusMenu.svelte'
   import { isEditablePastedTextAttachment } from './chat-composer-attachments'
   import { composerAssistantTagToken } from './composer-mentions'
@@ -120,14 +123,15 @@
     shoe,
     onNeedsAiAccount
   }: Props = $props()
-  const modeKey = $derived(`cio:plan:${projectId}:${threadId}`)
-  let selectedPlan = $derived(
-    typeof localStorage !== 'undefined' && localStorage.getItem(modeKey) === '1'
-  )
-  const canPlan = $derived(
+  const showOptions = $derived(
     planAvailable && !!projectId && !!threadId && !readOnlyMode && !hidePermissionSelector
   )
-  const planning = $derived(canPlan && selectedPlan)
+  const canPlan = $derived(
+    supportsReadOnlyTurn(settings?.harnessId ?? harnessId, isRemoteOvenId(settings?.ovenId))
+  )
+  const planning = $derived(
+    showOptions && canPlan && !!projectId && !!threadId && composerReadOnly(projectId, threadId)
+  )
   const board = createChatComposer(() => ({
     onSend: planning
       ? (text, files, direct, paths, tasks, after, threads) =>
@@ -244,11 +248,9 @@
     return board.submit.focusComposerAtSavedCaret()
   }
   function changeMode(plan: boolean) {
-    if (disabled) return
+    if (disabled || !projectId || !threadId || !canPlan) return
     board.handleDropData.closeAllMenus()
-    if (plan) localStorage.setItem(modeKey, '1')
-    else localStorage.removeItem(modeKey)
-    selectedPlan = plan
+    setComposerReadOnly(projectId, threadId, plan)
   }
 </script>
 
@@ -541,8 +543,8 @@
           : ''
       }`}
     >
-      {#if canPlan && (planning || !board.handleDropData.externalOven)}
-        <ComposerModePicker {planning} {disabled} onChange={changeMode} />
+      {#if showOptions}
+        <ComposerModePicker {canPlan} {planning} {disabled} onChange={changeMode} />
       {/if}
       <ChatComposerPermissionPicker
         readOnlyMode={board.props.readOnlyMode}

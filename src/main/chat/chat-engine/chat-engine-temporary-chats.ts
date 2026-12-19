@@ -187,16 +187,6 @@ export class ChatEngineTemporaryChats {
     threadId = validateEntityId(threadId, 'Thread ID')
     temporaryChatId = validateEntityId(temporaryChatId, 'Temporary chat ID', 256)
     settings = validateThreadSettings(settings)
-    const planning = temporaryChatId.startsWith('plan-')
-    if (planning) {
-      settings = { ...settings, permissionLevel: 'auto_review' }
-      const { driverId } = await this.boundIdentity(settings)
-      if (driverId !== 'opencode' && driverId !== 'claude-code') {
-        throw new Error(
-          'Plan requires OpenCode or Claude Code. Choose a supported model in the composer.'
-        )
-      }
-    }
     text = validateBoundedString(text, 'Prompt', 0, 200_000)
     const validatedReferences = validatePromptReferences(references)
     const safeDisplayText = displayText
@@ -288,9 +278,6 @@ export class ChatEngineTemporaryChats {
         }
       }
       const { driverId, accountId } = await this.boundIdentity(settings)
-      if (planning && driverId !== 'opencode' && driverId !== 'claude-code') {
-        throw new Error('The selected driver cannot enforce Plan mode.')
-      }
       const { driver, projectPath } = await this.host.resolve(
         projectId,
         driverId,
@@ -374,9 +361,6 @@ export class ChatEngineTemporaryChats {
       )
       const systemPrompt = [
         TEMPORARY_CHAT_SYSTEM_PROMPT,
-        planning
-          ? 'Plan mode. Inspect the project and return a complete, revised implementation plan in chat, including validation. Ask for clarification when needed. Never implement or delegate.'
-          : '',
         memoryPrompt,
         temporary.contextApplied && context
           ? ''
@@ -408,7 +392,7 @@ export class ChatEngineTemporaryChats {
         text: promptText,
         attachments: validatedAttachments,
         systemPrompt,
-        allowedTools: planning ? ['read', 'glob', 'grep'] : TEMPORARY_CHAT_ALLOWED_TOOLS,
+        allowedTools: TEMPORARY_CHAT_ALLOWED_TOOLS,
         readOnly: true,
         agent: leanAgentNameForMode('ephemeral'),
         userMessageId

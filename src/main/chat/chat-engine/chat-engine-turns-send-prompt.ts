@@ -2,6 +2,7 @@ import { unarchivedThreadSql } from '../../../lib/archives'
 import { join } from 'path'
 import { Logger } from '../../system/logger'
 import { DEFAULT_HARNESS } from '../../../lib/harness-default'
+import { supportsReadOnlyTurn } from '../../../lib/read-only-turn'
 import { CheckpointLimitError } from '../../git/change-tracking-service'
 import { updateRetryWakeWindow } from '../thread-events'
 import type { BehaviorExecutionScope } from '../prompt-assembler'
@@ -244,7 +245,7 @@ export class ChatEngineTurnsSendPrompt {
     )
     const ovenThread = await this.host.threadManager.getThread(projectId, threadId)
     const ovenTurn = ovenThread !== null && this.host.state.ovenChat.remote(ovenThread, settings)
-    if (planMode && (ovenTurn || !['opencode', 'claude-code'].includes(settings.harnessId))) {
+    if (planMode && !supportsReadOnlyTurn(settings.harnessId, ovenTurn)) {
       throw new Error('Read-only mode requires local OpenCode or Claude Code.')
     }
     // The thread was still untouched before this turn, which auto-title reads

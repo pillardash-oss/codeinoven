@@ -264,7 +264,7 @@ function actionDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[]
 }
 
 export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): string[] {
-  const changes = part.state.input['changes']
+  const changes = part.state.input['changes'] ?? part.state.input['edits']
   const paths = Array.isArray(changes)
     ? changes
         .map((change) => {
