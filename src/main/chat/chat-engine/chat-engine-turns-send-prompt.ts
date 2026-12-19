@@ -245,7 +245,7 @@ export class ChatEngineTurnsSendPrompt {
     const ovenThread = await this.host.threadManager.getThread(projectId, threadId)
     const ovenTurn = ovenThread !== null && this.host.state.ovenChat.remote(ovenThread, settings)
     if (planMode && (ovenTurn || !['opencode', 'claude-code'].includes(settings.harnessId))) {
-      throw new Error('Plan requires local OpenCode or Claude Code to enforce read-only access.')
+      throw new Error('Read-only mode requires local OpenCode or Claude Code.')
     }
     // The thread was still untouched before this turn, which auto-title reads
     // after the working status below has already moved it on.
@@ -989,7 +989,7 @@ export class ChatEngineTurnsSendPrompt {
         (activeSessionState === 'working' || activeSessionState === 'waiting'))
     if ((activeSessionState === 'working' || activeSessionState === 'waiting') && turnIsLive) {
       if (planMode && !this.host.sessionRegistry.get(sessionId)?.activeTurnPlanMode) {
-        throw new Error('Queue the Plan message or wait for the current Execution turn to finish.')
+        throw new Error('Queue the Read-only message or wait for the current Write turn to finish.')
       }
       if (driver.capabilities?.steering !== true || !driver.steerPrompt) {
         throw new Error(`${driver.name} does not expose native active-turn steering`)

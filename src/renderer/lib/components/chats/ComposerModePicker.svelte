@@ -30,7 +30,7 @@
     title="Thread mode"
     onclick={() => (open = !open)}
   >
-    {#if planning}<CioShield size={12} />Plan{:else}<CioArrowUp size={12} />Execution{/if}
+    {#if planning}<CioShield size={12} />Read-only{:else}<CioArrowUp size={12} />Write{/if}
   </button>
   {#if open}
     <button
@@ -42,18 +42,18 @@
       onclick={close}
     ></button>
     <div class="absolute bottom-9 left-0 z-40 w-48 border bg-surface p-1 text-xs shadow-lg">
-      {#each ['Plan', 'Execution'] as mode (mode)}
+      {#each [true, false] as readOnly (readOnly)}
         <button
           type="button"
           {disabled}
-          aria-pressed={planning === (mode === 'Plan')}
+          aria-pressed={planning === readOnly}
           class="flex w-full items-center gap-2 px-2 py-1.5 text-muted hover:bg-elevated aria-pressed:font-medium aria-pressed:text-foreground disabled:opacity-50"
           onclick={() => {
             close()
-            onChange(mode === 'Plan')
+            onChange(readOnly)
           }}
         >
-          {#if mode === 'Plan'}<CioShield size={12} />{:else}<CioArrowUp size={12} />{/if}{mode}
+          {#if readOnly}<CioShield size={12} />Read-only{:else}<CioArrowUp size={12} />Write{/if}
         </button>
       {/each}
       {#if disabled}<p class="px-2 py-1 text-dimmed">Finish the turn to switch modes.</p>{/if}
