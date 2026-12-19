@@ -34,7 +34,7 @@ describe('auditor read-only policy', () => {
         auditRoot
       })
       expect(refusal).toContain('read-only')
-      expect(refusal).toContain('src/index.ts')
+      expect(refusal).toContain(join('src', 'index.ts'))
     }
   })
 

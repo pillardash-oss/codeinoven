@@ -175,6 +175,10 @@ interface ShellSegment {
   tokens: string[]
 }
 
+// Only collapse a backslash when it escapes shell syntax. A Windows path separator
+// (`C:\\work\\app\\...`) must survive tokenization so redirect targets stay intact.
+const SHELL_ESCAPE_CHARS = /[\s"'|&;<>()$`]/u
+
 function tokenizeShell(command: string): ShellSegment[] | null {
   const segments: ShellSegment[] = []
   let tokens: string[] = []
@@ -195,7 +199,12 @@ function tokenizeShell(command: string): ShellSegment[] | null {
     const character = command[index]!
     if (quote !== null) {
       if (character === quote) quote = null
-      else if (character === '\\' && quote === '"' && index + 1 < command.length) {
+      else if (
+        character === '\\' &&
+        quote === '"' &&
+        index + 1 < command.length &&
+        SHELL_ESCAPE_CHARS.test(command[index + 1]!)
+      ) {
         index += 1
         token += command[index]!
       } else token += character
@@ -205,7 +214,11 @@ function tokenizeShell(command: string): ShellSegment[] | null {
       quote = character
       continue
     }
-    if (character === '\\' && index + 1 < command.length) {
+    if (
+      character === '\\' &&
+      index + 1 < command.length &&
+      SHELL_ESCAPE_CHARS.test(command[index + 1]!)
+    ) {
       index += 1
       token += command[index]!
       continue
