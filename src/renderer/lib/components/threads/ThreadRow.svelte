@@ -433,6 +433,7 @@
     | 'todo'
     | 'completed'
     | 'working'
+    | 'formulating-assignment'
     | 'waiting-subagents'
     | 'working-paused'
     | 'spec'
@@ -681,6 +682,12 @@
     }
     if (waitsOnSubagents) return 'waiting-subagents'
     if (isWorking) return 'working'
+    // The draft run writes `planning` while it formulates in the background and
+    // keeps it after the asking turn settles, so no live session owns the row
+    // during that gap. That retained planning status is the row's only signal
+    // that an Assignment is being formulated; give it the working spine in the
+    // specification's colour instead of letting it fall back to settled.
+    if (thread.status === 'planning') return 'formulating-assignment'
     // The confirmed terminal state wins over the busy flag so a finished turn
     // flips straight to done/unread instead of lingering on the spinner.
     if (settledThreadReadsUnread(thread, effectiveRead)) return 'unread'
@@ -1049,6 +1056,8 @@
           return isForeignRun
             ? { variant: 'icon', icon: primaryMark.icon, tone: 'working' }
             : { variant: 'spinner', stage: 'working' }
+        case 'formulating-assignment':
+          return { variant: 'spinner', tone: 'spec' }
         case 'working-paused':
           return { variant: 'spinner', tone: 'working-paused' }
         case 'spec':
