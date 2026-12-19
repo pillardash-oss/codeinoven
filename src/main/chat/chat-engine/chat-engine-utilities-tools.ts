@@ -520,6 +520,7 @@ export class ChatEngineUtilitiesTools {
       case 'assignment': {
         const active = this.host.state.assignmentEngine.getActive(projectId, threadId)
         const rawPlan = input['plan']
+        const implement = input['implement'] === true
         await this.enableEngineeringStage(projectId, threadId, 'assignment')
         // The agent authored the graph itself, so the app never generates one. A
         // progressive call adds by id to the unsigned draft, which is how a task
@@ -539,15 +540,32 @@ export class ChatEngineUtilitiesTools {
             providerId: settings.providerId,
             modelId: settings.modelId
           })
+          if (implement) {
+            this.host.units['assignment'].requestAssignmentImplementation(projectId, threadId)
+            void this.host.units['assignment'].maybeAutoStartAssignment(projectId, threadId)
+          }
           return {
             artifact: 'assignment',
             status: assignment.status,
             id: assignment.id,
             version: assignment.version,
-            message: `The Assignment draft v${assignment.version} was authored from the submitted plan and is ready for review and sign-off.`
+            message: implement
+              ? `The Assignment draft v${assignment.version} was authored from the submitted plan and will be signed off and implemented automatically as soon as this turn ends.`
+              : `The Assignment draft v${assignment.version} was authored from the submitted plan and is ready for review and sign-off.`
           }
         }
         if (active) {
+          if (implement && active.status === 'draft') {
+            this.host.units['assignment'].requestAssignmentImplementation(projectId, threadId)
+            void this.host.units['assignment'].maybeAutoStartAssignment(projectId, threadId)
+            return {
+              artifact: 'assignment',
+              status: active.status,
+              id: active.id,
+              version: active.version,
+              message: `The Assignment draft v${active.version} will be signed off and implemented automatically as soon as this turn ends.`
+            }
+          }
           return {
             artifact: 'assignment',
             status: active.status,
@@ -556,31 +574,48 @@ export class ChatEngineUtilitiesTools {
             message: `This thread already has an Assignment with status ${active.status}.`
           }
         }
+        if (implement) {
+          this.host.units['assignment'].requestAssignmentImplementation(projectId, threadId)
+        }
         // Assignment generation is gated on the mode flag, which a plain thread
         // does not carry. The gate stops an ordinary turn from silently raising a
         // board; this call is the agent acting on the user's request, so the flag
         // is supplied for this dispatch only and never persisted.
-        const started = await this.host.requestAssignmentDraft({
-          projectId,
-          coordinatorThreadId: threadId,
-          settings: { ...settings, assignmentMode: true },
-          instructions: instructions || undefined,
-          sessionId: context.sessionId
-        })
+        let started
+        try {
+          started = await this.host.requestAssignmentDraft({
+            projectId,
+            coordinatorThreadId: threadId,
+            settings: { ...settings, assignmentMode: true },
+            instructions: instructions || undefined,
+            sessionId: context.sessionId
+          })
+        } catch (error) {
+          if (implement) {
+            this.host.units['assignment'].clearAssignmentImplementation(projectId, threadId)
+          }
+          throw error
+        }
         if (started.state === 'draft') {
+          if (implement) {
+            void this.host.units['assignment'].maybeAutoStartAssignment(projectId, threadId)
+          }
           return {
             artifact: 'assignment',
             status: started.assignment.status,
             id: started.assignment.id,
             version: started.assignment.version,
-            message: `The Assignment draft v${started.assignment.version} already exists for this thread.`
+            message: implement
+              ? `The Assignment draft v${started.assignment.version} already exists and will be signed off and implemented automatically.`
+              : `The Assignment draft v${started.assignment.version} already exists for this thread.`
           }
         }
         return {
           artifact: 'assignment',
           status: 'formulating',
-          message:
-            'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
+          message: implement
+            ? 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. When it is ready the app signs it off and starts implementing it automatically. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
+            : 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
         }
       }
       case 'achievement': {

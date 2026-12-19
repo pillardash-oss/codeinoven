@@ -1015,12 +1015,94 @@ export class ChatEngineAssignment {
    * never be overwritten by a generation that was already on its way.
    */
   cancelAssignmentDraftRun(projectId: string, coordinatorThreadId: string): void {
+    this.clearAssignmentImplementation(projectId, coordinatorThreadId)
     this.draftRun.cancel(projectId, coordinatorThreadId)
   }
 
   /** A user Stop ends the draft run and leaves its card honest about it. */
   stopAssignmentDraftRun(projectId: string, coordinatorThreadId: string): void {
+    this.clearAssignmentImplementation(projectId, coordinatorThreadId)
     this.draftRun.cancel(projectId, coordinatorThreadId, 'stopped')
+  }
+
+  /**
+   * Remember that the Assignment draft the user asked for must be signed off and
+   * implemented as soon as it exists and this coordinator is idle.
+   */
+  requestAssignmentImplementation(projectId: string, coordinatorThreadId: string): void {
+    this.host.state.autoImplementAssignmentThreads.add(
+      this.assignmentDraftKey(projectId, coordinatorThreadId)
+    )
+  }
+
+  clearAssignmentImplementation(projectId: string, coordinatorThreadId: string): void {
+    this.host.state.autoImplementAssignmentThreads.delete(
+      this.assignmentDraftKey(projectId, coordinatorThreadId)
+    )
+  }
+
+  /**
+   * Sign off and start an Assignment whose draft was requested for immediate
+   * implementation, once the draft exists and the coordinator has no live turn.
+   * Returns true when this call started the Assignment.
+   */
+  async maybeAutoStartAssignment(projectId: string, coordinatorThreadId: string): Promise<boolean> {
+    const key = this.assignmentDraftKey(projectId, coordinatorThreadId)
+    if (!this.host.state.autoImplementAssignmentThreads.has(key)) return false
+    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    if (!assignment) return false
+    if (assignment.status !== 'draft') {
+      this.host.state.autoImplementAssignmentThreads.delete(key)
+      return false
+    }
+    const thread = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
+    const sessionId = thread?.sessionId
+    const status = sessionId ? this.host.sessionStatuses.get(sessionId)?.state : undefined
+    if (status === 'working' || status === 'waiting') return false
+    this.host.state.autoImplementAssignmentThreads.delete(key)
+    try {
+      const lifecycle = this.host.state.engineeringLifecycleEngine.get(
+        projectId,
+        coordinatorThreadId
+      )
+      if (lifecycle?.humanGate === 'assignment_approval' && lifecycle.resumeToken) {
+        this.host.state.engineeringLifecycleEngine.resume(
+          projectId,
+          coordinatorThreadId,
+          lifecycle.resumeToken,
+          'continue'
+        )
+      }
+      const started = await this.host.units['assignment-run'].startAssignment(
+        projectId,
+        coordinatorThreadId,
+        'internal'
+      )
+      const after = this.host.state.engineeringLifecycleEngine.get(projectId, coordinatorThreadId)
+      if (after?.activeStage === 'assignment') {
+        this.host.state.engineeringLifecycleEngine.completeStage(
+          projectId,
+          coordinatorThreadId,
+          'assignment'
+        )
+      }
+      this.host.broadcast({
+        type: 'assignment.ready',
+        sessionId: thread?.sessionId ?? '',
+        projectId,
+        threadId: coordinatorThreadId,
+        assignmentId: started.id,
+        version: started.version
+      })
+      return true
+    } catch (error) {
+      Logger.error('Assignment could not be auto-started', {
+        projectId,
+        threadId: coordinatorThreadId,
+        error: rawErrorMessage(error)
+      })
+      return false
+    }
   }
 
   /**

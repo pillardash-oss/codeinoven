@@ -87,6 +87,28 @@ describe('Engineering stage tools probe', () => {
     expect(DEFAULT_AGENT_BEHAVIOR_PROMPT).not.toContain('Auto Pilot')
   })
 
+  it('offers safe draft preview and immediate implementation on the Assignment tool', () => {
+    const tool = ENGINEERING_TOOLS.find(
+      (candidate) => candidate.name === CREATE_ASSIGNMENT_TOOL_NAME
+    )
+    const schema = tool?.inputSchema as {
+      properties?: { implement?: { type?: string; default?: unknown; description?: string } }
+    }
+    expect(schema.properties?.implement?.type).toBe('boolean')
+    expect(schema.properties?.implement?.default).toBe(false)
+    expect(schema.properties?.implement?.description).toContain('Defaults to false')
+    expect(tool?.description).toContain('cio_ask_user')
+    expect(tool?.description).toContain('Preview the draft first (Recommended)')
+    expect(tool?.description).toContain('question timeout')
+    expect(tool?.description).toContain('implement: true')
+    expect(tool?.description).toContain("current thread's model, thinking level, scope and Oven")
+    expect(DEFAULT_AGENT_BEHAVIOR_PROMPT).toContain('Preview the draft first (Recommended)')
+    expect(DEFAULT_AGENT_BEHAVIOR_PROMPT).toContain('If the question times out')
+    expect(DEFAULT_AGENT_BEHAVIOR_PROMPT).toContain(
+      "current thread's model, thinking level, scope and Oven"
+    )
+  })
+
   it('keeps Behavior to work ethics and the PR review brief only', () => {
     expect(CIO_PROMPT_DEFINITIONS.map((definition) => definition.id)).toEqual([
       'work-ethics',
