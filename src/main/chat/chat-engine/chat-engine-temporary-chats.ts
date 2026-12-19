@@ -193,10 +193,9 @@ export class ChatEngineTemporaryChats {
       const { driverId } = await this.boundIdentity(settings)
       if (driverId !== 'opencode' && driverId !== 'claude-code') {
         throw new Error(
-          'Plan requires OpenCode or Claude Code. Switch models in Execution mode first.'
+          'Plan requires OpenCode or Claude Code. Choose a supported model in the composer.'
         )
       }
-      if (attachments.length || references?.length) throw new Error('Plan accepts text only.')
     }
     text = validateBoundedString(text, 'Prompt', 0, 200_000)
     const validatedReferences = validatePromptReferences(references)
