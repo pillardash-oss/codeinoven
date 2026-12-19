@@ -26,6 +26,8 @@
     subagentTaskLabel
   } from '$lib/subagent-presentation'
   import WorkingTraceChain from './WorkingTraceChain.svelte'
+  import LiveEdits from './LiveEdits.svelte'
+  import { inlineEdits } from './inline-edits.svelte'
   import WorkingTraceStatus from './WorkingTraceStatus.svelte'
   import WorkingTraceSummary from './WorkingTraceSummary.svelte'
   import { subagentBadgeLabel, subagentBadgeTitle } from './working-trace-subagents'
@@ -930,6 +932,9 @@
         <WorkingTraceStatus {rehydrated} {foreignRun} {note} {steps} />
       {/if}
     </div>
+  {/if}
+  {#if liveActivity && inlineEdits.enabled && projectId && threadId}
+    <LiveEdits {projectId} {threadId} />
   {/if}
 </div>
 
