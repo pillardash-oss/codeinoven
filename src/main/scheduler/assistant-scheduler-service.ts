@@ -391,9 +391,12 @@ export class AssistantSchedulerService {
   }
 
   /**
-   * Run every runnable task of an assistant now, each on its own fresh thread, and
-   * return the created runs in dispatch order so the panel can open the first
-   * one and the sidebar can show them nested under their tasks.
+   * Run every function on the assistant's clock now, each on its own fresh
+   * thread, and return the created runs in dispatch order so the panel can open
+   * the first one and the sidebar can show them nested under their tasks. The
+   * clock targets are the assistant's scheduled tasks, or its roundup on the
+   * knowledge thread when no task is scheduled; on-demand task threads are the
+   * user's own conversations and are never run by the clock.
    */
   async runNow(assistantId: string): Promise<Thread[]> {
     const assistant = this.deps.assistants.getAssistant(assistantId)

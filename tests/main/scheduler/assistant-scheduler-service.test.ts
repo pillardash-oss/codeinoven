@@ -374,4 +374,36 @@ describe('AssistantSchedulerService', () => {
     expect(scheduler.listMissedRuns()).toHaveLength(0)
     scheduler.dispose()
   })
+
+  it('runs only the scheduled functions on Run now, not on-demand task threads', async () => {
+    const { setup, assistant } = await makeKnowledgeOnlyAssistant({
+      cadence: 'hourly',
+      times: []
+    })
+    for (const title of [
+      'Milogs 2.0 launch promo posts and videos',
+      'Creator Profile SEO',
+      'Updating store descriptions',
+      'Story-Driven Video Launch'
+    ]) {
+      const onDemand = await threads.createThread({
+        projectId: ASSISTANT_SPACE_ID,
+        providerId: 'pi',
+        title
+      })
+      assistants.assignTask(onDemand.id, assistant.id)
+      assistants.setTaskScheduled(onDemand.id, false)
+    }
+    const scheduler = service()
+    await scheduler.start()
+    const runs = await scheduler.runNow(assistant.id)
+    // Pildash: four on-demand task conversations must not turn its Product watch
+    // Run now into four runs of those conversations. The assistant's own
+    // roundup on its knowledge thread is the one job its clock owns.
+    expect(runs).toHaveLength(1)
+    expect(runs[0].assistantTaskId).toBe(setup.id)
+    expect(dispatched).toHaveLength(1)
+    expect(dispatched[0].task.id).toBe(setup.id)
+    scheduler.dispose()
+  })
 })

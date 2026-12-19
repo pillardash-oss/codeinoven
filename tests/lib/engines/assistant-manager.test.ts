@@ -249,6 +249,42 @@ describe('AssistantManager', () => {
     expect(assistants.listAssistantClockTargets().map((entry) => entry.id)).toEqual([task.id])
   })
 
+  it('keeps the knowledge roundup on the clock when every task is on demand', async () => {
+    const { setup, assistant } = await makeKnowledgeOnlyAssistant()
+    const onDemand = await threads.createThread({
+      projectId: ASSISTANT_SPACE_ID,
+      providerId: 'pi',
+      title: 'Milogs 2.0 launch promo posts and videos'
+    })
+    assistants.assignTask(onDemand.id, assistant.id)
+    assistants.setTaskScheduled(onDemand.id, false)
+    // An on-demand task is still a listed task, but it is not a job the clock
+    // owns, so the assistant keeps its own roundup on the clock.
+    expect(assistants.listAssistantTasks().map((entry) => entry.id)).toContain(onDemand.id)
+    expect(assistants.listAssistantClockTargets().map((entry) => entry.id)).toEqual([setup.id])
+    expect(assistants.listAssistantClockTargetsFor(assistant.id).map((entry) => entry.id)).toEqual([
+      setup.id
+    ])
+  })
+
+  it('keeps on-demand tasks off the clock beside a scheduled one', async () => {
+    const { assistant } = await makeKnowledgeOnlyAssistant()
+    const onDemand = await threads.createThread({
+      projectId: ASSISTANT_SPACE_ID,
+      providerId: 'pi',
+      title: 'On-demand chat'
+    })
+    const scheduled = await threads.createThread({
+      projectId: ASSISTANT_SPACE_ID,
+      providerId: 'pi',
+      title: 'Scheduled job'
+    })
+    assistants.assignTask(onDemand.id, assistant.id)
+    assistants.assignTask(scheduled.id, assistant.id)
+    assistants.setTaskScheduled(onDemand.id, false)
+    expect(assistants.listAssistantClockTargets().map((entry) => entry.id)).toEqual([scheduled.id])
+  })
+
   it('lists only assistant-space tasks', async () => {
     const project = await new ProjectManager(db).createProject({ name: 'Real', path: '' })
     await threads.createThread({
