@@ -200,7 +200,7 @@ function searchReplaceDiffs(source: string, path: string): ToolFileDiff[] {
 
 function recordDiff(record: Record<string, unknown>, fallbackPath: string): ToolFileDiff[] {
   const path = filePath(record, fallbackPath)
-  const patch = firstString(record, ['diff', 'patch'])
+  const patch = firstString(record, ['diff', 'patch', 'patchText'])
   if (patch) {
     const searchReplace = searchReplaceDiffs(patch, path)
     return searchReplace.length > 0 ? searchReplace : patchDiffs(patch, path)
@@ -240,7 +240,7 @@ export function toolFileDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolF
     return []
   }
 
-  const changes = part.state.input['changes']
+  const changes = part.state.input['changes'] ?? part.state.input['edits']
   if (Array.isArray(changes)) {
     const diffs = changes.flatMap((change) => {
       const record = recordValue(change)
