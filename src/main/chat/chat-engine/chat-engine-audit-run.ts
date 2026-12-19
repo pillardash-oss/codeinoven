@@ -28,7 +28,7 @@ import {
   INDEPENDENT_AUDIT_SYSTEM_PROMPT,
   formatOpenAnnotations
 } from './chat-engine-prompts'
-import { auditWorktreeIssues } from './chat-engine-audit-write-guard'
+import { auditReadOnlyViolation } from './chat-engine-audit-write-guard'
 import {
   assignmentAuditErrorsUnchanged,
   assignmentAuditRepairPrompt,
@@ -51,14 +51,17 @@ import { ChatEngine } from '../chat-engine'
  */
 class AuditWithoutToolEvidenceError extends Error {}
 
+/** Raised when an Auditor wrote to the project it was only supposed to read. */
+class AuditReadOnlyViolationError extends Error {}
+
 /** ChatEngine audit-run: one concern, moved verbatim from the composition root. */
 export class ChatEngineAuditRun {
   constructor(private readonly host: ChatEngine) {}
 
   /**
-   * What this run changed in the project, added to the evidence issues the report
-   * already carries. A report is never discarded over it: the studio marks it
-   * unverified exactly as it marks an unmatched verification claim.
+   * Enforce the Auditor's read-only task after each turn: any project file it
+   * changed is restored and the audit fails, so no source edit and no report
+   * from a writing run can ever stand.
    */
   private async collectWorktreeIssues(
     captured: Awaited<ReturnType<ChatEngine['units']['audit-write-guard']['capture']>>,
@@ -66,7 +69,10 @@ export class ChatEngineAuditRun {
   ): Promise<string[]> {
     const changed = await this.host.units['audit-write-guard'].changedPaths(captured)
     if (changed.length === 0) return existing
-    return [...new Set([...existing, ...auditWorktreeIssues(changed)])]
+    const reverted = await this.host.units['audit-write-guard'].revertChanges(captured)
+    throw new AuditReadOnlyViolationError(
+      auditReadOnlyViolation(reverted.length > 0 ? reverted : changed)
+    )
   }
 
   /**
@@ -304,6 +310,7 @@ export class ChatEngineAuditRun {
             .filter(Boolean)
             .join('\n\n'),
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion
@@ -464,6 +471,11 @@ export class ChatEngineAuditRun {
         // Retrying a session that never had tools only burns attempts and then
         // persists the same unusable report, so the run ends with the reason.
         if (lastError instanceof AuditWithoutToolEvidenceError) break
+        // A writing Auditor is never retried and its candidate report is dropped.
+        if (lastError instanceof AuditReadOnlyViolationError) {
+          partialCandidate = null
+          break
+        }
         const correctableOutput =
           lastError instanceof AuditReportValidationError ||
           lastError instanceof SyntaxError ||
@@ -903,6 +915,7 @@ export class ChatEngineAuditRun {
           // allowlist never opens file-mutating tools, even when the gateway
           // runtime is prepared (previously this branch was unrestricted).
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion
@@ -1025,6 +1038,7 @@ export class ChatEngineAuditRun {
       } catch (error) {
         terminalFailure =
           error instanceof Error ? error : new Error('The Assignment auditor failed.')
+        if (terminalFailure instanceof AuditReadOnlyViolationError) partialCandidate = null
         break
       } finally {
         this.host.units['runtime-connectivity'].clearCompletionWaiter(sessionId)
@@ -1225,6 +1239,7 @@ export class ChatEngineAuditRun {
             .filter(Boolean)
             .join('\n\n'),
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion
@@ -1290,6 +1305,7 @@ export class ChatEngineAuditRun {
         }
       } catch (error) {
         lastError = error instanceof Error ? error : new Error('The Auditor failed.')
+        if (lastError instanceof AuditReadOnlyViolationError) break
         const correctableOutput =
           lastError instanceof AuditReportValidationError ||
           lastError instanceof SyntaxError ||
@@ -1454,6 +1470,7 @@ export class ChatEngineAuditRun {
             .filter(Boolean)
             .join('\n\n'),
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion

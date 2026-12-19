@@ -71,6 +71,7 @@ export class ChatEngineAssignmentRun {
   ): Promise<AssignmentPlan> {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
+    this.host.units['assignment'].clearAssignmentImplementation(projectId, coordinatorThreadId)
     await this.ensureAssignmentApi()
     const coordinator = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
     if (!coordinator?.settings) throw new Error('Sr. Engineer settings are missing')

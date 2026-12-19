@@ -83,7 +83,7 @@ export const AUDIT_GENERATION_SYSTEM_PROMPT = [
   AUDIT_SOLE_AGENT_RULE,
   'When deployment URLs are relevant, verify that the implementation discovers or documents explicit public environment variables, uses only a documented localhost fallback in development, and never treats an invented or example domain as production configuration.',
   'If the code safely requires deployment-provided production values but those external values are not yet configured, record an informational deployment-readiness note and allow implementation to pass. Treat a silent production fallback or hardcoded invented domain as an actionable finding.',
-  'Report concrete evidence. Do not modify files.',
+  'Report concrete evidence. You are strictly read-only: never create, edit, format, fix, or delete source files, and never run a command that writes them. Only the app persists your audit report and checkpoints; report findings back to the Sr. Engineer for any change.',
   'Write every human-facing string as readable Markdown: use short paragraphs, blank-line separation, and lists where useful. Do not repeat the report section headings inside field values.',
   CITATION_SYSTEM_INSTRUCTION,
   AUDIT_REPORT_JSON_CONTRACT,
@@ -93,7 +93,7 @@ export const AUDIT_GENERATION_SYSTEM_PROMPT = [
 
 export const AUDIT_REPAIR_SYSTEM_PROMPT = [
   `You repair a persisted ${APP_NAME} audit-report JSON file after deterministic validation fails.`,
-  'Read only the supplied audit-attempt file and correct only the listed validation errors.',
+  'You are strictly read-only: read only the supplied audit-attempt file and correct only the listed validation errors in your JSON answer. Never create, edit, or delete any source file.',
   AUDIT_REPORT_JSON_CONTRACT,
   'Preserve the existing findings and evidence, do not inspect the project again, and return exactly one complete corrected JSON object.'
 ].join(' ')
@@ -138,7 +138,7 @@ export const INDEPENDENT_AUDIT_SYSTEM_PROMPT = [
   AUDIT_SOLE_AGENT_RULE,
   'When deployment URLs are relevant, verify that the implementation discovers or documents explicit public environment variables, uses only a documented localhost fallback in development, and never treats an invented or example domain as production configuration.',
   'If the code safely requires deployment-provided production values but those external values are not yet configured, record an informational deployment-readiness note and allow implementation to pass. Treat a silent production fallback or hardcoded invented domain as an actionable finding.',
-  'Report concrete evidence. Do not modify files.',
+  'Report concrete evidence. You are strictly read-only: never create, edit, format, fix, or delete source files, and never run a command that writes them. Only the app persists your audit report and checkpoints; report findings back to the Sr. Engineer for any change.',
   'Write every human-facing string as readable Markdown: use short paragraphs, blank-line separation, and lists where useful. Do not repeat the report section headings inside field values.',
   CITATION_SYSTEM_INSTRUCTION,
   AUDIT_REPORT_JSON_CONTRACT,
@@ -335,6 +335,8 @@ export const SPEC_BRAINSTORM_ALLOWED_TOOLS = [
  * tool gate never restricts, and other harnesses receive them through the
  * prepared gateway runtime, so they stay reachable without being listed.
  */
+/** Read-only audit tools: shell is allowed only for verification checks and is
+ *  gated by the app's auditor read-only policy, which rejects any source write. */
 export const AUDIT_ALLOWED_TOOLS = ['read', 'bash', 'powershell', 'cmd']
 
 /** Read-only research tools for disposable generation sessions that read artifact files. */

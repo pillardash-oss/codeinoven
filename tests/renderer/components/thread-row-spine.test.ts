@@ -339,6 +339,45 @@ describe('ThreadRow, the detailed spine row', () => {
     runs.busy.delete('p1:t1')
   })
 
+  it('gives a settled thread that is formulating an Assignment the spec-coloured working spine', async () => {
+    // The background draft keeps `planning` after the asking turn settles, with
+    // no live session left to own the row. The row must still say work is
+    // happening, in the specification's own colour.
+    runs.settled = true
+    const { target, app } = render(
+      thread({ status: 'planning', sessionId: 's1', engineering: true })
+    )
+    await tick()
+
+    const rail = target.querySelector('[role="img"][aria-label="Formulating Assignment"]')
+    expect(rail).not.toBeNull()
+    const light = rail?.querySelector('.spine-lit') as HTMLElement | null
+    expect(light).not.toBeNull()
+    expect(light?.getAttribute('style')).toContain('var(--color-thread-spec)')
+    // The moving rail is the mark on its own, so it spends no glyph slot.
+    const column = rail?.parentElement as HTMLElement
+    expect(column.children.length).toBe(1)
+
+    unmount(app)
+    runs.settled = false
+  })
+
+  it('keeps the ordinary working spine while the asking turn is still live', async () => {
+    runs.settled = true
+    runs.busy.add('p1:t1')
+    const { target, app } = render(
+      thread({ status: 'planning', sessionId: 's1', engineering: true })
+    )
+    await tick()
+
+    expect(target.querySelector('[aria-label="Working"]')).not.toBeNull()
+    expect(target.querySelector('[aria-label="Formulating Assignment"]')).toBeNull()
+
+    unmount(app)
+    runs.busy.delete('p1:t1')
+    runs.settled = false
+  })
+
   it('draws every live action in the compact layout as well', async () => {
     speech.recording.add('t1')
     pip.threads.add('t1')

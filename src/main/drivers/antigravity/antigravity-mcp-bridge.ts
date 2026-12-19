@@ -175,11 +175,14 @@ async function linkInto(target: string, linkPath: string, kind: 'file' | 'dir'):
 }
 
 /**
- * Build the turn's HOME: the CLI profile and the macOS login keychain are
- * linked through from the account and user homes, so the only thing the turn
- * overrides is its own `mcp_config.json`. The keychain is not optional: without
- * it the CLI finds no credential store under the redirected HOME and macOS
- * answers that miss with a keychain-reset alert.
+ * Build the turn's HOME: the CLI profile and the macOS keychain are linked
+ * through from the account home, so the only thing the turn overrides is its
+ * own `mcp_config.json`. The keychain is not optional: without it the CLI finds
+ * no credential store under the redirected HOME and macOS answers that miss
+ * with a keychain-reset alert. It must come from the account home rather than
+ * the user home: a managed account keeps its own credential in its container's
+ * keychain, and linking the real login keychain here would run every turn on
+ * the primary account's token no matter which account the thread selected.
  *
  * A managed account keeps its own `HOME` container, so the CLI profile comes
  * from `accountHome` while the user's git identity and SSH keys still come from
@@ -193,7 +196,7 @@ export async function linkAntigravityProfile(
 ): Promise<void> {
   const gemini = join(sessionHome, '.gemini')
   await mkdir(join(gemini, 'config'), { recursive: true })
-  await linkMacosLoginKeychain(sessionHome, userHome)
+  await linkMacosLoginKeychain(sessionHome, accountHome)
   const accountGemini = join(accountHome, '.gemini')
   await linkInto(join(accountGemini, 'antigravity-cli'), join(gemini, 'antigravity-cli'), 'dir')
   await linkInto(

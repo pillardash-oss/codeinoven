@@ -548,13 +548,15 @@ export class AssistantManager {
   /**
    * What the clock can fire, which is more than the task listing holds.
    *
-   * A task thread is the normal target. An assistant that owns no task thread
-   * still has a clock   the schedule belongs to the assistant, and its knowledge
-   * and its model live in its Getting started thread   so that thread is what its
-   * roundup runs on. Firing it whenever a task existed is what made Pildash
-   * research its own name every Monday and Friday; firing it only when nothing
-   * else is on the clock keeps the assistant that has one job from going silent,
-   * which is what happened to Amebo.
+   * A scheduled task thread is the normal target. An on-demand task is the
+   * user's own conversation about the assistant, never a recurring job, so it
+   * stays out of the clock and cannot hide the assistant's own roundup. An
+   * assistant with no scheduled task still has a clock   the schedule belongs to
+   * the assistant, and its knowledge and its model live in its Getting started
+   * thread   so that thread is what its roundup runs on. Firing it whenever a
+   * task existed is what made Pildash research its own name every Monday and
+   * Friday; firing it only when nothing else is on the clock keeps the assistant
+   * that has one job from going silent, which is what happened to Amebo.
    *
    * A knowledge thread is a target whether or not it is hidden. Hiding it is a
    * sidebar state ("take the authoring host out of my lists"), never a statement
@@ -610,16 +612,19 @@ export class AssistantManager {
       .sort((a, b) => b.lastActivity - a.lastActivity)
   }
 
-  /** The newest Getting started thread of every assistant that owns no task thread. */
-  private roundupThreadsFrom(rows: readonly Thread[]): Thread[] {
-    const owned = new Set<string>()
-    for (const thread of rows) {
-      if (thread.assistantId && !isAssistantRunThread(thread) && !isAssistantSetupThread(thread))
-        owned.add(thread.assistantId)
-    }
+  /**
+   * The newest Getting started thread of every assistant that has no scheduled
+   * task on its clock. On-demand task threads are the user's own conversations
+   * about the assistant and must not suppress its roundup: they did for Pildash,
+   * whose Product watch clock went quiet until the assistant was run by hand.
+   */
+  private roundupThreadsFrom(
+    rows: readonly Thread[],
+    scheduledAssistants: ReadonlySet<string>
+  ): Thread[] {
     const newest = new Map<string, Thread>()
     for (const thread of rows) {
-      if (!thread.assistantId || owned.has(thread.assistantId)) continue
+      if (!thread.assistantId || scheduledAssistants.has(thread.assistantId)) continue
       if (!isAssistantSetupThread(thread)) continue
       const current = newest.get(thread.assistantId)
       if (!current || thread.createdAt > current.createdAt) newest.set(thread.assistantId, thread)
@@ -628,7 +633,19 @@ export class AssistantManager {
   }
 
   private clockTargetsFrom(rows: readonly Thread[]): Thread[] {
-    return [...this.taskThreadsFrom(rows), ...this.roundupThreadsFrom(rows)].sort(
+    // Only a function that is actually scheduled can be fired. `scheduled: false`
+    // (or an on-demand assistant the task follows) is the user's own thread, not
+    // a job the clock owns, so it neither runs on a slot nor stands in for the
+    // assistant's roundup.
+    const scheduledTasks = this.taskThreadsFrom(rows).filter((task) =>
+      this.resolveTaskScheduled(task)
+    )
+    const scheduledAssistants = new Set(
+      scheduledTasks
+        .map((task) => task.assistantId)
+        .filter((assistantId): assistantId is string => assistantId !== undefined)
+    )
+    return [...scheduledTasks, ...this.roundupThreadsFrom(rows, scheduledAssistants)].sort(
       (a, b) => b.lastActivity - a.lastActivity
     )
   }
