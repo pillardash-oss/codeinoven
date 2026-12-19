@@ -818,6 +818,7 @@ export class ChatEngineAssignment {
   coordinatorSteeringInstruction(): string {
     return [
       'A worker already carries the full Assignment API contract and the instruction to report when its work is done: the application writes both into every worker prompt and appends them to every update you forward.',
+      'Assignment workers commit their own changes by default. Do not tell a worker not to commit unless the user explicitly asked you to; a steer instruction must not suppress that.',
       'Write a steer instruction as the change in the work and nothing else. Never restate the protocol: no endpoint names, no report status values, no evidence submission steps, and no operationId. The application supplies those after your instruction.'
     ].join(' ')
   }
