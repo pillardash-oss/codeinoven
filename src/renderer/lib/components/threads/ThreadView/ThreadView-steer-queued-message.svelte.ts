@@ -534,6 +534,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     this.queuedProjectReferences = []
     this.queuedPresentation = undefined
     this.queuedTaskReferences = []
+    this.queuedPlan = false
     this.queuedStartAfterThreads = []
     this.queuedHasContent = false
     rendererRecovery.clearQueuedMessage(
@@ -765,6 +766,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       await this.root.props.controller.steer(payload)
       return
     }
+    const planMode = this.queuedPlan
     this.clearQueuedState()
     // The running trace stays exactly as it is: the harness has not taken the
     // message yet, so the work still streaming belongs to the turn it steers and
@@ -792,7 +794,8 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
         promptReferences,
         projectReferences,
         presentation,
-        taskReferences
+        taskReferences,
+        planMode
       )
       await tick()
       if (this.root.loadOlderMessages.scrollEl && !this.root.loadOlderMessages.userScrolledAway)
@@ -820,6 +823,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
           projectReferences,
           presentation,
           taskReferences,
+          planMode,
           startAfterThreads: []
         })
         for (const entry of remaining) rendererRecovery.setQueuedMessage(projectId, id, entry)
@@ -884,6 +888,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     this.queuedProjectReferences = []
     this.queuedPresentation = undefined
     this.queuedTaskReferences = []
+    this.queuedPlan = false
     this.queuedStartAfterThreads = []
     this.queuedHasContent = false
     rendererRecovery.clearAllQueuedMessages(

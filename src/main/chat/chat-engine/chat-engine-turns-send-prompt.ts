@@ -989,8 +989,14 @@ export class ChatEngineTurnsSendPrompt {
       (driverReportsLiveTurn ??
         (activeSessionState === 'working' || activeSessionState === 'waiting'))
     if ((activeSessionState === 'working' || activeSessionState === 'waiting') && turnIsLive) {
-      if (planMode && !this.host.sessionRegistry.get(sessionId)?.activeTurnPlanMode) {
-        throw new Error('Queue the Read-only message or wait for the current Write turn to finish.')
+      const activeTurnPlanMode =
+        this.host.sessionRegistry.get(sessionId)?.activeTurnPlanMode === true
+      if (planMode !== activeTurnPlanMode) {
+        throw new Error(
+          planMode
+            ? 'Queue the Read-only message or wait for the current Write turn to finish.'
+            : 'Queue the Write message or wait for the current Read-only turn to finish.'
+        )
       }
       if (driver.capabilities?.steering !== true || !driver.steerPrompt) {
         throw new Error(`${driver.name} does not expose native active-turn steering`)

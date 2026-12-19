@@ -934,7 +934,8 @@ export class ChatEngine {
     promptReferences?: PromptReference[],
     projectReferences?: PromptProjectReference[],
     presentation?: UserMessagePresentation,
-    taskReferences?: PromptAssignmentTaskReference[]
+    taskReferences?: PromptAssignmentTaskReference[],
+    planMode = false
   ): Promise<AgentMessage> {
     return this.units['turns-steer'].steerPrompt(
       projectId,
@@ -946,7 +947,8 @@ export class ChatEngine {
       promptReferences,
       projectReferences,
       presentation,
-      taskReferences
+      taskReferences,
+      planMode
     )
   }
   async restoreCoordinatorHandoffQueues(): Promise<void> {
