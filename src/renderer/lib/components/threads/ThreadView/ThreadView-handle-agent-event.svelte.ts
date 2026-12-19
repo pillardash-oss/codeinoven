@@ -14,6 +14,7 @@ import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { conversationAttention } from '$lib/stores/conversation-attention.svelte'
 import { scopeJobs } from '$lib/stores/scope-jobs.svelte'
 import { readThreadHold } from '$lib/stores/queued-resource-wait.svelte'
+import { turnSettings } from '$lib/stores/turn-settings'
 import { ipcErrorMessage } from '$lib/ipc-errors'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import {
@@ -500,6 +501,16 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
 
   pendingQuestionRequests = $state<PendingAgentQuestionRequest[]>([])
 
+  private planRequestId = $state<string>()
+  planReady = $derived.by(() => {
+    if (!this.planRequestId || this.errorMessage) return false
+    const rows = this.root.loadOlderMessages.messages
+    return (
+      rows.at(-1)?.role === 'assistant' &&
+      rows.findLast((row) => row.role === 'user')?.id === this.planRequestId
+    )
+  })
+
   async sendMessage(
     text: string,
     attachments: PromptAttachment[],
@@ -516,7 +527,8 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
      *  optimistic message is rewritten in place under this id instead of a new
      *  one being appended, so the reader's message never leaves the screen and
      *  is never shown twice. */
-    userMessageId?: string
+    userMessageId?: string,
+    planMode = false
   ): Promise<void> {
     if (this.root.props.controller) {
       this.errorMessage = ''
@@ -631,7 +643,11 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
     // Spec when the thread has one, and otherwise the goal captured from the
     // request or this conversation. Blocking the send on an approved Spec is what
     // stopped a thread told to keep going until the goal was reached.
-    if (specAction === undefined && this.engineeringLifecycle?.activeStage === 'achievement') {
+    if (
+      !planMode &&
+      specAction === undefined &&
+      this.engineeringLifecycle?.activeStage === 'achievement'
+    ) {
       specAction = 'implement'
     }
     const dependencyThreads = startAfterThreads.filter(
@@ -650,6 +666,7 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
       pendingScopeSwitch
     ) {
       this.root.steerQueuedMessage.parkComposerSend({
+        planMode,
         text: msg,
         attachments,
         promptContext,
@@ -707,6 +724,7 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
         )) !== null
       ) {
         this.root.steerQueuedMessage.parkComposerSend({
+          planMode,
           text: msg,
           attachments,
           promptContext,
@@ -722,7 +740,7 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
       const selectedAssignment =
         this.engineeringLifecycle?.activeStage === 'assignment' ||
         this.engineeringLifecycle?.humanGate === 'assignment_approval'
-      if (selectedAssignment && specAction === undefined) {
+      if (!planMode && selectedAssignment && specAction === undefined) {
         // A Spec that exists but is not approved still owns the Assignment, so ask
         // for approval first. Only while no Assignment exists yet: once the board
         // is there, the message belongs to the Assignment conversation.
@@ -756,9 +774,10 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
           !lifecycleStarted)
       // Read once: the entry card below and the PRD branch further down both need
       // the persisted PRD workflow stage.
-      const selectedPrdWorkflow = selectedPrd
-        ? await invoke('prd:ensureWorkflow', this.thread.projectId, this.thread.id)
-        : null
+      const selectedPrdWorkflow =
+        !planMode && selectedPrd
+          ? await invoke('prd:ensureWorkflow', this.thread.projectId, this.thread.id)
+          : null
 
       // PRD/Spec need context: show the "Brainstorm first | Jump directly into…"
       // card at SEND time, never when the Toolbox switch is toggled. Jumping in
@@ -766,6 +785,7 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
       const entryPrd = hasSelectedStage(this.engineeringLifecycle, 'prd')
       const entrySpec = hasSelectedStage(this.engineeringLifecycle, 'spec')
       if (
+        !planMode &&
         this.engineeringLifecycle &&
         this.engineeringLifecycle.activeStage === undefined &&
         !hasSelectedStage(this.engineeringLifecycle, 'brainstorm') &&
@@ -827,6 +847,7 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
       }
 
       if (
+        !planMode &&
         selectedPrd &&
         selectedPrdWorkflow?.stage !== 'brainstorming' &&
         specAction === undefined
@@ -888,10 +909,11 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
       let dispatched = false
       try {
         handedOff = true
+        this.planRequestId = planMode ? turnUserMessageId : undefined
         const sendPromise = threadMessages.send(
           projectId,
           id,
-          this.root.loadOlderMessages.settings,
+          turnSettings(this.root.loadOlderMessages.settings, planMode),
           msg,
           attachments,
           specAction,

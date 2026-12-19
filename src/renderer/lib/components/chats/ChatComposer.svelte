@@ -21,8 +21,6 @@
   import ChatComposerOvenSetupCard from './ChatComposerOvenSetupCard.svelte'
   import ChatComposerPermissionPicker from './ChatComposerPermissionPicker.svelte'
   import ComposerModePicker from './ComposerModePicker.svelte'
-  import { ComposerPlan } from './ChatComposer/ComposerPlan.svelte'
-  import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import ChatComposerPlusMenu from './ChatComposerPlusMenu.svelte'
   import { isEditablePastedTextAttachment } from './chat-composer-attachments'
   import { composerAssistantTagToken } from './composer-mentions'
@@ -37,6 +35,8 @@
 
   let {
     onSend,
+    planAvailable = false,
+    planReady = false,
     disabled = false,
     directReply = null,
     directReplyBusy = false,
@@ -121,13 +121,19 @@
     onNeedsAiAccount
   }: Props = $props()
   const modeKey = $derived(`cio:plan:${projectId}:${threadId}`)
-  const session = $derived(new ComposerPlan(modeKey))
-  const planning = $derived(
-    !!projectId && !!threadId && !readOnlyMode && !hidePermissionSelector && session.active
+  let selectedPlan = $derived(
+    typeof localStorage !== 'undefined' && localStorage.getItem(modeKey) === '1'
   )
+  const canPlan = $derived(
+    planAvailable && !!projectId && !!threadId && !readOnlyMode && !hidePermissionSelector
+  )
+  const planning = $derived(canPlan && selectedPlan)
   const board = createChatComposer(() => ({
-    onSend: planning ? (...args) => sendPlan(...args) : onSend,
-    disabled: disabled || (planning && (session.pending || working)),
+    onSend: planning
+      ? (text, files, direct, paths, tasks, after, threads) =>
+          onSend(text, files, direct, paths, tasks, after, threads, true)
+      : onSend,
+    disabled,
     directReply,
     directReplyBusy,
     directReplyError,
@@ -237,57 +243,26 @@
   export function focusComposerAtSavedCaret(): void {
     return board.submit.focusComposerAtSavedCaret()
   }
-  $effect(() => session.close)
-
-  const sendPlan: Props['onSend'] = (message, files, _direct, paths, tasks) => {
-    if (!planning || !projectId || !threadId || session.pending || working || disabled) return
-    const context = [
-      ...(paths ?? []).map((item) => item.path),
-      ...(tasks ?? []).map((task) => `${task.title}: ${task.description}`)
-    ]
-    void session.ask(
-      projectId,
-      threadId,
-      board.handleDropData.resolved,
-      [message, ...context].join('\n'),
-      files,
-      references
-    )
-  }
-
   function changeMode(plan: boolean) {
-    if (working || disabled || session.pending) return
+    if (disabled) return
     board.handleDropData.closeAllMenus()
-    session.select(plan)
+    if (plan) localStorage.setItem(modeKey, '1')
+    else localStorage.removeItem(modeKey)
+    selectedPlan = plan
   }
 </script>
 
 <svelte:window onkeydown={board.captureComposerRoot.onWindowKeydown} />
-{#if planning && session.turns.length}
-  <div class="mb-3 max-h-[38vh] overflow-auto text-left select-text" aria-live="polite">
-    {#each session.turns as turn, index (turn.id)}
-      <div class="mb-2 whitespace-pre-wrap text-muted">{turn.request}</div>
-      {#if turn.error}
-        <p role="alert">{turn.error}</p>
-      {:else if turn.answer}
-        <DeferredMarkdownView text={turn.answer} />
-        {#if index === session.turns.length - 1}
-          <button
-            type="button"
-            class="mt-2 border px-3 py-1 text-xs hover:bg-elevated"
-            disabled={working || disabled || session.pending}
-            onclick={() => {
-              if (!planning || working || disabled || session.pending) return
-              changeMode(false)
-              onSend(`Implement this reviewed plan:\n\n${turn.answer}`, [])
-            }}>Implement plan</button
-          >
-        {/if}
-      {:else}
-        <p class="text-muted">Planning…</p>
-      {/if}
-    {/each}
-  </div>
+{#if planning && planReady && !working && !directReply}
+  <button
+    type="button"
+    class="mb-2 border px-3 py-1 text-xs hover:bg-elevated"
+    {disabled}
+    onclick={() => {
+      changeMode(false)
+      onSend('Implement the reviewed plan from your previous response.', [])
+    }}>Implement plan</button
+  >
 {/if}
 {#if board.handleDropData.preview.file}
   {@const previewAttachment = board.handleDropData.preview.file}
@@ -566,12 +541,8 @@
           : ''
       }`}
     >
-      {#if projectId && threadId && !readOnlyMode && !hidePermissionSelector && (planning || !board.handleDropData.externalOven)}
-        <ComposerModePicker
-          {planning}
-          disabled={working || disabled || session.pending}
-          onChange={changeMode}
-        />
+      {#if canPlan && (planning || !board.handleDropData.externalOven)}
+        <ComposerModePicker {planning} {disabled} onChange={changeMode} />
       {/if}
       <ChatComposerPermissionPicker
         readOnlyMode={board.props.readOnlyMode}

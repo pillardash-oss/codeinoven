@@ -87,6 +87,7 @@ const THREAD_SETTINGS_FIELDS = new Set([
   'contextWindow',
   'permissionLevel',
   'assignmentMode',
+  'planMode',
   'loopMode',
   'reportToCoordinator',
   'fileSystemMode',
@@ -200,6 +201,7 @@ export function validateThreadSettings(value: unknown): ThreadSettings {
         : validateBoolean(input.assignmentMode, 'Assignment'),
     loopMode: input.loopMode === undefined ? false : validateBoolean(input.loopMode, 'Achievement')
   }
+  if (input.planMode !== undefined) settings.planMode = validateBoolean(input.planMode, 'Plan mode')
   if (input.assistantBehaviorSession !== undefined) {
     const session = assertRecord(input.assistantBehaviorSession, 'Assistant behavior session')
     rejectUnknownFields(
