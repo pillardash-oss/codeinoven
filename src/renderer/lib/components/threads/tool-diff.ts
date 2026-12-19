@@ -225,7 +225,19 @@ function recordDiff(record: Record<string, unknown>, fallbackPath: string): Tool
   return []
 }
 
+function projectPath(path: string): boolean {
+  return !toPosixPath(path).split('/').includes('.cio')
+}
+
+export function hasProjectEdit(part: AgentPart): boolean {
+  return part.type === 'tool' && part.state.status === 'completed' && toolFileDiffs(part).length > 0
+}
+
 export function toolFileDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[] {
+  return actionDiffs(part).filter((diff) => projectPath(diff.path))
+}
+
+function actionDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[] {
   const normalizedName = part.tool.toLowerCase().replaceAll(/[^a-z0-9]/gu, '')
   if (
     !normalizedName.includes('edit') &&
@@ -263,7 +275,7 @@ export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): str
     : []
   const directPath = filePath(part.state.input, '')
   if (directPath) paths.push(directPath)
-  return [...new Set(paths)]
+  return [...new Set(paths)].filter(projectPath)
 }
 
 export function checkpointPathsForTool(
@@ -288,7 +300,7 @@ export function checkpointPathsForTool(
 }
 
 export function checkpointToolDiff(diff: TurnCheckpointFileDiff): ToolFileDiff | null {
-  if (diff.binary) return null
+  if (diff.binary || !projectPath(diff.path)) return null
   const lines = fullLineDiff(diff.before, diff.after, diff.beforeStartLine, diff.afterStartLine)
   return lines.length > 0
     ? {

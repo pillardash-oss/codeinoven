@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { inlineEdits } from './inline-edits.svelte'
+  import { hasProjectEdit } from './tool-diff'
   import CioArchive from '@pdslng/cio-icon/CioArchive.svelte'
   import CioCode from '@pdslng/cio-icon/CioCode.svelte'
   import CioForward from '@pdslng/cio-icon/CioForward.svelte'
@@ -109,9 +111,11 @@
    * the folded trace's writing line, and the answer appears in the transcript
    * when the turn actually hands it over.
    */
+  const showEdits = $derived(inlineEdits.enabled && chain.steps.some(hasProjectEdit))
   const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
   const open = $derived(
-    (userChoice ?? (!outputVisible && (active || chain.output !== null))) || holdsExpandedStep
+    (userChoice ?? (showEdits || (!outputVisible && (active || chain.output !== null)))) ||
+      holdsExpandedStep
   )
 
   function keepOpenForReader(): void {
