@@ -54,6 +54,7 @@ const CIO_QUESTION_MARKER = 'cio-question:'
 const CIO_SYSTEM_PROMPT_PATH = '__CIO_SYSTEM_PROMPT_PATH__'
 const CIO_HISTORY_RECAP_PATH = '__CIO_HISTORY_RECAP_PATH__'
 const CIO_ALLOWED_TOOLS_PATH = '__CIO_ALLOWED_TOOLS_PATH__'
+const CIO_READ_ONLY_PATH = '__CIO_READ_ONLY_PATH__'
 
 // This path is injected only after the driver resolves the app-bundled runtime.
 // External Pi installations retain their existing permission behavior.
@@ -424,6 +425,17 @@ function loadCioAllowedTools() {
     })
   } catch {
     return []
+  }
+}
+
+// The driver publishes whether this turn is strictly read-only (an Auditor
+// turn). Read on every tool call so a reused session drops the restriction when
+// it is no longer auditing.
+function loadCioReadOnly() {
+  try {
+    return readFileSync(CIO_READ_ONLY_PATH, 'utf8').trim() === 'true'
+  } catch {
+    return false
   }
 }
 

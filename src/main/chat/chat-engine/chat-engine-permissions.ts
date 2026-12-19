@@ -17,8 +17,11 @@ import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID } from '../../../lib/types'
 import { GLOBAL_BROWSER_PROJECT_ID } from '../../../lib/ipc/browser'
 import {
   PROJECT_DATA_DIRECTORY,
-  chatThreadWorkspaceDirectory
+  chatThreadWorkspaceDirectory,
+  ensureFeatureSlug,
+  featureArtifactDirectory
 } from '../../../lib/project-artifacts'
+import { auditReadOnlyRefusal } from '../../permissions/audit-readonly-policy'
 import { messageId as createMessageId } from '../../../lib/id'
 import {
   unmanagedBrowserShellReason,
@@ -933,6 +936,46 @@ export class ChatEnginePermissions {
         : {})
     })
     const thread = await this.host.threadManager.getThread(info.projectId, info.threadId)
+    // An Auditor is strictly read-only: it inspects and reports to the Sr.
+    // Engineer, and may write only its own audit report/checkpoint directory.
+    // Enforced here for every permission tier and before any card or timeout can
+    // approve a source write.
+    let auditorRefusal: string | null = null
+    if (thread?.achievementRole === 'auditor') {
+      const featureSlug =
+        thread.featureSlug ??
+        (await ensureFeatureSlug(
+          this.host.database,
+          info.projectId,
+          thread.coordinatorThreadId ?? thread.id
+        ))
+      const auditRoot = join(info.projectPath, featureArtifactDirectory(featureSlug), 'audit')
+      const tool =
+        typeof request.metadata['tool'] === 'string' ? request.metadata['tool'] : undefined
+      auditorRefusal = auditReadOnlyRefusal({
+        permission: request.permission,
+        paths: request.patterns,
+        commands,
+        ...(tool === undefined ? {} : { tool }),
+        projectPath: info.projectPath,
+        auditRoot
+      })
+      if (auditorRefusal === null && !policy.approved) {
+        policy = {
+          ...policy,
+          decision: 'auto_review',
+          approved: true,
+          reason: 'Auditor read-only policy: the operation reads or writes only audit output.',
+          approval: { ...policy.approval, required: false, expiresAt: undefined },
+          ledger: {
+            ...policy.ledger,
+            decision: 'auto_review',
+            reason: 'Auditor read-only policy: the operation reads or writes only audit output.',
+            expiresAt: undefined
+          }
+        }
+      }
+    }
     // A chat is told to go to the web: its own system prompt makes search and
     // fetch the first answer for anything it does not know, so a card for an
     // outbound request contradicts the contract the same session just received
@@ -1017,6 +1060,11 @@ export class ChatEnginePermissions {
     }
     this.host.state.pendingPermissions.set(request.id, pending)
     this.host.units['turns'].markHarnessActive(info.projectId, info.driverId)
+
+    if (auditorRefusal !== null) {
+      await this.replyPermissionRaw(pending, 'reject', 'policy:auditor-readonly', auditorRefusal)
+      return
+    }
 
     // The refusal is answered before any tier logic below can approve it.
     const threadBrowserAvailable = !isRemoteOvenId(thread?.settings?.ovenId)

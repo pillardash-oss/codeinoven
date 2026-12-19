@@ -361,6 +361,47 @@ export class CheckpointManager {
    *  Used to attribute shell-command mutations that arrived as a late claim
    *  after their turn already settled   the workspace baseline is the turn's
    *  own before-snapshot, so only this turn's real mutations are returned. */
+  /**
+   * Capture a content-backed snapshot for a read-only run (an audit).
+   *
+   * The audit write guard compares against this snapshot and restores any
+   * source file the Auditor touched, so an auditor can never leave edits behind
+   * even when a harness shell bypasses its read-only sandbox.
+   */
+  async captureWorkspaceSnapshot(
+    projectId: string,
+    projectPath: string
+  ): Promise<ProjectCheckpoint> {
+    assertId(projectId)
+    return this.tracker(projectId).snapshot(projectPath, { includeGitMetadata: false })
+  }
+
+  /** Project-relative paths that differ from a captured workspace snapshot. */
+  async changedWorkspacePathsSince(
+    projectId: string,
+    projectPath: string,
+    before: ProjectCheckpoint
+  ): Promise<string[]> {
+    return this.changedPathsSince(projectId, projectPath, before)
+  }
+
+  /** Restore every non-excluded path changed since a workspace snapshot. */
+  async restoreWorkspaceSnapshot(
+    projectId: string,
+    projectPath: string,
+    before: ProjectCheckpoint
+  ): Promise<string[]> {
+    assertId(projectId)
+    const tracker = this.tracker(projectId)
+    const after = await tracker.snapshot(projectPath, { includeGitMetadata: false })
+    const changes = tracker
+      .calculateChanges(before, after)
+      .filter((change) => !isExcludedRelativePath(change.path))
+    const selected = new Set(changes.map((change) => change.path))
+    if (selected.size > 0) await tracker.restoreBefore(before, after, selected)
+    return [...selected].sort()
+  }
+
   async changedPathsSince(
     projectId: string,
     projectPath: string,
