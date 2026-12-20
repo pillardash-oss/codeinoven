@@ -42,6 +42,7 @@ import {
   splitTurnTraceParts,
   streamWorkingPartsForTurn,
   turnEndsOnQuestion,
+  turnPromptCreatedAt,
   type TraceSegmentLayout,
   type TranscriptIndex
 } from '../thread-turn-parts'
@@ -817,8 +818,25 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   foldBelongsToTurn(startIndex: number): boolean {
     const boundary = this.streamTrace.turnStartTs
     if (boundary === null) return true
-    const turnStart = this.root.buildSpecActionPrompt.structureMessages[startIndex]
-    return turnStart === undefined || boundary >= turnStart.createdAt
+    const openedAt = this.turnPromptCreatedAt(startIndex)
+    return openedAt === undefined || boundary >= openedAt
+  }
+
+  /**
+   * Creation time of the user prompt that opened the turn starting at
+   * `startIndex`.
+   *
+   * A rendered turn begins at its first assistant row, which the harness writes
+   * after the prompt. The durable fold is bounded by the prompt's timestamp, so
+   * comparing the fold boundary against the assistant row read every live or
+   * restored turn as belonging to an earlier run and dropped its durable work.
+   */
+  turnPromptCreatedAt(startIndex: number): number | undefined {
+    return turnPromptCreatedAt(
+      this.root.buildSpecActionPrompt.structureMessages,
+      startIndex,
+      this.isTransparentTurnMessage
+    )
   }
 
   /**
@@ -884,12 +902,11 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    */
   turnDurableParts(startIndex: number, holdsClosingText: boolean): AgentPart[] {
     const pending = this.root.buildSpecActionPrompt.pendingLiveTurn
-    const prompt = this.root.buildSpecActionPrompt.structureMessages[startIndex]
     const feeds = foldFeedsLiveTurn({
       pendingLiveTurn: Boolean(pending),
       foldBelongsToTurn: this.foldBelongsToTurn(startIndex),
       foldBoundaryTs: this.streamTrace.turnStartTs,
-      promptCreatedAt: prompt?.createdAt
+      promptCreatedAt: this.turnPromptCreatedAt(startIndex)
     })
     if (!feeds) return []
     if (pending) return this.streamWorkingPartsForPendingTurn()

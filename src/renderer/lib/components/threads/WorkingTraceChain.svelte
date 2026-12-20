@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { inlineEdits } from './inline-edits.svelte'
-  import { hasProjectEdit } from './tool-diff'
   import CioArchive from '@pdslng/cio-icon/CioArchive.svelte'
   import CioCode from '@pdslng/cio-icon/CioCode.svelte'
   import CioForward from '@pdslng/cio-icon/CioForward.svelte'
@@ -118,14 +116,12 @@
    * the folded trace's writing line, and the answer appears in the transcript
    * when the turn actually hands it over.
    */
-  const showEdits = $derived(
-    inlineEdits.enabled && chain.steps.some((step) => hasProjectEdit(step, checkpointChanges))
-  )
   const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
-  const open = $derived(
-    (userChoice ?? (showEdits || (!outputVisible && (active || chain.output !== null)))) ||
-      holdsExpandedStep
-  )
+  // A chain reads open whenever the trace itself is open: the rows are the work
+  // the reader came to scroll through. A reader who folds a chain keeps that
+  // choice until the chain is gone; paging an older page into it must not fold
+  // the rows they are watching.
+  const open = $derived((userChoice ?? true) || holdsExpandedStep)
 
   function keepOpenForReader(): void {
     if (userChoice === null) userChoice = true

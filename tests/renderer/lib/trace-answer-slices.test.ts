@@ -3,7 +3,8 @@ import type { AgentMessage, AgentPart } from '../../../src/lib/types'
 import {
   buildTraceSegmentLayout,
   buildTranscriptIndex,
-  splitTurnTraceParts
+  splitTurnTraceParts,
+  turnPromptCreatedAt
 } from '../../../src/renderer/lib/components/threads/thread-turn-parts'
 
 type TextPart = Extract<AgentPart, { type: 'text' }>
@@ -101,5 +102,36 @@ describe('an answered question cuts its turn into trace slices', () => {
 
     expect(slices[0]?.map((part) => part.id)).toEqual(['before'])
     expect(slices[1]?.map((part) => part.id)).toEqual(['after'])
+  })
+})
+
+describe('turnPromptCreatedAt', () => {
+  it('reads a turn boundary against its opening prompt, not its first assistant row', () => {
+    // The harness mirrors the turn's first assistant row after the prompt. The
+    // durable fold is scoped to the prompt, so using the row's timestamp read a
+    // live or restored turn as belonging to an earlier run and hid its work.
+    const messages: AgentMessage[] = [
+      user('prompt', 1_000),
+      assistant('first-step', 1_100, [toolPart('step', 1_050)])
+    ]
+
+    expect(turnPromptCreatedAt(messages, 1)).toBe(1_000)
+  })
+
+  it('skips a transparent user row when looking for the prompt', () => {
+    const transparent: AgentMessage = {
+      id: 'activity',
+      role: 'user',
+      parts: [textPart('activity-text', 'activity')],
+      createdAt: 1_200,
+      turnTransparent: true
+    }
+    const messages: AgentMessage[] = [
+      user('prompt', 1_000),
+      transparent,
+      assistant('first-step', 1_300, [toolPart('step', 1_250)])
+    ]
+
+    expect(turnPromptCreatedAt(messages, 2)).toBe(1_000)
   })
 })

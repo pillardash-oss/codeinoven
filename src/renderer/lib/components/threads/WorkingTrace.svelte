@@ -328,7 +328,7 @@
    *  load above once the reader reaches the top of the mounted work. */
   let traceBodyEl = $state<HTMLDivElement>()
   /** The transcript scroller that now drives the trace's own scrolling. */
-  const scrollRoot = $derived(traceRootEl?.closest('.conversation-scroll') ?? null)
+  const scrollRoot = $derived(traceRootEl?.closest<HTMLElement>('.conversation-scroll') ?? null)
   /** The element whose scrolling reaches this trace's older pages.
    *
    * A full-width trace has no scroller of its own, so the transcript arriving at
@@ -382,16 +382,7 @@
   /** Latched while the oldest mounted step sits in the top zone, so standing
    *  there does not load a page per scroll event. */
   let atTraceTop = false
-  /** How many older pages one arrival at the top may pull. A page mounts above
-   *  the viewport and the correction below keeps the reader where they were, so
-   *  the sentinel can land right back in the top zone: a page of folded chain
-   *  headers is shorter than the reach, and a page the body already drew adds
-   *  no height at all. Without this loop that one page was all a reader ever
-   *  got, however much they kept scrolling back. Bounded so a trace made of
-   *  one-line pages cannot run away into the whole turn. */
-  const TRACE_FILL_LIMIT = 8
-
-  /** Pull older pages while the reader stays at the top of the mounted work,
+  /** Pull one older page while the reader stays at the top of the mounted work,
    *  holding their place across every prepend. The added rows land above what
    *  is on screen, so the scroller is moved down by exactly the height they
    *  added. The transcript turns native scroll anchoring off, so this is the
@@ -403,44 +394,37 @@
    *  transcript is the app's own doing and leaves the fold alone. */
   async function pullOlderPage(byReader = false): Promise<void> {
     if (loadingOlderParts) return
+    if (!hasOlderSteps || !onLoadOlderParts) return
+    const body = traceBodyEl
+    if (!body || !pagingRoot) return
     loadingOlderParts = true
     pagingOlder = true
     try {
-      for (let pulled = 0; pulled < TRACE_FILL_LIMIT; pulled += 1) {
-        if (!hasOlderSteps || !onLoadOlderParts) return
-        const body = traceBodyEl
-        if (!body || !pagingRoot) return
-        // The body is the trace's own content box: its height moves only when
-        // the trace grows, where the transcript's scroll height also moves for
-        // every other message that streams while the read is in flight.
-        const previousBodyHeight = body.scrollHeight
-        try {
-          await onLoadOlderParts()
-        } catch {
-          // A failed page read leaves the reader where they are; the next
-          // gesture tries again.
-          return
-        }
-        if (byReader) markReaderInteraction()
-        await tick()
-        const scroller = pagingRoot
-        if (!scroller) return
-        const grown = (traceBodyEl?.scrollHeight ?? previousBodyHeight) - previousBodyHeight
-        if (grown > 0) scroller.scrollTop += grown
-        // The sentinel left the top zone: the page the reader asked for is
-        // behind them, and the next gesture is theirs, not another load.
-        if (!traceTopReached()) return
+      // The body is the trace's own content box: its height moves only when
+      // the trace grows, where the transcript's scroll height also moves for
+      // every other message that streams while the read is in flight.
+      const previousBodyHeight = body.scrollHeight
+      try {
+        await onLoadOlderParts()
+      } catch {
+        // A failed page read leaves the reader where they are; the next
+        // gesture tries again.
+        return
       }
+      if (byReader) markReaderInteraction()
+      await tick()
+      const scroller = pagingRoot
+      if (!scroller) return
+      const grown = (traceBodyEl?.scrollHeight ?? previousBodyHeight) - previousBodyHeight
+      if (grown > 0) scroller.scrollTop += grown
     } finally {
       await tick()
       pagingOlder = false
       loadingOlderParts = false
-      // A batch can end while the oldest mounted row is still in the top zone:
-      // a page made mostly of bookkeeping entries (step markers, task-list
-      // snapshots) grows the fold but hardly moves the rendered rows, so the
-      // latch this batch set would block every later scroll-up and leave the
-      // reader on the same couple of steps. Releasing it here lets the next
-      // upward scroll page again instead of hitting the latch forever.
+      // A page can land while the oldest mounted row is still in the top zone:
+      // a page made mostly of bookkeeping entries grows the fold but hardly
+      // moves the rendered rows, so the latch this load set must release for
+      // the next scroll-up instead of blocking it forever.
       atTraceTop = false
     }
   }
@@ -521,7 +505,11 @@
   // loading on every wheel tick of one flick would keep cancelling the gesture.
   let lastWheelOlderAt = 0
   $effect(() => {
-    const el = traceRootEl
+    // Listen on the paging scroller rather than the trace's own box: when the
+    // trace sits below the prompt, a reader wheeling up from the top of the
+    // transcript is over the prompt, not over a trace row, and a scroller with
+    // nothing left to scroll never fires a scroll event for the older page.
+    const el = pagingRoot
     if (!el || !isOpen) return
     const onWheel = (event: WheelEvent): void => {
       if (event.deltaY >= 0) return
