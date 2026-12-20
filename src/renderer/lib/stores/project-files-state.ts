@@ -285,6 +285,24 @@ export function stickyDocumentView(
   return 'source'
 }
 
+/**
+ * The checkpoint a last-turn filtered file should open against.
+ *
+ * The Last turn filter lists files changed by the thread's latest completed
+ * checkpoint, so opening one of those files uses that checkpoint even when no
+ * checkpoint tab is active yet. Without the filter, or for a path the
+ * checkpoint did not change, the caller keeps its ordinary working-file open.
+ */
+export function lastTurnCheckpointIdForFile(input: {
+  path: string
+  lastTurnOnly: boolean
+  checkpointId: string | null
+  checkpointPaths: readonly string[]
+}): string | null {
+  if (!input.lastTurnOnly || !input.checkpointId) return null
+  return input.checkpointPaths.includes(input.path) ? input.checkpointId : null
+}
+
 /** Unique top-level paths: nested entries whose ancestor is also present are
  *  dropped, longest paths first so deep deletes never run before their parent. */
 export function orderDeletionPaths(paths: string[]): string[] {
