@@ -514,6 +514,26 @@ export class EngineeringLifecycleEngine {
     })
   }
 
+  /** Drop a terminal failure gate without consuming a retry or changing stages. */
+  clearFailure(projectId: string, threadId: string): EngineeringLifecycleState {
+    const current = this.require(projectId, threadId)
+    if (current.humanGate !== 'terminal_failure') return current
+    const now = this.now()
+    this.db.run(
+      'UPDATE engineering_lifecycle SET human_gate=NULL, resume_token=NULL, failure=NULL, updated_at=? WHERE project_id=? AND thread_id=?',
+      now,
+      projectId,
+      threadId
+    )
+    return {
+      ...current,
+      humanGate: undefined,
+      resumeToken: undefined,
+      failure: undefined,
+      updatedAt: now
+    }
+  }
+
   cancel(projectId: string, threadId: string, resumeToken?: string): EngineeringLifecycleState {
     const current = this.require(projectId, threadId)
     if (resumeToken !== undefined && current.resumeToken !== resumeToken) {

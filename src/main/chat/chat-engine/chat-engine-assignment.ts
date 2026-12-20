@@ -1153,6 +1153,10 @@ export class ChatEngineAssignment {
     projectId: string
     coordinatorThreadId: string
   }): Promise<AssignmentDraftStart> {
+    this.host.state.engineeringLifecycleEngine.clearFailure(
+      input.projectId,
+      input.coordinatorThreadId
+    )
     return this.draftRun.retry({
       ...input,
       generate: (projectId, coordinatorThreadId, settings, request, rejected) =>
@@ -1337,69 +1341,63 @@ export class ChatEngineAssignment {
     const draftKey = this.assignmentDraftKey(projectId, coordinatorThreadId)
     // A Stop pressed for a previous run must never silence this one's fallback.
     this.host.state.userAbortedAssignmentDraftOperations.delete(draftKey)
+    // The draft card owns draft failures; never leave an old lifecycle failure
+    // gate behind to duplicate it or block the retried stage.
+    this.host.state.engineeringLifecycleEngine.clearFailure(projectId, coordinatorThreadId)
     const revision = this.assignmentDraftRevision(draftKey)
     await this.host.threadManager.setStatus(projectId, coordinatorThreadId, 'planning', {
       read: false
     })
-    try {
-      const content = await this.generateAssignmentContent(
-        projectId,
-        coordinatorThreadId,
-        settings,
-        source,
-        instructions,
-        rejected
-      )
-      // The agent authored the draft while this run was generating, or the run was
-      // cancelled: its content is the thread's draft and this result is thrown away
-      // instead of being persisted over it.
-      if (this.assignmentDraftRevision(draftKey) !== revision)
-        return this.requireDraft(projectId, coordinatorThreadId)
-      const concurrentlyCreated = this.host.state.assignmentEngine.getActive(
+    const content = await this.generateAssignmentContent(
+      projectId,
+      coordinatorThreadId,
+      settings,
+      source,
+      instructions,
+      rejected
+    )
+    // The agent authored the draft while this run was generating, or the run was
+    // cancelled: its content is the thread's draft and this result is thrown away
+    // instead of being persisted over it.
+    if (this.assignmentDraftRevision(draftKey) !== revision)
+      return this.requireDraft(projectId, coordinatorThreadId)
+    const concurrentlyCreated = this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
+    if (concurrentlyCreated) return concurrentlyCreated
+
+    if (source.kind === 'spec') {
+      const currentSpec = await this.host.units['spec'].getActiveSpec(
         projectId,
         coordinatorThreadId
       )
-      if (concurrentlyCreated) return concurrentlyCreated
-
-      if (source.kind === 'spec') {
-        const currentSpec = await this.host.units['spec'].getActiveSpec(
-          projectId,
-          coordinatorThreadId
+      if (
+        !currentSpec ||
+        currentSpec.id !== source.spec.id ||
+        currentSpec.version !== source.spec.version
+      ) {
+        throw new Error(
+          'The active specification changed while the Assignment was being generated. Review it and generate the Assignment again.'
         )
-        if (
-          !currentSpec ||
-          currentSpec.id !== source.spec.id ||
-          currentSpec.version !== source.spec.version
-        ) {
-          throw new Error(
-            'The active specification changed while the Assignment was being generated. Review it and generate the Assignment again.'
-          )
-        }
       }
-
-      return await this.persistAssignmentDraft({
-        projectId,
-        coordinatorThreadId,
-        content,
-        // A draft that appeared while this graph was being generated is the
-        // user's, so it is left in place rather than overwritten.
-        replaceDraft: false,
-        provenance: {
-          source: 'agent',
-          actor: 'Sr. Engineer',
-          harnessId: settings.harnessId,
-          providerId: settings.providerId,
-          modelId: settings.modelId
-        }
-      })
-    } catch (error) {
-      this.host.units['turns'].markEngineeringLifecycleFailure(
-        projectId,
-        coordinatorThreadId,
-        error
-      )
-      throw error
     }
+
+    return await this.persistAssignmentDraft({
+      projectId,
+      coordinatorThreadId,
+      content,
+      // A draft that appeared while this graph was being generated is the
+      // user's, so it is left in place rather than overwritten.
+      replaceDraft: false,
+      provenance: {
+        source: 'agent',
+        actor: 'Sr. Engineer',
+        harnessId: settings.harnessId,
+        providerId: settings.providerId,
+        modelId: settings.modelId
+      }
+    })
   }
 
   /**

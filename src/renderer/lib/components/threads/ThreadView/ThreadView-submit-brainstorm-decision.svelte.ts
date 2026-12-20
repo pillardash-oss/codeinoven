@@ -42,9 +42,12 @@ export class ThreadViewSubmitBrainstormDecision extends BoardUnit<ThreadView> {
   engineeringLifecycleRetrying = $state(false)
 
   /** While a stage failed terminally, the retry card is the only card present:
-   *  every other stage card is suppressed until the user retries or cancels. */
+   *  every other stage card is suppressed until the user retries or cancels.
+   *  Assignment draft failures have their own richer card (model picker and
+   *  draft-session retry), so the lifecycle card must not repeat it. */
   failureRetryVisible = $derived(
-    this.root.handleAgentEvent.engineeringLifecycle?.humanGate === 'terminal_failure'
+    this.root.handleAgentEvent.engineeringLifecycle?.humanGate === 'terminal_failure' &&
+      this.root.handleAgentEvent.engineeringLifecycle?.activeStage !== 'assignment'
   )
 
   /** Toolbox icon activity mirrors the staged selection, not the persisted
