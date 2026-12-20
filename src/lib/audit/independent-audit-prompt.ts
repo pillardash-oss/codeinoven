@@ -9,6 +9,10 @@ export const DEFAULT_INDEPENDENT_AUDIT_PROMPT = [
   'No specification exists: the transcript below contains the user’s requests and the agent’s final outputs. Treat it as the contract, and verify the delivered work against the repository with read-only tools before reporting.'
 ].join('\n')
 
+/** The editable starter shown for Engineering, Assignment and Achievement audits. */
+export const DEFAULT_ENGINEERING_AUDIT_PROMPT =
+  'Independently audit the current project implementation against the approved specification, completed Assignment, or Achievement goal, and verify the delivered work against the repository with read-only tools before reporting.'
+
 export interface IndependentAuditPromptInput {
   /** The user's edited instructions; empty or missing uses the default. */
   instructions?: string
@@ -21,8 +25,16 @@ export interface IndependentAuditPromptInput {
 
 /** Resolve the instructions shown in the editor and sent to the auditor. */
 export function resolveIndependentAuditPrompt(instructions?: string): string {
+  return resolveAuditorInstructions(instructions, DEFAULT_INDEPENDENT_AUDIT_PROMPT)
+}
+
+/** Use the user's edited instructions, or the audit kind's built-in fallback. */
+export function resolveAuditorInstructions(
+  instructions: string | undefined,
+  fallback: string
+): string {
   const trimmed = instructions?.trim()
-  return trimmed ? trimmed : DEFAULT_INDEPENDENT_AUDIT_PROMPT
+  return trimmed ? trimmed : fallback
 }
 
 /** Build the complete prompt handed to the auditor for one independent run. */

@@ -2,6 +2,7 @@
   import CioArrowLeft from '@pdslng/cio-icon/CioArrowLeft.svelte'
   import CioArrowUpRight from '@pdslng/cio-icon/CioArrowUpRight.svelte'
   import CioClipboardCheck from '@pdslng/cio-icon/CioClipboardCheck.svelte'
+  import CioFilePen from '@pdslng/cio-icon/CioFilePen.svelte'
   import CioNetwork from '@pdslng/cio-icon/CioNetwork.svelte'
   import CioPlay from '@pdslng/cio-icon/CioPlay.svelte'
   import CioRows3 from '@pdslng/cio-icon/CioRows3.svelte'
@@ -10,6 +11,7 @@
   import Modal from '$lib/components/ui/Modal.svelte'
   import ThreadRow from './ThreadRow.svelte'
   import CoordinatorRunTimer from './CoordinatorRunTimer.svelte'
+  import AuditorPromptDialog from './AuditorPromptDialog.svelte'
   import ThreadStatusChip from '../shared/ThreadStatusChip.svelte'
   import { isThreadLiveWorking, statusBadgeForThread } from '$lib/thread-status-badge'
   import {
@@ -20,6 +22,7 @@
     type AssignmentTaskStatus,
     type Thread
   } from '$shared/types'
+  import { DEFAULT_ENGINEERING_AUDIT_PROMPT } from '$shared/audit/independent-audit-prompt'
 
   let {
     assignment,
@@ -29,6 +32,7 @@
     finalComplete = false,
     reportAvailable = false,
     selectedThreadId,
+    auditorSettings,
     coordinatorWorking,
     onOpenAssignment,
     onOpenAuditWork,
@@ -39,8 +43,14 @@
     onStop,
     onResumeAssignment,
     onBackToCoordinator,
-    onReportToCoordinator
+    onReportToCoordinator,
+    onPromptChange
   }: AssignmentCoordinatorPanelProps = $props()
+
+  let promptDialogOpen = $state(false)
+  let savedPrompt = $derived(
+    auditorSettings.auditorPrompt?.trim() || DEFAULT_ENGINEERING_AUDIT_PROMPT
+  )
 
   let showStopConfirmation = $state(false)
   let stopBusy = $state(false)
@@ -360,6 +370,20 @@
         </button>
       {/if}
     </div>
+    {#if onPromptChange}
+      <button
+        type="button"
+        class="mt-2 flex w-full items-center justify-center gap-2 border border-border bg-elevated px-3 py-2 text-xs font-semibold text-muted hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+        disabled={auditState === 'running'}
+        title={auditState === 'running'
+          ? 'Stop the running audit before editing its prompt.'
+          : 'Edit the instructions sent to the auditor for this Assignment'}
+        onclick={() => (promptDialogOpen = true)}
+      >
+        Edit auditor's prompt
+        <CioFilePen size={13} />
+      </button>
+    {/if}
     {#if resumeError}
       <p class="mt-2 text-xs text-danger" role="alert">{resumeError}</p>
     {/if}
@@ -667,6 +691,22 @@
     </button>
   {/snippet}
 </Modal>
+
+{#if promptDialogOpen}
+  <AuditorPromptDialog
+    title="Edit auditor's prompt"
+    description="These instructions lead the prompt for this Assignment's implementation audit. The Assignment scope, specification and evidence are still supplied with it."
+    prompt={savedPrompt}
+    defaultPrompt={DEFAULT_ENGINEERING_AUDIT_PROMPT}
+    confirmLabel="Save prompt"
+    confirmTitle="Save this prompt for the auditor"
+    onClose={() => (promptDialogOpen = false)}
+    onConfirm={(prompt) => {
+      promptDialogOpen = false
+      onPromptChange?.(prompt)
+    }}
+  />
+{/if}
 
 <style>
   .assignment-coordinator-panel {

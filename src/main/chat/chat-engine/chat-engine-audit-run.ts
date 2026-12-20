@@ -18,7 +18,10 @@ import {
   INDEPENDENT_AUDIT_STOPPED_MESSAGE,
   auditStopAppliesToRun
 } from '../../../lib/audit/audit-stop-request'
-import { buildIndependentAuditPrompt } from '../../../lib/audit/independent-audit-prompt'
+import {
+  buildIndependentAuditPrompt,
+  resolveAuditorInstructions
+} from '../../../lib/audit/independent-audit-prompt'
 import type { AssignmentAuditRepairManifest } from './chat-engine-types'
 import { rawErrorDetail, rawErrorMessage } from './chat-engine-errors'
 import {
@@ -666,9 +669,12 @@ export class ChatEngineAuditRun {
       : null
     const previousProgressBrief = previousProgress ? formatAuditProgressBrief(previousProgress) : ''
     const basePrompt = [
-      spec
-        ? 'Audit the current project implementation against the approved specification and completed Assignment:'
-        : 'Audit the current project implementation against the completed Assignment and the thread that defined it. No specification exists for this work; the Assignment graph and its task prompts are the contract.',
+      resolveAuditorInstructions(
+        auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+        spec
+          ? 'Audit the current project implementation against the approved specification and completed Assignment:'
+          : 'Audit the current project implementation against the completed Assignment and the thread that defined it. No specification exists for this work; the Assignment graph and its task prompts are the contract.'
+      ),
       ...(specPath ? [`Specification: ${specPath}`] : []),
       `Assignment: ${assignmentPath}`,
       `Assignment implementation scope and persisted evidence:\n${taskScope}`,
@@ -1157,9 +1163,12 @@ export class ChatEngineAuditRun {
         : join('versions', `${brainstorm?.id}-v${brainstorm?.version}-brainstorm.md`)
     )
     const basePrompt = [
-      spec
-        ? `Independently audit the current project implementation against the approved specification at this project-relative path: ${contractPath}`
-        : `Audit the current project implementation against the finalized Brainstorm at this project-relative path: ${contractPath}. No specification exists. This Brainstorm is the authoritative implementation contract. Verify its agreed direction, requirements, constraints, and prototypes against the repository. Do not require a specification or invent additional requirements.`,
+      resolveAuditorInstructions(
+        auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+        spec
+          ? `Independently audit the current project implementation against the approved specification at this project-relative path: ${contractPath}`
+          : `Audit the current project implementation against the finalized Brainstorm at this project-relative path: ${contractPath}. No specification exists. This Brainstorm is the authoritative implementation contract. Verify its agreed direction, requirements, constraints, and prototypes against the repository. Do not require a specification or invent additional requirements.`
+      ),
       `Open annotations on the implementation contract:\n${formatOpenAnnotations(spec?.annotations ?? brainstorm?.annotations ?? [])}`
     ].join('\n\n')
     let lastError: Error | null = null
@@ -1383,11 +1392,17 @@ export class ChatEngineAuditRun {
     }
     const basePrompt = specPath
       ? [
-          `Independently audit the current project implementation against the approved Achievement specification at this project-relative path: ${specPath}`,
+          resolveAuditorInstructions(
+            auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+            `Independently audit the current project implementation against the approved Achievement specification at this project-relative path: ${specPath}`
+          ),
           `Open annotations on the specification:\n${formatOpenAnnotations(spec?.annotations ?? [])}`
         ].join('\n\n')
       : [
-          'Independently audit the current project implementation against the Achievement goal below.',
+          resolveAuditorInstructions(
+            auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+            'Independently audit the current project implementation against the Achievement goal below.'
+          ),
           'Verify the delivered work against the repository with read-only tools before reporting.',
           ...(goal ? ['Achievement goal:', '', goal] : []),
           ...(transcript ? ['', 'Thread transcript:', '', transcript] : [])

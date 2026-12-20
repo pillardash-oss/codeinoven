@@ -12,6 +12,7 @@ export interface AssignmentCoordinatorPanelProps {
   finalComplete?: boolean
   reportAvailable?: boolean
   selectedThreadId: string
+  auditorSettings: ThreadSettings
   coordinatorWorking: boolean
   onOpenAssignment: () => void
   onOpenAuditWork?: () => void
@@ -21,6 +22,8 @@ export interface AssignmentCoordinatorPanelProps {
   onResume: () => void
   onStop: () => Promise<void>
   onResumeAssignment: () => Promise<void>
+  /** Persist the edited auditor prompt for the next audit on this coordinator. */
+  onPromptChange?: (prompt: string | undefined) => void
   /** Present only when the open thread is a worker/auditor child: returns to
    *  the Sr. Engineer that owns this Assignment. */
   onBackToCoordinator?: () => void
@@ -54,6 +57,8 @@ export interface AchievementCoordinatorPanelProps {
   onOpenThread: (thread: Thread) => void
   onResume?: () => void
   onModelChange: (settings: ThreadSettings) => void
+  /** Persist the edited auditor prompt for the next audit on this coordinator. */
+  onPromptChange?: (prompt: string | undefined) => void
   onToggleFavorite?: (providerId: string, modelId: string, harnessId: string) => void
   /** Removes one model from the recently-used history; shows the "x" on recent rows. */
   onRemoveRecent?: (modelKey: string) => void

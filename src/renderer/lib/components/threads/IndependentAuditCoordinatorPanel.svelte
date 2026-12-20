@@ -259,11 +259,11 @@
         <CioUndo size={13} />
       </button>
     {/if}
-    {#if !canStartFreshAudit && !running && onPromptChange}
+    {#if !running && onPromptChange}
       <button
         type="button"
         class="mt-2 flex w-full items-center justify-center gap-2 border border-border bg-elevated px-3 py-2 text-xs font-semibold text-muted hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
-        title="Edit the instructions sent to the auditor before the first audit"
+        title="Edit the instructions sent to the auditor"
         onclick={() => openPromptDialog('edit')}
       >
         Edit auditor's prompt

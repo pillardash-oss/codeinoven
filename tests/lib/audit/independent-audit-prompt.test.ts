@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_ENGINEERING_AUDIT_PROMPT,
   DEFAULT_INDEPENDENT_AUDIT_PROMPT,
   buildIndependentAuditPrompt,
+  resolveAuditorInstructions,
   resolveIndependentAuditPrompt
 } from '../../../src/lib/audit/independent-audit-prompt'
 
@@ -19,6 +21,15 @@ describe('independent audit prompt', () => {
     expect(prompt.startsWith('Audit only the billing module.')).toBe(true)
     expect(prompt).toContain('Thread transcript:\n\nuser: ship billing\nassistant: shipped')
     expect(prompt).not.toContain(DEFAULT_INDEPENDENT_AUDIT_PROMPT)
+  })
+
+  it('resolves edited instructions for engineering audits with their fallback', () => {
+    expect(resolveAuditorInstructions(undefined, DEFAULT_ENGINEERING_AUDIT_PROMPT)).toBe(
+      DEFAULT_ENGINEERING_AUDIT_PROMPT
+    )
+    expect(
+      resolveAuditorInstructions('  Focus on security.  ', DEFAULT_ENGINEERING_AUDIT_PROMPT)
+    ).toBe('Focus on security.')
   })
 
   it('keeps rework verification context after the edited instructions', () => {

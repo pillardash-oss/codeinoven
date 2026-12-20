@@ -1,13 +1,16 @@
 <script lang="ts">
   import CioArrowLeft from '@pdslng/cio-icon/CioArrowLeft.svelte'
   import CioArrowUpRight from '@pdslng/cio-icon/CioArrowUpRight.svelte'
+  import CioFilePen from '@pdslng/cio-icon/CioFilePen.svelte'
   import CioPlay from '@pdslng/cio-icon/CioPlay.svelte'
   import CioShieldCheck from '@pdslng/cio-icon/CioShieldCheck.svelte'
   import CioTarget from '@pdslng/cio-icon/CioTarget.svelte'
   import ModelPicker from '../shared/ModelPicker.svelte'
   import ThreadRow from './ThreadRow.svelte'
   import CoordinatorRunTimer from './CoordinatorRunTimer.svelte'
+  import AuditorPromptDialog from './AuditorPromptDialog.svelte'
   import type { AchievementCoordinatorPanelProps, ThinkingLevel } from '$shared/types'
+  import { DEFAULT_ENGINEERING_AUDIT_PROMPT } from '$shared/audit/independent-audit-prompt'
 
   let {
     mode = 'achievement',
@@ -30,6 +33,7 @@
     onOpenThread,
     onResume,
     onModelChange,
+    onPromptChange,
     onToggleFavorite,
     onRemoveRecent,
     onReorderFavorite,
@@ -48,6 +52,10 @@
   })
 
   let auditRunning = $derived(auditState === 'running')
+  let promptDialogOpen = $state(false)
+  let savedPrompt = $derived(
+    auditorSettings.auditorPrompt?.trim() || DEFAULT_ENGINEERING_AUDIT_PROMPT
+  )
   let loopComplete = $derived(mode === 'achievement' && achievementReached)
   /** Live while the Sr. Engineer, the auditor or the rework turn is working. A
    *  paused or settled run freezes the number at its last real activity. */
@@ -185,6 +193,20 @@
         </button>
       {/if}
     </div>
+    {#if onPromptChange}
+      <button
+        type="button"
+        class="mt-2 flex w-full items-center justify-center gap-2 border border-border bg-elevated px-3 py-2 text-xs font-semibold text-muted hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+        disabled={auditRunning}
+        title={auditRunning
+          ? 'Stop the running audit before editing its prompt.'
+          : 'Edit the instructions sent to the auditor for this coordination'}
+        onclick={() => (promptDialogOpen = true)}
+      >
+        Edit auditor's prompt
+        <CioFilePen size={13} />
+      </button>
+    {/if}
   </header>
 
   <div class="min-h-0 flex-1 overflow-y-auto">
@@ -304,6 +326,22 @@
     </footer>
   {/if}
 </div>
+
+{#if promptDialogOpen}
+  <AuditorPromptDialog
+    title="Edit auditor's prompt"
+    description="These instructions lead the prompt for this coordination's audit. The specification, goal and thread transcript are still supplied with it."
+    prompt={savedPrompt}
+    defaultPrompt={DEFAULT_ENGINEERING_AUDIT_PROMPT}
+    confirmLabel="Save prompt"
+    confirmTitle="Save this prompt for the auditor"
+    onClose={() => (promptDialogOpen = false)}
+    onConfirm={(prompt) => {
+      promptDialogOpen = false
+      onPromptChange?.(prompt)
+    }}
+  />
+{/if}
 
 <style>
   .achievement-coordinator-panel {

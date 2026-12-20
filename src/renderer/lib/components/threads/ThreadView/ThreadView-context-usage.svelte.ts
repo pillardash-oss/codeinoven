@@ -459,6 +459,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
           finalComplete: this.root.unmirroredTraceStartTime.assignmentFinalComplete,
           reportAvailable: this.root.unmirroredTraceStartTime.assignmentReportAvailable,
           selectedThreadId: this.root.handleAgentEvent.thread.id,
+          auditorSettings: this.auditSettings,
           coordinatorWorking:
             this.root.switchProject.busy || this.root.buildSpecActionPrompt.delegatedWorkBusy,
           onOpenAssignment: () => {
@@ -466,6 +467,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
               this.root.submitSpecDecision.openAssignmentStudio()
           },
           onOpenAuditWork: this.root.buildSpecActionPrompt.openAssignmentAuditWork,
+          onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
           onViewReport: () => {
             if (!this.root.currentWorkingTraceAttribution.openOwnerStudio('audit'))
               this.openAuditStudio()
@@ -513,6 +515,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
           coordinatorWorking:
             this.root.switchProject.busy || this.root.buildSpecActionPrompt.delegatedWorkBusy,
           onOpenAudit: () => void this.root.buildSpecActionPrompt.generateAudit(this.auditSettings),
+          onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
           onViewReport: this.openAuditStudio,
           onOpenThread: (auditor) => workspaceState.openThread(auditor, this.project),
           onResume: this.root.composerScope.resumeAchievementCoordination,
@@ -612,6 +615,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
               this.root.handleAgentEvent.thread.id
           ),
         onViewReport: this.openAuditStudio,
+        onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
         onOpenThread: (auditor) => workspaceState.openThread(auditor, this.project),
         onModelChange: this.changeAuditModel,
         onToggleFavorite: (providerId, modelId, harnessId) =>

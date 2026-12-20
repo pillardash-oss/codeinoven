@@ -370,19 +370,28 @@ export class ThreadViewBuildSpecActionPrompt extends BoardUnit<ThreadView> {
   }
 
   async openAssignmentAuditWork(): Promise<void> {
-    if (
-      this.assignmentAuditThread &&
-      this.root.submitSpecDecision.assignment?.auditCycle !== undefined
-    ) {
-      workspaceState.openThread(this.assignmentAuditThread, this.root.contextUsage.project)
+    const assignment = this.root.submitSpecDecision.assignment
+    const auditThread = this.liveAssignmentAuditThread
+    if (auditThread && assignment?.auditCycle !== undefined) {
+      workspaceState.openThread(auditThread, this.root.contextUsage.project)
       return
     }
     if (this.root.contextUsage.auditReport) {
       this.root.contextUsage.openAuditStudio()
       return
     }
-    // Nothing to open yet: the offer prompt is the audit entry, so bring a
-    // dismissed offer back before scrolling it into view.
+    // No audit thread or report yet: the panel's Audit Work button is the
+    // entry, so start the audit through the same path the offer card uses
+    // instead of only scrolling to a card that may already be in view.
+    if (assignment?.status === 'completed' && assignment.auditCycle) {
+      await this.generateDurableAssignmentAudit(
+        this.root.contextUsage.auditSettings,
+        this.root.submitSpecDecision.auditWorkflowThreadId()
+      )
+      return
+    }
+    // Fallback for a coordinator whose audit offer lives in the conversation:
+    // bring a dismissed offer back before scrolling it into view.
     if (this.assignmentAuditOfferDismissed) {
       const restored = await invoke(
         'audit:restoreOffer',
