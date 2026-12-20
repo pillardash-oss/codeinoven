@@ -8,6 +8,7 @@ import {
   groupTraceIntoChains,
   latestWorkingTraceParts,
   mergeTurnSubagents,
+  mergeTurnTraceParts,
   mountedTracePartCount,
   mountedTraceStepCount,
   shouldMountWorkingTrace,
@@ -396,5 +397,77 @@ describe('mergeTurnSubagents', () => {
       [subagent('worker', 'running')]
     )
     expect(merged.map((part) => part.activity.status)).toEqual(['completed'])
+  })
+})
+
+describe('traceMayHaveOlderSteps', () => {
+  it('allows paging while the header states more steps than are mounted', () => {
+    // Regression: a live trace whose `hasOlder` flag stayed false still showed
+    // a large total above a small page, and every scroll request was rejected.
+    // The step total is a second witness that older work exists.
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 164,
+        parts: [toolPart('part-1', 'completed')]
+      })
+    ).toBe(true)
+  })
+
+  it('stops once every step is mounted', () => {
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 2,
+        parts: [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+      })
+    ).toBe(false)
+  })
+
+  it('does not count prose or task-list entries as missing steps', () => {
+    const text: AgentPart = { id: 'text-1', messageID: 'm', type: 'text', text: 'done' }
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'm',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    expect(mountedTraceStepCount([toolPart('part-1', 'completed'), text, todo])).toBe(1)
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 1,
+        parts: [toolPart('part-1', 'completed'), text, todo]
+      })
+    ).toBe(false)
+  })
+})
+
+describe('mergeTurnTraceParts', () => {
+  it('keeps a long mirrored turn chronological when the durable fold only has its newest page', () => {
+    // Regression: a foreign window mirrored the whole run while the durable
+    // fold held only its newest page; prepending that suffix put the newest
+    // steps above the older ones that followed them.
+    const mirrored = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed')
+    ]
+    const durableSuffix = [toolPart('part-3', 'completed'), toolPart('part-4', 'completed')]
+    const merged = mergeTurnTraceParts([], durableSuffix, mirrored)
+    expect(merged.map((part) => part.id)).toEqual(['part-1', 'part-2', 'part-3', 'part-4'])
+  })
+
+  it('uses a longer durable page when the mirror holds only recent steps', () => {
+    const durable = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed')
+    ]
+    const mirrored = [toolPart('part-3', 'completed')]
+    const merged = mergeTurnTraceParts([], durable, mirrored)
+    expect(merged.map((part) => part.id)).toEqual(['part-1', 'part-2', 'part-3'])
   })
 })

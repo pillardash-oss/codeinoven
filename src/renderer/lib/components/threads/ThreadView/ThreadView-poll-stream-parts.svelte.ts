@@ -4,6 +4,7 @@ import {
   changeReadMount,
   changeReadShrank,
   foldFeedsLiveTurn,
+  mergeTurnTraceParts,
   mergeWorkingParts,
   traceMayHaveOlderSteps
 } from '$lib/working-trace-parts'
@@ -851,22 +852,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         ? // The durable log is the turn's stream order, so it orders the body;
           // entries that streamed before this view mounted only exist there. The
           // leading context is not in the durable fold, so it stays in front.
-          //
-          // Either source may be the larger timeline: a live owner mirrors
-          // every streamed part into the assistant row while the durable fold
-          // only holds its newest page until the reader pages back, and a
-          // foreign window can hold the newest page while its mirror still
-          // waits for the assistant row. Ordering from the longer list and
-          // overlaying the other keeps the trace chronological in both cases;
-          // putting the durable suffix first scrambled a live foreign trace by
-          // placing its newest steps above the older ones.
-          mergeWorkingParts(
-            [
-              ...working.leading,
-              ...(durable.length >= working.body.length ? durable : working.body)
-            ],
-            durable.length >= working.body.length ? working.body : durable
-          )
+          mergeTurnTraceParts(working.leading, durable, working.body)
         : this.root.unmirroredTraceStartTime.withoutPendingLiveParts([
             ...working.leading,
             ...working.body

@@ -493,3 +493,23 @@ export function mergeWorkingParts(
   }
   return merged
 }
+
+/**
+ * Combine a turn's leading context, its durable fold window and its mirrored
+ * assistant parts into one chronological body.
+ *
+ * Either side may carry the longer timeline: a live owner mirrors every
+ * streamed part while the durable fold holds only its newest page, and a
+ * foreign window can hold the newest durable page while its mirror still waits
+ * for an assistant row. Order from the longer list and overlay the other, so a
+ * newest-window suffix never lands above the older steps that followed it.
+ */
+export function mergeTurnTraceParts(
+  leading: readonly AgentPart[],
+  durable: readonly AgentPart[],
+  working: readonly AgentPart[]
+): AgentPart[] {
+  const base = durable.length >= working.length ? durable : working
+  const overlay = base === durable ? working : durable
+  return [...leading, ...mergeWorkingParts(base, overlay)]
+}
