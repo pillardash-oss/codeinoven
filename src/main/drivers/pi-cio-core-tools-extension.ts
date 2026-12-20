@@ -75,6 +75,9 @@ export interface CioCoreToolsExtensionOptions {
   /** Absolute path of the per-session allowed-tools handoff file. Empty array
    *  (the seed) means every pi built-in tool is available. */
   allowedToolsPath: string
+  /** Absolute path of the per-session read-only flag file. True forces every
+   *  non-read tool and shell command through the app's auditor permission gate. */
+  readOnlyPath: string
   /** Absolute path of the per-session oversized-request recovery arm/disarm
    *  flag file the driver rewrites during oversized-body error recovery. */
   oversizedFlagPath: string
@@ -256,6 +259,7 @@ __CIO_STRIP_BUILTINS__  })
       .replace('__CIO_SYSTEM_PROMPT_PATH__', singleQuotedStringContent(options.systemPromptPath))
       .replace('__CIO_HISTORY_RECAP_PATH__', singleQuotedStringContent(options.historyRecapPath))
       .replace('__CIO_ALLOWED_TOOLS_PATH__', singleQuotedStringContent(options.allowedToolsPath))
+      .replace('__CIO_READ_ONLY_PATH__', singleQuotedStringContent(options.readOnlyPath))
       .replace('__CIO_OVERSIZED_FLAG_PATH__', singleQuotedStringContent(options.oversizedFlagPath))
       .replace('__CIO_STOP_FLAG_PATH__', singleQuotedStringContent(options.stopFlagPath))
       .replace(

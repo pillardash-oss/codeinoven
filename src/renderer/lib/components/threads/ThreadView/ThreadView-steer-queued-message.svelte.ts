@@ -7,6 +7,7 @@ import {
   type StartAfterThreadReference
 } from '$lib/stores/renderer-recovery.svelte'
 import { threadMessages } from '$lib/stores/thread-messages.svelte'
+import { setComposerReadOnly } from '$lib/stores/composer-mode'
 import { claimQueuedMessage, releaseQueuedMessage } from '$lib/stores/queued-message-claim'
 import { queuedResourceWait } from '$lib/stores/queued-resource-wait.svelte'
 import type { ThreadResourceGateAnswer } from '$shared/resource-admission'
@@ -429,6 +430,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     const pendingProjectReferences = this.queuedProjectReferences
     const pendingPresentation = this.queuedPresentation
     const pendingTaskReferences = this.queuedTaskReferences
+    const pendingPlan = this.queuedPlan
     const pendingStartAfterThreads = this.queuedStartAfterThreads
     if (!pending && !this.queuedHasContent) return
     if (!force && pendingStartAfterThreads.length > 0) {
@@ -478,7 +480,10 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
         // Not restorable: a failed send already leaves the message on screen
         // with its error, so restoring a draft as well would show the same
         // words twice and invite a double send.
-        false
+        false,
+        [],
+        undefined,
+        pendingPlan
       )
     } finally {
       // The attempt owns this message from here on. A send that finds the
@@ -529,6 +534,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     this.queuedProjectReferences = []
     this.queuedPresentation = undefined
     this.queuedTaskReferences = []
+    this.queuedPlan = false
     this.queuedStartAfterThreads = []
     this.queuedHasContent = false
     rendererRecovery.clearQueuedMessage(
@@ -583,6 +589,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     this.queuedProjectReferences = head.projectReferences
     this.queuedPresentation = head.presentation
     this.queuedTaskReferences = head.taskReferences
+    this.queuedPlan = head.planMode === true
     this.queuedStartAfterThreads = head.startAfterThreads
     this.queuedHasContent =
       head.text !== '' ||
@@ -619,6 +626,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
   queuedPresentation = $state<UserMessagePresentation | undefined>()
 
   queuedTaskReferences = $state<PromptAssignmentTaskReference[]>([])
+  private queuedPlan = false
 
   queuedStartAfterThreads = $state<StartAfterThreadReference[]>([])
 
@@ -644,6 +652,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
    * real thread (a browser tab's assistant) can queue too.
    */
   parkComposerSend(send: {
+    planMode?: boolean
     text: string
     attachments: PromptAttachment[]
     promptContext?: string
@@ -670,6 +679,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       this.root.handleAgentEvent.thread.id,
       {
         text: send.text,
+        planMode: send.planMode,
         attachments: send.attachments,
         promptContext: send.promptContext,
         promptReferences: send.promptReferences,
@@ -701,6 +711,20 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
    * that second path the button did nothing on a low-resource card.
    */
   async steerQueuedMessage(entryId?: string): Promise<void> {
+    // A steer inherits the running turn's permissions. Keep the original row
+    // and its position until it can start a turn with its own permissions.
+    if (this.root.switchProject.busy) {
+      const { projectId, id } = this.root.handleAgentEvent.thread
+      const readOnly = entryId
+        ? rendererRecovery.queuedMessagesFor(projectId, id).find((row) => row.id === entryId)
+            ?.planMode
+        : this.queuedPlan
+      if (readOnly) {
+        this.root.handleAgentEvent.errorMessage =
+          'Read-only messages stay queued until the current turn finishes.'
+        return
+      }
+    }
     // Send now on a row that is not the head: the queue is a FIFO and the send
     // path always leaves from its head, so the chosen message moves to the front
     // and the rest keep their order behind it. Only this one message leaves.
@@ -742,6 +766,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       await this.root.props.controller.steer(payload)
       return
     }
+    const planMode = this.queuedPlan
     this.clearQueuedState()
     // The running trace stays exactly as it is: the harness has not taken the
     // message yet, so the work still streaming belongs to the turn it steers and
@@ -769,7 +794,8 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
         promptReferences,
         projectReferences,
         presentation,
-        taskReferences
+        taskReferences,
+        planMode
       )
       await tick()
       if (this.root.loadOlderMessages.scrollEl && !this.root.loadOlderMessages.userScrolledAway)
@@ -797,6 +823,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
           projectReferences,
           presentation,
           taskReferences,
+          planMode,
           startAfterThreads: []
         })
         for (const entry of remaining) rendererRecovery.setQueuedMessage(projectId, id, entry)
@@ -824,6 +851,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       ? (queue.find((queued) => queued.id === entryId) ?? null)
       : (queue[0] ?? null)
     if (!entry) return
+    setComposerReadOnly(projectId, id, entry.planMode === true)
     rendererRecovery.setDraft(
       projectId,
       id,
@@ -860,6 +888,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     this.queuedProjectReferences = []
     this.queuedPresentation = undefined
     this.queuedTaskReferences = []
+    this.queuedPlan = false
     this.queuedStartAfterThreads = []
     this.queuedHasContent = false
     rendererRecovery.clearAllQueuedMessages(
@@ -898,6 +927,7 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
         projectReferences: this.queuedProjectReferences,
         presentation: this.queuedPresentation,
         taskReferences: this.queuedTaskReferences,
+        planMode: this.queuedPlan,
         startAfterThreads: this.queuedStartAfterThreads
       }
     )

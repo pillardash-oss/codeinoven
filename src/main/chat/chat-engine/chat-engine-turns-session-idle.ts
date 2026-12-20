@@ -1437,6 +1437,15 @@ export class ChatEngineTurnsSessionIdle {
       // finalization has run; after that the session is on a fresh turn.
       this.host.state.userAbortedSessions.delete(sessionId)
     }
+    try {
+      await this.host.units['assignment'].maybeAutoStartAssignment(info.projectId, info.threadId)
+    } catch (error) {
+      Logger.error('Assignment auto-start failed after idle', {
+        projectId: info.projectId,
+        threadId: info.threadId,
+        error: rawErrorMessage(error)
+      })
+    }
     if (assignmentContinuation) {
       try {
         await this.host.units['assignment-run'].ensureAssignmentApi()

@@ -107,6 +107,7 @@ export class PiCioRuntimeFiles {
   private readonly cioSystemPromptPaths = new Map<string, string>()
   private readonly cioHistoryRecapPaths = new Map<string, string>()
   private readonly cioAllowedToolsPaths = new Map<string, string>()
+  private readonly cioReadOnlyPaths = new Map<string, string>()
   private readonly cioOversizedFlagPaths = new Map<string, string>()
   /** Storage-relative stop-flag files the user's Stop writes for the core-tools
    *  extension. `abort()` publishes a token here before it aborts the root run,
@@ -156,6 +157,7 @@ export class PiCioRuntimeFiles {
       const systemPromptRelative = join(directory, 'system-prompt.txt')
       const historyRecapRelative = join(directory, 'history-recap.txt')
       const allowedToolsRelative = join(directory, 'allowed-tools.json')
+      const readOnlyRelative = join(directory, 'read-only.flag')
       const oversizedFlagRelative = join(directory, 'oversized-recovery.json')
       const stopFlagRelative = join(directory, 'stop-request.json')
       const handoffWorkersRelative = join(directory, 'handoff-workers.json')
@@ -173,6 +175,7 @@ export class PiCioRuntimeFiles {
         await storage.writeRaw(systemPromptRelative, '')
         await storage.writeRaw(historyRecapRelative, '')
         await storage.writeRaw(allowedToolsRelative, '[]')
+        await storage.writeRaw(readOnlyRelative, 'false')
         await storage.writeRaw(oversizedFlagRelative, JSON.stringify({ armed: false }))
         // A session that moved between instances shares this directory with the
         // process that just released it. Seeding would erase a transfer's own
@@ -204,6 +207,7 @@ export class PiCioRuntimeFiles {
           systemPromptPath: storage.resolve(systemPromptRelative),
           historyRecapPath: storage.resolve(historyRecapRelative),
           allowedToolsPath: storage.resolve(allowedToolsRelative),
+          readOnlyPath: storage.resolve(readOnlyRelative),
           oversizedFlagPath: storage.resolve(oversizedFlagRelative),
           stopFlagPath: storage.resolve(stopFlagRelative),
           handoffWorkersPath: storage.resolve(handoffWorkersRelative),
@@ -227,6 +231,7 @@ export class PiCioRuntimeFiles {
       this.cioSystemPromptPaths.set(sessionId, systemPromptRelative)
       this.cioHistoryRecapPaths.set(sessionId, historyRecapRelative)
       this.cioAllowedToolsPaths.set(sessionId, allowedToolsRelative)
+      this.cioReadOnlyPaths.set(sessionId, readOnlyRelative)
       this.cioOversizedFlagPaths.set(sessionId, oversizedFlagRelative)
       this.cioStopFlagPaths.set(sessionId, stopFlagRelative)
       this.host.registerWatchPath(sessionId, watchFlagRelative)
@@ -446,6 +451,17 @@ export class PiCioRuntimeFiles {
     }
   }
 
+  /** Publish whether this turn is strictly read-only (an Auditor turn). */
+  async publishCioReadOnly(sessionId: string, readOnly: boolean): Promise<void> {
+    const path = this.cioReadOnlyPaths.get(sessionId)
+    if (!path) return
+    try {
+      await this.host.storageFor(sessionId).writeRaw(path, readOnly ? 'true' : 'false')
+    } catch (error) {
+      Logger.dev('Pi core-tools read-only handoff update failed:', error)
+    }
+  }
+
   /** Remove a session's gateway handoff file and forget its path. */
   async removeGatewayHandoff(sessionId: string): Promise<void> {
     const handoffPath = this.gatewayHandoffPaths.get(sessionId)
@@ -488,6 +504,7 @@ export class PiCioRuntimeFiles {
     this.cioSystemPromptPaths.clear()
     this.cioHistoryRecapPaths.clear()
     this.cioAllowedToolsPaths.clear()
+    this.cioReadOnlyPaths.clear()
     this.cioOversizedFlagPaths.clear()
     this.cioProvidersExtensionEnvs.clear()
   }

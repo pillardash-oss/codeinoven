@@ -20,6 +20,7 @@
  */
 import { invoke, subscribe } from '$lib/ipc.svelte'
 import { claimQueuedMessage, releaseQueuedMessage } from '$lib/stores/queued-message-claim'
+import { turnSettings } from './turn-settings'
 import { queuedResourceWait } from '$lib/stores/queued-resource-wait.svelte'
 import type { ThreadResourceGateAnswer } from '$shared/resource-admission'
 import { scopeJobs } from '$lib/stores/scope-jobs.svelte'
@@ -159,7 +160,7 @@ class QueuedMessageDispatcher {
       await threadMessages.send(
         projectId,
         threadId,
-        settings,
+        turnSettings(settings, entry.planMode),
         entry.text,
         entry.attachments,
         undefined,

@@ -464,7 +464,8 @@ export const invokeAgentContract = {
       promptReferences?: PromptReference[],
       projectReferences?: PromptProjectReference[],
       presentation?: UserMessagePresentation,
-      taskReferences?: PromptAssignmentTaskReference[]
+      taskReferences?: PromptAssignmentTaskReference[],
+      planMode?: boolean
     ],
     { message: AgentMessage; held: boolean }
   >,

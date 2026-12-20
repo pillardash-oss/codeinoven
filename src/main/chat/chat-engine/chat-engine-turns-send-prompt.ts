@@ -2,6 +2,7 @@ import { unarchivedThreadSql } from '../../../lib/archives'
 import { join } from 'path'
 import { Logger } from '../../system/logger'
 import { DEFAULT_HARNESS } from '../../../lib/harness-default'
+import { supportsReadOnlyTurn } from '../../../lib/read-only-turn'
 import { CheckpointLimitError } from '../../git/change-tracking-service'
 import { updateRetryWakeWindow } from '../thread-events'
 import type { BehaviorExecutionScope } from '../prompt-assembler'
@@ -233,7 +234,8 @@ export class ChatEngineTurnsSendPrompt {
       const { stoppedByUserAt: _stoppedByUserAt, ...resumedSettings } = settings
       settings = resumedSettings
     }
-    settings = validateThreadSettings(settings)
+    const { planMode = false, ...threadSettings } = validateThreadSettings(settings)
+    settings = threadSettings
     text = validateBoundedString(text, 'Prompt', 0, 200_000)
     // The fallback title names whatever the message actually carries: its words,
     // else the attached annotation, else its attachment. Deriving it from the
@@ -243,6 +245,9 @@ export class ChatEngineTurnsSendPrompt {
     )
     const ovenThread = await this.host.threadManager.getThread(projectId, threadId)
     const ovenTurn = ovenThread !== null && this.host.state.ovenChat.remote(ovenThread, settings)
+    if (planMode && !supportsReadOnlyTurn(settings.harnessId, ovenTurn)) {
+      throw new Error('Read-only mode requires local OpenCode or Claude Code.')
+    }
     // The thread was still untouched before this turn, which auto-title reads
     // after the working status below has already moved it on.
     const threadWasCreated = ovenThread?.status === 'created'
@@ -387,6 +392,7 @@ export class ChatEngineTurnsSendPrompt {
     let targetThread = await this.host.threadManager.getThread(projectId, threadId)
     if (
       specAction === 'implement' &&
+      !planMode &&
       settings.loopMode === true &&
       !this.host.state.assignmentEngine.getActive(projectId, threadId)
     ) {
@@ -613,18 +619,25 @@ export class ChatEngineTurnsSendPrompt {
     )
     const publicUserMessage = withoutTransportParts(userMessage)
     dispatchTimer.mark('userPersisted')
-    const workerRouting = await this.host.units['assignment-workers'].routeTaggedAssignmentWorkers(
-      targetThread,
-      origin,
-      text,
-      taskReferences
-    )
-    const assignmentCoordinatorSystemPrompt = [
-      await this.host.units['assignment'].assignmentCoordinatorUserTurnPrompt(targetThread, origin),
-      assignmentWorkerRoutingReceipt(workerRouting)
-    ]
-      .filter(Boolean)
-      .join('\n\n')
+    const workerRouting = planMode
+      ? null
+      : await this.host.units['assignment-workers'].routeTaggedAssignmentWorkers(
+          targetThread,
+          origin,
+          text,
+          taskReferences
+        )
+    const assignmentCoordinatorSystemPrompt = planMode
+      ? 'This turn is read-only. Answer normally, but propose changes instead of making them. Do not delegate or modify files or external state.'
+      : [
+          await this.host.units['assignment'].assignmentCoordinatorUserTurnPrompt(
+            targetThread,
+            origin
+          ),
+          workerRouting && assignmentWorkerRoutingReceipt(workerRouting)
+        ]
+          .filter(Boolean)
+          .join('\n\n')
     // First prompt of a fresh thread (forks carry a mirror)   auto-title it
     // in the background so the sidebar never fills with "New Thread" rows.
     // The fallback is applied immediately. The model-generated title uses a
@@ -725,6 +738,7 @@ export class ChatEngineTurnsSendPrompt {
     // on screen but a Brainstorm entry card.
     const achievementStage = lifecycleForMode?.activeStage === 'achievement'
     const planningSpecTurn =
+      !planMode &&
       engineeringActive &&
       specAction !== 'implement' &&
       (explicitPlanningAction || (!lifecycleParked && !assignmentInProgress && !achievementStage))
@@ -975,6 +989,15 @@ export class ChatEngineTurnsSendPrompt {
       (driverReportsLiveTurn ??
         (activeSessionState === 'working' || activeSessionState === 'waiting'))
     if ((activeSessionState === 'working' || activeSessionState === 'waiting') && turnIsLive) {
+      const activeTurnPlanMode =
+        this.host.sessionRegistry.get(sessionId)?.activeTurnPlanMode === true
+      if (planMode !== activeTurnPlanMode) {
+        throw new Error(
+          planMode
+            ? 'Queue the Read-only message or wait for the current Write turn to finish.'
+            : 'Queue the Write message or wait for the current Read-only turn to finish.'
+        )
+      }
       if (driver.capabilities?.steering !== true || !driver.steerPrompt) {
         throw new Error(`${driver.name} does not expose native active-turn steering`)
       }
@@ -1100,7 +1123,7 @@ export class ChatEngineTurnsSendPrompt {
             await this.host.sendPrompt(
               projectId,
               threadId,
-              settings,
+              planMode ? { ...settings, planMode } : settings,
               text,
               attachments,
               specAction,
@@ -1135,7 +1158,10 @@ export class ChatEngineTurnsSendPrompt {
     // reachable only through the Oven service, and a rollback card built from a
     // local read of that path would describe a directory that does not exist.
     const checkpointPromise: Promise<string | undefined> =
-      ovenPiRoot !== null || planningSpecTurn || (isChatThread && !chatFileSystemEnabled)
+      planMode ||
+      ovenPiRoot !== null ||
+      planningSpecTurn ||
+      (isChatThread && !chatFileSystemEnabled)
         ? Promise.resolve(undefined)
         : this.host.checkpointManager
             .getLatestCompleted(projectId, threadId)
@@ -1255,51 +1281,55 @@ export class ChatEngineTurnsSendPrompt {
     // below instead of by withholding the gateway. Without the gateway a
     // web-only chat could reach neither the internet nor the in-app browser on
     // a harness whose only web path is the gateway.
-    const utilityInstructionsPromise = this.host.units['utilities'].prepareTurnUtilities(
-      driver,
-      projectId,
-      threadId,
-      sessionId,
-      projectPath,
-      settings,
-      utilityBudgetContext,
-      targetThread?.title ?? '',
-      targetThread?.scopeBucketId,
-      false,
-      utilitySetupAllowed,
-      activeBrainstormSession,
-      utilitySetupRequested || assistantAuthoringTurn,
-      assistantTaskTurn ? 'run' : assistantKnowledgeUpdateTurn ? 'edit' : 'none',
-      assistantAuthoringTurn ? (targetThread?.assistantId ?? null) : null,
-      designSession,
-      videoSession,
-      orchestrationSession,
-      // A standing assistant run delegates real work: nobody types into its
-      // thread, so the workstation tools are opened for it here rather than by
-      // a tag, and the dispatched thread carries the project's own gate.
-      assistantTaskTurn,
-      // Don is the only assistant that can see and hand work to the others, so the
-      // roster and delegation tools are opened on its own thread and nowhere else.
-      targetThread?.assistantId === DON_ASSISTANT_ID,
-      // The conversation a group chat started can speak back into it while it
-      // works, so a delegated run offers the group reply tool. The group's own
-      // thread does not: it is the host, and a message there mid-turn is exactly
-      // the insertion that confused its closing answer. Don holds one conversation
-      // per topic, so a run reports into whichever of them started it.
-      targetThread?.dispatchOrigin?.initiatorProjectId === ASSISTANT_SPACE_ID,
-      // A real project thread may create its engineering artifacts through the
-      // artifact tools. A chat, an assistant task, the inbox and an Assignment
-      // worker are offered none of those routes.
-      !isChatThread &&
-        !isAssistantTask &&
-        targetThread !== null &&
-        targetThread.assignmentRole === undefined &&
-        projectId !== INBOX_PROJECT_ID,
-      dispatchTimer
-    )
-    const transportPromise = utilityInstructionsPromise.then(() =>
-      driver.preparePromptTransport?.(projectPath, sessionId, settings)
-    )
+    const utilityInstructionsPromise = planMode
+      ? Promise.resolve('')
+      : this.host.units['utilities'].prepareTurnUtilities(
+          driver,
+          projectId,
+          threadId,
+          sessionId,
+          projectPath,
+          settings,
+          utilityBudgetContext,
+          targetThread?.title ?? '',
+          targetThread?.scopeBucketId,
+          false,
+          utilitySetupAllowed,
+          activeBrainstormSession,
+          utilitySetupRequested || assistantAuthoringTurn,
+          assistantTaskTurn ? 'run' : assistantKnowledgeUpdateTurn ? 'edit' : 'none',
+          assistantAuthoringTurn ? (targetThread?.assistantId ?? null) : null,
+          designSession,
+          videoSession,
+          orchestrationSession,
+          // A standing assistant run delegates real work: nobody types into its
+          // thread, so the workstation tools are opened for it here rather than by
+          // a tag, and the dispatched thread carries the project's own gate.
+          assistantTaskTurn,
+          // Don is the only assistant that can see and hand work to the others, so the
+          // roster and delegation tools are opened on its own thread and nowhere else.
+          targetThread?.assistantId === DON_ASSISTANT_ID,
+          // The conversation a group chat started can speak back into it while it
+          // works, so a delegated run offers the group reply tool. The group's own
+          // thread does not: it is the host, and a message there mid-turn is exactly
+          // the insertion that confused its closing answer. Don holds one conversation
+          // per topic, so a run reports into whichever of them started it.
+          targetThread?.dispatchOrigin?.initiatorProjectId === ASSISTANT_SPACE_ID,
+          // A real project thread may create its engineering artifacts through the
+          // artifact tools. A chat, an assistant task, the inbox and an Assignment
+          // worker are offered none of those routes.
+          !isChatThread &&
+            !isAssistantTask &&
+            targetThread !== null &&
+            targetThread.assignmentRole === undefined &&
+            projectId !== INBOX_PROJECT_ID,
+          dispatchTimer
+        )
+    const transportPromise = planMode
+      ? Promise.resolve()
+      : utilityInstructionsPromise.then(() =>
+          driver.preparePromptTransport?.(projectPath, sessionId, settings)
+        )
     // Behavior and vision layers are branch-agnostic and needed both for the
     // system-prompt base estimate and the final composition below, so compute
     // them once before the history recap budget is derived.
@@ -1752,6 +1782,7 @@ export class ChatEngineTurnsSendPrompt {
       const activeSession = this.host.sessionRegistry.get(sessionId)
       if (activeSession) {
         activeSession.activeTurnUserMessageId = messageId
+        activeSession.activeTurnPlanMode = planMode
         activeSession.activeTurnOrigin = origin
         activeSession.activeTurnOvenId = settings.ovenId ?? 'local'
         activeSession.estimatedContextUsed = composition.totalTokens
@@ -1778,7 +1809,7 @@ export class ChatEngineTurnsSendPrompt {
                 : settings,
             text,
             attachments,
-            readOnly: false,
+            readOnly: planMode,
             systemPrompt:
               composeTurnSystemPrompt({
                 chatPrompt: chatSystemPrompt,
@@ -1790,10 +1821,11 @@ export class ChatEngineTurnsSendPrompt {
                 assistantInstruction,
                 behaviorMode
               }) || undefined,
-            allowedTools:
-              isChatThread &&
-              !chatFileSystemEnabled &&
-              (!utilitySetupAllowed || projectId === GLOBAL_BROWSER_PROJECT_ID)
+            allowedTools: planMode
+              ? ['read', 'glob', 'grep']
+              : isChatThread &&
+                  !chatFileSystemEnabled &&
+                  (!utilitySetupAllowed || projectId === GLOBAL_BROWSER_PROJECT_ID)
                 ? [...CHAT_WORKSPACE_TOOLS, ...chatGatewayAllowedTools(driverId)]
                 : undefined,
             agent: utilitySetupRequested

@@ -449,6 +449,10 @@ export class ChatEngineAssignmentDraftRun {
         assignmentId: input.assignment.id,
         version: input.assignment.version
       })
+      void this.host.units['assignment'].maybeAutoStartAssignment(
+        input.projectId,
+        input.coordinatorThreadId
+      )
       return
     }
     const error =

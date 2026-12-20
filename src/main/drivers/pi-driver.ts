@@ -870,6 +870,7 @@ export class PiDriver extends PersistentCliDriver {
     // Publish every turn: an empty list clears a previous restriction, so a
     // mid-session File-System toggle takes effect without a session restart.
     await this.cioFiles.publishCioAllowedTools(session.id, options.allowedTools)
+    await this.cioFiles.publishCioReadOnly(session.id, options.readOnly === true)
     markDispatch('handoffFiles')
     const prompt = [inlineSvg, ...references, options.text].filter(Boolean).join('\n\n')
 
