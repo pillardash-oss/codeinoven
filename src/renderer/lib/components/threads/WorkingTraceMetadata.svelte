@@ -14,7 +14,6 @@
 
   const ThinkingMetadataIcon = CONVERSATION_METADATA_ICONS.thinking
   const AccountMetadataIcon = CONVERSATION_METADATA_ICONS.account
-  const LocalMetadataIcon = CONVERSATION_METADATA_ICONS.local
 
   interface Props {
     /** The model doing the work. The whole group only renders when this is set. */
@@ -61,6 +60,8 @@
 
   const showProviderMark = $derived(showProviderName && (providerName ?? '').trim() !== '')
 
+  const harnessBadgeLabel = $derived(`Harness: ${harnessName?.trim() || harnessId || 'unknown'}`)
+
   // An account badge explains which of several credentials paid for the run. An
   // ACP agent has no accounts at all (it signs in through its own CLI), and a
   // blank or default label names nothing, so neither case gets a badge: a person
@@ -82,9 +83,12 @@
   class="flex min-w-0 max-w-full items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-[0.5625rem] text-dimmed"
 >
   {#if harnessId}
-    <span class="flex min-w-0 items-center gap-1">
+    <span
+      class="flex shrink-0 items-center"
+      title={harnessBadgeLabel}
+      aria-label={harnessBadgeLabel}
+    >
       <AgentIcon agentId={harnessId} size={14} class="shrink-0" />
-      {#if harnessName}<span class="truncate">{harnessName}</span>{/if}
     </span>
     <span class="shrink-0">·</span>
   {/if}
@@ -135,15 +139,13 @@
       {accountBadge}
     </span>
   {/if}
-  {#if ovenLabel}
+  {#if ovenLabel && !ovenIsLocal}
     <span
       class={CONVERSATION_METADATA_BADGE_CLASS}
       title={`Oven: ${ovenLabel}`}
       aria-label={`Oven: ${ovenLabel}`}
     >
-      {#if ovenIsLocal}
-        <LocalMetadataIcon size={10} class="shrink-0" />
-      {:else if ovenAppearance}
+      {#if ovenAppearance}
         <img
           class="h-3 w-3 shrink-0"
           alt=""
