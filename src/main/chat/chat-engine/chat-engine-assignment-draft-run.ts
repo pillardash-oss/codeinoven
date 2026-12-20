@@ -276,6 +276,12 @@ export class ChatEngineAssignmentDraftRun {
     // A new run supersedes the refused answer it replaces, so it never inherits a
     // stale failure.
     this.host.state.assignmentDraftFailures.delete(key)
+    // The row must say the draft is being formulated, not stay on whatever the
+    // asking turn last wrote (executing or a prior failure). Write this before
+    // the task starts so a fast failure settles over it, never the reverse.
+    await this.host.threadManager.setStatus(projectId, coordinatorThreadId, 'planning', {
+      read: false
+    })
     const task = input.generate(
       projectId,
       coordinatorThreadId,
@@ -344,6 +350,9 @@ export class ChatEngineAssignmentDraftRun {
         ...this.runningActivity(settings, startedAt),
         childSessionId: preserved.sessionId
       }
+    })
+    await this.host.threadManager.setStatus(projectId, coordinatorThreadId, 'planning', {
+      read: false
     })
     const task = this.continueRun(
       projectId,
