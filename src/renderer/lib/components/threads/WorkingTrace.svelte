@@ -382,8 +382,6 @@
   /** Latched while the oldest mounted step sits in the top zone, so standing
    *  there does not load a page per scroll event. */
   let atTraceTop = false
-  /** How close to the header the oldest mounted step counts as the top. */
-  const TRACE_TOP_REACH = 48
   /** How many older pages one arrival at the top may pull. A page mounts above
    *  the viewport and the correction below keeps the reader where they were, so
    *  the sentinel can land right back in the top zone: a page of folded chain
@@ -460,14 +458,22 @@
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return false
+    // At the very top of the loaded content there is nothing left to scroll
+    // toward, whatever sits above the trace (the prompt, an earlier answer).
+    // Measuring only against the trace header failed when the prompt above it
+    // kept the first row hundreds of pixels down the scroller, so the top of
+    // the conversation never paged older steps in.
+    if (root.scrollTop <= 1) return isOpen
     const oldest = body.firstElementChild
     // A trace with nothing mounted is already at the top of what it shows: it
     // has to pull its first page before it has a sentinel to measure.
     if (!oldest) return isOpen
     const offset = oldest.getBoundingClientRect().top - root.getBoundingClientRect().top
-    return (
-      offset <= pagingTopInset + TRACE_TOP_REACH && offset >= pagingTopInset - root.clientHeight
-    )
+    // The oldest mounted row has entered the viewport (or sits within one
+    // viewport above it, where a fast scroll overshoots the narrow top band).
+    // It no longer has to reach the trace header itself: a prompt or other
+    // block above the trace can sit above it at the scroll top forever.
+    return offset <= root.clientHeight && offset >= pagingTopInset - root.clientHeight
   }
 
   /** Fold the trace so its header keeps the screen position it already had.
