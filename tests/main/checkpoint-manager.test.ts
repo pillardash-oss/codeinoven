@@ -169,6 +169,53 @@ describe('CheckpointManager', () => {
     await expect(readFile(join(projectRoot, 'foreign.txt'), 'utf-8')).resolves.toBe('not this tool')
   })
 
+  it('falls back to the journal baseline when a tool event reads disk after the write', async () => {
+    const projectRoot = await temporaryDirectory('codeinoven-project-')
+    const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const projectId = `journal-race-project-${suffix}`
+    const threadId = `journal-race-thread-${suffix}`
+    temporaryPaths.push(join(getConfigRoot(), 'projects', projectId))
+    const manager = await testCheckpointManager()
+    await writeFile(join(projectRoot, 'page.svelte'), 'before', 'utf-8')
+    const turn = await manager.beginTurn(
+      projectId,
+      threadId,
+      projectRoot,
+      'Race turn',
+      false,
+      undefined,
+      true
+    )
+    await writeFile(join(projectRoot, 'page.svelte'), 'after', 'utf-8')
+    // The harness emitted running + completed together after the write, so the
+    // "before" capture already sees the new bytes.
+    const racedBefore = await manager.captureToolPathStates(projectId, projectRoot, ['page.svelte'])
+    const source = claimedSource('raced')
+    await manager.recordToolCallJournalChange({
+      projectId,
+      threadId,
+      turnId: turn.id,
+      projectPath: projectRoot,
+      toolPartId: source.toolPartId,
+      paths: ['page.svelte'],
+      before: racedBefore,
+      source
+    })
+    const completed = await manager.completeTurn(
+      projectId,
+      threadId,
+      turn.id,
+      projectRoot,
+      'completed'
+    )
+    expect(completed.changes.map((change) => `${change.kind}:${change.path}`)).toEqual([
+      'modified:page.svelte'
+    ])
+    await expect(
+      manager.getFileDiff(projectId, threadId, turn.id, 'page.svelte')
+    ).resolves.toMatchObject({ before: 'before', after: 'after' })
+  })
+
   it('shows an edit located past the diff window head instead of an empty diff', async () => {
     const projectRoot = await temporaryDirectory('codeinoven-project-')
     const manager = await testCheckpointManager()
