@@ -24,6 +24,7 @@
   import { composerReadOnly, setComposerReadOnly } from '$lib/stores/composer-mode'
   import { supportsReadOnlyTurn } from '$shared/read-only-turn'
   import { isRemoteOvenId } from '$shared/ovens'
+  import { isRealProjectId } from '$shared/types'
   import ChatComposerPlusMenu from './ChatComposerPlusMenu.svelte'
   import { isEditablePastedTextAttachment } from './chat-composer-attachments'
   import { composerAssistantTagToken } from './composer-mentions'
@@ -129,6 +130,7 @@
   const canPlan = $derived(
     supportsReadOnlyTurn(settings?.harnessId ?? harnessId, isRemoteOvenId(settings?.ovenId))
   )
+  const projectThread = $derived(isRealProjectId(projectId))
   const planning = $derived(
     showOptions && canPlan && !!projectId && !!threadId && composerReadOnly(projectId, threadId)
   )
@@ -552,6 +554,7 @@
         fileSystemMode={board.handleDropData.resolved.fileSystemMode}
         permissionLevel={board.handleDropData.resolved.permissionLevel}
         oven={board.handleDropData.externalOven}
+        project={projectThread}
         working={board.props.working}
         menuOpen={board.handleDropData.permissionMenuOpen}
         onToggle={() => {

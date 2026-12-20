@@ -37,7 +37,12 @@ import type {
   UserMessagePresentation,
   ThreadSettings
 } from '../../../lib/types'
-import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID, isAssistantSetupThread } from '../../../lib/types'
+import {
+  ASSISTANT_SPACE_ID,
+  INBOX_PROJECT_ID,
+  isAssistantSetupThread,
+  isRealProjectId
+} from '../../../lib/types'
 import {
   budgetTurnLayers,
   composeBudgetedSend,
@@ -236,6 +241,9 @@ export class ChatEngineTurnsSendPrompt {
     }
     const { planMode = false, ...threadSettings } = validateThreadSettings(settings)
     settings = threadSettings
+    if (!isRealProjectId(projectId) && isReadOnlyLevel(settings.permissionLevel)) {
+      settings = { ...settings, permissionLevel: 'auto_review' }
+    }
     const readOnlyLevel = isReadOnlyLevel(settings.permissionLevel)
     text = validateBoundedString(text, 'Prompt', 0, 200_000)
     // The fallback title names whatever the message actually carries: its words,

@@ -17,6 +17,8 @@
      *  Oven Mode is offered only there, because it exists so the agent can do
      *  anything on that machine. */
     oven: boolean
+    /** True for a real project thread, the only place Read-only is offered. */
+    project: boolean
     working: boolean
     menuOpen: boolean
     onToggle: () => void
@@ -30,6 +32,7 @@
     fileSystemMode,
     permissionLevel,
     oven,
+    project,
     working,
     menuOpen,
     onToggle,
@@ -39,7 +42,7 @@
 
   /** The levels this composer may offer: Oven Mode joins the list only while the
    *  thread targets an external Oven, and always after Full Access. */
-  let levels = $derived(permissionLevelsFor({ oven }))
+  let levels = $derived(permissionLevelsFor({ oven, project }))
 
   let ovenMode = $derived(isOvenMode(permissionLevel))
   let unrestricted = $derived(isUnrestrictedLevel(permissionLevel))

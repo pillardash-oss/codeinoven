@@ -1,4 +1,4 @@
-import { isOvenMode } from '$shared/permission-level'
+import { isOvenMode, isReadOnlyLevel } from '$shared/permission-level'
 import type { PermissionLevel } from '$shared/types'
 import type { ActionDefinition, ActionId, ActionSource } from './types'
 
@@ -56,6 +56,9 @@ export const PERMISSION_LEVELS: readonly PermissionLevelDescriptor[] = [
 export interface PermissionLevelOfferOptions {
   /** True when the thread or composer targets an external Oven (a remote machine). */
   oven?: boolean
+  /** True when the surface targets a real project thread. Read-only is offered
+   *  only there: chats and assistants are not projects and do not get it. */
+  project?: boolean
 }
 
 /**
@@ -67,8 +70,11 @@ export interface PermissionLevelOfferOptions {
 export function permissionLevelsFor(
   options: PermissionLevelOfferOptions = {}
 ): readonly PermissionLevelDescriptor[] {
-  if (options.oven === true) return PERMISSION_LEVELS
-  return PERMISSION_LEVELS.filter((entry) => !isOvenMode(entry.id))
+  return PERMISSION_LEVELS.filter(
+    (entry) =>
+      (options.oven === true || !isOvenMode(entry.id)) &&
+      (options.project === true || !isReadOnlyLevel(entry.id))
+  )
 }
 
 /** Short label for a permission level, for surfaces that only need the name. */

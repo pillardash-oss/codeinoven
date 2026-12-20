@@ -223,11 +223,14 @@ export function withOvenPermissionFallback(settings: ThreadSettings): ThreadSett
  * instead of being clobbered back to auto review.
  */
 export function normalizeChatSettings(settings: ThreadSettings): ThreadSettings {
-  if (settings.fileSystemMode === true) return withOvenPermissionFallback(settings)
-  // Read-only is more restrictive than the default, so a chat keeps it even
-  // with File System off; only the broader tiers are pinned back to Auto.
-  if (isReadOnlyLevel(settings.permissionLevel)) return withOvenPermissionFallback(settings)
-  return { ...settings, permissionLevel: 'auto_review' }
+  // Read-only belongs to project threads only; a chat or assistant task never
+  // keeps it, even when File System is on.
+  const levelAdjusted = isReadOnlyLevel(settings.permissionLevel)
+    ? { ...settings, permissionLevel: 'auto_review' as const }
+    : settings
+  return levelAdjusted.fileSystemMode === true
+    ? withOvenPermissionFallback(levelAdjusted)
+    : { ...levelAdjusted, permissionLevel: 'auto_review' }
 }
 
 /** The same settings, running on the model another settings object carries. */
