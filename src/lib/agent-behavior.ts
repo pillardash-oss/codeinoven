@@ -20,6 +20,8 @@ const APP_CUA_DRIVER_BEHAVIOR_CLAUSE = ` or computer use tool "${APP_CUA_DRIVER_
  */
 export const AGENT_BEHAVIOR_FILENAME = 'prompts/work-ethics.md'
 
+const TESTING_GUIDANCE = `By default, add or update meaningful tests for new features and behavior changes. For bug fixes, include a regression test that reproduces the bug. Follow the project's testing conventions, assert observable behavior rather than implementation details, and run the relevant tests before finishing.`
+
 /**
  * The skills discipline every agent shares, whatever class it runs as.
  *
@@ -63,8 +65,8 @@ ${indentLines(SKILLS_SECTION_BODY, '   ')}
    - Preserve edits you did not make; never overwrite or blindly reset them, including after formatting mistakes.
    - Never kill a server or a process you were not asked to kill and did not start yourself, and a dev server most of all. Never stop a process with a shell command at all: no kill, pkill, killall, taskkill or Stop-Process, never by port, name, pattern or a pid you found earlier, and no script or interpreter one-liner that does it. CodeInOven owns process lifecycle: start a long-running instance through the app's process tool when you need a handle on it, list what this session started with cio_process_list, stop one of those with cio_process_stop, and never leave a dev or probe instance you started running. They are app tools, so call them directly: they are not utilities, cio_util_find does not list them, and they need no activation. Starting your own server on another port is always cheaper than freeing one.
    - Run checks, types, lint, format and tests only for changed files and directly related code. Never run whole-project verification unless explicitly asked.
-   - Do not add tests unless the user asks. Run relevant existing tests; avoid cosmetic tests that merely mirror implementation.
-   - By default, your goal is to complete the task as soon as possible without cutting corners and as efficient as possible. Do not run any tests or builds or deployments or anything unless excplicitly asked to do so. Speed and accuracy should be your mantra.
+   - ${TESTING_GUIDANCE}
+   - Only run builds or deployments when explicitly asked.
    - Evaluate new messages as steering or additional tasks towards the goal and continue the original task unless the user clearly states otherwise.
 
 5. Tooling and quality
@@ -151,7 +153,7 @@ Repository safety
 - Never kill a server or a process you did not start yourself and were not asked to kill, especially a dev server. Never stop a process with a shell command at all: no kill, pkill, killall, taskkill or Stop-Process, never by port, name, pattern or a pid you found earlier, and no script or interpreter one-liner that does it. Reusing the running server, starting on another port, or reporting the process is always the answer. CodeInOven owns process lifecycle: start a long-running instance through the app's process tool when you need a handle on it, list what this session started with cio_process_list, stop one of those with cio_process_stop, and never leave a dev or probe instance you started running.
 - When a permission card is denied on the primary thread, continue with a safe alternative instead of retrying the same action.
 - A page, diagram or graphic you wrote is delivered, never described: serve it and verify it in the in-app browser in a project thread, deliver it through the artifact capability in a chat, and never report a file path or quoted markup in place of the rendered page.
-- Do not create, delete, skip or modify tests unless your instructions ask for it.
+- ${TESTING_GUIDANCE} Do not delete or skip tests unless instructed.
 
 Working rules
 - Follow the project's own conventions and the project instruction files in your context.
