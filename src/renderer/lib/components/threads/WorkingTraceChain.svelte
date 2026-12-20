@@ -16,7 +16,7 @@
     traceChainSpan,
     type TraceChain
   } from '$lib/working-trace-parts'
-  import type { AgentPart } from '$shared/types'
+  import type { AgentPart, TurnCheckpointChangeSummary } from '$shared/types'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import WorkingTraceRow from './WorkingTraceRow.svelte'
   import { traceStepExpansion } from '$lib/stores/trace-step-expansion.svelte'
@@ -40,6 +40,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onOpenSubagent?: (part: Extract<AgentPart, { type: 'subagent' }>) => void
     /** Rewrites this chain's output before it is drawn, so a conversation that
      *  carries app machinery in its text can strip it here too. */
@@ -47,6 +48,10 @@
     /** True inside a group reply's bubble: the rows take the bubble's own surface
      *  instead of painting the darker app fill behind them. */
     flat?: boolean
+    /** False while an older page is being prepended, so the chain remount does not
+     *  play its fold slide and collapse the height the reader's place is measured
+     *  against. */
+    animate?: boolean
     /**
      * The chain scrolls inside its own box (a trace embedded in a reply) instead of
      * inside the transcript, so its header pins to that box's own top edge and needs
@@ -74,9 +79,11 @@
     threadId,
     checkpointId,
     checkpointPaths,
+    checkpointChanges,
     onOpenSubagent,
     formatOutput,
     flat = false,
+    animate = true,
     ownScroll = false,
     scope,
     onReaderInteraction
@@ -111,7 +118,9 @@
    * the folded trace's writing line, and the answer appears in the transcript
    * when the turn actually hands it over.
    */
-  const showEdits = $derived(inlineEdits.enabled && chain.steps.some(hasProjectEdit))
+  const showEdits = $derived(
+    inlineEdits.enabled && chain.steps.some((step) => hasProjectEdit(step, checkpointChanges))
+  )
   const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
   const open = $derived(
     (userChoice ?? (showEdits || (!outputVisible && (active || chain.output !== null)))) ||
@@ -159,7 +168,7 @@
 <div class="min-w-0">
   {#snippet stepList()}
     <div
-      transition:slide={foldSlide()}
+      transition:slide={animate ? foldSlide() : { duration: 0 }}
       class="flex min-w-0 flex-col gap-1.5"
       onclickcapture={keepOpenForReader}
       onkeydowncapture={keepOpenForReader}
@@ -176,6 +185,7 @@
           {threadId}
           {checkpointId}
           {checkpointPaths}
+          {checkpointChanges}
           {onOpenSubagent}
         />
       {/each}

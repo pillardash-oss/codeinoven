@@ -47,7 +47,8 @@ import {
   UNBOUNDED_MUTATING_TOOLS,
   changedPathsFromTool,
   fileChangeSource,
-  normalizedToolName
+  normalizedToolName,
+  toolWriteTargets
 } from './chat-engine-changes'
 import type { ChatEngine } from '../chat-engine'
 
@@ -1000,6 +1001,79 @@ export class ChatEngineUtilitiesTools {
     )
     pendingScans.add(verified)
     void verified.finally(() => pendingScans.delete(verified))
+  }
+
+  /**
+   * Tool-call-level change detector for the turn journal.
+   *
+   * A pending/running call captures its target files' content before it runs;
+   * a successful completion re-reads them, and the checkpoint tool records only
+   * the files whose bytes really changed. Failed or interrupted calls record
+   * nothing.
+   */
+  trackToolCallJournal(session: SessionInfo, part: Extract<AgentPart, { type: 'tool' }>): void {
+    const turnId = session.activeTurnId
+    if (!turnId || session.ephemeral) return
+    const status = part.state.status
+    if (status === 'pending' || status === 'running') {
+      const preStates = (session.toolJournalPreStates ??= new Map())
+      if (preStates.has(part.id)) return
+      const paths = toolWriteTargets(session.projectPath, part)
+      if (paths.length === 0) return
+      preStates.set(
+        part.id,
+        this.host.checkpointManager
+          .captureToolPathStates(session.projectId, session.projectPath, paths)
+          .then((before) => ({ paths, before }))
+      )
+      return
+    }
+    if (status !== 'completed') {
+      session.toolJournalPreStates?.delete(part.id)
+      return
+    }
+    const key = `${turnId}:${part.id}`
+    const recorded = (session.recordedToolJournalCalls ??= new Set())
+    if (recorded.has(key)) return
+    recorded.add(key)
+    const prePromise = session.toolJournalPreStates?.get(part.id)
+    const pending = (session.pendingJournalWrites ??= new Set())
+    const write = (async () => {
+      try {
+        const pre = prePromise ? await prePromise.catch(() => undefined) : undefined
+        const paths = [
+          ...new Set([...(pre?.paths ?? []), ...toolWriteTargets(session.projectPath, part)])
+        ].filter((path) => !session.userTouchedPaths?.has(path))
+        if (paths.length === 0) return
+        const source = fileChangeSource(part)
+        if (!source) return
+        const changed = await this.host.checkpointManager.recordToolCallJournalChange({
+          projectId: session.projectId,
+          threadId: session.threadId,
+          turnId,
+          projectPath: session.projectPath,
+          toolPartId: part.id,
+          paths,
+          ...(pre?.before ? { before: pre.before } : {}),
+          source
+        })
+        if (changed.length > 0) {
+          this.host.broadcast({
+            type: 'checkpoint.liveUpdated',
+            sessionId: session.sessionId,
+            projectId: session.projectId,
+            threadId: session.threadId
+          })
+        }
+      } catch (error) {
+        recorded.delete(key)
+        Logger.dev('Tool call journal record failed:', error)
+      } finally {
+        session.toolJournalPreStates?.delete(part.id)
+      }
+    })()
+    pending.add(write)
+    void write.finally(() => pending.delete(write))
   }
 
   /** Record bounded provenance from terminal tool calls; the checkpoint validates content. */

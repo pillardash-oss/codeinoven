@@ -326,7 +326,12 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
   usageActivity = $derived(this.contextUsage?.contextUsed)
 
   /** The window the shoe states beside the context meter. */
-  shoeLimit = $derived(headlineQuotaWindow(this.selectedAccountLimits ?? []))
+  shoeLimit = $derived(
+    headlineQuotaWindow(this.selectedAccountLimits ?? [], {
+      harnessId: this.root.loadOlderMessages.settings.harnessId,
+      modelId: this.root.loadOlderMessages.settings.modelId
+    })
+  )
 
   /**
    * Update the shoe without committing the thread's usage snapshot: that write

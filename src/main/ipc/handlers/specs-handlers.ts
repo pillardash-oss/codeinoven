@@ -1000,7 +1000,10 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     // the condition: a plan whose tasks were reopened after the offer appeared
     // still shows the card, so it must still be dismissible.
     const assignment = assignmentEngine.getActive(validProjectId, validThreadId)
-    if (assignment?.auditCycle?.status === 'available') {
+    if (
+      assignment?.auditCycle &&
+      ['available', 'report_ready'].includes(assignment.auditCycle.status)
+    ) {
       await assignmentEngine.dismissAuditOffer(validProjectId, validThreadId)
     }
     const thread = await threadManager.setAuditState(validProjectId, validThreadId, undefined)

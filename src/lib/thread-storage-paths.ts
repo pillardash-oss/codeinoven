@@ -148,6 +148,16 @@ export function threadAuthoredWorkRoot(
 }
 
 /**
+ * The per-thread turn journal: one file inside the thread's own app-data
+ * directory, named with the thread id. It records the exact file changes
+ * attributed to completed tool calls for this conversation, and is the one
+ * source the file-changes card, review, and undo read from.
+ */
+export function threadTurnJournalPath(projectId: string, threadId: string): string {
+  return join(getConfigRoot(), 'projects', projectId, 'threads', threadId, `${threadId}.json`)
+}
+
+/**
  * Absolute directory holding every utility installed for one thread: a
  * thread-scoped skill or MCP server is installed here and nowhere else, so the
  * install is private to that conversation and goes when the thread goes.

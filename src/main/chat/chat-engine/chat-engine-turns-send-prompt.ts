@@ -1180,7 +1180,8 @@ export class ChatEngineTurnsSendPrompt {
                 project.changeTrackingMode === 'git',
                 origin === 'internal' && previous?.sourceMessageId
                   ? previous.sourceMessageId
-                  : messageId
+                  : messageId,
+                true
               )
             )
             .then((checkpoint) => checkpoint.id)

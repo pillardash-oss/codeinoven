@@ -21,6 +21,7 @@
   import { openInBrowser } from '$lib/open-in-browser'
   import { clampFileExplorerWidth, fileExplorerStore } from '$lib/stores/file-explorer.svelte'
   import { projectFilesWorkspace, type ProjectFilesState } from '$lib/stores/project-files.svelte'
+  import { lastTurnCheckpointIdForFile } from '$lib/stores/project-files-state'
   import { projectWorkState } from '$lib/stores/project-work.svelte'
   import { findNavState } from '$lib/stores/find-nav.svelte'
   import { selectedSearchText } from '$lib/selection-text'
@@ -75,6 +76,8 @@
     activeCheckpointId: string | null
     /** Paths changed by the active checkpoint tab, used to keep browsing in diff view. */
     activeCheckpointPaths?: string[]
+    /** Latest completed checkpoint whose files the Last turn filter lists. */
+    lastTurnCheckpointId?: string | null
     /**
      * Paths currently in a merge/rebase conflict. When non-empty, a "Conflicts"
      * filter button appears below "Last turn"; toggling it reveals only the
@@ -100,6 +103,7 @@
     lastTurnPaths,
     activeCheckpointId,
     activeCheckpointPaths = [],
+    lastTurnCheckpointId = null,
     conflictPaths = [],
     conflictsOnly = false,
     onToggleConflicts,
@@ -713,17 +717,32 @@
     if (entry.kind === 'file') {
       if (onFileSelect) {
         onFileSelect(entry.path, mode)
-      } else if (lastTurnOnly && activeCheckpointId && activeCheckpointPaths.includes(entry.path)) {
-        await projectFilesWorkspace.openCheckpointFile(
-          projectId,
-          activeCheckpointId,
-          entry.path,
-          'diff'
-        )
-      } else if (mode === 'normal') {
-        await projectFilesWorkspace.openFile(projectId, entry.path)
       } else {
-        await projectFilesWorkspace.openFilePreview(projectId, entry.path)
+        const checkpointId =
+          lastTurnCheckpointIdForFile({
+            path: entry.path,
+            lastTurnOnly,
+            checkpointId: activeCheckpointId,
+            checkpointPaths: activeCheckpointPaths
+          }) ??
+          lastTurnCheckpointIdForFile({
+            path: entry.path,
+            lastTurnOnly,
+            checkpointId: lastTurnCheckpointId,
+            checkpointPaths: lastTurnPaths
+          })
+        if (checkpointId) {
+          await projectFilesWorkspace.openCheckpointFile(
+            projectId,
+            checkpointId,
+            entry.path,
+            'diff'
+          )
+        } else if (mode === 'normal') {
+          await projectFilesWorkspace.openFile(projectId, entry.path)
+        } else {
+          await projectFilesWorkspace.openFilePreview(projectId, entry.path)
+        }
       }
     }
   }

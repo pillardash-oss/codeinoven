@@ -3,12 +3,16 @@ import type { AgentPart } from '../../../src/lib/types'
 import {
   changeReadHasOlder,
   changeReadMount,
+  changeReadShrank,
   foldFeedsLiveTurn,
   groupTraceIntoChains,
   latestWorkingTraceParts,
   mergeTurnSubagents,
+  mergeTurnTraceParts,
   mountedTracePartCount,
+  mountedTraceStepCount,
   shouldMountWorkingTrace,
+  traceMayHaveOlderSteps,
   type SubagentPart
 } from '../../../src/renderer/lib/working-trace-parts'
 
@@ -209,6 +213,81 @@ describe('changeReadHasOlder', () => {
   })
 })
 
+describe('changeReadShrank', () => {
+  it('does not treat a live-appended task-list part as entries the log dropped', () => {
+    // Regression: a 164-step fold that had fully loaded looked larger than the
+    // change read's total because a task-list part appended from the live event
+    // stream was counted. Every poll remounted the newest 15 rows, so the trace
+    // collapsed back to a handful of steps instead of staying scrollable.
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'message-1',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    const parts = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed'),
+      todo
+    ]
+    expect(changeReadShrank({ total: 3, parts })).toBe(false)
+  })
+
+  it('reports a fold that truly holds entries the log dropped', () => {
+    const parts = [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+    expect(changeReadShrank({ total: 1, parts })).toBe(true)
+  })
+})
+
+describe('traceMayHaveOlderSteps', () => {
+  it('allows paging while the header states more steps than are mounted', () => {
+    // Regression: a live trace whose `hasOlder` flag stayed false still showed
+    // a 164-step total above a 15-step page, and every scroll request was
+    // rejected by the store. The step total is a second witness that older
+    // work exists.
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 164,
+        parts: [toolPart('part-1', 'completed')]
+      })
+    ).toBe(true)
+  })
+
+  it('stops once every step is mounted', () => {
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 2,
+        parts: [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+      })
+    ).toBe(false)
+  })
+
+  it('does not count prose or task-list entries as missing steps', () => {
+    const text: AgentPart = { id: 'text-1', messageID: 'm', type: 'text', text: 'done' }
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'm',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    expect(mountedTraceStepCount([toolPart('part-1', 'completed'), text, todo])).toBe(1)
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 1,
+        parts: [toolPart('part-1', 'completed'), text, todo]
+      })
+    ).toBe(false)
+  })
+})
+
 describe('foldFeedsLiveTurn', () => {
   /** The prompt that opened the turn, so a fold at or after it is this turn's. */
   const promptCreatedAt = 1_700_000_000_000
@@ -318,5 +397,77 @@ describe('mergeTurnSubagents', () => {
       [subagent('worker', 'running')]
     )
     expect(merged.map((part) => part.activity.status)).toEqual(['completed'])
+  })
+})
+
+describe('traceMayHaveOlderSteps', () => {
+  it('allows paging while the header states more steps than are mounted', () => {
+    // Regression: a live trace whose `hasOlder` flag stayed false still showed
+    // a large total above a small page, and every scroll request was rejected.
+    // The step total is a second witness that older work exists.
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 164,
+        parts: [toolPart('part-1', 'completed')]
+      })
+    ).toBe(true)
+  })
+
+  it('stops once every step is mounted', () => {
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 2,
+        parts: [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+      })
+    ).toBe(false)
+  })
+
+  it('does not count prose or task-list entries as missing steps', () => {
+    const text: AgentPart = { id: 'text-1', messageID: 'm', type: 'text', text: 'done' }
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'm',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    expect(mountedTraceStepCount([toolPart('part-1', 'completed'), text, todo])).toBe(1)
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 1,
+        parts: [toolPart('part-1', 'completed'), text, todo]
+      })
+    ).toBe(false)
+  })
+})
+
+describe('mergeTurnTraceParts', () => {
+  it('keeps a long mirrored turn chronological when the durable fold only has its newest page', () => {
+    // Regression: a foreign window mirrored the whole run while the durable
+    // fold held only its newest page; prepending that suffix put the newest
+    // steps above the older ones that followed them.
+    const mirrored = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed')
+    ]
+    const durableSuffix = [toolPart('part-3', 'completed'), toolPart('part-4', 'completed')]
+    const merged = mergeTurnTraceParts([], durableSuffix, mirrored)
+    expect(merged.map((part) => part.id)).toEqual(['part-1', 'part-2', 'part-3', 'part-4'])
+  })
+
+  it('uses a longer durable page when the mirror holds only recent steps', () => {
+    const durable = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed')
+    ]
+    const mirrored = [toolPart('part-3', 'completed')]
+    const merged = mergeTurnTraceParts([], durable, mirrored)
+    expect(merged.map((part) => part.id)).toEqual(['part-1', 'part-2', 'part-3'])
   })
 })

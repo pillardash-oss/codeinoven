@@ -1,4 +1,4 @@
-import type { AgentPart, TurnCheckpointFileDiff } from '$shared/types'
+import type { AgentPart, TurnCheckpointChangeSummary, TurnCheckpointFileDiff } from '$shared/types'
 import { toPosixPath } from '$shared/paths'
 import { computeDiffLines } from '../files/file-diff'
 
@@ -229,8 +229,27 @@ function projectPath(path: string): boolean {
   return !toPosixPath(path).split('/').includes('.cio')
 }
 
-export function hasProjectEdit(part: AgentPart): boolean {
-  return part.type === 'tool' && part.state.status === 'completed' && toolFileDiffs(part).length > 0
+function checkpointAttributedPaths(
+  part: Extract<AgentPart, { type: 'tool' }>,
+  checkpointChanges: readonly TurnCheckpointChangeSummary[]
+): string[] {
+  return [
+    ...new Set(
+      checkpointChanges
+        .filter((change) => change.sources?.some((source) => source.toolPartId === part.id))
+        .map((change) => toPosixPath(change.path))
+    )
+  ]
+}
+
+export function hasProjectEdit(
+  part: AgentPart,
+  checkpointChanges: readonly TurnCheckpointChangeSummary[] = []
+): boolean {
+  if (part.type !== 'tool' || part.state.status !== 'completed') return false
+  return (
+    toolFileDiffs(part).length > 0 || checkpointAttributedPaths(part, checkpointChanges).length > 0
+  )
 }
 
 export function toolFileDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[] {
@@ -280,22 +299,29 @@ export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): str
 
 export function checkpointPathsForTool(
   part: Extract<AgentPart, { type: 'tool' }>,
-  checkpointPaths: string[]
+  checkpointPaths: string[],
+  checkpointChanges: readonly TurnCheckpointChangeSummary[] = []
 ): string[] {
-  const canonicalPaths = [...new Set(checkpointPaths.map((path) => toPosixPath(path)))]
+  const attributed = checkpointAttributedPaths(part, checkpointChanges)
+  const canonicalPaths = [
+    ...new Set([...checkpointPaths.map((path) => toPosixPath(path)), ...attributed])
+  ]
   const longestFirst = [...canonicalPaths].sort((left, right) => right.length - left.length)
-  const resolved = toolChangePaths(part).flatMap((toolPath) => {
-    const normalized = toPosixPath(toolPath).replace(/^\.\//u, '')
-    const exact = canonicalPaths.find((path) => path === normalized)
-    if (exact) return [exact]
+  const resolved = [
+    ...attributed,
+    ...toolChangePaths(part).flatMap((toolPath) => {
+      const normalized = toPosixPath(toolPath).replace(/^\.\//u, '')
+      const exact = canonicalPaths.find((path) => path === normalized)
+      if (exact) return [exact]
 
-    const absoluteMatch = longestFirst.find((path) => normalized.endsWith(`/${path}`))
-    if (absoluteMatch) return [absoluteMatch]
+      const absoluteMatch = longestFirst.find((path) => normalized.endsWith(`/${path}`))
+      if (absoluteMatch) return [absoluteMatch]
 
-    if (normalized.includes('/')) return []
-    const basenameMatches = canonicalPaths.filter((path) => path.split('/').at(-1) === normalized)
-    return basenameMatches.length === 1 ? basenameMatches : []
-  })
+      if (normalized.includes('/')) return []
+      const basenameMatches = canonicalPaths.filter((path) => path.split('/').at(-1) === normalized)
+      return basenameMatches.length === 1 ? basenameMatches : []
+    })
+  ]
   return [...new Set(resolved)]
 }
 

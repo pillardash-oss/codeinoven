@@ -38,7 +38,7 @@
   } from './conflict-resolution'
   import { motionDuration } from '$lib/motion'
   import { mimeFromPath, supportsFilePreview } from '$lib/mime'
-  import { hasNoTextSource } from '$lib/stores/project-files-state'
+  import { hasNoTextSource, lastTurnCheckpointIdForFile } from '$lib/stores/project-files-state'
   import { projectFilePreviewUrl } from '$lib/file-preview'
   import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
   import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
@@ -613,6 +613,7 @@
   let goToLineOpen = $state(false)
   let goToLineFocusTrigger = $state(0)
   let lastTurnPaths = $state<string[]>([])
+  let lastTurnCheckpointId = $state<string | null>(null)
   let activeCheckpointPaths = $state<string[]>([])
   let lastTurnRequest = 0
 
@@ -762,6 +763,7 @@
     const request = ++lastTurnRequest
     if (!threadId) {
       lastTurnPaths = []
+      lastTurnCheckpointId = null
       activeCheckpointPaths = []
       return
     }
@@ -772,6 +774,7 @@
         (checkpoint: TurnCheckpointSummary) => checkpoint.status !== 'active'
       )
       lastTurnPaths = latest ? latest.changes.map((change) => change.path) : []
+      lastTurnCheckpointId = latest?.id ?? null
       const active = checkpointId
         ? checkpoints.find((checkpoint: TurnCheckpointSummary) => checkpoint.id === checkpointId)
         : null
@@ -779,6 +782,7 @@
     } catch {
       if (request === lastTurnRequest) {
         lastTurnPaths = []
+        lastTurnCheckpointId = null
         activeCheckpointPaths = []
       }
     }
@@ -915,7 +919,14 @@
   }
 
   function fullscreenOpenFile(path: string, mode: 'normal' | 'preview' = 'preview'): void {
-    if (path === activeTab?.path) {
+    const latestCheckpointId = lastTurnCheckpointIdForFile({
+      path,
+      lastTurnOnly: projectState.lastTurnOnly,
+      checkpointId: lastTurnCheckpointId,
+      checkpointPaths: lastTurnPaths
+    })
+    const onActivePath = path === activeTab?.path
+    if (onActivePath && (!latestCheckpointId || activeTab?.origin === 'checkpoint')) {
       if (mode === 'normal') {
         keepFullscreenOpen()
         void projectFilesWorkspace.openFile(projectId, path)
@@ -924,9 +935,13 @@
     }
     // Opening a checkpoint (last-turn) diff never leaves the fullscreen modal:
     // switch to the new file's diff in place.
-    if (activeTab?.checkpointId && activeCheckpointPaths.includes(path)) {
+    const checkpointId =
+      (activeTab?.checkpointId && activeCheckpointPaths.includes(path)
+        ? activeTab.checkpointId
+        : null) ?? latestCheckpointId
+    if (checkpointId) {
       keepFullscreenOpen()
-      void projectFilesWorkspace.openCheckpointFile(projectId, activeTab.checkpointId, path, 'diff')
+      void projectFilesWorkspace.openCheckpointFile(projectId, checkpointId, path, 'diff')
       return
     }
     // Match the sidebar's single-click behavior: a normal active file stays
@@ -1530,6 +1545,7 @@
             projectFilesWorkspace.setExplorerWidth(projectId, width, persist)}
           selectedPath={activeTab?.path ?? null}
           {lastTurnPaths}
+          {lastTurnCheckpointId}
           {activeCheckpointPaths}
           activeCheckpointId={activeTab?.checkpointId ?? null}
           conflictPaths={conflictedPaths}
@@ -1937,6 +1953,7 @@
             projectFilesWorkspace.setExplorerWidth(projectId, width, persist)}
           selectedPath={activeTab?.path ?? null}
           {lastTurnPaths}
+          {lastTurnCheckpointId}
           {activeCheckpointPaths}
           activeCheckpointId={activeTab?.checkpointId ?? null}
           conflictPaths={conflictedPaths}

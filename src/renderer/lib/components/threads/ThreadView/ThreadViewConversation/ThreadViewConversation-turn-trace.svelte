@@ -304,6 +304,7 @@
     threadId={board.handleAgentEvent.thread.id}
     checkpointId={segmentCheckpoint?.id ?? null}
     checkpointPaths={segmentCheckpoint?.changes.map((change) => change.path) ?? []}
+    checkpointChanges={segmentCheckpoint?.changes ?? []}
     onToggle={(open, userOpened, userFolded) => {
       if (isCurrentAssistantTurn) {
         agentRuns.setTraceOpen(
