@@ -702,7 +702,7 @@ describe('AssignmentEngine', () => {
     expect(reassigned.thread?.id).toBe(workerThreadId)
   })
 
-  it('re-dispatches a failed worker task to a fresh worker thread', async () => {
+  it('re-dispatches a failed worker task to its existing worker thread', async () => {
     const engine = new AssignmentEngine(
       storage,
       db,
@@ -754,14 +754,70 @@ describe('AssignmentEngine', () => {
     expect(redispatch.task?.status).toBe('running')
     expect(redispatch.task?.report).toBeUndefined()
     expect(redispatch.task?.review).toBeUndefined()
-    expect(redispatch.thread?.id).not.toBe(firstThreadId)
+    expect(redispatch.task?.threadId).toBe(firstThreadId)
+    expect(redispatch.thread?.id).toBe(firstThreadId)
     expect(redispatch.thread?.assignmentTaskId).toBe('design')
 
-    const abandoned = await new ThreadManager(db).getThread('project-1', firstThreadId)
-    expect(abandoned?.assignmentId).toBeUndefined()
-    expect(abandoned?.assignmentRole).toBeUndefined()
-    expect(abandoned?.assignmentTaskId).toBeUndefined()
-    expect(abandoned?.coordinatorThreadId).toBe(coordinatorId)
+    const kept = await new ThreadManager(db).getThread('project-1', firstThreadId)
+    expect(kept?.assignmentId).toBe('assignment-1')
+    expect(kept?.assignmentRole).toBe('worker')
+    expect(kept?.assignmentTaskId).toBe('design')
+    expect(kept?.coordinatorThreadId).toBe(coordinatorId)
+  })
+
+  it('creates a fresh worker thread when the failed task worker thread was evicted', async () => {
+    const engine = new AssignmentEngine(
+      storage,
+      db,
+      () => 100,
+      () => 'assignment-1'
+    )
+    await engine.createDraft({
+      projectId: 'project-1',
+      coordinatorThreadId: coordinatorId,
+      specId: 'spec-1',
+      specVersion: 1,
+      content: {
+        ...content(),
+        tasks: content().tasks.map((task) =>
+          task.id === 'design' ? { ...task, dependsOn: [] } : task
+        )
+      },
+      provenance: { source: 'agent', actor: 'Sr. Engineer' }
+    })
+    await engine.activate('project-1', coordinatorId)
+
+    const first = await engine.assignTask('assignment-1', 'design', 'assign-design')
+    const firstThreadId = first.thread?.id ?? ''
+    await engine.reportTask(
+      'assignment-1',
+      'design',
+      firstThreadId,
+      { status: 'failed', summary: 'crashed', evidence: [], reportedAt: 100 },
+      'report-fail'
+    )
+    await engine.reviewTask(
+      'assignment-1',
+      'design',
+      coordinatorId,
+      {
+        decision: 'fail',
+        checklistResults: [
+          { item: 'Shared colors are defined', passed: false, evidence: 'missing' }
+        ],
+        notes: 'Worker crashed; re-dispatch.',
+        reviewedAt: 100
+      },
+      'review-fail'
+    )
+    db.run('DELETE FROM threads WHERE id = ?', firstThreadId)
+
+    const redispatch = await engine.assignTask('assignment-1', 'design', 'redispatch')
+    expect(redispatch.task?.status).toBe('running')
+    expect(redispatch.task?.threadId).toBeTruthy()
+    expect(redispatch.task?.threadId).not.toBe(firstThreadId)
+    expect(redispatch.thread?.id).toBe(redispatch.task?.threadId)
+    expect(redispatch.thread?.assignmentTaskId).toBe('design')
   })
 
   it('lets the coordinator re-review a failed task as rework', async () => {
