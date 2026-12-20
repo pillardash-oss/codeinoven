@@ -362,17 +362,34 @@ export function piCoreToolsEventsSource(): string {
       hit?.permission !== 'bundled-pi-sensitive-files' &&
       isIntrinsicSkillRead(event.toolName, input, ctx.cwd)
     ) return undefined
+    // A non-empty allowlist is a real tool restriction, exactly like OpenCode's
+    // wildcard-false map. Asking for permission here let Auto Review approve a tool
+    // the prompt never offered, so a read-only generation session could run
+    // shell commands for minutes. Refuse it outright and name the tools it has.
+    if (
+      allowedTools.length > 0 &&
+      !isCioOwnToolName(event.toolName) &&
+      !allowedTools.includes(event.toolName)
+    ) {
+      return {
+        block: true,
+        reason:
+          'Tool "' +
+          event.toolName +
+          '" is not available in this session. Use only these tools: ' +
+          allowedTools.join(', ') +
+          '. Continue the task with those tools.'
+      }
+    }
     // Chat exposes local tools for its own workspace. Route every local call
     // through the app policy even when listed, so external paths stay gated.
-    // Other restricted sessions retain their ordinary tool allowlist.
     if (
       !hit &&
       allowedTools.length > 0 &&
       !isCioOwnToolName(event.toolName) &&
-      (!allowedTools.includes(event.toolName) ||
-        (allowedTools.includes('webfetch') &&
-          allowedTools.includes('write') &&
-          ['read', 'write', 'edit', 'grep', 'find', 'ls', 'bash', 'powershell', 'cmd'].includes(event.toolName)))
+      allowedTools.includes('webfetch') &&
+      allowedTools.includes('write') &&
+      ['read', 'write', 'edit', 'grep', 'find', 'ls', 'bash', 'powershell', 'cmd'].includes(event.toolName)
     ) {
       if (isSafeNetworkCurl(event.toolName, input)) return undefined
       // A network request never earns the user's approval for its own sake, and a

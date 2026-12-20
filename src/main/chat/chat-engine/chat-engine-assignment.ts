@@ -28,7 +28,7 @@ import type {
 import { isWorkflowCoordinatorThread } from '../../../lib/types'
 import { resolveWorkflowCoordinatorThreadId } from '../../../lib/engines/thread-manager-lineage'
 import { ASSIGNMENT_PLAN_SCHEMA } from '../../../lib/agent-tools'
-import { ChatEngineAssignmentDraftRun } from './chat-engine-assignment-draft-run'
+import { awaitDraftTurn, ChatEngineAssignmentDraftRun } from './chat-engine-assignment-draft-run'
 import { ensureFeatureSlug, featureArtifactDirectory } from '../../../lib/project-artifacts'
 import { parseGeneratedAssignmentContent } from '../../../lib/assignment/assignment-validation'
 import { assignmentRejectionBlock } from '../../../lib/assignment/assignment-draft-continuation'
@@ -1622,7 +1622,7 @@ export class ChatEngineAssignment {
         } else {
           await driver.sendPrompt(projectPath, request)
         }
-        const streamed = await completion
+        const streamed = await awaitDraftTurn(completion)
         if (streamed !== undefined) return parseGeneratedAssignmentContent(streamed)
         const generated =
           isolated && supportsIsolatedSessions(driver)

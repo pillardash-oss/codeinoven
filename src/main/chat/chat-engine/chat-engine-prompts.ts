@@ -284,7 +284,7 @@ export const EXISTING_SPEC_ASSIGNMENT_SYSTEM_PROMPT = [
 export const CONVERSATION_ASSIGNMENT_INSTRUCTION = [
   'No specification exists for this thread; the conversation context supplied with this request is the authoritative scope.',
   'Convert every distinct work item the user asked for in the conversation into its own Assignment task. Never merge unrelated items, never silently drop one, and never invent work the conversation does not describe.',
-  'Inspect the project with read-only tools to resolve concrete project-relative expectedFiles for each task instead of guessing paths.',
+  'Inspect the project with read-only tools only enough to resolve concrete project-relative expectedFiles for each task instead of guessing paths. Use a few targeted searches; do not enumerate the repository or read unrelated files, and keep the whole analysis brief.',
   'Return one complete Assignment object and nothing else.'
 ].join(' ')
 

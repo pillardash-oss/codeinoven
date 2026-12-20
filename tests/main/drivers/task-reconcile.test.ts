@@ -7,7 +7,7 @@
  * the commit is the prompt's job and the app no longer nudges for it, which is
  * exactly what the last case pins down.
  */
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
@@ -195,6 +195,39 @@ describe('task-list guard', () => {
     const results = await fire(stub, 'agent_before_settle', settleEvent)
 
     expect(settlePrompt(results)).toBe('')
+  })
+
+  it('hard-blocks a tool the session allowlist does not include', async () => {
+    const stub = loadExtension(SCRATCH)
+    const sessionDir = join(SCRATCH, 'session')
+    mkdirSync(sessionDir, { recursive: true })
+    writeFileSync(
+      join(sessionDir, 'allowed-tools.json'),
+      JSON.stringify(['read', 'find', 'grep', 'ls'])
+    )
+    let asked = false
+    const results = await fire(
+      stub,
+      'tool_call',
+      { toolName: 'bash', input: { command: 'find . -maxdepth 3' } },
+      {
+        cwd: SCRATCH,
+        ui: {
+          input: async () => {
+            asked = true
+            return 'allow'
+          }
+        }
+      }
+    )
+
+    expect(asked).toBe(false)
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        block: true,
+        reason: expect.stringContaining('not available in this session')
+      })
+    )
   })
 
   it('never adds a commit task of its own', async () => {
