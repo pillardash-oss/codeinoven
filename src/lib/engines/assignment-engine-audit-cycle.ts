@@ -155,21 +155,38 @@ export class AssignmentAuditCycleBook {
     })
   }
 
-  /** Hide the offered audit from the composer without giving it up: the cycle
-   *  stays `available` so the coordinator panel and studios can still start it.
-   *  Only the offer itself is required: a plan whose tasks were reopened after
-   *  the offer appeared must stay dismissible, or Cancel on the composer card
-   *  silently does nothing and the card returns on the next refresh. */
+  /** Hide the offered audit or a ready report from the composer without giving
+   *  the audit up: the cycle stays (or returns to) `available` with the offer
+   *  dismissed, so the coordinator panel and studios can still start it while
+   *  the user continues in implementation mode. Only an offered or ready cycle
+   *  can be dismissed; a plan whose tasks were reopened after the offer appeared
+   *  must stay dismissible, or Cancel on the composer card silently does nothing
+   *  and the card returns on the next refresh. */
   async dismissOffer(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
     const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
-    if (active.auditCycle?.status !== 'available') {
+    const status = active.auditCycle?.status
+    if (!active.auditCycle || (status !== 'available' && status !== 'report_ready')) {
       throw new AssignmentEngineError(
         'invalid_transition',
         'Assignment audit offer cannot be dismissed right now'
       )
     }
     if (active.auditCycle.offerDismissedAt !== undefined) return active
-    return this.save(active, { ...active.auditCycle, offerDismissedAt: this.now() })
+    const now = this.now()
+    if (status === 'report_ready') {
+      return this.save(active, {
+        ...active.auditCycle,
+        status: 'available',
+        availableAt: active.auditCycle.availableAt ?? now,
+        offerDismissedAt: now,
+        startedAt: undefined,
+        failedAt: undefined,
+        failure: undefined,
+        reportedAt: undefined,
+        completedAt: undefined
+      })
+    }
+    return this.save(active, { ...active.auditCycle, offerDismissedAt: now })
   }
 
   /** Bring a dismissed offer back, so the composer prompt can start the audit. */

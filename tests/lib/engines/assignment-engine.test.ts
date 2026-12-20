@@ -582,9 +582,13 @@ describe('AssignmentEngine', () => {
       reportId: 'audit-1',
       reportVersion: 1
     })
-    const available = await engine.makeAuditAvailable('project-1', coordinatorId)
+    const dismissed = await engine.dismissAuditOffer('project-1', coordinatorId)
+    expect(dismissed.auditCycle?.status).toBe('available')
+    expect(dismissed.auditCycle?.reportId).toBe('audit-1')
+    expect(dismissed.auditCycle?.offerDismissedAt).toBe(100)
+    const available = await engine.restoreAuditOffer('project-1', coordinatorId)
     expect(available.auditCycle?.status).toBe('available')
-    expect(available.auditCycle?.reportId).toBe('audit-1')
+    expect(available.auditCycle?.offerDismissedAt).toBeUndefined()
     await engine.beginAuditCycle('project-1', coordinatorId)
     const reaudited = await engine.reportAuditCycle('project-1', coordinatorId, 'audit-2', 2)
     const accepted = await engine.completeAuditCycle('project-1', coordinatorId)
