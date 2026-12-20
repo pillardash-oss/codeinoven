@@ -136,11 +136,11 @@ export class ChatEngineAssignmentRun {
       '- /v1/assignments/assign-task   { "assignmentId": "...", "taskId": "...", "operationId": "unique-id" }. Assigns ready/rework/failed tasks and retries stopped attention tasks that have no report.',
       ...workerEndpoints,
       '- /v1/assignments/review-task   { "assignmentId": "...", "taskId": "...", "coordinatorThreadId": "...", "operationId": "unique-id", "review": { "decision": "pass|rework|fail", "checklistResults": [{ "item": "...", "passed": true, "evidence": "..." }], "notes": "..." } }. A rework decision automatically reassigns the approved task and sends these findings to its worker; do not call assign-task or propose-rework-assignment afterward.',
-      '- /v1/assignments/reopen-task   { "assignmentId": "...", "taskId": "..." }',
+      '- /v1/assignments/reopen-task   { "assignmentId": "...", "taskId": "..." }. Reopens a completed task as rework for assign-task; its existing worker thread is reused.',
       '- /v1/assignments/add-followup-task   { "assignmentId": "...", "task": { "id": "...", "phaseId": "...", "title": "...", "description": "...", "prompt": "...", "owner": "senior|worker", "dependsOn": [], "expectedFiles": [], "auditChecklist": [] } }',
       '- /v1/assignments/propose-rework-assignment (coordinator only)   { "assignmentId": "...", "assignment": { "title": "...", "summary": "...", "phases": [], "tasks": [] } }. Reserved for genuinely new product scope outside the signed Assignment; never use it for task corrections, review findings, or audit rework.',
       '- /v1/assignments/request-reaudit (coordinator only, after direct Sr. Engineer corrections are checked)   { "assignmentId": "..." }',
-      '- /v1/assignments/steer-worker   { "assignmentId": "...", "workerThreadId": "...", "instruction": "1-20000 characters of user instruction" }',
+      '- /v1/assignments/steer-worker   { "assignmentId": "...", "workerThreadId": "...", "instruction": "1-20000 characters of user instruction" }. Reopens the worker task and Assignment when they had completed, then forwards the update to that same worker thread.',
       '- /v1/assignments/stop-worker   { "assignmentId": "...", "workerThreadId": "..." }. Reassign the resulting attention task with assign-task when a fresh worker should retry it.'
     ]
     return [

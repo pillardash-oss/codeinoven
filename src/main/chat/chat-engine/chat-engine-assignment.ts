@@ -950,7 +950,7 @@ export class ChatEngineAssignment {
       return ''
     }
     const assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
-    if (!assignment || assignment.id !== thread.assignmentId || assignment.status === 'completed') {
+    if (!assignment || assignment.id !== thread.assignmentId) {
       return ''
     }
     await this.host.units['assignment-run'].ensureAssignmentApi()
@@ -969,6 +969,11 @@ export class ChatEngineAssignment {
       this.coordinatorSteeringInstruction(),
       'After a successful steer, tell the user exactly which worker and task were updated and that its live progress is visible in the Assignment coordinator panel, where the worker row opens its thread.',
       'If a targeted task has no worker thread, use the normal dependency and assignment rules; do not call steer-worker without a linked thread.',
+      ...(assignment.status === 'completed'
+        ? [
+            'This Assignment is completed, and its finished work can still be sent back to its existing workers from this thread: steer-worker reactivates the linked worker task for its original worker thread, reopen-task returns a completed task as rework for assign-task, and add-followup-task appends a new task. Never ask the user to create a new Assignment to correct or reassign existing work.'
+          ]
+        : []),
       this.host.units['assignment-run'].assignmentApiInstructions(token),
       'Current Assignment routing state:',
       JSON.stringify(

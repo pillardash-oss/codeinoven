@@ -618,6 +618,90 @@ describe('AssignmentEngine', () => {
     expect(reopenedDesign?.review).toBeUndefined()
   })
 
+  it('reopens a completed task from a finished Assignment and re-dispatches it to the same worker', async () => {
+    const engine = new AssignmentEngine(
+      storage,
+      db,
+      () => 100,
+      () => 'assignment-1'
+    )
+    await engine.createDraft({
+      projectId: 'project-1',
+      coordinatorThreadId: coordinatorId,
+      specId: 'spec-1',
+      specVersion: 1,
+      content: {
+        ...content(),
+        tasks: content()
+          .tasks.filter((task) => task.id === 'design')
+          .map((task) => ({ ...task, dependsOn: [] }))
+      },
+      provenance: { source: 'agent', actor: 'Sr. Engineer' }
+    })
+    await engine.activate('project-1', coordinatorId)
+    const assigned = await engine.assignTask('assignment-1', 'design', 'assign-design')
+    const workerThreadId = assigned.thread?.id
+    if (!workerThreadId) throw new Error('Assignment worker thread was not created')
+    const active = engine.getActive('project-1', coordinatorId)
+    if (!active) throw new Error('Assignment should be active')
+    const completedPlan = {
+      ...active,
+      status: 'completed' as const,
+      completedAt: 100,
+      auditCycle: { status: 'available' as const, availableAt: 100 },
+      content: {
+        ...active.content,
+        tasks: active.content.tasks.map((task) => ({
+          ...task,
+          status: 'completed' as const,
+          completedAt: 100,
+          report: {
+            status: 'ready_for_audit' as const,
+            summary: 'Done.',
+            evidence: ['baseline', 'check'],
+            reportedAt: 100
+          },
+          review: {
+            decision: 'pass' as const,
+            checklistResults: [],
+            notes: 'Passed.',
+            reviewedAt: 100
+          }
+        }))
+      }
+    }
+    db.run(
+      'UPDATE assignment_workflow SET status=? WHERE project_id=? AND coordinator_thread_id=?',
+      'completed',
+      'project-1',
+      coordinatorId
+    )
+    db.run(
+      'UPDATE assignment_versions SET status=?, data=? WHERE assignment_id=? AND version=?',
+      'completed',
+      JSON.stringify(completedPlan),
+      active.id,
+      active.version
+    )
+
+    const reopened = await engine.reopenCompletedTask('project-1', coordinatorId, 'design')
+    expect(reopened.status).toBe('running')
+    expect(reopened.auditCycle).toBeUndefined()
+    const reopenedDesign = reopened.content.tasks.find((task) => task.id === 'design')
+    expect(reopenedDesign).toMatchObject({
+      status: 'rework',
+      workKind: 'rework',
+      threadId: workerThreadId
+    })
+    expect(reopenedDesign?.report).toBeUndefined()
+    expect(reopenedDesign?.review).toBeUndefined()
+
+    const reassigned = await engine.assignTask('assignment-1', 'design', 'assign-rework')
+    expect(reassigned.task?.status).toBe('running')
+    expect(reassigned.task?.threadId).toBe(workerThreadId)
+    expect(reassigned.thread?.id).toBe(workerThreadId)
+  })
+
   it('re-dispatches a failed worker task to a fresh worker thread', async () => {
     const engine = new AssignmentEngine(
       storage,

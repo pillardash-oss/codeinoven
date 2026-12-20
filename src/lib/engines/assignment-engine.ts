@@ -920,7 +920,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     taskId: string
   ): Promise<AssignmentPlan> {
-    const active = await this.requireAuditRework(this.requireActive(projectId, coordinatorThreadId))
+    const active = await this.requireReopenable(this.requireActive(projectId, coordinatorThreadId))
     const task = this.requireTask(active, taskId)
     if (task.status !== 'completed') {
       throw new AssignmentEngineError(
@@ -949,7 +949,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     input: AssignmentFollowUpTaskInput
   ): Promise<AssignmentPlan> {
-    const active = await this.requireAuditRework(this.requireActive(projectId, coordinatorThreadId))
+    const active = await this.requireReopenable(this.requireActive(projectId, coordinatorThreadId))
     const reworkCycle = active.auditCycle?.reworkCycle ?? 1
     const task = buildFollowUpTask(input, reworkCycle, active.version)
     const validation = validateAssignment({
@@ -1405,6 +1405,24 @@ export class AssignmentEngine {
 
   private async requireAuditRework(plan: AssignmentPlan): Promise<AssignmentPlan> {
     return this.auditCycle.requireRework(plan)
+  }
+
+  /**
+   * Completed work can be reopened during audit rework or from a plain
+   * coordinator follow-up. The latter keeps the same signed Assignment and
+   * its existing worker threads instead of forcing a replacement Assignment.
+   */
+  private async requireReopenable(plan: AssignmentPlan): Promise<AssignmentPlan> {
+    if (plan.auditCycle?.status === 'planning_rework' || plan.auditCycle?.status === 'reworking') {
+      return this.requireAuditRework(plan)
+    }
+    if (plan.status !== 'completed' && plan.status !== 'running') {
+      throw new AssignmentEngineError(
+        'invalid_transition',
+        `Task work cannot be reopened on a ${plan.status} Assignment`
+      )
+    }
+    return plan
   }
 
   private async replaceTask(
