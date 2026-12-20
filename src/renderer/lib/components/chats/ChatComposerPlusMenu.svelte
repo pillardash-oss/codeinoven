@@ -1,13 +1,11 @@
 <script lang="ts">
   import CioClock from '@pdslng/cio-icon/CioClock.svelte'
   import CioClose from '@pdslng/cio-icon/CioClose.svelte'
-  import CioDiff from '@pdslng/cio-icon/CioDiff.svelte'
   import CioDisk from '@pdslng/cio-icon/CioDisk.svelte'
   import CioPaperclip from '@pdslng/cio-icon/CioPaperclip.svelte'
   import CioPlus from '@pdslng/cio-icon/CioPlus.svelte'
   import CioShieldCheck from '@pdslng/cio-icon/CioShieldCheck.svelte'
   import Switch from '../ui/Switch.svelte'
-  import { inlineEdits } from '../threads/inline-edits.svelte'
   import type { StartAfterSelection } from './chat-composer-attachments'
 
   interface Props {
@@ -179,27 +177,6 @@
             {/if}
           {/if}
         {/if}
-
-        <!-- Inline edits -->
-        <Switch
-          checked={inlineEdits.enabled}
-          onchange={inlineEdits.set}
-          title={inlineEdits.enabled
-            ? 'Turn off inline edits in the transcript'
-            : 'Show the edits the agent makes inline in the transcript'}
-          aria-label={inlineEdits.enabled ? 'Turn off inline edits' : 'Turn on inline edits'}
-          activeClass="bg-info"
-          class="w-full justify-between px-2.5 py-2 transition-colors hover:bg-elevated"
-        >
-          <span
-            class="flex min-w-0 items-center gap-2 {inlineEdits.enabled
-              ? 'text-foreground'
-              : 'text-muted'}"
-          >
-            <CioDiff size={13} class={inlineEdits.enabled ? 'text-info' : 'text-dimmed'} />
-            Show edits inline
-          </span>
-        </Switch>
 
         {#if !readOnlyMode || allowAttachments}
           <div class="mx-2 my-1 border-t"></div>
