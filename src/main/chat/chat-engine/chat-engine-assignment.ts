@@ -1613,6 +1613,7 @@ export class ChatEngineAssignment {
           attachments: [],
           systemPrompt: assignmentSystemPrompt,
           allowedTools: PROMPT_READ_ONLY_TOOLS,
+          readOnly: true,
           ...(useStructuredOutput
             ? { structuredOutput: { schema: ASSIGNMENT_PLAN_SCHEMA, retryCount: 2 } }
             : {})

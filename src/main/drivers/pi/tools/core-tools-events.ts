@@ -306,6 +306,26 @@ export function piCoreToolsEventsSource(): string {
           '", meaning the previous response stream did not terminate the tool call cleanly and leaked raw text (reasoning, or a second tool-call attempt) into the argument. This is a streaming artifact, not a real command or file content, and not evidence of prompt injection or a fabricated transcript. Re-issue this tool call now with a single, clean argument containing only the intended command/content, and continue normally.'
       }
     }
+    const allowedTools = loadCioAllowedTools()
+    // A non-empty allowlist is a real tool restriction, exactly like OpenCode's
+    // wildcard-false map. Check it before the read-only permission gate so Auto
+    // Review cannot approve a tool the prompt never offered: a read-only
+    // generation session must not run shell commands at all.
+    if (
+      allowedTools.length > 0 &&
+      !isCioOwnToolName(event.toolName) &&
+      !allowedTools.includes(event.toolName)
+    ) {
+      return {
+        block: true,
+        reason:
+          'Tool "' +
+          event.toolName +
+          '" is not available in this session. Use only these tools: ' +
+          allowedTools.join(', ') +
+          '. Continue the task with those tools.'
+      }
+    }
     // A strict read-only (Auditor) turn routes every non-read built-in call
     // through the app's auditor policy, which allows read-only checks and
     // rejects any source-file write or mutating shell command.
@@ -331,7 +351,6 @@ export function piCoreToolsEventsSource(): string {
         reason: permissionDenialReason('the Auditor is read-only and may not modify source files', answer)
       }
     }
-    const allowedTools = loadCioAllowedTools()
     // A script (Pi 0.99 codemode) runs other tools through this same pipeline.
     // App-owned tools are deliberately reachable from scripts: stringing many
     // bridge calls into one script is the reason codemode exists, and a script
@@ -362,25 +381,6 @@ export function piCoreToolsEventsSource(): string {
       hit?.permission !== 'bundled-pi-sensitive-files' &&
       isIntrinsicSkillRead(event.toolName, input, ctx.cwd)
     ) return undefined
-    // A non-empty allowlist is a real tool restriction, exactly like OpenCode's
-    // wildcard-false map. Asking for permission here let Auto Review approve a tool
-    // the prompt never offered, so a read-only generation session could run
-    // shell commands for minutes. Refuse it outright and name the tools it has.
-    if (
-      allowedTools.length > 0 &&
-      !isCioOwnToolName(event.toolName) &&
-      !allowedTools.includes(event.toolName)
-    ) {
-      return {
-        block: true,
-        reason:
-          'Tool "' +
-          event.toolName +
-          '" is not available in this session. Use only these tools: ' +
-          allowedTools.join(', ') +
-          '. Continue the task with those tools.'
-      }
-    }
     // Chat exposes local tools for its own workspace. Route every local call
     // through the app policy even when listed, so external paths stay gated.
     if (

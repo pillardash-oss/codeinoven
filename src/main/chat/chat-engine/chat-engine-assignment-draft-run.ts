@@ -391,7 +391,8 @@ export class ChatEngineAssignmentDraftRun {
         },
         text: assignmentContinuationPrompt(rejected),
         attachments: [],
-        allowedTools: PROMPT_READ_ONLY_TOOLS
+        allowedTools: PROMPT_READ_ONLY_TOOLS,
+        readOnly: true
       }
       if (session.isolated && supportsIsolatedSessions(session.driver)) {
         await session.driver.sendPrompt(session.projectPath, request, session.isolated)
