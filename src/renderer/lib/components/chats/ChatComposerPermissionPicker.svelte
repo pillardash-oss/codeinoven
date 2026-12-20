@@ -1,10 +1,11 @@
 <script lang="ts">
+  import CioEye from '@pdslng/cio-icon/CioEye.svelte'
   import CioShield from '@pdslng/cio-icon/CioShield.svelte'
   import CioShieldAlert from '@pdslng/cio-icon/CioShieldAlert.svelte'
   import CioShieldCheck from '@pdslng/cio-icon/CioShieldCheck.svelte'
   import CioShieldOff from '@pdslng/cio-icon/CioShieldOff.svelte'
   import { permissionLevelLabel, permissionLevelsFor } from '$lib/actions'
-  import { isOvenMode, isUnrestrictedLevel } from '$shared/permission-level'
+  import { isOvenMode, isReadOnlyLevel, isUnrestrictedLevel } from '$shared/permission-level'
   import type { PermissionLevel } from '$shared/types'
 
   interface Props {
@@ -44,9 +45,11 @@
   let unrestricted = $derived(isUnrestrictedLevel(permissionLevel))
 
   /** The granted-everything tiers read as the color of their risk: Oven Mode is
-   *  the strongest (destructive), Full Access the next one down. */
+   *  the strongest (destructive), Full Access the next one down. Read-only is
+   *  the safe floor and uses the free-model green. */
   function levelTone(id: PermissionLevel): string {
     if (isOvenMode(id)) return 'text-danger'
+    if (isReadOnlyLevel(id)) return 'text-green-500'
     return isUnrestrictedLevel(id) ? 'text-warning' : 'text-muted'
   }
 
@@ -54,6 +57,11 @@
   function levelRow(id: PermissionLevel, active: boolean): string {
     if (isOvenMode(id)) {
       return active ? 'bg-danger/10 font-bold text-danger' : 'text-muted hover:bg-danger/10'
+    }
+    if (isReadOnlyLevel(id)) {
+      return active
+        ? 'bg-green-500/10 font-semibold text-green-500'
+        : 'text-muted hover:bg-green-500/10 hover:text-green-500'
     }
     if (isUnrestrictedLevel(id)) {
       return active ? 'font-bold text-warning' : 'text-muted hover:bg-elevated'
@@ -71,26 +79,34 @@
     <CioShield size={12} class="shrink-0" />
     <span class="composer-control-label min-w-0 truncate">Read only</span>
   </span>
-{:else if !hidePermissionSelector || fileSystemMode === true}
+{:else if !hidePermissionSelector || fileSystemMode === true || isReadOnlyLevel(permissionLevel)}
   <!-- Keep the permission hit area intact while the model group shrinks. At the
        narrow tier the label drops out so the shield remains visible. -->
   <div class="relative shrink-0">
     <button
       type="button"
-      class="flex h-8 min-w-0 max-w-full items-center gap-1 overflow-hidden px-2 text-[0.6875rem] whitespace-nowrap transition-colors {ovenMode
-        ? 'bg-danger/10 font-bold text-danger'
-        : unrestricted
-          ? 'font-bold text-warning hover:bg-elevated'
-          : 'text-muted hover:bg-elevated hover:text-foreground'}"
+      class="flex h-8 min-w-0 max-w-full items-center gap-1 overflow-hidden px-2 text-[0.6875rem] whitespace-nowrap transition-colors {isReadOnlyLevel(
+        permissionLevel
+      )
+        ? 'bg-green-500/10 font-semibold text-green-500'
+        : ovenMode
+          ? 'bg-danger/10 font-bold text-danger'
+          : unrestricted
+            ? 'font-bold text-warning hover:bg-elevated'
+            : 'text-muted hover:bg-elevated hover:text-foreground'}"
       aria-label={`Permission level: ${permissionLevelLabel(permissionLevel)}`}
       title={working
         ? 'Permission level for the next turn   the current run is unchanged'
-        : ovenMode
-          ? 'Oven Mode   this turn runs unrestricted on the external Oven'
-          : 'Permission level   controls how tool-call permissions are handled'}
+        : isReadOnlyLevel(permissionLevel)
+          ? 'Read-only   discuss and inspect without changing the project; writes stay in tmp and work'
+          : ovenMode
+            ? 'Oven Mode   this turn runs unrestricted on the external Oven'
+            : 'Permission level   controls how tool-call permissions are handled'}
       onclick={onToggle}
     >
-      {#if ovenMode}
+      {#if isReadOnlyLevel(permissionLevel)}
+        <CioEye size={12} strokeWidth={2.75} class="shrink-0" />
+      {:else if ovenMode}
         <CioShieldOff size={12} strokeWidth={2.75} class="shrink-0" />
       {:else if unrestricted}
         <CioShieldAlert size={12} strokeWidth={2.75} class="shrink-0" />
@@ -118,7 +134,9 @@
             title={level.description}
             onclick={() => onSelect(level.id)}
           >
-            {#if isOvenMode(level.id)}
+            {#if isReadOnlyLevel(level.id)}
+              <CioEye size={12} strokeWidth={2.75} class={levelTone(level.id)} />
+            {:else if isOvenMode(level.id)}
               <CioShieldOff size={12} strokeWidth={2.75} class={levelTone(level.id)} />
             {:else if isUnrestrictedLevel(level.id)}
               <CioShieldAlert size={12} strokeWidth={2.75} class={levelTone(level.id)} />

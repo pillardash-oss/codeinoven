@@ -9,6 +9,42 @@ import {
 
 const projectRoot = resolve('/workspace/project')
 
+describe('read-only permission level', () => {
+  it('allows reads and writes only inside .cio/tmp and .cio/work', () => {
+    const policy = new PermissionPolicy({ projectRoot, mode: 'read_only' })
+
+    expect(policy.evaluate({ permission: 'read', path: 'src/main.ts' })).toMatchObject({
+      decision: 'read_only',
+      approved: true
+    })
+    expect(policy.evaluate({ permission: 'write', path: '.cio/work/plan.md' }).approved).toBe(true)
+    expect(policy.evaluate({ permission: 'edit', path: '.cio/tmp/stage/a.ts' }).approved).toBe(true)
+    expect(policy.evaluate({ permission: 'write', path: 'src/main.ts' })).toMatchObject({
+      decision: 'read_only',
+      approved: false,
+      approval: { required: false }
+    })
+    expect(policy.evaluate({ permission: 'delete', path: 'src/main.ts' }).approved).toBe(false)
+  })
+
+  it('refuses project shell writes and allows read-only checks plus tmp/work writes', () => {
+    const policy = new PermissionPolicy({ projectRoot, mode: 'read_only' })
+
+    expect(policy.evaluate({ permission: 'bash', commands: ['git status --short'] }).approved).toBe(
+      true
+    )
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['mkdir -p .cio/work/feature'] }).approved
+    ).toBe(true)
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['echo x > src/main.ts'] }).approved
+    ).toBe(false)
+    expect(policy.evaluate({ permission: 'bash', commands: ['rm src/main.ts'] }).approved).toBe(
+      false
+    )
+  })
+})
+
 describe('permission policy', () => {
   it('normalizes permission names and assigns each risk tier', () => {
     expect(normalizePermissionName(' File_Read:Contents ')).toBe('file-read-contents')

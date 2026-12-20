@@ -21,7 +21,7 @@ import { isCioUtilityRequest } from '../../utilities/cio-utility-prompt'
 import { isCioDesignRequest } from '../../utilities/cio-design-prompt'
 import { isCioVideoRequest } from '../../utilities/cio-video-prompt'
 import { isCioOrchestrateRequest } from '../../orchestration/cio-orchestrate-prompt'
-import { isOvenMode } from '../../../lib/permission-level'
+import { isOvenMode, isReadOnlyLevel } from '../../../lib/permission-level'
 import { RunScopeGate } from '../run-scope-gate'
 import type { AuthoredWorkKind } from '../../../lib/ipc/design'
 import type { UtilityTurnBudgetContext } from '../../utilities/utility-orchestration-service'
@@ -236,6 +236,7 @@ export class ChatEngineTurnsSendPrompt {
     }
     const { planMode = false, ...threadSettings } = validateThreadSettings(settings)
     settings = threadSettings
+    const readOnlyLevel = isReadOnlyLevel(settings.permissionLevel)
     text = validateBoundedString(text, 'Prompt', 0, 200_000)
     // The fallback title names whatever the message actually carries: its words,
     // else the attached annotation, else its attachment. Deriving it from the
@@ -619,25 +620,28 @@ export class ChatEngineTurnsSendPrompt {
     )
     const publicUserMessage = withoutTransportParts(userMessage)
     dispatchTimer.mark('userPersisted')
-    const workerRouting = planMode
-      ? null
-      : await this.host.units['assignment-workers'].routeTaggedAssignmentWorkers(
-          targetThread,
-          origin,
-          text,
-          taskReferences
-        )
+    const workerRouting =
+      planMode || readOnlyLevel
+        ? null
+        : await this.host.units['assignment-workers'].routeTaggedAssignmentWorkers(
+            targetThread,
+            origin,
+            text,
+            taskReferences
+          )
     const assignmentCoordinatorSystemPrompt = planMode
       ? 'This turn is read-only. Answer normally, but propose changes instead of making them. Do not delegate or modify files or external state.'
-      : [
-          await this.host.units['assignment'].assignmentCoordinatorUserTurnPrompt(
-            targetThread,
-            origin
-          ),
-          workerRouting && assignmentWorkerRoutingReceipt(workerRouting)
-        ]
-          .filter(Boolean)
-          .join('\n\n')
+      : readOnlyLevel
+        ? 'This session is read-only for the project. Discuss, inspect and propose changes instead of making them. You may write disposable files under .cio/tmp and work notes under .cio/work, but never modify project source files or external state, and do not delegate.'
+        : [
+            await this.host.units['assignment'].assignmentCoordinatorUserTurnPrompt(
+              targetThread,
+              origin
+            ),
+            workerRouting && assignmentWorkerRoutingReceipt(workerRouting)
+          ]
+            .filter(Boolean)
+            .join('\n\n')
     // First prompt of a fresh thread (forks carry a mirror)   auto-title it
     // in the background so the sidebar never fills with "New Thread" rows.
     // The fallback is applied immediately. The model-generated title uses a
@@ -739,6 +743,7 @@ export class ChatEngineTurnsSendPrompt {
     const achievementStage = lifecycleForMode?.activeStage === 'achievement'
     const planningSpecTurn =
       !planMode &&
+      !readOnlyLevel &&
       engineeringActive &&
       specAction !== 'implement' &&
       (explicitPlanningAction || (!lifecycleParked && !assignmentInProgress && !achievementStage))
@@ -1159,6 +1164,7 @@ export class ChatEngineTurnsSendPrompt {
     // local read of that path would describe a directory that does not exist.
     const checkpointPromise: Promise<string | undefined> =
       planMode ||
+      readOnlyLevel ||
       ovenPiRoot !== null ||
       planningSpecTurn ||
       (isChatThread && !chatFileSystemEnabled)
@@ -1810,7 +1816,7 @@ export class ChatEngineTurnsSendPrompt {
                 : settings,
             text,
             attachments,
-            readOnly: planMode,
+            readOnly: planMode || readOnlyLevel,
             systemPrompt:
               composeTurnSystemPrompt({
                 chatPrompt: chatSystemPrompt,

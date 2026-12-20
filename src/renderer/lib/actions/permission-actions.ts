@@ -18,6 +18,12 @@ export interface PermissionLevelDescriptor {
  *  palette. `oven_mode` sits last because it is the highest level. */
 export const PERMISSION_LEVELS: readonly PermissionLevelDescriptor[] = [
   {
+    id: 'read_only',
+    label: 'Read-only',
+    description: 'Discuss and inspect without changing the project; writes stay in tmp and work',
+    keywords: ['access', 'approval', 'security', 'readonly', 'read-only', 'plan', 'discuss', 'safe']
+  },
+  {
     id: 'auto_review',
     label: 'Auto',
     description: 'Auto-run every permission unless it is explicitly denied',

@@ -3,6 +3,7 @@ import {
   withOvenPermissionFallback
 } from '$lib/stores/thread-settings.svelte'
 import { isRemoteOvenId } from '$shared/ovens'
+import { isReadOnlyLevel } from '$shared/permission-level'
 import { STANDARD_THINKING_PRESETS } from '$shared/thinking-presets'
 import { posixBasename } from '$shared/paths'
 import { showToastWarning } from '$lib/stores/app-errors.svelte'
@@ -82,7 +83,9 @@ export class ChatComposerHandleDropData extends BoardUnit<ChatComposer> {
    *  keeping the highest tier for a machine it no longer targets. */
   resolved = $derived<ThreadSettings>(
     withOvenPermissionFallback(
-      this.root.props.hidePermissionSelector && this.baseSettings.fileSystemMode !== true
+      this.root.props.hidePermissionSelector &&
+        this.baseSettings.fileSystemMode !== true &&
+        !isReadOnlyLevel(this.baseSettings.permissionLevel)
         ? { ...this.baseSettings, permissionLevel: 'auto_review' as const }
         : this.baseSettings
     )
@@ -556,7 +559,9 @@ export class ChatComposerHandleDropData extends BoardUnit<ChatComposer> {
     this.root.props.onModelUsed?.(modelKey(profile.harnessId, profile.providerId, profile.modelId))
     const applied = applyModelProfile(this.resolved, profile, this.resolvedProviders)
     this.applySettings(
-      this.root.props.hidePermissionSelector && this.resolved.fileSystemMode !== true
+      this.root.props.hidePermissionSelector &&
+        this.resolved.fileSystemMode !== true &&
+        !isReadOnlyLevel(applied.permissionLevel)
         ? { ...applied, permissionLevel: 'auto_review' }
         : applied
     )

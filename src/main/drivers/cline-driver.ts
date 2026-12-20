@@ -2,7 +2,7 @@ import { chmod, mkdir, readdir, readFile, rm, unlink, writeFile } from 'fs/promi
 import { join } from 'path'
 import type { BaseUrlProvider, ProviderCatalog, ProviderModel } from '../../lib/types'
 import { isQuestionToolName } from '../../lib/agent-interactions'
-import { isUnrestrictedLevel } from '../../lib/permission-level'
+import { isReadOnlyLevel, isUnrestrictedLevel } from '../../lib/permission-level'
 import type {
   CliLineParseContext,
   CliLineParseResult,
@@ -348,11 +348,13 @@ export class ClineDriver extends PersistentCliDriver {
     // that IPC needs after the first prompt finishes, so every tool call in that
     // prompt was denied with "Desktop tool approval IPC is not configured".
     const reviewed = !isUnrestrictedLevel(options.settings.permissionLevel) && !webOnlyTurn
+    const readOnlyLevel = isReadOnlyLevel(options.settings.permissionLevel)
     const bridge = reviewed
       ? await this.startApprovalBridge(
           session.id,
           projectPath,
-          options.readOnly === true ? 'read_only' : 'auto_review'
+          options.readOnly === true && !readOnlyLevel ? 'read_only' : 'auto_review',
+          readOnlyLevel ? 'read_only' : 'auto_review'
         )
       : undefined
     const hooksDirectory = bridge?.hooksDirectory ?? webOnlyHookDirectory
@@ -460,7 +462,8 @@ export class ClineDriver extends PersistentCliDriver {
   private async startApprovalBridge(
     sessionId: string,
     projectPath: string,
-    mode: 'read_only' | 'auto_review'
+    mode: 'read_only' | 'auto_review',
+    policyMode: 'read_only' | 'auto_review' = 'auto_review'
   ): Promise<ClineApprovalBridge> {
     const directory = join(this.storage.resolve('drivers/cline'), 'approvals', sessionId)
     const hooksDirectory = join(directory, 'hooks')
@@ -468,7 +471,7 @@ export class ClineDriver extends PersistentCliDriver {
     const hookPath = join(hooksDirectory, 'PreToolUse')
     await writeFile(hookPath, clineApprovalHook(directory, mode === 'read_only'), 'utf8')
     await chmod(hookPath, 0o700)
-    const policy = new PermissionPolicy({ projectRoot: projectPath, mode: 'auto_review' })
+    const policy = new PermissionPolicy({ projectRoot: projectPath, mode: policyMode })
     const handled = new Set<string>()
     const pending = new Map<string, Promise<void>>()
     const sweep = (): void => {
@@ -476,7 +479,7 @@ export class ClineDriver extends PersistentCliDriver {
         directory,
         projectPath,
         policy,
-        mode === 'read_only',
+        mode === 'read_only' && policyMode !== 'read_only',
         handled,
         pending
       )

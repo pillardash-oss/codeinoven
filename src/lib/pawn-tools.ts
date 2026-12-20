@@ -94,7 +94,7 @@ const PAWN_INPUT_SCHEMA: Record<string, unknown> = {
     },
     permissionLevel: {
       type: 'string',
-      enum: ['auto_review', 'full_access'],
+      enum: ['read_only', 'auto_review', 'full_access'],
       description:
         'How much the pawn may do without asking. Omit it to start at the app default (auto_review); raise it to full_access only when the user told you to let this work run unsupervised, because a permission card the pawn raises reaches you, not the user.'
     },

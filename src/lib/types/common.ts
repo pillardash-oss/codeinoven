@@ -34,12 +34,13 @@ export type InferenceMode = 'normal' | 'fast' | 'ultrafast'
 
 /** How tool-call permissions are handled for a thread.
  *
- *  `oven_mode` is the highest level, strictly more permissive than
- *  `full_access`. It exists only for a thread whose composer is set to an
- *  external Oven (a remote machine) before the message is sent: the agent may
- *  need to do anything on that machine to finish the task, so no protective
- *  check applies. See `src/lib/permission-level.ts` for its semantics. */
-export type PermissionLevel = 'auto_review' | 'full_access' | 'oven_mode'
+ *  `read_only` comes before `auto_review` and is never the default: the agent
+ *  may read the project and discuss plans, but writes are confined to the
+ *  workspace's tmp and work directories. `oven_mode` is the highest level,
+ *  strictly more permissive than `full_access`, and exists only for a thread
+ *  whose composer is set to an external Oven (a remote machine). See
+ *  `src/lib/permission-level.ts` for its semantics. */
+export type PermissionLevel = 'read_only' | 'auto_review' | 'full_access' | 'oven_mode'
 
 /** Harness/provider/model identity used for a secondary agent role. */
 export interface ModelRuntimeSettings {

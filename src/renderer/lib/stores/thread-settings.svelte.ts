@@ -2,7 +2,7 @@ import { sanitizeThreadSettings, type Thread, type ThreadSettings } from '$share
 import { APP_SLUG } from '$shared/brand'
 import { DEFAULT_HARNESS } from '$shared/harness-default'
 import { LOCAL_OVEN_ID, isRemoteOvenId } from '$shared/ovens'
-import { isOvenMode } from '$shared/permission-level'
+import { isOvenMode, isReadOnlyLevel } from '$shared/permission-level'
 
 const THREAD_SETTINGS_KEY = `${APP_SLUG}.threadSettings.lastUsed`
 const CHAT_SETTINGS_KEY = `${APP_SLUG}.chatSettings.lastUsed`
@@ -223,9 +223,11 @@ export function withOvenPermissionFallback(settings: ThreadSettings): ThreadSett
  * instead of being clobbered back to auto review.
  */
 export function normalizeChatSettings(settings: ThreadSettings): ThreadSettings {
-  return settings.fileSystemMode === true
-    ? withOvenPermissionFallback(settings)
-    : { ...settings, permissionLevel: 'auto_review' }
+  if (settings.fileSystemMode === true) return withOvenPermissionFallback(settings)
+  // Read-only is more restrictive than the default, so a chat keeps it even
+  // with File System off; only the broader tiers are pinned back to Auto.
+  if (isReadOnlyLevel(settings.permissionLevel)) return withOvenPermissionFallback(settings)
+  return { ...settings, permissionLevel: 'auto_review' }
 }
 
 /** The same settings, running on the model another settings object carries. */

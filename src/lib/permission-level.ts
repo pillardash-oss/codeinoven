@@ -8,7 +8,7 @@ import type { PermissionLevel } from './types/common'
  * boundary; `src/main/permissions/permission-policy.ts` re-exports it as its
  * own type.
  */
-export type PermissionPolicyMode = 'auto_review' | 'full_access' | 'oven_mode'
+export type PermissionPolicyMode = 'read_only' | 'auto_review' | 'full_access' | 'oven_mode'
 
 /**
  * Whether the level is Oven Mode.
@@ -22,6 +22,21 @@ export type PermissionPolicyMode = 'auto_review' | 'full_access' | 'oven_mode'
  * for a policy reason. It is strictly more permissive than `full_access`, which
  * still honors the sensitive-file block list.
  */
+
+/**
+ * Whether the level is Read-only.
+ *
+ * Read-only is the lowest level and is never the default. The agent may read
+ * and discuss freely, but the only writable locations are the session's tmp
+ * and work directories (`.cio/tmp` and `.cio/work` in a project); every other
+ * write is refused by the app permission policy and by native harness
+ * sandboxes where they support it. It is the user-facing counterpart of the
+ * Auditor's read-only contract.
+ */
+export function isReadOnlyLevel(level: PermissionLevel | undefined | null): boolean {
+  return level === 'read_only'
+}
+
 export function isOvenMode(level: PermissionLevel | undefined | null): boolean {
   return level === 'oven_mode'
 }
@@ -53,5 +68,6 @@ export function isUnrestrictedLevel(level: PermissionLevel | undefined | null): 
 export function permissionPolicyMode(
   level: PermissionLevel | undefined | null
 ): PermissionPolicyMode {
+  if (level === 'read_only') return 'read_only'
   return level === 'full_access' || level === 'oven_mode' ? level : 'auto_review'
 }
