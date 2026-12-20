@@ -4,7 +4,8 @@ import {
   changeReadMount,
   changeReadShrank,
   foldFeedsLiveTurn,
-  mergeWorkingParts
+  mergeWorkingParts,
+  traceMayHaveOlderSteps
 } from '$lib/working-trace-parts'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import { invoke } from '$lib/ipc.svelte'
@@ -72,6 +73,7 @@ function withoutRegeneratedMarks(
     (attachment) => attachment.filename === undefined || !regenerated.has(attachment.filename)
   )
 }
+
 /** One concern of the ThreadView board. */
 export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   constructor(root: ThreadView) {
@@ -849,7 +851,22 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         ? // The durable log is the turn's stream order, so it orders the body;
           // entries that streamed before this view mounted only exist there. The
           // leading context is not in the durable fold, so it stays in front.
-          mergeWorkingParts([...working.leading, ...durable], working.body)
+          //
+          // Either source may be the larger timeline: a live owner mirrors
+          // every streamed part into the assistant row while the durable fold
+          // only holds its newest page until the reader pages back, and a
+          // foreign window can hold the newest page while its mirror still
+          // waits for the assistant row. Ordering from the longer list and
+          // overlaying the other keeps the trace chronological in both cases;
+          // putting the durable suffix first scrambled a live foreign trace by
+          // placing its newest steps above the older ones.
+          mergeWorkingParts(
+            [
+              ...working.leading,
+              ...(durable.length >= working.body.length ? durable : working.body)
+            ],
+            durable.length >= working.body.length ? working.body : durable
+          )
         : this.root.unmirroredTraceStartTime.withoutPendingLiveParts([
             ...working.leading,
             ...working.body
@@ -1137,14 +1154,16 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  page, so the reader lands on a trace with room to scroll back instead of a
    *  short run that never reaches the scroll that pages more in. */
   topUpOpenedTrace(open: boolean): void {
-    if (!open || !this.streamTrace.hasOlder) return
+    if (!open) return
+    if (!traceMayHaveOlderSteps(this.streamTrace)) return
     if (this.streamTrace.parts.length > WORKING_TRACE_PAGE_SIZE) return
     void this.loadOlderStreamParts()
   }
 
   async loadOlderStreamParts(): Promise<void> {
     const oldest = this.olderReadCursor ?? this.streamTrace.parts[0]?.id
-    if (!oldest || !this.streamTrace.hasOlder) return
+    if (!oldest) return
+    if (!traceMayHaveOlderSteps(this.streamTrace)) return
     const foldVersion = this.streamFoldVersion
     const page = await invoke(
       'thread:loadStreamParts',

@@ -9,7 +9,9 @@ import {
   latestWorkingTraceParts,
   mergeTurnSubagents,
   mountedTracePartCount,
+  mountedTraceStepCount,
   shouldMountWorkingTrace,
+  traceMayHaveOlderSteps,
   type SubagentPart
 } from '../../../src/renderer/lib/working-trace-parts'
 
@@ -236,6 +238,52 @@ describe('changeReadShrank', () => {
   it('reports a fold that truly holds entries the log dropped', () => {
     const parts = [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
     expect(changeReadShrank({ total: 1, parts })).toBe(true)
+  })
+})
+
+describe('traceMayHaveOlderSteps', () => {
+  it('allows paging while the header states more steps than are mounted', () => {
+    // Regression: a live trace whose `hasOlder` flag stayed false still showed
+    // a 164-step total above a 15-step page, and every scroll request was
+    // rejected by the store. The step total is a second witness that older
+    // work exists.
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 164,
+        parts: [toolPart('part-1', 'completed')]
+      })
+    ).toBe(true)
+  })
+
+  it('stops once every step is mounted', () => {
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 2,
+        parts: [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+      })
+    ).toBe(false)
+  })
+
+  it('does not count prose or task-list entries as missing steps', () => {
+    const text: AgentPart = { id: 'text-1', messageID: 'm', type: 'text', text: 'done' }
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'm',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    expect(mountedTraceStepCount([toolPart('part-1', 'completed'), text, todo])).toBe(1)
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 1,
+        parts: [toolPart('part-1', 'completed'), text, todo]
+      })
+    ).toBe(false)
   })
 })
 

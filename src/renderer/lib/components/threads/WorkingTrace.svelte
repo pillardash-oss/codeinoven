@@ -365,6 +365,12 @@
    *  it, so a trace showing only its newest window still states the real size
    *  and the figure never climbs as older pages load. */
   const stepCount = $derived(Math.max(mountedStepCount, totalSteps))
+  /** Whether older mounted steps exist beyond what is currently on screen.
+   *  The durable fold's own `hasOlder` flag can lag behind a live header when
+   *  parts arrived through a path that did not also toggle it; the turn's own
+   *  step total is the second witness, so a trace that reports more steps than
+   *  it has mounted can still ask for the older page. */
+  const hasOlderSteps = $derived(olderPartsAvailable || totalSteps > mountedStepCount)
   /** The trace's whole wall-clock span, from its earliest entry to its latest.
    *  The turn's own span wins when the durable fold reported one: the mounted
    *  entries are only the pages loaded so far. */
@@ -403,7 +409,7 @@
     pagingOlder = true
     try {
       for (let pulled = 0; pulled < TRACE_FILL_LIMIT; pulled += 1) {
-        if (!olderPartsAvailable || !onLoadOlderParts) return
+        if (!hasOlderSteps || !onLoadOlderParts) return
         const body = traceBodyEl
         if (!body || !pagingRoot) return
         // The body is the trace's own content box: its height moves only when
@@ -513,7 +519,7 @@
     if (!el || !isOpen) return
     const onWheel = (event: WheelEvent): void => {
       if (event.deltaY >= 0) return
-      if (!active || !olderPartsAvailable || !onLoadOlderParts) return
+      if (!active || !hasOlderSteps || !onLoadOlderParts) return
       if (!oldestMountedWorkVisible()) return
       const now = Date.now()
       if (now - lastWheelOlderAt < 250) return
@@ -531,7 +537,7 @@
   // scrolls this trace by hand any more.
   $effect(() => {
     const root = pagingRoot
-    if (!root || !isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
+    if (!root || !isOpen || !active || !hasOlderSteps || !onLoadOlderParts) return
     let previousTop = root.scrollTop
     const onScroll = (): void => {
       const top = root.scrollTop
@@ -596,8 +602,8 @@
     void visibleParts.length
     void parts.length
     void isOpen
-    void olderPartsAvailable
-    if (!isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
+    void hasOlderSteps
+    if (!isOpen || !active || !hasOlderSteps || !onLoadOlderParts) return
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return

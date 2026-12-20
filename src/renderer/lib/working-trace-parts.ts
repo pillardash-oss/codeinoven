@@ -312,6 +312,36 @@ export function mountedTracePartCount(parts: readonly AgentPart[]): number {
 }
 
 /**
+ * How many thinking and tool steps the mounted trace holds.
+ *
+ * Text parts are prose, not steps, and task-list entries ride out of band, so
+ * this is the count to compare against a turn's `totalSteps` when deciding
+ * whether older steps are still missing from the mounted window.
+ */
+export function mountedTraceStepCount(parts: readonly AgentPart[]): number {
+  let count = 0
+  for (const part of parts) {
+    if (part.type !== 'text' && !isTodoToolPart(part)) count += 1
+  }
+  return count
+}
+
+/** Whether a trace state may still have older steps to page in.
+ *
+ * `hasOlder` is the durable fold's direct flag, but a live trace can learn its
+ * total through a change read before any window flag is set. Comparing the
+ * mounted steps against the turn's total recovers that case instead of
+ * refusing every older-page request while the header states more steps than
+ * are on screen. */
+export function traceMayHaveOlderSteps(state: {
+  hasOlder: boolean
+  totalSteps: number
+  parts: readonly AgentPart[]
+}): boolean {
+  return state.hasOlder || state.totalSteps > mountedTraceStepCount(state.parts)
+}
+
+/**
  * Whether the durable fold holds trace entries older than the mounted ones.
  *
  * A change read ships the fold's total but not a window, so it cannot say
