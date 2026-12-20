@@ -315,6 +315,12 @@
       (part) => part.type !== 'text' && traceStepExpansion.isOpen(stepScope, part.id)
     )
   )
+  /** True while a page is being pulled in above the mounted rows. The chain
+   *  key is the step that opened it, so prepending an older page remounts the
+   *  chain that now starts at the older step. Its fold animation must stay off
+   *  during that remount, or the body measures mid-slide and the reader's
+   *  place is corrected by a height the transition has not finished growing. */
+  let pagingOlder = $state(false)
   /** The trace's root. It exists only to find the transcript scroller the trace
    *  lives in, because the trace no longer owns a scroller of its own. */
   let traceRootEl = $state<HTMLDivElement>()
@@ -394,6 +400,7 @@
   async function pullOlderPage(byReader = false): Promise<void> {
     if (loadingOlderParts) return
     loadingOlderParts = true
+    pagingOlder = true
     try {
       for (let pulled = 0; pulled < TRACE_FILL_LIMIT; pulled += 1) {
         if (!olderPartsAvailable || !onLoadOlderParts) return
@@ -421,6 +428,8 @@
         if (!traceTopReached()) return
       }
     } finally {
+      await tick()
+      pagingOlder = false
       loadingOlderParts = false
       // A batch can end while the oldest mounted row is still in the top zone:
       // a page made mostly of bookkeeping entries (step markers, task-list
@@ -916,6 +925,7 @@
           {chain}
           {flat}
           ownScroll={bodyMaxHeightRem !== undefined}
+          animate={!pagingOlder}
           {formatOutput}
           scope={stepScope}
           onReaderInteraction={markReaderInteraction}

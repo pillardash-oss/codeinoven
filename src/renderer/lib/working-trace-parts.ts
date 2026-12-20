@@ -327,6 +327,21 @@ export function changeReadHasOlder(input: { total: number; parts: readonly Agent
 }
 
 /**
+ * Whether a change read's fold total proves the mounted trace holds entries the
+ * log no longer does, which means the fold belongs to a rewritten log and the
+ * newest page must be remounted.
+ *
+ * Compared against the trace parts only: a task-list entry appended from the
+ * live event stream sits beside the trace and rides out of band in every durable
+ * read, so counting it made a complete fold look oversized and remounted the
+ * newest page on every poll, collapsing a long working trace back to its first
+ * rows before the reader could scroll into the older work.
+ */
+export function changeReadShrank(input: { total: number; parts: readonly AgentPart[] }): boolean {
+  return input.total < mountedTracePartCount(input.parts)
+}
+
+/**
  * Fold one sub-agent lifecycle snapshot onto the previous one. A worker streams
  * partial activity (it starts before its model is known, its description is
  * refined, its output arrives at the end), so every later snapshot only fills

@@ -2,6 +2,7 @@ import {
   latestWorkingTraceParts,
   changeReadHasOlder,
   changeReadMount,
+  changeReadShrank,
   foldFeedsLiveTurn,
   mergeWorkingParts
 } from '$lib/working-trace-parts'
@@ -1023,7 +1024,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       // A fold that shrank under us with the same boundary belongs to a log
       // rewritten after the fact: remount the newest page instead of keeping
       // entries that no longer belong here.
-      if (page.total < this.streamTrace.parts.length) {
+      if (changeReadShrank({ total: page.total, parts: this.streamTrace.parts })) {
         await this.remountNewestStreamParts(++this.streamPartsLoadGeneration)
         return
       }

@@ -3,6 +3,7 @@ import type { AgentPart } from '../../../src/lib/types'
 import {
   changeReadHasOlder,
   changeReadMount,
+  changeReadShrank,
   foldFeedsLiveTurn,
   groupTraceIntoChains,
   latestWorkingTraceParts,
@@ -206,6 +207,35 @@ describe('changeReadHasOlder', () => {
     const parts = [toolPart('part-1', 'completed'), todo]
     expect(mountedTracePartCount(parts)).toBe(1)
     expect(changeReadHasOlder({ total: 2, parts })).toBe(true)
+  })
+})
+
+describe('changeReadShrank', () => {
+  it('does not treat a live-appended task-list part as entries the log dropped', () => {
+    // Regression: a 164-step fold that had fully loaded looked larger than the
+    // change read's total because a task-list part appended from the live event
+    // stream was counted. Every poll remounted the newest 15 rows, so the trace
+    // collapsed back to a handful of steps instead of staying scrollable.
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'message-1',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    const parts = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed'),
+      todo
+    ]
+    expect(changeReadShrank({ total: 3, parts })).toBe(false)
+  })
+
+  it('reports a fold that truly holds entries the log dropped', () => {
+    const parts = [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+    expect(changeReadShrank({ total: 1, parts })).toBe(true)
   })
 })
 

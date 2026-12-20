@@ -48,6 +48,10 @@
     /** True inside a group reply's bubble: the rows take the bubble's own surface
      *  instead of painting the darker app fill behind them. */
     flat?: boolean
+    /** False while an older page is being prepended, so the chain remount does not
+     *  play its fold slide and collapse the height the reader's place is measured
+     *  against. */
+    animate?: boolean
     /**
      * The chain scrolls inside its own box (a trace embedded in a reply) instead of
      * inside the transcript, so its header pins to that box's own top edge and needs
@@ -79,6 +83,7 @@
     onOpenSubagent,
     formatOutput,
     flat = false,
+    animate = true,
     ownScroll = false,
     scope,
     onReaderInteraction
@@ -163,7 +168,7 @@
 <div class="min-w-0">
   {#snippet stepList()}
     <div
-      transition:slide={foldSlide()}
+      transition:slide={animate ? foldSlide() : { duration: 0 }}
       class="flex min-w-0 flex-col gap-1.5"
       onclickcapture={keepOpenForReader}
       onkeydowncapture={keepOpenForReader}
