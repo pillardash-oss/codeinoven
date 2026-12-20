@@ -97,9 +97,10 @@
     )
   )
 
-  $effect(() => {
+  function ensureForkOrigin(): void {
     forkOrigins.ensure(board.handleAgentEvent.thread.projectId, board.handleAgentEvent.thread.id)
-  })
+  }
+  $effect(ensureForkOrigin)
 
   /**
    * The pawn controls the locked card carries, or undefined for any other
@@ -1360,6 +1361,8 @@
                   onRemoveAllReferences={board.steerQueuedMessage.clearComposerReferences}
                   onEditReference={board.steerQueuedMessage.editResponseReference}
                   onSend={board.harnessUsage.sendComposerMessage}
+                  planAvailable={!board.props.controller && !board.directReply.target}
+                  planReady={board.handleAgentEvent.planReady}
                   onNeedsAiAccount={() =>
                     (board.unmirroredTraceStartTime.aiAccountPromptOpen = true)}
                   historyMessages={board.editVideoNote.composerHistoryTexts}

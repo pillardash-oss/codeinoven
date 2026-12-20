@@ -465,7 +465,8 @@ export class ChatEngineLifecycleBoot {
         promptReferences?: PromptReference[],
         projectReferences?: PromptProjectReference[],
         presentation?: UserMessagePresentation,
-        taskReferences?: PromptAssignmentTaskReference[]
+        taskReferences?: PromptAssignmentTaskReference[],
+        planMode?: boolean
       ) => {
         const message = await this.host.steerPrompt(
           projectId,
@@ -477,7 +478,8 @@ export class ChatEngineLifecycleBoot {
           promptReferences,
           projectReferences,
           presentation,
-          taskReferences
+          taskReferences,
+          planMode === true
         )
         // Tell the renderer whether the steer is held for the undo window or
         // already reached the harness, so it anchors the running turn on the

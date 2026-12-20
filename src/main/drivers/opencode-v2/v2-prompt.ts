@@ -73,6 +73,17 @@ export async function buildOpenCodeV2PromptPayload(
   }
 }
 
+/** Whether a V2 turn is the Read-only plan shape (read/glob/grep only). */
+export function isOpenCodeV2ReadOnlyPlanOptions(
+  opts: Pick<SendPromptOptions, 'readOnly' | 'allowedTools'>
+): boolean {
+  return (
+    opts.readOnly === true &&
+    opts.allowedTools?.includes('read') === true &&
+    opts.allowedTools.every((tool) => ['read', 'glob', 'grep'].includes(tool))
+  )
+}
+
 /** One rule in a V2 `Permission.Ruleset`. */
 export interface OpenCodeV2PermissionRule {
   action: string

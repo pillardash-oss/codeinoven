@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { inlineEdits } from './inline-edits.svelte'
+  import { hasProjectEdit } from './tool-diff'
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
   import { onDestroy, tick } from 'svelte'
   import { slide } from 'svelte/transition'
@@ -259,7 +261,6 @@
   let localUserFolded = $state(initiallyFolded)
   /** True when the caller owns the fold, so this trace only reflects it. */
   const controlled = $derived(folded !== undefined)
-  const isOpen = $derived(controlled ? !folded : localOpen)
   const userOpened = $derived(controlled ? initialUserOpened : localUserOpened)
   const userFolded = $derived(controlled ? initiallyFolded : localUserFolded)
   /** True once this mount has carried live work. A trace that was live and is
@@ -299,6 +300,8 @@
   let foldRequest: { open: boolean; activity: number } | null = null
   let imageUrls = new FileBlobUrlManager()
   const visibleParts = $derived(latestWorkingTraceParts(parts))
+  const showEdits = $derived(inlineEdits.enabled && visibleParts.some(hasProjectEdit))
+  const isOpen = $derived((controlled ? !folded : localOpen) || (showEdits && !userFolded))
   /** The conversation this trace belongs to: the key its steps' expansion state
    *  is remembered against, for as long as the reader stays in the thread. */
   const stepScope = $derived(traceStepScope(projectId, threadId))
@@ -773,7 +776,7 @@
     if (holdsExpandedStep) return
     if ((done || sawLiveWork) && !autoClosedOnSettle) {
       autoClosedOnSettle = true
-      if (isOpen) foldToHeader()
+      if (isOpen && !showEdits) foldToHeader()
       setFold(false, false, localUserFolded)
       openedAtActivity = activity
     }

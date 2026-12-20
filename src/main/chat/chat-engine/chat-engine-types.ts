@@ -96,6 +96,7 @@ export interface SessionInfo {
   accountId?: string
   /** Oven selected when the active turn was dispatched. */
   activeTurnOvenId?: string
+  activeTurnPlanMode?: boolean
   activeTurnId?: string
   /** Stable user message that starts the active provider turn. */
   activeTurnUserMessageId?: string

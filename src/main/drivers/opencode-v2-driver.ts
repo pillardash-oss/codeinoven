@@ -74,10 +74,12 @@ import {
   buildOpenCodeV2PromptBody,
   buildOpenCodeV2PromptPayload,
   buildOpenCodeV2SyntheticBody,
+  isOpenCodeV2ReadOnlyPlanOptions,
   wrapOpenCodeV2SystemContext
 } from './opencode-v2/v2-prompt'
 import {
   narrowOpenCodeV2RuntimeForProvider,
+  openCodeV2PlanConfigContent,
   prepareOpenCodeV2UtilityRuntime
 } from './opencode-v2/v2-utility-runtime'
 import { recordValue, stringValue } from './opencode-v2/v2-values'
@@ -113,6 +115,8 @@ const TITLE_RESULT_POLL_INTERVAL_MS = 250
 const MESSAGE_PAGE_SIZE = 200
 /** Hard cap on history pages, so a corrupt cursor cannot spin forever. */
 const MESSAGE_PAGE_LIMIT = 20
+/** Turn-server marker for a Read-only plan server with user MCP servers disabled. */
+const PLAN_READ_ONLY_RUNTIME_ID = 'plan-read-only'
 
 /** Fetch wraps socket errors in `TypeError.cause`; inspect only a short chain. */
 function isConnectionRefused(error: unknown): boolean {
@@ -419,11 +423,14 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     opts: SendPromptOptions,
     isolated?: IsolatedSessionHandle
   ): Promise<void> {
+    const readOnlyPlan = isOpenCodeV2ReadOnlyPlanOptions(opts)
     const handle =
       this.resolveIsolatedSession(isolated) ??
-      (this.utilityRuntimes.has(opts.sessionId)
-        ? await this.ensureTurnServer(projectPath, opts.sessionId, opts.settings.providerId)
-        : await this.ensureServer(projectPath))
+      (readOnlyPlan
+        ? await this.ensurePlanTurnServer(projectPath, opts.sessionId)
+        : this.utilityRuntimes.has(opts.sessionId)
+          ? await this.ensureTurnServer(projectPath, opts.sessionId, opts.settings.providerId)
+          : await this.ensureServer(projectPath))
 
     this.activeSessions.set(opts.sessionId, projectPath)
     this.noteSessionActivity(opts.sessionId)
@@ -1357,6 +1364,40 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
   }
 
+  /** A private plan server whose inline config disables user MCP servers. */
+  private async ensurePlanTurnServer(
+    projectPath: string,
+    sessionId: string
+  ): Promise<ServerHandle> {
+    const existing = this.turnServers.get(sessionId)
+    if (existing?.runtimeId === PLAN_READ_ONLY_RUNTIME_ID) return existing
+    if (existing) await this.stopTurnServer(sessionId)
+    const pending = this.turnStarting.get(sessionId)
+    if (pending) {
+      const handle = await pending
+      if (handle.runtimeId === PLAN_READ_ONLY_RUNTIME_ID) return handle
+      await this.stopTurnServer(sessionId)
+    }
+    const promise = this.startIsolatedServer(projectPath, undefined, { planReadOnly: true })
+    this.turnStarting.set(sessionId, promise)
+    try {
+      const handle = await promise
+      this.turnServers.set(sessionId, handle)
+      this.processObserver?.watchProcess(
+        sessionId,
+        handle.process.pid,
+        `${this.command} serve`,
+        projectPath
+      )
+      handle.process.once('exit', () => {
+        if (this.turnServers.get(sessionId) === handle) this.turnServers.delete(sessionId)
+      })
+      return handle
+    } finally {
+      if (this.turnStarting.get(sessionId) === promise) this.turnStarting.delete(sessionId)
+    }
+  }
+
   /**
    * V2 validates every provider in its inline config when a location boots, so
    * expose only the custom provider selected for this turn: a broken unrelated
@@ -1395,14 +1436,18 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   /** Spawn a private `serve` process, independent of the project pool. */
   private async startIsolatedServer(
     projectPath: string,
-    runtime?: PreparedUtilityRuntime
+    runtime?: PreparedUtilityRuntime,
+    options?: { planReadOnly?: boolean }
   ): Promise<Omit<IsolatedHandle, 'sessionId'>> {
     const overlay = runtime
       ? undefined
       : await this.prepareUtilityRuntime({ projectPath, resolvedUtilities: [] })
-    const configContent = runtime
+    const baseConfigContent = runtime
       ? runtime.env['OPENCODE_CONFIG_CONTENT']
       : overlay?.env?.['OPENCODE_CONFIG_CONTENT']
+    const configContent = options?.planReadOnly
+      ? await openCodeV2PlanConfigContent(baseConfigContent, projectPath)
+      : baseConfigContent
     const env = runtime
       ? await this.buildEnv(runtime)
       : await buildProcessEnvironmentAsync({
@@ -1417,7 +1462,11 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       ...(configContent ? { configContent } : {}),
       label: `isolated ${projectPath}`
     })
-    const handle = this.toHandle(spawned, projectPath, runtime?.id ?? null)
+    const handle = this.toHandle(
+      spawned,
+      projectPath,
+      options?.planReadOnly ? PLAN_READ_ONLY_RUNTIME_ID : (runtime?.id ?? null)
+    )
     // The terminal's interrupt can reach the whole foreground process group in
     // development, so tie the SSE subscription to the process lifecycle: a
     // reconnect timer must never keep Electron alive after the server is gone.

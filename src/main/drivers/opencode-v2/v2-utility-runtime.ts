@@ -3,6 +3,10 @@ import type {
   UtilityRuntimeOverlay,
   UtilityRuntimePreparationRequest
 } from '../driver.interface'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { parse, type ParseError } from 'jsonc-parser'
 import type { BaseUrlProviderService } from '../../providers/base-url-provider-service'
 import { hasNativeProviderCatalog } from '../../agents/native-provider-config-service'
 import type { SecretsService } from '../../secrets/secrets-service'
@@ -16,6 +20,75 @@ import { recordValue } from './v2-values'
 /** The inline config document one prepared V2 runtime materializes. */
 export function openCodeV2ConfigContent(runtime: PreparedUtilityRuntime): string | undefined {
   return runtime.env[OPENCODE_V2_CONFIG_CONTENT_ENV]
+}
+
+/** Read the MCP entries a user's OpenCode config declares, without writing it. */
+async function userOpenCodeMcpServers(
+  filePath: string
+): Promise<Record<string, Record<string, unknown>>> {
+  const servers: Record<string, Record<string, unknown>> = {}
+  let raw: string
+  try {
+    raw = await readFile(filePath, 'utf8')
+  } catch {
+    return servers
+  }
+  const errors: ParseError[] = []
+  const parsed = parse(raw, errors, { allowTrailingComma: true }) as unknown
+  if (errors.length > 0) return servers
+  const root = recordValue(parsed)
+  const mcp = recordValue(root?.['mcp'])
+  if (!mcp) return servers
+  const nested = recordValue(mcp['servers'])
+  const configured = nested ?? mcp
+  for (const [name, value] of Object.entries(configured)) {
+    if (!nested && name === 'timeout') continue
+    const entry = recordValue(value)
+    if (entry) servers[name] = entry
+  }
+  return servers
+}
+
+/**
+ * Build a Read-only plan V2 config that disables every user-configured MCP
+ * server. V2 permission rules cannot wildcard MCP action names, so the plan
+ * server must not expose those servers in the first place.
+ */
+export async function openCodeV2PlanConfigContent(
+  baseContent: string | undefined,
+  projectPath: string
+): Promise<string | undefined> {
+  let config: Record<string, unknown> = {}
+  if (baseContent) {
+    try {
+      config = recordValue(JSON.parse(baseContent)) ?? {}
+    } catch {
+      return baseContent
+    }
+  }
+  const paths = [
+    join(homedir(), '.config', 'opencode', 'opencode.json'),
+    join(homedir(), '.config', 'opencode', 'opencode.jsonc'),
+    join(projectPath, '.opencode', 'opencode.json'),
+    join(projectPath, '.opencode', 'opencode.jsonc'),
+    join(projectPath, 'opencode.json')
+  ]
+  const explicit = process.env['OPENCODE_CONFIG']
+  if (explicit && isAbsolute(explicit)) paths.push(explicit)
+  const userServers: Record<string, Record<string, unknown>> = {}
+  for (const path of paths) {
+    Object.assign(userServers, await userOpenCodeMcpServers(path))
+  }
+  const disabled = Object.fromEntries(
+    Object.entries(userServers).map(([name, server]) => [name, { ...server, disabled: true }])
+  )
+  const mcp = recordValue(config['mcp']) ?? {}
+  const configuredServers = recordValue(mcp['servers']) ?? {}
+  config = {
+    ...config,
+    mcp: { ...mcp, servers: { ...configuredServers, ...disabled } }
+  }
+  return JSON.stringify(config)
 }
 
 /**
