@@ -16,7 +16,7 @@
     traceChainSpan,
     type TraceChain
   } from '$lib/working-trace-parts'
-  import type { AgentPart } from '$shared/types'
+  import type { AgentPart, TurnCheckpointChangeSummary } from '$shared/types'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import WorkingTraceRow from './WorkingTraceRow.svelte'
   import { traceStepExpansion } from '$lib/stores/trace-step-expansion.svelte'
@@ -40,6 +40,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onOpenSubagent?: (part: Extract<AgentPart, { type: 'subagent' }>) => void
     /** Rewrites this chain's output before it is drawn, so a conversation that
      *  carries app machinery in its text can strip it here too. */
@@ -74,6 +75,7 @@
     threadId,
     checkpointId,
     checkpointPaths,
+    checkpointChanges,
     onOpenSubagent,
     formatOutput,
     flat = false,
@@ -111,7 +113,9 @@
    * the folded trace's writing line, and the answer appears in the transcript
    * when the turn actually hands it over.
    */
-  const showEdits = $derived(inlineEdits.enabled && chain.steps.some(hasProjectEdit))
+  const showEdits = $derived(
+    inlineEdits.enabled && chain.steps.some((step) => hasProjectEdit(step, checkpointChanges))
+  )
   const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
   const open = $derived(
     (userChoice ?? (showEdits || (!outputVisible && (active || chain.output !== null)))) ||
@@ -176,6 +180,7 @@
           {threadId}
           {checkpointId}
           {checkpointPaths}
+          {checkpointChanges}
           {onOpenSubagent}
         />
       {/each}

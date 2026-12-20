@@ -5,7 +5,12 @@
   import { foldSlide } from '$lib/components/shared/card-motion'
   import ActionSheet from '../ui/ActionSheet.svelte'
   import type { MenuItem } from '$lib/components/shared/ThreadDropdown.svelte'
-  import type { AgentPart, OvenPrepareStep, ThinkingLevel } from '$shared/types'
+  import type {
+    AgentPart,
+    OvenPrepareStep,
+    ThinkingLevel,
+    TurnCheckpointChangeSummary
+  } from '$shared/types'
   import type { TraceSpan } from '$shared/working-trace-span'
   import { traceEndInstant } from '$shared/working-trace-span'
   import type { OvenAppearance } from '$shared/ovens'
@@ -170,6 +175,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onToggle?: (open: boolean, userOpened: boolean, userFolded: boolean) => void
     /**
      * Tell the conversation the reader took the viewport by working inside this
@@ -236,6 +242,7 @@
     threadId,
     checkpointId = null,
     checkpointPaths = [],
+    checkpointChanges = [],
     onToggle,
     onReaderClaimsViewport,
     onOpenSubagent,
@@ -923,6 +930,7 @@
           {threadId}
           {checkpointId}
           {checkpointPaths}
+          {checkpointChanges}
           {onOpenSubagent}
         />
       {/each}
