@@ -260,6 +260,8 @@ export interface PreparedUtilityRuntime {
  * newest version instead of the one captured at turn start.
  */
 export interface CompactionFallbackContext {
+  /** Owning thread, so a deterministic checkpoint hands its id to the successor. */
+  threadId?: string | null
   plan: string | null
   progress: string | null
   planPath: string | null

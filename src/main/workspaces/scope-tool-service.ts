@@ -774,6 +774,15 @@ export class ScopeToolService {
       )
     }
 
+    if (context.permissionLevel === 'read_only') {
+      return {
+        cancelled: true,
+        action: call.action,
+        scope: { id: bucket.id, name: bucket.name },
+        message: `Read-only mode cannot ${summary}: only the tmp and work directories are writable. Discuss the change with the user instead.`
+      }
+    }
+
     if (call.confirm !== true) {
       return {
         confirmationRequired: true,

@@ -14,6 +14,7 @@ import { handoffTailTokenBudget, recapTokenBudget } from '../../../lib/prompt-bu
 import type { SessionInfo } from './chat-engine-types'
 import { rawErrorMessage } from './chat-engine-errors'
 import {
+  formatCheckpointContinuation,
   formatHistoryBrief,
   formatHistoryHandoff,
   formatHistoryPointer
@@ -169,6 +170,23 @@ export class ChatEngineTranscripts {
       ...(threadTitle ? { threadTitle } : {}),
       maxInputTokens: 0
     })
+  }
+
+  /** Deterministic checkpoint handoff: last request and steers, last 15 steps,
+   *  thread id, and the continue order. Never summarizes the conversation. */
+  async buildCheckpointContinuation(
+    projectId: string,
+    threadId: string,
+    turnStartMessageId?: string
+  ): Promise<string> {
+    const thread = await this.host.threadManager.getThread(projectId, threadId)
+    const messages = await this.host.threadManager.loadMessageRecords(projectId, threadId)
+    const text = formatCheckpointContinuation(messages, {
+      threadId,
+      ...(thread?.title ? { threadTitle: thread.title } : {}),
+      ...(turnStartMessageId ? { turnStartMessageId } : {})
+    })
+    return text
   }
 
   /** Short recap of the mirrored transcript when no reusable harness session exists. */

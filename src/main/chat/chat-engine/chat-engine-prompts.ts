@@ -55,7 +55,7 @@ export const MEMORY_RESPONSE_BOUNDARY_INSTRUCTION = [
 export const IMAGE_DESCRIPTOR_SYSTEM_NOTE = `You cannot directly see images. The application describes images attached to the user turn with the configured vision model before dispatch and supplies that evidence in the prompt. For follow-up inspection, the image descriptor is available on demand through the app gateway: search for it with ${UTILITY_SEARCH_TOOL_NAME} using kinds ["image_descriptor"], activate the result with ${UTILITY_ACTIVATE_TOOL_NAME}, then invoke its describe operation with ${UTILITY_INVOKE_TOOL_NAME} passing {"images":[{"id":"image-1","source":"path-or-url","type":"path"}]} (or "type":"binary" with base64 data when the bytes cannot be referenced by path). The operation accepts several images per call, so batch frames at once. If the media is a video file you cannot read directly, check whether ffmpeg is available on the system (e.g., ffmpeg -version or which ffmpeg); if no system ffmpeg is found, this app bundles ffmpeg via ffmpeg-static   resolve its path and use it.`
 
 export const AUDIT_REPORT_JSON_CONTRACT =
-  'Use these core JSON properties and exact spelling: {"executiveSummary":"string","findings":[{"id":"string","title":"string","severity":"critical|high|medium|low|info","description":"string","evidence":"string"}],"resolutionRecommendation":"string","conclusion":"string"}. Do not rename or omit core properties; in particular, the required key is resolutionRecommendation, not resolutionAndRecommendation or resolution_and_recommendation. Include auditedFiles and verification only when the Assignment audit evidence contract requires them, and do not add any other properties.'
+  'Use these core JSON properties and exact spelling: {"executiveSummary":"string","findings":[{"id":"string","title":"string","severity":"critical|high|medium|low|info","description":"string","evidence":"string"}],"resolutionRecommendation":"string","conclusion":"string"}. Do not rename or omit core properties; in particular, the required key is resolutionRecommendation, not resolutionAndRecommendation or resolution_and_recommendation, and every finding must use title and description, never finding or issue. Include auditedFiles and verification only when the Assignment audit evidence contract requires them, and do not add any other properties.'
 
 /** Every report and answer must carry traceable sources. Files are cited with
  *  their project-rooted relative path (the form the renderer turns into a
@@ -284,7 +284,7 @@ export const EXISTING_SPEC_ASSIGNMENT_SYSTEM_PROMPT = [
 export const CONVERSATION_ASSIGNMENT_INSTRUCTION = [
   'No specification exists for this thread; the conversation context supplied with this request is the authoritative scope.',
   'Convert every distinct work item the user asked for in the conversation into its own Assignment task. Never merge unrelated items, never silently drop one, and never invent work the conversation does not describe.',
-  'Inspect the project with read-only tools to resolve concrete project-relative expectedFiles for each task instead of guessing paths.',
+  'Inspect the project with read-only tools only enough to resolve concrete project-relative expectedFiles for each task instead of guessing paths. Use a few targeted searches; do not enumerate the repository or read unrelated files, and keep the whole analysis brief.',
   'Return one complete Assignment object and nothing else.'
 ].join(' ')
 

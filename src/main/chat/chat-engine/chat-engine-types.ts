@@ -118,6 +118,9 @@ export interface SessionInfo {
   lastTurnId?: string
   /** Composed request occupancy used only when the harness emits no native context usage. */
   estimatedContextUsed?: number
+  /** Last real context occupancy reported for this session, used to checkpoint
+   *  a turn before the harness can summarize it. */
+  lastReportedContextUsed?: number
   /** True once this session's provider reported a real per-turn token usage
    *  total. Providers that report usage make the composed-send estimate
    *  (which measures only the composed text layers, never the harness

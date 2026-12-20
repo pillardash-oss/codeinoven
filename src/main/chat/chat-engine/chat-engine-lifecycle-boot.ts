@@ -920,6 +920,9 @@ export class ChatEngineLifecycleBoot {
       unboundedToolObserved: continuesTurn ? existing?.unboundedToolObserved : false,
       unboundedWindowStart: continuesTurn ? existing?.unboundedWindowStart : undefined,
       pendingWindowScans: continuesTurn ? existing?.pendingWindowScans : new Set(),
+      toolJournalPreStates: continuesTurn ? existing?.toolJournalPreStates : undefined,
+      pendingJournalWrites: continuesTurn ? existing?.pendingJournalWrites : new Set(),
+      recordedToolJournalCalls: continuesTurn ? existing?.recordedToolJournalCalls : undefined,
       ephemeral: ephemeral ?? existing?.ephemeral
     })
     this.host.state.agentProcesses.claimSession(sessionId, projectId, threadId)

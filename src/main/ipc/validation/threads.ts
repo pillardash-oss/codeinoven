@@ -59,6 +59,7 @@ const THINKING_LEVELS = new Set<ThreadSettings['thinkingLevel']>([
 const INFERENCE_MODES = new Set<InferenceMode>(['normal', 'fast', 'ultrafast'])
 const TITLE_MODES = new Set<NonNullable<ThreadSettings['titleMode']>>(['model', 'deterministic'])
 const PERMISSION_LEVELS = new Set<ThreadSettings['permissionLevel']>([
+  'read_only',
   'auto_review',
   'full_access',
   // Oven Mode, above Full Access: only a thread whose composer is set to an
@@ -92,6 +93,7 @@ const THREAD_SETTINGS_FIELDS = new Set([
   'reportToCoordinator',
   'fileSystemMode',
   'loopAuditor',
+  'auditorPrompt',
   'imageDescriptor',
   'imageDescriptorFallback',
   'stoppedByUserAt',
@@ -268,6 +270,9 @@ export function validateThreadSettings(value: unknown): ThreadSettings {
       input.reportToCoordinator,
       'Worker report to the Sr. Engineer'
     )
+  }
+  if (input.auditorPrompt !== undefined) {
+    settings.auditorPrompt = validateBoundedString(input.auditorPrompt, 'Auditor prompt', 0, 20_000)
   }
   if (input.loopAuditor !== undefined) {
     const auditor = assertRecord(input.loopAuditor, 'Achievement auditor')

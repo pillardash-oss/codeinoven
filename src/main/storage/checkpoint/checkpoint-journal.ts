@@ -9,6 +9,7 @@ import {
   aggregateTurnJournalEntries,
   appendTurnJournalEntries,
   buildToolJournalEntries,
+  readTurnJournalEntries,
   type TurnJournalEntry
 } from './turn-journal'
 
@@ -118,12 +119,36 @@ export async function recordToolCallJournalChange(input: {
   const { tracker, active, report } = input
   const paths = [...new Set(report.paths.map((path) => toPosixPath(path)))]
   if (paths.length === 0) return []
-  const beforeStates = new Map<string, CheckpointFile | null>()
-  for (const path of paths) {
-    if (report.before?.has(path)) beforeStates.set(path, report.before.get(path) ?? null)
-    else beforeStates.set(path, active?.journalDriven ? (active.before.files[path] ?? null) : null)
+  const existingEntries = await readTurnJournalEntries(
+    report.projectId,
+    report.threadId,
+    report.turnId
+  )
+  const lastAfterByPath = new Map<string, CheckpointFile>()
+  for (const entry of existingEntries) {
+    if (entry.after) lastAfterByPath.set(entry.path, entry.after)
   }
   const afterStates = await captureToolPathStates(tracker, report.projectPath, paths)
+  const beforeStates = new Map<string, CheckpointFile | null>()
+  for (const path of paths) {
+    const captured = report.before?.has(path) ? (report.before.get(path) ?? null) : undefined
+    const after = afterStates.get(path) ?? null
+    const knownBefore =
+      lastAfterByPath.get(path) ??
+      (active?.journalDriven ? (active.before.files[path] ?? null) : null)
+    const capturedHash = captured?.hash ?? null
+    const afterHash = after?.hash ?? null
+    const knownHash = knownBefore?.hash ?? null
+    // A harness may emit a tool's running and completed events only after the
+    // write has landed, so a "before" read can see the new bytes. When that
+    // happens, the turn's known prior state (last journal entry or baseline)
+    // is the real before-state for this call.
+    const before =
+      captured !== undefined && (capturedHash !== afterHash || knownHash === afterHash)
+        ? captured
+        : knownBefore
+    beforeStates.set(path, before)
+  }
   const entries = buildToolJournalEntries(paths, beforeStates, afterStates, {
     turnId: report.turnId,
     toolPartId: report.toolPartId,

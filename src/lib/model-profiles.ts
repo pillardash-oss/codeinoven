@@ -74,6 +74,7 @@ export const MODEL_PROFILE_INFERENCE_MODES: readonly InferenceMode[] = [
  * saved on a remote thread would outlive the machine it was about.
  */
 export const MODEL_PROFILE_PERMISSION_LEVELS: readonly PermissionLevel[] = [
+  'read_only',
   'auto_review',
   'full_access'
 ]

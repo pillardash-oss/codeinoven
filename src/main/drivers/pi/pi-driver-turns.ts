@@ -503,8 +503,12 @@ export class PiTurnLifecycle {
       }
       const request = parseRecord(record['statusText'])
       if (request?.['type'] === 'ready') this.host.markCompactionReady(sessionId)
-      if (request?.['type'] === 'threshold') {
-        void this.compactPageCheckpoint(sessionId, request['resume'] === true)
+      if (request?.['type'] === 'threshold' && request['resume'] === true) {
+        this.host.emitEvent({
+          type: 'session.checkpoint_request',
+          sessionId,
+          reason: 'Session reached the context checkpoint line'
+        })
       }
       return
     }

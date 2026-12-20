@@ -21,6 +21,40 @@ import type { ChatEngine } from '../chat-engine'
 /** How long one continuation turn may run before the retry is reported failed. */
 const CONTINUATION_TIMEOUT_MS = 180_000
 
+/** Hard ceiling on one draft turn, even while it keeps emitting tool activity. */
+const DRAFT_TURN_DEADLINE_MS = 300_000
+
+/**
+ * Wait for a draft turn without letting an active tool loop extend it forever.
+ * The session completion waiter refreshes on every event, so an active model can
+ * stay alive for half an hour; the draft is a bounded generation job.
+ */
+export async function awaitDraftTurn<T>(
+  completion: Promise<T>,
+  deadlineMs = DRAFT_TURN_DEADLINE_MS
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      completion,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `Assignment generation timed out after ${Math.round(deadlineMs / 60_000)} minutes`
+              )
+            ),
+          deadlineMs
+        )
+        timer.unref?.()
+      })
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /**
  * The Assignment draft run, as one job the user can watch like a sub-agent.
  *
@@ -242,6 +276,12 @@ export class ChatEngineAssignmentDraftRun {
     // A new run supersedes the refused answer it replaces, so it never inherits a
     // stale failure.
     this.host.state.assignmentDraftFailures.delete(key)
+    // The row must say the draft is being formulated, not stay on whatever the
+    // asking turn last wrote (executing or a prior failure). Write this before
+    // the task starts so a fast failure settles over it, never the reverse.
+    await this.host.threadManager.setStatus(projectId, coordinatorThreadId, 'planning', {
+      read: false
+    })
     const task = input.generate(
       projectId,
       coordinatorThreadId,
@@ -311,6 +351,9 @@ export class ChatEngineAssignmentDraftRun {
         childSessionId: preserved.sessionId
       }
     })
+    await this.host.threadManager.setStatus(projectId, coordinatorThreadId, 'planning', {
+      read: false
+    })
     const task = this.continueRun(
       projectId,
       coordinatorThreadId,
@@ -357,14 +400,15 @@ export class ChatEngineAssignmentDraftRun {
         },
         text: assignmentContinuationPrompt(rejected),
         attachments: [],
-        allowedTools: PROMPT_READ_ONLY_TOOLS
+        allowedTools: PROMPT_READ_ONLY_TOOLS,
+        readOnly: true
       }
       if (session.isolated && supportsIsolatedSessions(session.driver)) {
         await session.driver.sendPrompt(session.projectPath, request, session.isolated)
       } else {
         await session.driver.sendPrompt(session.projectPath, request)
       }
-      const streamed = await completion
+      const streamed = await awaitDraftTurn(completion)
       if (streamed !== undefined) return parseGeneratedAssignmentContent(streamed)
       const generated =
         session.isolated && supportsIsolatedSessions(session.driver)

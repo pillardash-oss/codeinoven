@@ -3,6 +3,8 @@ import {
   withOvenPermissionFallback
 } from '$lib/stores/thread-settings.svelte'
 import { isRemoteOvenId } from '$shared/ovens'
+import { isRealProjectId } from '$shared/types'
+import { isReadOnlyLevel } from '$shared/permission-level'
 import { STANDARD_THINKING_PRESETS } from '$shared/thinking-presets'
 import { posixBasename } from '$shared/paths'
 import { showToastWarning } from '$lib/stores/app-errors.svelte'
@@ -82,9 +84,12 @@ export class ChatComposerHandleDropData extends BoardUnit<ChatComposer> {
    *  keeping the highest tier for a machine it no longer targets. */
   resolved = $derived<ThreadSettings>(
     withOvenPermissionFallback(
-      this.root.props.hidePermissionSelector && this.baseSettings.fileSystemMode !== true
+      !isRealProjectId(this.root.props.projectId) &&
+        isReadOnlyLevel(this.baseSettings.permissionLevel)
         ? { ...this.baseSettings, permissionLevel: 'auto_review' as const }
-        : this.baseSettings
+        : this.root.props.hidePermissionSelector && this.baseSettings.fileSystemMode !== true
+          ? { ...this.baseSettings, permissionLevel: 'auto_review' as const }
+          : this.baseSettings
     )
   )
 
@@ -209,6 +214,7 @@ export class ChatComposerHandleDropData extends BoardUnit<ChatComposer> {
 
   selectPermission(level: PermissionLevel): void {
     this.permissionMenuOpen = false
+    if (isReadOnlyLevel(level) && !isRealProjectId(this.root.props.projectId)) return
     this.applySettings(withPermissionLevel(this.resolved, level))
   }
 
@@ -503,6 +509,7 @@ export class ChatComposerHandleDropData extends BoardUnit<ChatComposer> {
     getShowChatModes: () => this.root.props.showChatModes,
     getFileSystemMode: () => this.resolved.fileSystemMode,
     getRemoteOven: () => this.externalOven,
+    getProjectThread: () => isRealProjectId(this.root.props.projectId),
     getSupportsThinking: () => this.supportsThinking,
     getAccountPickerVisible: () => this.accountPickerVisible,
     getScopePickerVisible: () => this.root.captureComposerRoot.scopePickerAvailable,
@@ -554,7 +561,11 @@ export class ChatComposerHandleDropData extends BoardUnit<ChatComposer> {
   applyProfile(profile: ModelProfile): void {
     this.closeAllMenus()
     this.root.props.onModelUsed?.(modelKey(profile.harnessId, profile.providerId, profile.modelId))
-    const applied = applyModelProfile(this.resolved, profile, this.resolvedProviders)
+    const profileApplied = applyModelProfile(this.resolved, profile, this.resolvedProviders)
+    const applied =
+      !isRealProjectId(this.root.props.projectId) && isReadOnlyLevel(profileApplied.permissionLevel)
+        ? { ...profileApplied, permissionLevel: 'auto_review' as const }
+        : profileApplied
     this.applySettings(
       this.root.props.hidePermissionSelector && this.resolved.fileSystemMode !== true
         ? { ...applied, permissionLevel: 'auto_review' }

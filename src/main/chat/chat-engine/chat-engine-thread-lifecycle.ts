@@ -126,7 +126,9 @@ export class ChatEngineThreadLifecycle {
         : null
     const directory =
       specDirectory ?? (await this.threadWorkDirectory(projectPath, threadId, row?.title ?? ''))
-    if (!directory) return { plan: null, progress: null, planPath: null, progressPath: null }
+    if (!directory) {
+      return { threadId, plan: null, progress: null, planPath: null, progressPath: null }
+    }
     const plan = await this.host.units['media-artifacts'].readPlanArtifact(
       join(directory, 'plan.md')
     )
@@ -134,6 +136,7 @@ export class ChatEngineThreadLifecycle {
       join(directory, 'progress.md')
     )
     return {
+      threadId,
       plan: plan?.text ?? null,
       progress: progress?.text ?? null,
       planPath: plan?.path ?? null,
@@ -241,8 +244,13 @@ export class ChatEngineThreadLifecycle {
       const info = this.host.sessionRegistry.get(sessionId)
       if (!info || info.ephemeral) return
       if (this.host.units['turns-sessions'].sessionAwaitsUserInput(sessionId)) return
+      const assignmentDrafting = this.host.state.activeAssignmentDraftRuns.has(
+        `${info.projectId}:${info.threadId}`
+      )
       const expectedStatus: Extract<ThreadStatus, 'planning' | 'executing'> =
-        this.host.state.planningSessions.has(sessionId) ? 'planning' : 'executing'
+        assignmentDrafting || this.host.state.planningSessions.has(sessionId)
+          ? 'planning'
+          : 'executing'
       const thread = await this.host.threadManager.getThread(info.projectId, info.threadId)
       // Guard: only block a spurious working signal that arrives before the
       // known reset window. When retryAt is undefined or no scheduler record

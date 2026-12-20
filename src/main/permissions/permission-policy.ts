@@ -2,8 +2,9 @@ import { basename, isAbsolute, relative, resolve, sep } from 'path'
 import { toPosixPath } from '../../lib/paths'
 import { tmpdir } from 'os'
 import { CIO_SCRATCH_DIRECTORY } from '../../lib/cio-cleanup'
-import { isOvenMode, type PermissionPolicyMode } from '../../lib/permission-level'
+import { isOvenMode, isReadOnlyLevel, type PermissionPolicyMode } from '../../lib/permission-level'
 import { deletionTargets } from './agent-created-files'
+import { readOnlyPolicyRefusal } from './audit-readonly-policy'
 
 export type PermissionRisk = 'low' | 'medium' | 'high' | 'critical'
 /** The modes a policy evaluates with. Oven Mode is the highest: it behaves like
@@ -92,6 +93,10 @@ export interface PermissionPolicyOptions {
    *  business and never needs an approval. Targets that leave the roots keep
    *  asking. */
   workspaceRoots?: readonly string[]
+  /** Extra directories writable in `read_only` mode, alongside `.cio/tmp` and
+   *  `.cio/work` under the project root. Chat and assistant workspaces pass
+   *  their own root here because that workspace is their whole work directory. */
+  readOnlyWriteRoots?: readonly string[]
   now?: () => number
 }
 
@@ -368,6 +373,8 @@ export class PermissionPolicy {
   private readonly restrictToAllowed: boolean
   private readonly sensitiveFileProtectionEnabled: boolean
   private readonly ovenMode: boolean
+  private readonly readOnlyMode: boolean
+  private readonly readOnlyWriteRoots: readonly string[]
   private readonly now: () => number
 
   constructor(private readonly options: PermissionPolicyOptions) {
@@ -378,6 +385,14 @@ export class PermissionPolicy {
     // them here keeps the guarantee even if a caller passes them anyway, and
     // `evaluate` never reaches a rule that could ask.
     this.ovenMode = isOvenMode(options.mode)
+    this.readOnlyMode = isReadOnlyLevel(options.mode)
+    this.readOnlyWriteRoots = [
+      ...new Set([
+        resolve(this.projectRoot, CIO_SCRATCH_DIRECTORY, 'tmp'),
+        resolve(this.projectRoot, CIO_SCRATCH_DIRECTORY, 'work'),
+        ...(options.readOnlyWriteRoots ?? []).map((root) => resolve(root))
+      ])
+    ]
     this.protectedPathPatterns = this.ovenMode
       ? []
       : [...DEFAULT_PROTECTED_PATTERNS, ...(options.protectedPathPatterns ?? [])]
@@ -462,6 +477,33 @@ export class PermissionPolicy {
 
     if (!permission) {
       return this.createDecision('ask', false, 'A permission name is required.', 'low', scope)
+    }
+
+    if (this.readOnlyMode) {
+      const refusal = readOnlyPolicyRefusal({
+        permission,
+        paths: rawPaths,
+        commands: request.commands ?? [],
+        projectPath: this.projectRoot,
+        allowedWriteRoots: this.readOnlyWriteRoots,
+        subject: 'This session',
+        allowedWriteDescription: 'the tmp and work directories (.cio/tmp and .cio/work)',
+        activity: 'in read-only mode',
+        guidance:
+          'Keep the project unchanged; discuss the plan or work only in the tmp and work directories.',
+        noPathsClause: 'only reads and writes inside the tmp and work directories are allowed',
+        ...(request.unclassifiedTool === undefined ? {} : { tool: request.unclassifiedTool })
+      })
+      if (refusal === null) {
+        return this.createDecision(
+          'read_only',
+          true,
+          'Read-only mode   the operation reads or writes only inside the allowed tmp and work directories.',
+          risk,
+          scope
+        )
+      }
+      return this.createDecision('read_only', false, refusal, risk, scope)
     }
 
     if (this.options.mode === 'auto_review') {

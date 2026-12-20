@@ -45,6 +45,7 @@
   import { tick } from 'svelte'
   import { perfMark, perfSpan } from '$lib/perf-trace'
   import { isRemoteOvenId } from '$shared/ovens'
+  import { isRealProjectId } from '$shared/types'
 
   let {
     thread: threadProp,
@@ -264,7 +265,8 @@
     if (!board.props.chatMode || board.loadOlderMessages.settings.fileSystemMode === true) {
       actions.push(
         ...permissionLevelActions(board.state.applicationActionSource, {
-          oven: isRemoteOvenId(board.loadOlderMessages.settings.ovenId)
+          oven: isRemoteOvenId(board.loadOlderMessages.settings.ovenId),
+          project: isRealProjectId(board.handleAgentEvent.thread.projectId)
         })
       )
     }

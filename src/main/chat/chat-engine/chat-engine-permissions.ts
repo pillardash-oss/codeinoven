@@ -34,7 +34,7 @@ import { chatSkillPaths } from './chat-engine-pure'
 import { agentCreationTargets } from '../../permissions/agent-created-files'
 import { posixDirname } from '../../../lib/paths'
 import type { AgentPart } from '../../../lib/types'
-import { isOvenMode, isUnrestrictedLevel } from '../../../lib/permission-level'
+import { isOvenMode, isReadOnlyLevel, isUnrestrictedLevel } from '../../../lib/permission-level'
 import { isRemoteOvenId } from '../../../lib/ovens'
 
 /**
@@ -610,6 +610,7 @@ export class ChatEnginePermissions {
     scratchPaths: string[]
     workspaceRoots: string[]
     restrictToAllowed: boolean
+    readOnlyWriteRoots: string[]
   }> {
     const isChat =
       info.projectId === INBOX_PROJECT_ID || info.projectId === GLOBAL_BROWSER_PROJECT_ID
@@ -682,6 +683,18 @@ export class ChatEnginePermissions {
       cached ?? (await this.host.units['runtime-workflows'].collectChatAttachmentPaths(info))
     if (cached === undefined)
       this.host.state.chatAttachmentAllowlists.set(info.threadId, attachmentPaths)
+    const readOnlyWriteRoots =
+      isChat || isAssistant
+        ? [remoteSessionPath(info.projectPath)]
+        : ovenHosted
+          ? [
+              posix.join(info.projectPath, PROJECT_DATA_DIRECTORY, 'tmp'),
+              posix.join(info.projectPath, PROJECT_DATA_DIRECTORY, 'work')
+            ]
+          : [
+              resolve(info.projectPath, PROJECT_DATA_DIRECTORY, 'tmp'),
+              resolve(info.projectPath, PROJECT_DATA_DIRECTORY, 'work')
+            ]
     if (!isChat) {
       const skillPaths = this.host.units['temporary-chats'].temporaryChatForSession(info.sessionId)
         ? chatSkillPaths(info.driverId)
@@ -690,7 +703,8 @@ export class ChatEnginePermissions {
         allowedPaths: [...attachmentPaths, ...skillPaths],
         scratchPaths,
         workspaceRoots,
-        restrictToAllowed: false
+        restrictToAllowed: false,
+        readOnlyWriteRoots
       }
     }
 
@@ -702,7 +716,8 @@ export class ChatEnginePermissions {
       // System off it is restricted to the attached files, so the workspace
       // earns no exemption from the sensitive-file list either.
       workspaceRoots: fileSystemMode ? [remoteSessionPath(info.projectPath)] : [],
-      restrictToAllowed: !fileSystemMode
+      restrictToAllowed: !fileSystemMode,
+      readOnlyWriteRoots
     }
   }
 
@@ -908,20 +923,24 @@ export class ChatEnginePermissions {
     const sensitiveFileProtectionEnabled =
       request.permission !== 'bundled-pi-sensitive-files' ||
       (await this.host.storage.getConfig()).bundledPiSensitiveFileProtectionEnabled !== false
-    const { allowedPaths, scratchPaths, workspaceRoots, restrictToAllowed } =
+    const { allowedPaths, scratchPaths, workspaceRoots, restrictToAllowed, readOnlyWriteRoots } =
       await this.chatPermissionScope(info)
     const agentCreatedPaths = [...(this.host.state.agentCreatedFiles.get(info.sessionId) ?? [])]
     let policy = new PermissionPolicy({
       projectRoot: info.projectPath,
       // Oven Mode is the one level that outranks the file-access restriction:
       // the whole point of it is that the machine is someone else's and the task
-      // needs everything on it, so the chat clamp must not demote it.
-      mode: !isOvenMode(level) && restrictToAllowed ? 'auto_review' : level,
+      // needs everything on it, so the chat clamp must not demote it. Read-only
+      // is equally never demoted upward: it is the floor, not a chat file-access
+      // unlock.
+      mode:
+        !isOvenMode(level) && !isReadOnlyLevel(level) && restrictToAllowed ? 'auto_review' : level,
       sensitiveFileProtectionEnabled,
       ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
       ...(scratchPaths.length > 0 ? { scratchPaths } : {}),
       ...(agentCreatedPaths.length > 0 ? { agentCreatedPaths } : {}),
       ...(workspaceRoots.length > 0 ? { workspaceRoots } : {}),
+      ...(readOnlyWriteRoots.length > 0 ? { readOnlyWriteRoots } : {}),
       // A request the app raised itself is not a harness surface the policy has
       // to guess about, and its paths are the whole question: leaving the
       // attachment restriction on would card every upload in a chat whose
@@ -935,6 +954,7 @@ export class ChatEnginePermissions {
         ? { unclassifiedTool: unclassifiedTool.trim() }
         : {})
     })
+    const readOnlyRefusal = isReadOnlyLevel(level) && !policy.approved ? policy.reason : null
     const thread = await this.host.threadManager.getThread(info.projectId, info.threadId)
     // An Auditor is strictly read-only: it inspects and reports to the Sr.
     // Engineer, and may write only its own audit report/checkpoint directory.
@@ -1063,6 +1083,13 @@ export class ChatEnginePermissions {
 
     if (auditorRefusal !== null) {
       await this.replyPermissionRaw(pending, 'reject', 'policy:auditor-readonly', auditorRefusal)
+      return
+    }
+    // Read-only mode never raises a card for a project write: approving one
+    // would break the guarantee the level exists to give, so it is refused
+    // immediately with the policy's reason.
+    if (readOnlyRefusal !== null) {
+      await this.replyPermissionRaw(pending, 'reject', 'policy:read-only', readOnlyRefusal)
       return
     }
 
