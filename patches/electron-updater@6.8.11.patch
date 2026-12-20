@@ -1,0 +1,24 @@
+diff --git a/out/AppImageUpdater.js b/out/AppImageUpdater.js
+--- a/out/AppImageUpdater.js
++++ b/out/AppImageUpdater.js
+@@ -79,5 +79,3 @@
+         }
+-        // https://stackoverflow.com/a/1712051/1910191
+-        (0, fs_1.unlinkSync)(appImageFile);
+         let destination;
+         const existingBaseName = path.basename(appImageFile);
+@@ -98,4 +96,13 @@
+-        (0, child_process_1.execFileSync)("mv", ["-f", installerPath, destination]);
++        (0, child_process_1.execFileSync)("mv", ["-fT", installerPath, destination]);
+         if (destination !== appImageFile) {
++            // The running image may already be gone. Cleanup must not invalidate
++            // a successful move: the cached installer has already been consumed.
++            try {
++                (0, fs_1.unlinkSync)(appImageFile);
++            }
++            catch (error) {
++                if (error.code !== "ENOENT")
++                    this._logger.warn(`Cannot remove previous AppImage: ${error.message}`);
++            }
+             this.emit("appimage-filename-updated", destination);
+         }
