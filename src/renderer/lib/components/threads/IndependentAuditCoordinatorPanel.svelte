@@ -1,6 +1,7 @@
 <script lang="ts">
   import CioArrowLeft from '@pdslng/cio-icon/CioArrowLeft.svelte'
   import CioArrowUpRight from '@pdslng/cio-icon/CioArrowUpRight.svelte'
+  import CioFilePen from '@pdslng/cio-icon/CioFilePen.svelte'
   import CioFind from '@pdslng/cio-icon/CioFind.svelte'
   import CioShieldCheck from '@pdslng/cio-icon/CioShieldCheck.svelte'
   import CioStop from '@pdslng/cio-icon/CioStop.svelte'
@@ -9,6 +10,7 @@
   import ModelPicker from '../shared/ModelPicker.svelte'
   import ThreadRow from './ThreadRow.svelte'
   import CoordinatorRunTimer from './CoordinatorRunTimer.svelte'
+  import { DEFAULT_INDEPENDENT_AUDIT_PROMPT } from '$shared/audit/independent-audit-prompt'
   import type { IndependentAuditCoordinatorPanelProps, ThinkingLevel } from '$shared/types'
 
   let {
@@ -25,6 +27,7 @@
     onOpenAudit,
     onStopAudit,
     onViewReport,
+    onPromptChange,
     onNewAudit,
     onDeleteThread,
     onOpenThread,
@@ -108,10 +111,33 @@
     }
   })
 
-  let newAuditOpen = $state(false)
+  let promptDialogMode = $state<'edit' | 'new' | null>(null)
+  let promptDraft = $state('')
   /** A stop is in flight: the abort has not settled yet, so a second press
    *  must not fire another one. */
   let stopping = $state(false)
+
+  let savedPrompt = $derived(
+    auditorSettings.auditorPrompt?.trim() || DEFAULT_INDEPENDENT_AUDIT_PROMPT
+  )
+
+  function openPromptDialog(mode: 'edit' | 'new'): void {
+    promptDraft = savedPrompt
+    promptDialogMode = mode
+  }
+
+  function closePromptDialog(): void {
+    promptDialogMode = null
+  }
+
+  /** undefined means "use the default", so resetting the editor restores the
+   *  built-in instructions rather than sending an empty prompt. */
+  function normalizedPromptDraft(): string | undefined {
+    const trimmed = promptDraft.trim()
+    return trimmed === '' || trimmed === DEFAULT_INDEPENDENT_AUDIT_PROMPT.trim()
+      ? undefined
+      : trimmed
+  }
 
   async function stopAudit(): Promise<void> {
     if (stopping || !onStopAudit) return
@@ -128,11 +154,16 @@
    *  including one that failed. */
   let canStartFreshAudit = $derived(Boolean(auditThread) || reportAvailable)
 
-  /** Close the confirmation and let the run proceed in the background: the
-   *  audit itself takes minutes, so the dialog must not hold it open. */
-  function confirmNewAudit(): void {
-    newAuditOpen = false
-    void onNewAudit?.()
+  /** Save the edited prompt, and for a new audit close the dialog and let the
+   *  run proceed in the background: the audit itself takes minutes, so the
+   *  dialog must not hold it open. */
+  function confirmPromptDialog(): void {
+    const mode = promptDialogMode
+    if (!mode) return
+    const prompt = normalizedPromptDraft()
+    promptDialogMode = null
+    onPromptChange?.(prompt)
+    if (mode === 'new') void onNewAudit?.(prompt)
   }
 
   function chooseModel(
@@ -222,10 +253,21 @@
         title={running
           ? 'Stop the running audit before starting a new one.'
           : 'Delete this auditor thread and start a fresh audit session'}
-        onclick={() => (newAuditOpen = true)}
+        onclick={() => openPromptDialog('new')}
       >
         New audit
         <CioUndo size={13} />
+      </button>
+    {/if}
+    {#if !canStartFreshAudit && !running && onPromptChange}
+      <button
+        type="button"
+        class="mt-2 flex w-full items-center justify-center gap-2 border border-border bg-elevated px-3 py-2 text-xs font-semibold text-muted hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+        title="Edit the instructions sent to the auditor before the first audit"
+        onclick={() => openPromptDialog('edit')}
+      >
+        Edit auditor's prompt
+        <CioFilePen size={13} />
       </button>
     {/if}
   </header>
@@ -338,33 +380,64 @@
   {/if}
 </div>
 
-<Modal open={newAuditOpen} title="Start a new audit" onClose={() => (newAuditOpen = false)}>
-  <p class="text-sm leading-relaxed text-muted">
-    This deletes the current auditor thread, including its session and history, and starts a fresh
-    independent audit with a new auditor session. The audit report and its version history are kept,
-    so the new auditor still verifies rework against the previous report.
-  </p>
-  <p class="mt-3 text-xs leading-relaxed text-dimmed">
-    Use this when the auditor thread is stuck, keeps failing, or has drifted too far to trust.
-  </p>
+<Modal
+  open={promptDialogMode !== null}
+  title={promptDialogMode === 'new' ? 'Start a new audit' : "Edit auditor's prompt"}
+  size="lg"
+  onClose={closePromptDialog}
+>
+  <div class="space-y-4">
+    {#if promptDialogMode === 'new'}
+      <p class="text-sm leading-relaxed text-muted">
+        This deletes the current auditor thread, including its session and history, and starts a
+        fresh independent audit with a new auditor session. The audit report and its version history
+        are kept, so the new auditor still verifies rework against the previous report.
+      </p>
+      <p class="text-xs leading-relaxed text-dimmed">
+        Use this when the auditor thread is stuck, keeps failing, or has drifted too far to trust.
+      </p>
+    {/if}
+    <div>
+      <label
+        class="mb-2 block text-xs font-semibold text-foreground"
+        for="independent-auditor-prompt">Auditor prompt</label
+      >
+      <textarea
+        id="independent-auditor-prompt"
+        class="min-h-72 w-full resize-y border bg-surface p-3 font-mono text-xs leading-relaxed text-foreground outline-none focus:border-primary"
+        bind:value={promptDraft}
+        spellcheck="false"></textarea>
+      <p class="mt-2 text-[0.625rem] leading-relaxed text-dimmed">
+        The thread transcript is appended automatically, along with the rework context when a
+        previous report exists. Clear the editor to restore the default prompt.
+      </p>
+    </div>
+  </div>
 
   {#snippet footer()}
     <button
       type="button"
       class="px-3 py-2 text-sm text-muted transition-colors hover:bg-elevated"
-      title="Keep the current auditor thread"
-      onclick={() => (newAuditOpen = false)}
+      title={promptDialogMode === 'new'
+        ? 'Keep the current auditor thread'
+        : 'Discard the prompt changes'}
+      onclick={closePromptDialog}
     >
       Cancel
     </button>
     <button
       type="button"
       data-modal-primary
-      class="bg-danger px-4 py-2 text-sm font-medium text-on-danger transition-colors hover:bg-danger/90 disabled:pointer-events-none disabled:opacity-60"
-      title="Delete the auditor thread and start a fresh audit"
-      onclick={confirmNewAudit}
+      class="px-4 py-2 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-60 {promptDialogMode ===
+      'new'
+        ? 'bg-danger text-on-danger hover:bg-danger/90'
+        : 'bg-primary text-on-primary hover:bg-primary-hover'}"
+      title={promptDialogMode === 'new'
+        ? 'Delete the auditor thread and start a fresh audit with this prompt'
+        : 'Save this prompt for the auditor'}
+      onclick={confirmPromptDialog}
     >
-      Start new audit
+      {promptDialogMode === 'new' ? 'Proceed' : 'Save prompt'}
     </button>
   {/snippet}
 </Modal>

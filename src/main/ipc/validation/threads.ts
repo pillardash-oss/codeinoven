@@ -93,6 +93,7 @@ const THREAD_SETTINGS_FIELDS = new Set([
   'reportToCoordinator',
   'fileSystemMode',
   'loopAuditor',
+  'auditorPrompt',
   'imageDescriptor',
   'imageDescriptorFallback',
   'stoppedByUserAt',
@@ -269,6 +270,9 @@ export function validateThreadSettings(value: unknown): ThreadSettings {
       input.reportToCoordinator,
       'Worker report to the Sr. Engineer'
     )
+  }
+  if (input.auditorPrompt !== undefined) {
+    settings.auditorPrompt = validateBoundedString(input.auditorPrompt, 'Auditor prompt', 0, 20_000)
   }
   if (input.loopAuditor !== undefined) {
     const auditor = assertRecord(input.loopAuditor, 'Achievement auditor')

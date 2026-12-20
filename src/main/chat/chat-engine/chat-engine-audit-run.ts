@@ -18,6 +18,7 @@ import {
   INDEPENDENT_AUDIT_STOPPED_MESSAGE,
   auditStopAppliesToRun
 } from '../../../lib/audit/audit-stop-request'
+import { buildIndependentAuditPrompt } from '../../../lib/audit/independent-audit-prompt'
 import type { AssignmentAuditRepairManifest } from './chat-engine-types'
 import { rawErrorDetail, rawErrorMessage } from './chat-engine-errors'
 import {
@@ -144,21 +145,18 @@ export class ChatEngineAuditRun {
           join('versions', `${previousReport.id}-audit-v${previousReport.version}.md`)
         )
       : undefined
-    const basePrompt = [
-      'Independently audit the current work of this thread.',
-      'No specification exists: the transcript below contains the user\u2019s requests and the agent\u2019s final outputs. Treat it as the contract, and verify the delivered work against the repository with read-only tools before reporting.',
+    const basePrompt = buildIndependentAuditPrompt({
+      instructions: auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+      transcript,
       ...(previousReport && previousReportPath
-        ? [
-            '',
-            `This is a rework-verification pass. A previous audit report (v${previousReport.version}) exists at ${previousReportPath}; read it first. The transcript below also contains the rework instructions and the agent\u2019s latest response that acted on that report.`,
-            'Judge this run against the previous report: keep every previous finding that is still unresolved (same id, updated evidence), omit findings the rework resolved, report new findings the rework introduced, and state the resolution outcome of every previous finding in the executive summary. Re-run the applicable verification checks against the reworked files.'
-          ]
-        : []),
-      '',
-      'Thread transcript:',
-      '',
-      transcript
-    ].join('\n')
+        ? {
+            previousReport: {
+              version: previousReport.version,
+              path: previousReportPath
+            }
+          }
+        : {})
+    })
     const auditStartedAt = Date.now()
     const runId = `${auditStartedAt}-${randomBytes(4).toString('hex')}`
     let lastError: Error | null = null

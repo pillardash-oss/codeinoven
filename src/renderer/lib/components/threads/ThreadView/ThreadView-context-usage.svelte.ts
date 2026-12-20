@@ -18,6 +18,7 @@ import {
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
 import { modelKey } from '$lib/model-keys'
 import { INDEPENDENT_AUDIT_STOPPED_MESSAGE } from '$shared/audit/audit-stop-request'
+import { DEFAULT_INDEPENDENT_AUDIT_PROMPT } from '$shared/audit/independent-audit-prompt'
 import { ASSISTANT_SPACE_ID, GLOBAL_BROWSER_PROJECT_ID } from '$shared/types'
 import type {
   ComposerProject,
@@ -547,8 +548,11 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
           onOpenAudit: () => void this.generateIndependentAudit(this.auditSettings),
           onStopAudit: () => this.stopIndependentAudit(),
           onViewReport: this.openAuditStudio,
-          onNewAudit: () =>
-            this.root.buildSpecActionPrompt.startFreshIndependentAudit(this.auditSettings),
+          onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
+          onNewAudit: (prompt) => {
+            const next = this.auditSettingsWithPrompt(prompt)
+            return this.root.buildSpecActionPrompt.startFreshIndependentAudit(next)
+          },
           onDeleteThread: this.root.unmirroredTraceStartTime.deleteAuditorThread,
           onOpenThread: (auditor) => workspaceState.openThread(auditor, this.project),
           onModelChange: this.changeAuditModel,
@@ -815,6 +819,40 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
       this.root.buildSpecActionPrompt.auditError =
         error instanceof Error ? error.message : 'The audit could not be stopped.'
     }
+  }
+
+  /** The audit settings with the edited prompt applied, or the default when
+   *  the user cleared the editor. */
+  auditSettingsWithPrompt(prompt: string | undefined): ThreadSettings {
+    const next: ThreadSettings = { ...this.auditSettings }
+    const trimmed = prompt?.trim()
+    if (!trimmed || trimmed === DEFAULT_INDEPENDENT_AUDIT_PROMPT.trim()) delete next.auditorPrompt
+    else next.auditorPrompt = trimmed
+    return next
+  }
+
+  changeAuditPrompt(prompt: string | undefined): void {
+    const next = this.auditSettingsWithPrompt(prompt)
+    this.auditSettings = next
+    const current: ThreadSettings = { ...this.root.loadOlderMessages.settings }
+    if (next.auditorPrompt) current.auditorPrompt = next.auditorPrompt
+    else delete current.auditorPrompt
+    this.updateSettings(current)
+    // The panel can be open on the auditor's own thread; the prompt belongs to
+    // the coordinator that owns the audits, so persist it there as well.
+    const projectId = this.root.handleAgentEvent.thread.projectId
+    const currentThreadId = this.root.handleAgentEvent.thread.id
+    const workflowThreadId = this.root.submitSpecDecision.auditWorkflowThreadId()
+    if (workflowThreadId === currentThreadId) return
+    void invoke('thread:get', projectId, workflowThreadId)
+      .then((coordinator) => {
+        if (!coordinator?.settings) return undefined
+        const updated: ThreadSettings = { ...coordinator.settings }
+        if (next.auditorPrompt) updated.auditorPrompt = next.auditorPrompt
+        else delete updated.auditorPrompt
+        return invoke('thread:updateSettings', projectId, workflowThreadId, updated)
+      })
+      .catch(() => undefined)
   }
 
   changeAuditModel(selected: ThreadSettings): void {

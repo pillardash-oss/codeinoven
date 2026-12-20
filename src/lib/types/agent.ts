@@ -98,6 +98,12 @@ export interface ThreadSettings {
   fileSystemMode?: boolean
   /** Independent model selected for Achievement audits. */
   loopAuditor?: AgentModelSelection
+  /**
+   * Custom instructions for the independent (spec-less) auditor. Absent or
+   * blank keeps the default auditor prompt; the thread transcript and rework
+   * context are always appended by the platform.
+   */
+  auditorPrompt?: string
   /** Vision model used to describe images for this thread's text-only model. */
   imageDescriptor?: AgentModelSelection
   /** Fallback vision model tried automatically when the primary image descriptor fails. */

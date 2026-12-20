@@ -82,8 +82,10 @@ export interface IndependentAuditCoordinatorPanelProps {
   /** Stop the independent audit that is running; no report is saved. */
   onStopAudit?: () => void | Promise<void>
   onViewReport?: () => void
-  /** Delete the current auditor thread and start a fresh audit session. */
-  onNewAudit?: () => void | Promise<void>
+  /** Save the auditor's edited prompt without starting an audit. */
+  onPromptChange?: (prompt: string | undefined) => void
+  /** Delete the current auditor thread and start a fresh audit session, optionally with an edited prompt. */
+  onNewAudit?: (prompt?: string) => void | Promise<void>
   /** Remove the auditor thread from its row menu, without starting an audit. */
   onDeleteThread?: (thread: Thread) => Promise<void>
   onOpenThread: (thread: Thread) => void
