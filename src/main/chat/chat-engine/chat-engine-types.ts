@@ -1,5 +1,5 @@
 import type { IsolatedSessionHandle } from '../../drivers/isolated-session'
-import type { ProjectFingerprint } from '../../git/change-tracking-service'
+import type { CheckpointFile, ProjectFingerprint } from '../../git/change-tracking-service'
 import type { PermissionDecisionResult } from '../../permissions/permission-policy'
 import type { HarnessDriver, StructuredOutputRequest } from '../../drivers/driver.interface'
 import type { AuxiliaryModelCandidate } from '../../drivers/driver.interface'
@@ -148,6 +148,15 @@ export interface SessionInfo {
   unboundedWindowStart?: Promise<ProjectFingerprint | null>
   /** Window-close scans that must settle before the turn checkpoint is completed. */
   pendingWindowScans?: Set<Promise<void>>
+  /** Per-tool pre-call content states captured for the turn journal. */
+  toolJournalPreStates?: Map<
+    string,
+    Promise<{ paths: string[]; before: Map<string, CheckpointFile | null> }>
+  >
+  /** In-flight journal writes that must settle before the turn completes. */
+  pendingJournalWrites?: Set<Promise<void>>
+  /** Tool calls already reported to the turn journal this turn. */
+  recordedToolJournalCalls?: Set<string>
   ephemeral?: boolean
 }
 

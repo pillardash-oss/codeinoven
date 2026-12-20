@@ -1080,8 +1080,10 @@ export class ChatEngineTurns {
           if (latePaths.length > 0 || unboundedLate) {
             const owner = session
             void this.reopenSettledTurnForLateClaim(owner, latePaths, unboundedLate).then(() => {
-              if (owner.activeTurnId)
+              if (owner.activeTurnId) {
                 this.host.units['utilities-tools'].recordToolChangeSources(owner, part)
+                this.host.units['utilities-tools'].trackToolCallJournal(owner, part)
+              }
             })
           }
         }
@@ -1090,6 +1092,7 @@ export class ChatEngineTurns {
           // evidence must not depend on recognizing its name or command syntax.
           session.unboundedToolObserved = true
           this.host.units['utilities-tools'].trackUnboundedToolWindow(session, part)
+          this.host.units['utilities-tools'].trackToolCallJournal(session, part)
           const precisePaths = this.host.units['utilities-tools'].recordToolChangeSources(
             session,
             part

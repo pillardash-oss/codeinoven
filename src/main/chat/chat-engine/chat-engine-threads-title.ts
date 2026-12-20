@@ -31,6 +31,7 @@ import type { AuxiliaryRoute } from './chat-engine-types'
 import { rawErrorMessage } from './chat-engine-errors'
 import { titleAttemptsFromDriver } from './chat-engine-message-text'
 import { TRANSFER_SETTLE_POLL_MS, TRANSFER_SETTLE_TIMEOUT_MS } from './chat-engine-constants'
+import { aggregateTurnJournalEntries } from '../../storage/checkpoint/turn-journal'
 import type { ChatEngine } from '../chat-engine'
 
 /** ChatEngine threads-title: one concern, moved verbatim from the composition root. */
@@ -980,6 +981,38 @@ export class ChatEngineThreadsTitle {
   ): Promise<TurnCheckpointSummary | null> {
     projectId = validateEntityId(projectId, 'Project ID')
     threadId = validateEntityId(threadId, 'Thread ID')
+    const checkpoint = await this.host.checkpointManager.getActive(projectId, threadId)
+    if (!checkpoint) return null
+    if (checkpoint.journalDriven) {
+      const entries = await this.host.checkpointManager.readTurnJournal(
+        projectId,
+        threadId,
+        checkpoint.id
+      )
+      const changes: TurnCheckpointChangeSummary[] = aggregateTurnJournalEntries(entries).map(
+        (change) => ({
+          path: change.path,
+          kind: change.kind,
+          binary: change.before?.binary ?? change.after?.binary ?? false,
+          ...(change.sources.length > 0 ? { sources: change.sources } : {}),
+          ...(change.before
+            ? { beforeHash: change.before.hash, beforeSize: change.before.size }
+            : {}),
+          ...(change.after ? { afterHash: change.after.hash, afterSize: change.after.size } : {})
+        })
+      )
+      if (changes.length === 0) return null
+      return {
+        id: checkpoint.id,
+        projectId,
+        threadId,
+        ...(checkpoint.sourceMessageId ? { sourceMessageId: checkpoint.sourceMessageId } : {}),
+        label: checkpoint.label,
+        status: 'active',
+        changes,
+        createdAt: checkpoint.createdAt
+      }
+    }
     const session = [...this.host.sessionRegistry.values()].find(
       (candidate) =>
         candidate.projectId === projectId &&
@@ -988,8 +1021,6 @@ export class ChatEngineThreadsTitle {
         (candidate.changedPaths?.size ?? 0) > 0
     )
     if (!session?.activeTurnId) return null
-    const checkpoint = await this.host.checkpointManager.getActive(projectId, threadId)
-    if (!checkpoint) return null
     const userTouched = session.userTouchedPaths
 
     // Scanner: validate that each claimed path actually changed from the turn's
