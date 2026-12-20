@@ -358,7 +358,11 @@ async function readTokenFile(path: string): Promise<AntigravityTokenStore | null
   try {
     return JSON.parse(await readFile(path, 'utf8')) as AntigravityTokenStore
   } catch (error) {
-    Logger.dev('Antigravity token file unavailable:', error)
+    // The CLI writes no token file when its keyring write succeeds, so a missing
+    // file is the normal path to the keychain fallback, not an error to report.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      Logger.dev('Antigravity token file unreadable:', error)
+    }
     return null
   }
 }
