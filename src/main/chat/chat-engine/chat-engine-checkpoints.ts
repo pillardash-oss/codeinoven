@@ -248,6 +248,72 @@ export class ChatEngineCheckpoints {
     })
   }
 
+  /** A harness-reported mid-turn threshold: close this session at the next
+   *  idle and continue the turn on a successor with a checkpoint handoff. */
+  requestMidTurnCheckpoint(
+    sessionId: string,
+    input: { reason: string; tokensBefore?: number }
+  ): void {
+    if (this.host.state.pendingTurnCheckpoints.has(sessionId)) return
+    const info = this.host.sessionRegistry.get(sessionId)
+    if (!info || info.ephemeral || this.host.state.childSessionOwners.has(sessionId)) return
+    if (
+      this.host.state.userAbortedSessions.has(sessionId) ||
+      this.host.state.stoppedAssignmentSessions.has(sessionId)
+    ) {
+      return
+    }
+    if (!info.activeTurnId) return
+    this.host.state.pendingTurnCheckpoints.set(sessionId, {
+      reason: input.reason,
+      resume: true,
+      ...(input.tokensBefore === undefined ? {} : { tokensBefore: input.tokensBefore }),
+      requestedAt: Date.now()
+    })
+    const driver = this.host.units['turns-dispatch'].driverForRuntime(info.driverId, info.accountId)
+    if (!driver) {
+      this.host.state.pendingTurnCheckpoints.delete(sessionId)
+      return
+    }
+    void driver.abort(info.projectPath, sessionId).catch((error: unknown) => {
+      Logger.error('Mid-turn checkpoint abort failed:', {
+        projectId: info.projectId,
+        threadId: info.threadId,
+        sessionId,
+        error: rawErrorMessage(error)
+      })
+      this.host.state.pendingTurnCheckpoints.delete(sessionId)
+    })
+  }
+
+  /** Check a live session's reported context usage against the checkpoint line. */
+  noteContextUsage(sessionId: string, contextUsed: number | undefined): void {
+    if (contextUsed === undefined || contextUsed <= 0) return
+    if (this.host.state.pendingTurnCheckpoints.has(sessionId)) return
+    const info = this.host.sessionRegistry.get(sessionId)
+    if (!info || info.ephemeral || this.host.state.childSessionOwners.has(sessionId)) return
+    if (!info.activeTurnId) return
+    if (
+      this.host.state.userAbortedSessions.has(sessionId) ||
+      this.host.state.stoppedAssignmentSessions.has(sessionId)
+    ) {
+      return
+    }
+    const selection = this.host.state.sessionModelIds.get(sessionId)
+    if (!selection) return
+    const usableInput = this.host.units['runtime-agents'].selectedModelInputBudget(
+      selection.providerId,
+      selection.modelId,
+      info.projectId
+    )
+    const line = compactionLineTokens(usableInput)
+    if (line <= 0 || contextUsed < line) return
+    this.requestMidTurnCheckpoint(sessionId, {
+      reason: `Context reached the checkpoint line (${Math.round(contextUsed / 1000)}k tokens)`,
+      tokensBefore: contextUsed
+    })
+  }
+
   /** The thread's newest checkpoints, for the brief and the renderer's list. */
   async list(threadId: string, limit?: number): Promise<ThreadCheckpoint[]> {
     return this.host.checkpoints.listViaWorker(threadId, limit)

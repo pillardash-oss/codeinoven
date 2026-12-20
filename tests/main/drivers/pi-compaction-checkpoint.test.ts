@@ -85,7 +85,13 @@ async function loadExtension(): Promise<{
   await writeFile(join(root, 'flag.json'), JSON.stringify({ armed: false }))
   await writeFile(
     join(root, 'compaction-context.json'),
-    JSON.stringify({ plan: null, progress: null, planPath: null, progressPath: null })
+    JSON.stringify({
+      threadId: 'thread-test',
+      plan: null,
+      progress: null,
+      planPath: null,
+      progressPath: null
+    })
   )
   const sdk = join(process.cwd(), 'node_modules/@earendil-works/pi-coding-agent/dist/core')
   const sdkFileFor = (binding: string): string => {
@@ -222,7 +228,7 @@ function compactionEvent(branchEntries: TestEntry[]): Record<string, unknown> {
 }
 
 describe('pi compaction checkpoints', () => {
-  it('retries a failed summary and keeps a prose-wrapped overlong reply as a page checkpoint', async () => {
+  it('keeps a deterministic checkpoint without calling a summary model', async () => {
     const { compact } = await loadExtension()
     const branch: TestEntry[] = [
       user('older-user', 'Build the referral system with admin search', 1),
@@ -232,45 +238,29 @@ describe('pi compaction checkpoints', () => {
       toolResult('current-result', 'ok', 5)
     ]
     const calls: CompleteCall[] = []
-    let attempt = 0
-    const expectedSummary =
-      '# Current objective\n' + 'Preserve the account page requirement. '.repeat(400)
     const ctx = makeContext(async (model, context, options) => {
       calls.push({ model, context, options })
-      attempt += 1
-      if (attempt === 1) {
-        return {
-          stopReason: 'error',
-          content: [{ type: 'text', text: 'temporary provider failure' }],
-          usage: usage()
-        }
-      }
-      // The model wrapped its answer in prose and omitted the optional related flag.
       return {
         stopReason: 'stop',
-        content: [
-          {
-            type: 'text',
-            text:
-              'Here is the checkpoint:\n\x60\x60\x60json\n' +
-              JSON.stringify({ summary: expectedSummary }) +
-              '\n\x60\x60\x60'
-          }
-        ],
+        content: [{ type: 'text', text: 'should never be called' }],
         usage: usage()
       }
     })
     const result = await compact(compactionEvent(branch), ctx)
 
-    expect(result?.compaction?.details.kind).toBe('cio-page-checkpoint')
-    expect(calls).toHaveLength(2)
-    expect(result?.compaction?.summary).toContain('# Current objective')
-    expect(result?.compaction?.summary.length ?? Number.POSITIVE_INFINITY).toBeLessThan(12_000)
+    expect(result?.compaction?.details.kind).toBe('cio-checkpoint')
+    expect(calls).toHaveLength(0)
+    const summary = result?.compaction?.summary ?? ''
+    expect(summary).toContain('# Continuation checkpoint')
+    expect(summary).toContain('Thread id: thread-test')
+    expect(summary).toContain('Put the referral code above AI credits')
+    expect(summary).toContain('## How to continue')
+    expect(summary).not.toContain('should never be called')
     expect(result?.compaction?.firstKeptEntryId).toBe('current-user')
     expect(ctx.notify).not.toHaveBeenCalled()
   })
 
-  it('rebuilds with the whole current page, earlier requests, task list, touched files, and partial summary', async () => {
+  it('rebuilds requests, steering, task list, touched files, and database pointer deterministically', async () => {
     const { compact } = await loadExtension()
     const branch: TestEntry[] = [
       user('first-request', 'Build the referral system with admin search', 1),
@@ -290,26 +280,12 @@ describe('pi compaction checkpoints', () => {
       assistantText('page-one-done', 'Finished the backend.', 5, 'stop'),
       user('current-request', 'Put the referral code above AI credits', 6),
       assistantToolCall('edit-account', 'edit', { path: '/repo/src/AccountPage.svelte' }, 7),
-      toolResult('edit-result', 'Successfully replaced 1 block', 8)
+      user('steer-request', 'Also keep the referral badge visible', 8),
+      toolResult('edit-result', 'Successfully replaced 1 block', 9)
     ]
     let calls = 0
     const ctx = makeContext(async () => {
       calls += 1
-      if (calls === 1) {
-        return {
-          stopReason: 'stop',
-          content: [
-            {
-              type: 'text',
-              text:
-                '\x60\x60\x60json\n' +
-                JSON.stringify({ summary: 'Partial summary: earlier work noted.', related: true }) +
-                '\n\x60\x60\x60'
-            }
-          ],
-          usage: usage()
-        }
-      }
       return {
         stopReason: 'error',
         content: [{ type: 'text', text: 'provider failed' }],
@@ -319,23 +295,21 @@ describe('pi compaction checkpoints', () => {
     const result = await compact(compactionEvent(branch), ctx)
     const summary = result?.compaction?.summary ?? ''
 
-    expect(calls).toBe(3)
-    expect(result?.compaction?.details.kind).toBe('cio-emergency-checkpoint')
-    // The entire current task page is retained verbatim, not just a tiny tail.
+    expect(calls).toBe(0)
+    expect(result?.compaction?.details.kind).toBe('cio-checkpoint')
     expect(result?.compaction?.firstKeptEntryId).toBe('current-request')
     expect(summary).toContain('## Earlier requests (oldest first)')
     expect(summary).toContain('Build the referral system with admin search')
+    expect(summary).toContain('## Steering during this turn')
+    expect(summary).toContain('Also keep the referral badge visible')
     expect(summary).toContain('## Task list')
     expect(summary).toContain('- (in progress) Registration flow')
     expect(summary).toContain('## Files already created or changed')
     expect(summary).toContain('/repo/src/referral.ts')
     expect(summary).toContain('/repo/src/AccountPage.svelte')
-    expect(summary).toContain('Partial summary: earlier work noted.')
+    expect(summary).toContain('Thread id: thread-test')
     expect(summary).toContain('## Current request')
     expect(summary).toContain('Put the referral code above AI credits')
-    expect(ctx.notify).toHaveBeenCalledWith(
-      expect.stringContaining('Page summary request failed (error)'),
-      'warning'
-    )
+    expect(ctx.notify).not.toHaveBeenCalled()
   })
 })

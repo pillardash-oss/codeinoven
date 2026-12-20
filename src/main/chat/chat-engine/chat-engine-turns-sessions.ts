@@ -12,17 +12,14 @@ import type {
   AgentSessionStatus,
   AssignmentTaskReport,
   HarnessSessionMoveResult,
-  Thread,
-  ThreadSettings
+  Thread
 } from '../../../lib/types'
 import { threadTracksReadStatus, workerReportsToCoordinator } from '../../../lib/types'
-import { decideModelSwitchCompaction } from '../../../lib/model-switch-compaction'
 import { handoffTailTokenBudget } from '../../../lib/prompt-budget'
 import { selectHistoryTail } from './chat-engine-message-text'
 import { groupConversationTranscript } from './chat-engine-group-transcript'
 import { classifyProviderIssue, isUsageResetWaitIssue } from '../../../lib/provider-issue'
 import type { PendingQuestionInfo, SessionCompletionWaiter, SessionInfo } from './chat-engine-types'
-import { rawErrorMessage } from './chat-engine-errors'
 import { broadcastToast, initialSpecWorkingStatus, probeSessionLiveness } from './chat-engine-pure'
 import { displayDeviceAttention } from '../../display/display-device-attention'
 import { ChatEngine } from '../chat-engine'
@@ -386,24 +383,12 @@ export class ChatEngineTurnsSessions {
           (driver.capabilities.nativeResume !== false && storedSessionMessages.length > 0))
     )
 
-    // A reused native session is replayed in full under whichever model the
-    // next turn selects. When that model changed and its context window is much
-    // smaller than the thread's last-known native usage, compact the native
-    // session before it resumes so the new model never hits Codex's "ran out of
-    // room in the model's context window" boundary.
+    // A reused native session is replayed under whichever model the next turn
+    // selects. When it has reached the checkpoint line (including under a newly
+    // selected model with a smaller window), close it and continue on a
+    // successor before dispatch. The app never asks the harness to summarize
+    // the transcript to fit.
     if (!switchedRuntime && storedSessionMessages.length > 0 && thread.settings) {
-      await this.maybeAutoCompactOnModelSwitch(
-        projectId,
-        threadId,
-        sessionId,
-        driver,
-        projectPath,
-        thread.settings
-      )
-      // The session may already be at its checkpoint line. Close it and continue
-      // on a successor before this turn is dispatched, instead of running the
-      // work inside a window that is already at its limit and letting the
-      // harness compact (or refuse) mid-turn.
       const checkpointed = await this.host.units['checkpoints'].checkpointBeforeTurn({
         projectId,
         threadId,
@@ -536,6 +521,7 @@ export class ChatEngineTurnsSessions {
     this.host.state.engineeringImplementationSessions.delete(sessionId)
     this.host.state.searchNudgeAttempts.delete(sessionId)
     this.host.state.capacityContinues.delete(sessionId)
+    this.host.state.pendingTurnCheckpoints.delete(sessionId)
     this.host.state.visualDeliverableNudges.delete(sessionId)
     this.host.state.artifactRenderedSessions.delete(sessionId)
     this.host.state.todoReconcileAttempts.delete(sessionId)
@@ -1023,12 +1009,9 @@ export class ChatEngineTurnsSessions {
   /**
    * Shrink this thread's context on request.
    *
-   * This is a **checkpoint**: the session is closed and the thread continues on
-   * a successor with the brief, so the conversation is never summarized away and
-   * every earlier window stays readable by thread id. A harness compaction is
-   * only taken when the checkpoint could not happen (no driver session, a
-   * harness that refuses a new one), because losing the request is worse than
-   * rewriting the transcript.
+   * This is a **checkpoint** and never a harness compaction: the session is
+   * closed and the thread continues on a successor with the deterministic
+   * checkpoint handoff, so no harness summarizes the conversation away.
    */
   async compactSession(projectId: string, threadId: string): Promise<void> {
     projectId = validateEntityId(projectId, 'Project ID')
@@ -1041,103 +1024,13 @@ export class ChatEngineTurnsSessions {
       throw new Error('Select a model before compacting this thread')
     }
     const checkpointed = await this.host.units['checkpoints'].checkpointNow(projectId, threadId)
-    if (checkpointed) {
-      broadcastToast(
-        'Checked in this thread: it continues in a fresh session, and the earlier history is still readable.',
-        'info'
-      )
-      return
+    if (!checkpointed) {
+      throw new Error('Could not checkpoint this thread onto a continuation session')
     }
-    const driverId = thread.settings.harnessId ?? DEFAULT_HARNESS
-    const account = await this.host.state.accountRegistry.resolveForProvider(
-      driverId,
-      thread.settings.providerId,
-      thread.sessionAccountId ?? thread.settings.accountId
+    broadcastToast(
+      'Checked in this thread: it continues in a fresh session, and the earlier history is still readable.',
+      'info'
     )
-    const { driver, projectPath } = await this.host.resolve(
-      projectId,
-      driverId,
-      threadId,
-      account.id
-    )
-    if (!driver.capabilities?.compaction || !driver.compactSession) {
-      throw new Error(`${driver.name} does not support manual compaction`)
-    }
-    this.host.state.activeCompactions.add(thread.sessionId)
-    try {
-      await driver.compactSession(projectPath, thread.sessionId, thread.settings)
-    } finally {
-      this.host.state.activeCompactions.delete(thread.sessionId)
-    }
-  }
-
-  /**
-   * Compact a reused native session before it resumes under a newly selected
-   * model whose context window is much smaller than the thread's last-known
-   * native usage. Best-effort maintenance: a failed compaction never blocks the
-   * turn   the harness trims its own history when the window is genuinely over.
-   */
-  async maybeAutoCompactOnModelSwitch(
-    projectId: string,
-    threadId: string,
-    sessionId: string,
-    driver: HarnessDriver,
-    projectPath: string,
-    settings: ThreadSettings
-  ): Promise<void> {
-    if (driver.capabilities?.compaction !== true || !driver.compactSession) return
-    if (this.host.state.activeCompactions.has(sessionId)) return
-    const state = this.host.sessionStatuses.get(sessionId)?.state
-    if (state === 'working' || state === 'waiting') return
-
-    const lastModel = await this.lastSessionModel(projectId, threadId, sessionId)
-    if (!lastModel) return
-    if (lastModel.providerId === settings.providerId && lastModel.modelId === settings.modelId) {
-      return
-    }
-
-    const contextWindow = this.host.units['transcripts'].modelContextWindow(
-      projectId,
-      settings.providerId,
-      settings.modelId
-    )
-    if (contextWindow === undefined) return
-    const contextUsed = await this.host.units['transcripts'].lastSessionContextUsed(
-      projectId,
-      threadId,
-      driver.id,
-      lastModel.providerId
-    )
-    if (contextUsed === undefined) return
-
-    if (!decideModelSwitchCompaction({ contextWindow, contextUsed }).shouldCompact) return
-
-    try {
-      this.host.state.activeCompactions.add(sessionId)
-      await driver.compactSession(projectPath, sessionId, settings)
-      broadcastToast(
-        `Auto-compacted the thread's context before switching to ${settings.modelId}.`,
-        'info'
-      )
-      Logger.dev('Auto-compacted native session on model switch', {
-        projectId,
-        threadId,
-        sessionId,
-        from: `${lastModel.providerId}/${lastModel.modelId}`,
-        to: `${settings.providerId}/${settings.modelId}`,
-        contextUsed,
-        contextWindow
-      })
-    } catch (error) {
-      Logger.error('Auto-compaction on model switch failed (resuming without it):', {
-        projectId,
-        threadId,
-        sessionId,
-        error: rawErrorMessage(error)
-      })
-    } finally {
-      this.host.state.activeCompactions.delete(sessionId)
-    }
   }
 
   /** Last provider/model a session ran under, from this run's dispatches or

@@ -567,6 +567,26 @@ export class ChatEngineTurns {
       void this.host.units['providers-catalog'].rebroadcastUpdatedCatalogs()
       return
     }
+    if (event.type === 'session.checkpoint_request') {
+      this.host.units['checkpoints'].requestMidTurnCheckpoint(event.sessionId, {
+        reason: event.reason
+      })
+      return
+    }
+    const eventSessionId = 'sessionId' in event ? event.sessionId : undefined
+    if (
+      eventSessionId !== undefined &&
+      this.host.state.pendingTurnCheckpoints.has(eventSessionId) &&
+      (event.type === 'session.error' ||
+        (event.type === 'message.completed' && event.error) ||
+        (event.type === 'session.status' && event.status.state === 'error'))
+    ) {
+      Logger.dev('Dropped a checkpoint abort error; the turn continues on its successor', {
+        sessionId: eventSessionId,
+        driverId
+      })
+      return
+    }
     // `providerCatalog.updated` is a chat-engine broadcast, never a driver event.
     if (event.type === 'providerCatalog.updated') return
     // A transport swap deferred because a turn owned the harness converges the
@@ -666,6 +686,7 @@ export class ChatEngineTurns {
         this.host.units['turns-dispatch'].driverForRuntime(driverId, eventOwner.accountId)
           ?.capabilities.tokenUsageScope ?? 'message'
       if (selection) event.providerId ??= selection.providerId
+      if (event.contextUsed !== undefined) eventOwner.lastReportedContextUsed = event.contextUsed
       if (event.contextWindow === undefined && selection) {
         const contextWindow = this.host.units['transcripts'].modelContextWindow(
           eventOwner.projectId,
@@ -1121,6 +1142,12 @@ export class ChatEngineTurns {
                 .catch((error) => Logger.dev('live scan after tool failed:', error))
             }
           }
+        }
+        if (part.state.status === 'completed' || part.state.status === 'error') {
+          this.host.units['checkpoints'].noteContextUsage(
+            event.sessionId,
+            eventOwner?.lastReportedContextUsed
+          )
         }
         let perSession = this.host.state.toolTimes.get(event.sessionId)
         if (!perSession) {

@@ -126,7 +126,9 @@ export class ChatEngineThreadLifecycle {
         : null
     const directory =
       specDirectory ?? (await this.threadWorkDirectory(projectPath, threadId, row?.title ?? ''))
-    if (!directory) return { plan: null, progress: null, planPath: null, progressPath: null }
+    if (!directory) {
+      return { threadId, plan: null, progress: null, planPath: null, progressPath: null }
+    }
     const plan = await this.host.units['media-artifacts'].readPlanArtifact(
       join(directory, 'plan.md')
     )
@@ -134,6 +136,7 @@ export class ChatEngineThreadLifecycle {
       join(directory, 'progress.md')
     )
     return {
+      threadId,
       plan: plan?.text ?? null,
       progress: progress?.text ?? null,
       planPath: plan?.path ?? null,

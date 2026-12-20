@@ -228,6 +228,12 @@ export type AgentEvent =
       bankedResets?: AgentBankedResets
     }
   | { type: 'session.status'; sessionId: string; status: AgentSessionStatus }
+  | {
+      type: 'session.checkpoint_request'
+      sessionId: string
+      reason: string
+      tokensBefore?: number
+    }
   | { type: 'session.idle'; sessionId: string }
   | {
       type: 'session.error'

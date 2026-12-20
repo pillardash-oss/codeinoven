@@ -313,7 +313,13 @@ export class PiCioRuntimeFiles {
         .writeRaw(
           relative,
           JSON.stringify(
-            context ?? { plan: null, progress: null, planPath: null, progressPath: null }
+            context ?? {
+              threadId: null,
+              plan: null,
+              progress: null,
+              planPath: null,
+              progressPath: null
+            }
           )
         )
     } catch (error) {

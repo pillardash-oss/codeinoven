@@ -700,6 +700,65 @@ function checkpointIndex(checkpoints: readonly ThreadCheckpoint[] | undefined): 
   ].join('\n')
 }
 
+/** Options for the deterministic handoff a checkpoint sends to its successor. */
+export interface CheckpointContinuationOptions {
+  /** Thread the conversation lives in, used as the recovery key. */
+  threadId: string
+  threadTitle?: string
+  /** The message that opened the turn being checkpointed, so its request and
+   *  every later steer are carried together. */
+  turnStartMessageId?: string
+}
+
+/**
+ * The prompt a checkpointed session hands to its successor. It carries no model
+ * summary: the latest request and every steer that followed it, the last 15
+ * steps, the thread id and the query guide, then an explicit continue order.
+ */
+export function formatCheckpointContinuation(
+  messages: AgentMessage[],
+  options: CheckpointContinuationOptions
+): string {
+  const anchor = options.turnStartMessageId
+    ? messages.findIndex((message) => message.id === options.turnStartMessageId)
+    : -1
+  const turn = anchor >= 0 ? messages.slice(anchor) : messages
+  const requests = turn.filter(
+    (message) =>
+      message.role === 'user' &&
+      message.visibility !== 'hidden' &&
+      message.visibility !== 'subagent_trace'
+  )
+  const requestLines = requests
+    .slice(-12)
+    .map(
+      (message) =>
+        `- ${message.id}: ${briefLine(handoffRequestText(message), 1_500) || '(no text)'}`
+    )
+  const actions: string[] = []
+  for (const message of turn) {
+    for (const part of message.parts) {
+      if (part.type !== 'tool' || isTodoToolPart(part)) continue
+      actions.push(`- ${message.id}: ${briefLine(briefAction(part), 320)}`)
+    }
+  }
+  const stepLines = actions.slice(-15)
+  return [
+    `Checkpoint continuation for thread ${options.threadId}${options.threadTitle ? ` ("${options.threadTitle}")` : ''}.`,
+    'This thread crossed its context checkpoint line. Its previous session was closed without summarizing, and this fresh session continues the same work. The complete conversation, including every tool call and output, lives in the app database under that thread id.',
+    HANDOFF_QUERY_GUIDE,
+    requestLines.length
+      ? 'Requests and steering in this turn (oldest first):\n' + requestLines.join('\n')
+      : '',
+    stepLines.length
+      ? `Last ${stepLines.length} steps (oldest first):\n` + stepLines.join('\n')
+      : '',
+    'Continue the work from the latest request and steering above. Read the thread from the database with the calls listed above whenever you need the full tool calls, outputs, or earlier decisions. Pick up the unfinished step without restarting completed work, and finish the task.'
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 /**
  * Format the context a fresh session receives for an existing thread.
  *

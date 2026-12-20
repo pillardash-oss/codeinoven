@@ -243,7 +243,10 @@ export class ChatEngineTurnsSessionIdle {
       userAborted =
         this.host.state.userAbortedSessions.has(sessionId) ||
         (await this.host.threadManager.wasStoppedByUser(info.projectId, info.threadId))
-      if (userAborted) stripAbortedRunErrors(merged)
+      const pendingCheckpoint = userAborted
+        ? undefined
+        : this.host.state.pendingTurnCheckpoints.get(sessionId)
+      if (userAborted || pendingCheckpoint) stripAbortedRunErrors(merged)
       // A provider that answered "model at capacity" has not given this turn a
       // verdict: the engine claimed that failure for a silent continuation when
       // it arrived (see `ChatEngineCapacityContinue`), and this finalization is
@@ -309,7 +312,9 @@ export class ChatEngineTurnsSessionIdle {
       // real error instead of vanishing with the continuation.
       const capacityContinuation =
         capacityOwed !== undefined && liveThread !== null && liveThread.settings !== undefined
-      if (capacityContinuation) failure = undefined
+      const checkpointContinuation =
+        pendingCheckpoint !== undefined && liveThread !== null && liveThread.settings !== undefined
+      if (capacityContinuation || checkpointContinuation) failure = undefined
       else if (capacityOwed !== undefined) this.host.units['capacity-continue'].clearOwed(sessionId)
       const awaitingUser = this.host.units['turns-sessions'].sessionAwaitsUserInput(sessionId)
       const engineeringContractActive =
@@ -325,6 +330,7 @@ export class ChatEngineTurnsSessionIdle {
       if (contractCompleted) this.host.state.engineeringImplementationSessions.delete(sessionId)
       const missingFinalResponse =
         !capacityContinuation &&
+        !checkpointContinuation &&
         !userAborted &&
         !failure &&
         !awaitingUser &&
@@ -367,6 +373,7 @@ export class ChatEngineTurnsSessionIdle {
       let mermaidFailures: MermaidValidationFailure[] = []
       if (
         !capacityContinuation &&
+        !checkpointContinuation &&
         !userAborted &&
         !failure &&
         !awaitingUser &&
@@ -470,6 +477,70 @@ export class ChatEngineTurnsSessionIdle {
       // and it keeps the harness on its own work instead of starting a new
       // task. Every harness reaches this point, because the claim travels on
       // the session, not on a driver-specific code path.
+      if (checkpointContinuation && pendingCheckpoint !== undefined && liveThread?.settings) {
+        const turnStartMessageId = info.activeTurnUserMessageId
+        const tokensBefore =
+          pendingCheckpoint.tokensBefore ??
+          (await this.host.units['transcripts'].lastSessionContextUsed(
+            info.projectId,
+            info.threadId,
+            driver.id,
+            liveThread.settings.providerId
+          ))
+        const successor = await this.host.units['checkpoints'].checkpoint({
+          projectId: info.projectId,
+          threadId: info.threadId,
+          sessionId,
+          driver,
+          projectPath: info.projectPath,
+          settings: liveThread.settings,
+          kind: 'auto',
+          ...(tokensBefore === undefined ? {} : { tokensBefore }),
+          label: 'Checked in mid-turn'
+        })
+        this.host.state.pendingTurnCheckpoints.delete(sessionId)
+        if (successor) {
+          await this.host.units['transcripts'].finishCheckpoint(sessionId, info, 'completed')
+          const continuation = await this.host.units['transcripts'].buildCheckpointContinuation(
+            info.projectId,
+            info.threadId,
+            turnStartMessageId
+          )
+          await this.host.units['utilities'].cleanupTurnUtilities(
+            sessionId,
+            completedGatewayId ?? ''
+          )
+          turnUtilitiesCleaned = true
+          if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
+          try {
+            await this.host.sendPrompt(
+              info.projectId,
+              info.threadId,
+              liveThread.settings,
+              continuation,
+              [],
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              'internal'
+            )
+            return
+          } catch (error) {
+            Logger.error('Checkpoint continuation could not be admitted', {
+              projectId: info.projectId,
+              threadId: info.threadId,
+              sessionId,
+              error: rawErrorMessage(error)
+            })
+            failure = 'The context checkpoint could not continue on a new session.'
+          }
+        }
+      }
+      if (pendingCheckpoint && !checkpointContinuation) {
+        this.host.state.pendingTurnCheckpoints.delete(sessionId)
+      }
       if (capacityContinuation && capacityOwed !== undefined && liveThread?.settings) {
         this.host.units['capacity-continue'].clearOwed(sessionId)
         await this.host.units['transcripts'].finishCheckpoint(

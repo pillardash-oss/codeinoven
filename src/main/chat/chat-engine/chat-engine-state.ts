@@ -470,6 +470,12 @@ export class ChatEngineState {
   /** Sessions currently running an explicit context compaction. */
   activeCompactions = new Set<string>()
 
+  /** A mid-turn checkpoint the app claimed and will continue on a successor. */
+  pendingTurnCheckpoints = new Map<
+    string,
+    { reason: string; resume: boolean; tokensBefore?: number; requestedAt: number }
+  >()
+
   /**
    * Last provider/model each harness session was successfully dispatched
    * under, plus the thinking level the turn started with. A later model
