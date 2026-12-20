@@ -190,9 +190,14 @@ describe('PiDriver session storage', () => {
 
     driver.setSessionStorage('session-a', remote)
     await driver.publishCompactionContext(root, 'session-a', null)
-    expect(remote.files.get(COMPACTION_CONTEXT)).toBe(
-      JSON.stringify({ plan: null, progress: null, planPath: null, progressPath: null })
-    )
+    const emptySnapshot = {
+      threadId: null,
+      plan: null,
+      progress: null,
+      planPath: null,
+      progressPath: null
+    }
+    expect(remote.files.get(COMPACTION_CONTEXT)).toBe(JSON.stringify(emptySnapshot))
     expect(await engine.readRaw(COMPACTION_CONTEXT)).toBeNull()
 
     driver.setSessionStorage('session-a', null)
@@ -205,9 +210,7 @@ describe('PiDriver session storage', () => {
     await driver.publishCompactionContext(root, 'session-a', context)
     expect(await engine.readRaw(COMPACTION_CONTEXT)).toBe(JSON.stringify(context))
     // The remote copy of the earlier turn is untouched by the local publish.
-    expect(remote.files.get(COMPACTION_CONTEXT)).toBe(
-      JSON.stringify({ plan: null, progress: null, planPath: null, progressPath: null })
-    )
+    expect(remote.files.get(COMPACTION_CONTEXT)).toBe(JSON.stringify(emptySnapshot))
 
     // A session that was never routed keeps using the app's engine, and routing
     // one session never moves another.
