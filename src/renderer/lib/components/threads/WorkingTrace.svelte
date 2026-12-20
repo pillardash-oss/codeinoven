@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { inlineEdits } from './inline-edits.svelte'
-  import { hasProjectEdit } from './tool-diff'
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
   import { onDestroy, tick } from 'svelte'
   import { slide } from 'svelte/transition'
@@ -300,8 +298,7 @@
   let foldRequest: { open: boolean; activity: number } | null = null
   let imageUrls = new FileBlobUrlManager()
   const visibleParts = $derived(latestWorkingTraceParts(parts))
-  const showEdits = $derived(inlineEdits.enabled && visibleParts.some(hasProjectEdit))
-  const isOpen = $derived((controlled ? !folded : localOpen) || (showEdits && !userFolded))
+  const isOpen = $derived(controlled ? !folded : localOpen)
   /** The conversation this trace belongs to: the key its steps' expansion state
    *  is remembered against, for as long as the reader stays in the thread. */
   const stepScope = $derived(traceStepScope(projectId, threadId))
@@ -776,7 +773,7 @@
     if (holdsExpandedStep) return
     if ((done || sawLiveWork) && !autoClosedOnSettle) {
       autoClosedOnSettle = true
-      if (isOpen && !showEdits) foldToHeader()
+      if (isOpen) foldToHeader()
       setFold(false, false, localUserFolded)
       openedAtActivity = activity
     }
