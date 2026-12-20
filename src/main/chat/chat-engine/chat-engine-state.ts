@@ -388,6 +388,16 @@ export class ChatEngineState {
   /** When the current draft run started, so its card keeps one honest start time. */
   assignmentDraftStartedAt = new Map<string, number>()
 
+  /**
+   * Coordinators whose finished Assignment draft must be signed off and started
+   * automatically, keyed by `${projectId}:${threadId}`.
+   *
+   * The user chose immediate implementation through the question card (or stated
+   * it plainly), so the draft is held only until it exists and the coordinator is
+   * idle enough to begin a fresh implementation session.
+   */
+  autoImplementAssignmentThreads = new Set<string>()
+
   userAbortedAssignmentDraftOperations = new Set<string>()
 
   activeAchievementAuditorEnsures = new Map<string, Promise<Thread>>()

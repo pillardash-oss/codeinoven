@@ -986,7 +986,8 @@ class ThreadMessagesStore {
     promptReferences?: PromptReference[],
     projectReferences?: PromptProjectReference[],
     presentation?: UserMessagePresentation,
-    taskReferences?: PromptAssignmentTaskReference[]
+    taskReferences?: PromptAssignmentTaskReference[],
+    planMode = false
   ): Promise<string> {
     this.cache.setRunIssue(projectId, threadId, null)
     const outgoing = await withMarkAttachments(projectId, threadId, attachments, promptReferences)
@@ -1022,7 +1023,8 @@ class ThreadMessagesStore {
         promptReferences,
         projectReferences,
         presentation,
-        taskReferences
+        taskReferences,
+        planMode
       )
       if (!result.held) {
         entry.heldSteerIds.delete(messageId)

@@ -464,6 +464,7 @@ export class ChatEngineTranscripts {
     // state, so close its window here before the after-snapshot is taken.
     if (info.unboundedWindowStart) this.host.units['utilities-tools'].closeUnboundedToolWindow(info)
     if (info.pendingWindowScans?.size) await Promise.all([...info.pendingWindowScans])
+    if (info.pendingJournalWrites?.size) await Promise.all([...info.pendingJournalWrites])
     const ownThreadIds = await this.host.units['thread-lifecycle'].selfFamilyThreadIds(
       info.projectId,
       info.threadId
@@ -535,6 +536,9 @@ export class ChatEngineTranscripts {
       info.unboundedToolObserved = undefined
       info.unboundedWindowStart = undefined
       info.pendingWindowScans = undefined
+      info.pendingJournalWrites = undefined
+      info.toolJournalPreStates = undefined
+      info.recordedToolJournalCalls = undefined
       const checkpointEvent = {
         type: 'checkpoint.updated',
         sessionId,

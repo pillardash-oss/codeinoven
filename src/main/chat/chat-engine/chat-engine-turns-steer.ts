@@ -189,7 +189,8 @@ export class ChatEngineTurnsSteer {
     promptReferences?: PromptReference[],
     projectReferences?: PromptProjectReference[],
     presentation?: UserMessagePresentation,
-    taskReferences?: PromptAssignmentTaskReference[]
+    taskReferences?: PromptAssignmentTaskReference[],
+    planMode = false
   ): Promise<AgentMessage> {
     this.host.units['messages'].touchUserActivity()
     projectId = validateEntityId(projectId, 'Project ID')
@@ -285,6 +286,17 @@ export class ChatEngineTurnsSteer {
         throw new Error('The harness turn finished before the steer message could be delivered')
       }
       return deliverAsRegularSend()
+    }
+    // A steer inherits the running turn's permissions. Reject a mode mismatch
+    // before any delivery reaches a live turn.
+    const activeTurnPlanMode =
+      this.host.sessionRegistry.get(activeSessionId)?.activeTurnPlanMode === true
+    if (activeTurnPlanMode !== planMode) {
+      throw new Error(
+        planMode
+          ? 'Queue the Read-only message or wait for the current Write turn to finish.'
+          : 'Queue the Write message or wait for the current Read-only turn to finish.'
+      )
     }
     // Steering targets the ACTIVE session, which belongs to the harness that
     // created it   after a mid-run harness switch the active session still

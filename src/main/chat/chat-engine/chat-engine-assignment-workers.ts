@@ -950,7 +950,7 @@ export class ChatEngineAssignmentWorkers {
       throw new TypeError('Assignment task references must be an array of at most 20 tasks')
     }
     const assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
-    if (!assignment || assignment.id !== thread.assignmentId || assignment.status === 'completed') {
+    if (!assignment || assignment.id !== thread.assignmentId) {
       throw new Error('The active Assignment is unavailable for task routing')
     }
     const routed: AssignmentWorkerContext[] = []
@@ -994,11 +994,20 @@ export class ChatEngineAssignmentWorkers {
       result.assignment.coordinatorThreadId
     )
     const featureSlug = coordinator?.featureSlug ?? 'feature'
+    const { stoppedByUserAt: _stoppedByUserAt, ...resumedWorkerSettings } =
+      result.thread.settings
+    const workerSettings = validateThreadSettings(resumedWorkerSettings)
+    // Re-dispatching to an existing worker is an explicit assignment action, so
+    // it must clear any durable Stop latch left from the failure or user stop.
+    await this.host.threadManager.clearStoppedByUser(
+      result.assignment.projectId,
+      result.thread.id
+    )
     const reportInstruction = this.workerReportInstruction({
       assignmentId: result.assignment.id,
       threadId: result.thread.id,
       taskId: result.task.id,
-      settings: result.thread.settings,
+      settings: workerSettings,
       completion: 'When the work is complete'
     })
     // A dispatch is a resumption whenever the worker's harness session already
@@ -1013,7 +1022,7 @@ export class ChatEngineAssignmentWorkers {
     // capability is the same, so it gets the reminder and the ids instead of the
     // whole contract. Turning reporting off still replaces both with the explicit
     // disabled instruction.
-    const workerReporting = workerReportsToCoordinator(result.thread.settings)
+    const workerReporting = workerReportsToCoordinator(workerSettings)
     let reportingPrompt =
       resumingWorker && workerReporting
         ? `Reporting is unchanged: submit fresh baseline evidence before the correction and check evidence after verifying it, each with its own operationId, then POST report-task with assignmentId ${result.assignment.id}, taskId ${result.task.id}, and workerThreadId ${result.thread.id}.`
@@ -1059,7 +1068,7 @@ export class ChatEngineAssignmentWorkers {
     await this.host.sendPrompt(
       result.assignment.projectId,
       result.thread.id,
-      result.thread.settings,
+      workerSettings,
       [taskPrompt, reportingPrompt].join('\n\n'),
       [],
       undefined,
@@ -1102,17 +1111,22 @@ export class ChatEngineAssignmentWorkers {
     const { assignment, task, worker } = context
     if (!worker.settings) throw new Error('Worker settings are missing')
     await this.host.units['assignment-run'].ensureAssignmentApi()
+    const { stoppedByUserAt: _stoppedByUserAt, ...resumedWorkerSettings } = worker.settings
+    const workerSettings = validateThreadSettings(resumedWorkerSettings)
+    // Steering a worker — including one stopped days ago — is an explicit
+    // action, so clear the durable Stop latch before its new turn.
+    await this.host.threadManager.clearStoppedByUser(worker.projectId, worker.id)
     const reportInstruction = this.workerReportInstruction({
       assignmentId: assignment.id,
       threadId: worker.id,
       taskId: task.id,
-      settings: worker.settings,
+      settings: workerSettings,
       completion: 'When this update is complete'
     })
     await this.host.sendPrompt(
       worker.projectId,
       worker.id,
-      worker.settings,
+      workerSettings,
       [
         `The Sr. Engineer forwarded an update for your assigned task “${task.title}”.`,
         'Apply the user’s instruction within your existing task scope. Preserve unrelated concurrent work and verify your changes before reporting.',

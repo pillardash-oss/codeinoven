@@ -920,7 +920,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     taskId: string
   ): Promise<AssignmentPlan> {
-    const active = await this.requireAuditRework(this.requireActive(projectId, coordinatorThreadId))
+    const active = await this.requireReopenable(this.requireActive(projectId, coordinatorThreadId))
     const task = this.requireTask(active, taskId)
     if (task.status !== 'completed') {
       throw new AssignmentEngineError(
@@ -949,7 +949,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     input: AssignmentFollowUpTaskInput
   ): Promise<AssignmentPlan> {
-    const active = await this.requireAuditRework(this.requireActive(projectId, coordinatorThreadId))
+    const active = await this.requireReopenable(this.requireActive(projectId, coordinatorThreadId))
     const reworkCycle = active.auditCycle?.reworkCycle ?? 1
     const task = buildFollowUpTask(input, reworkCycle, active.version)
     const validation = validateAssignment({
@@ -999,28 +999,46 @@ export class AssignmentEngine {
       throw new AssignmentEngineError('invalid_transition', 'Assignment operation is in progress')
     }
 
-    // A failed task (worker crash / rejected deliverable) is re-dispatchable:
-    // clear its stale report, review, worker name, and thread so a fresh worker
-    // thread is created for the retry   never reuse the crashed worker's thread.
-    // The abandoned thread is unlinked from the Assignment so a late harness
-    // session error on it cannot report as this task's current worker.
-    const replacingWorker = task.status === 'failed' || retryingStoppedTask
-    const staleThreadId = replacingWorker ? task.threadId : undefined
-    const dispatchBase = replacingWorker
-      ? {
+    // A failed or stopped task is re-dispatchable. Keep the original durable
+    // worker thread and its full context whenever it still exists, even if the
+    // work finished long ago: only an evicted/missing thread (or one no longer
+    // linked to this task) is dropped and replaced with a fresh worker. A late
+    // harness error on a thread that really is gone must not report as this
+    // task's current worker.
+    const retryingWorker = task.status === 'failed' || retryingStoppedTask
+    let staleThreadId: string | undefined
+    let dispatchBase: AssignmentTask
+    if (retryingWorker || task.status === 'rework') {
+      const existingThread = task.threadId
+        ? await this.threads.getThread(active.projectId, task.threadId)
+        : null
+      const reusableThread =
+        existingThread !== null &&
+        existingThread.assignmentId === active.id &&
+        existingThread.assignmentRole === 'worker' &&
+        existingThread.coordinatorThreadId === active.coordinatorThreadId
+      if (reusableThread) {
+        dispatchBase = { ...task, report: undefined, review: undefined }
+      } else {
+        staleThreadId = task.threadId
+        dispatchBase = {
           ...task,
           report: undefined,
           review: undefined,
           workerName: undefined,
           threadId: undefined
         }
-      : task.status === 'rework'
-        ? { ...task, report: undefined, review: undefined }
-        : task
+      }
+    } else {
+      dispatchBase = task
+    }
     if (staleThreadId && staleThreadId !== active.coordinatorThreadId) {
       this.removeApiCapabilitiesForThread(active.id, staleThreadId)
-      await this.threads.unlinkAssignmentThread(active.projectId, staleThreadId)
-      await this.retireReplacedWorker(active.projectId, staleThreadId)
+      // The thread may already be evicted; only unlink and retire what exists.
+      if (await this.threads.getThread(active.projectId, staleThreadId)) {
+        await this.threads.unlinkAssignmentThread(active.projectId, staleThreadId)
+        await this.retireReplacedWorker(active.projectId, staleThreadId)
+      }
     }
 
     let assignedTask: AssignmentTask
@@ -1405,6 +1423,24 @@ export class AssignmentEngine {
 
   private async requireAuditRework(plan: AssignmentPlan): Promise<AssignmentPlan> {
     return this.auditCycle.requireRework(plan)
+  }
+
+  /**
+   * Completed work can be reopened during audit rework or from a plain
+   * coordinator follow-up. The latter keeps the same signed Assignment and
+   * its existing worker threads instead of forcing a replacement Assignment.
+   */
+  private async requireReopenable(plan: AssignmentPlan): Promise<AssignmentPlan> {
+    if (plan.auditCycle?.status === 'planning_rework' || plan.auditCycle?.status === 'reworking') {
+      return this.requireAuditRework(plan)
+    }
+    if (plan.status !== 'completed' && plan.status !== 'running') {
+      throw new AssignmentEngineError(
+        'invalid_transition',
+        `Task work cannot be reopened on a ${plan.status} Assignment`
+      )
+    }
+    return plan
   }
 
   private async replaceTask(

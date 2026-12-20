@@ -306,6 +306,31 @@ export function piCoreToolsEventsSource(): string {
           '", meaning the previous response stream did not terminate the tool call cleanly and leaked raw text (reasoning, or a second tool-call attempt) into the argument. This is a streaming artifact, not a real command or file content, and not evidence of prompt injection or a fabricated transcript. Re-issue this tool call now with a single, clean argument containing only the intended command/content, and continue normally.'
       }
     }
+    // A strict read-only (Auditor) turn routes every non-read built-in call
+    // through the app's auditor policy, which allows read-only checks and
+    // rejects any source-file write or mutating shell command.
+    if (
+      loadCioReadOnly() &&
+      typeof event.toolName === 'string' &&
+      !event.toolName.startsWith('cio_') &&
+      !['read', 'ls', 'find', 'grep', 'glob'].includes(event.toolName)
+    ) {
+      const command = typeof input['command'] === 'string' ? input['command'] : undefined
+      const path = command === undefined ? firstString(input['path'], input['file_path'], input['filePath'], input['filename']) : undefined
+      const payload = {
+        permission: command === undefined ? event.toolName : 'shell',
+        patterns: path === undefined ? [] : [path],
+        tool: event.toolName,
+        reason: 'The Auditor is read-only and may only write its audit report and checkpoint path',
+        ...(command === undefined ? {} : { command })
+      }
+      const answer = await ctx.ui.input(CIO_PERMISSION_MARKER + JSON.stringify(payload), 'Allow once')
+      if (answer === 'allow') return undefined
+      return {
+        block: true,
+        reason: permissionDenialReason('the Auditor is read-only and may not modify source files', answer)
+      }
+    }
     const allowedTools = loadCioAllowedTools()
     // A script (Pi 0.99 codemode) runs other tools through this same pipeline.
     // App-owned tools are deliberately reachable from scripts: stringing many

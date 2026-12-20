@@ -7,7 +7,7 @@
   import { foldSlide } from '$lib/components/shared/card-motion'
   import { isImageMime } from '$lib/mime'
   import type { FileBlobUrlManager } from '$lib/media-urls.svelte'
-  import type { AgentPart } from '$shared/types'
+  import type { AgentPart, TurnCheckpointChangeSummary } from '$shared/types'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import SubagentCard from './SubagentCard.svelte'
   import ThinkingBlock from './ThinkingBlock.svelte'
@@ -28,6 +28,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onOpenSubagent?: (part: Extract<AgentPart, { type: 'subagent' }>) => void
   }
 
@@ -42,6 +43,7 @@
     threadId,
     checkpointId,
     checkpointPaths,
+    checkpointChanges,
     onOpenSubagent
   }: Props = $props()
 
@@ -74,6 +76,7 @@
     {threadId}
     {checkpointId}
     {checkpointPaths}
+    {checkpointChanges}
     scope={stepScope}
   />
 {:else if part.type === 'subagent'}

@@ -206,12 +206,6 @@ export class ThreadViewState extends BoardUnit<ThreadView> {
    *  it and never clears a run this instance's own session owns. */
   foreignRunMarkedKey = ''
 
-  /** How many durable parts one trace mounts while it fills its own step list.
-   *  The rows are one-line fold controls whose content renders only on open, so
-   *  the whole list is what the reader wants at a glance; the cap keeps a
-   *  monster turn from mounting without end. */
-  EAGER_STREAM_PARTS_CAP = 400
-
   /** How long a sibling instance's forwarded event waits before it pulls the
    *  shared trace log again. The forwarded events fire per delta, and the log is
    *  one small read, so this coalesces a token stream into a handful of reads

@@ -34,6 +34,7 @@ function loadExtension(cwd: string): StubPi {
     systemPromptPath: join(SCRATCH, 'session', 'system-prompt.txt'),
     historyRecapPath: join(SCRATCH, 'session', 'history-recap.txt'),
     allowedToolsPath: join(SCRATCH, 'session', 'allowed-tools.json'),
+    readOnlyPath: join(SCRATCH, 'session', 'read-only.flag'),
     oversizedFlagPath: join(SCRATCH, 'session', 'oversized.json'),
     stopFlagPath: join(SCRATCH, 'session', 'stop.json'),
     handoffWorkersPath: join(SCRATCH, 'session', 'handoff-workers.json'),

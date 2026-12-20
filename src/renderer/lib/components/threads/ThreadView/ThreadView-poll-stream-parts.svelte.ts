@@ -2,8 +2,11 @@ import {
   latestWorkingTraceParts,
   changeReadHasOlder,
   changeReadMount,
+  changeReadShrank,
   foldFeedsLiveTurn,
-  mergeWorkingParts
+  mergeTurnTraceParts,
+  mergeWorkingParts,
+  traceMayHaveOlderSteps
 } from '$lib/working-trace-parts'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import { invoke } from '$lib/ipc.svelte'
@@ -71,6 +74,7 @@ function withoutRegeneratedMarks(
     (attachment) => attachment.filename === undefined || !regenerated.has(attachment.filename)
   )
 }
+
 /** One concern of the ThreadView board. */
 export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   constructor(root: ThreadView) {
@@ -848,7 +852,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         ? // The durable log is the turn's stream order, so it orders the body;
           // entries that streamed before this view mounted only exist there. The
           // leading context is not in the durable fold, so it stays in front.
-          mergeWorkingParts([...working.leading, ...durable], working.body)
+          mergeTurnTraceParts(working.leading, durable, working.body)
         : this.root.unmirroredTraceStartTime.withoutPendingLiveParts([
             ...working.leading,
             ...working.body
@@ -1023,7 +1027,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       // A fold that shrank under us with the same boundary belongs to a log
       // rewritten after the fact: remount the newest page instead of keeping
       // entries that no longer belong here.
-      if (page.total < this.streamTrace.parts.length) {
+      if (changeReadShrank({ total: page.total, parts: this.streamTrace.parts })) {
         await this.remountNewestStreamParts(++this.streamPartsLoadGeneration)
         return
       }
@@ -1136,14 +1140,16 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  page, so the reader lands on a trace with room to scroll back instead of a
    *  short run that never reaches the scroll that pages more in. */
   topUpOpenedTrace(open: boolean): void {
-    if (!open || !this.streamTrace.hasOlder) return
+    if (!open) return
+    if (!traceMayHaveOlderSteps(this.streamTrace)) return
     if (this.streamTrace.parts.length > WORKING_TRACE_PAGE_SIZE) return
     void this.loadOlderStreamParts()
   }
 
   async loadOlderStreamParts(): Promise<void> {
     const oldest = this.olderReadCursor ?? this.streamTrace.parts[0]?.id
-    if (!oldest || !this.streamTrace.hasOlder) return
+    if (!oldest) return
+    if (!traceMayHaveOlderSteps(this.streamTrace)) return
     const foldVersion = this.streamFoldVersion
     const page = await invoke(
       'thread:loadStreamParts',

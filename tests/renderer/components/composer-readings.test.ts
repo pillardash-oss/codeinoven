@@ -52,10 +52,13 @@ async function settle(): Promise<void> {
   flushSync()
 }
 
-function renderShoe(onReveal: () => void, onHide?: () => void) {
+function renderShoe(onReveal: () => void, onHide?: () => void, accountLabel?: string) {
   const target = document.createElement('div')
   document.body.append(target)
-  const component = mount(ComposerShoeReadingHarness, { target, props: { onReveal, onHide } })
+  const component = mount(ComposerShoeReadingHarness, {
+    target,
+    props: { onReveal, onHide, accountLabel }
+  })
   return { target, component }
 }
 
@@ -88,6 +91,21 @@ describe('the shoe readings a composer command opens', () => {
     // reading's own read/write out of the popover's effect.
     expect(onReveal).toHaveBeenCalledTimes(1)
     expect(readingReveal.reveals).toBe(1)
+
+    unmount(component)
+  })
+
+  it('names the account whose quota the usage panel shows', async () => {
+    const onReveal = vi.fn(() => readingReveal.reveal())
+    const { component } = renderShoe(onReveal, undefined, 'Google-1')
+    await settle()
+
+    component.openReading('context')
+    await settle()
+
+    const accountPill = document.body.querySelector('[aria-label="Account: Google-1"]')
+    expect(accountPill).not.toBeNull()
+    expect(accountPill?.textContent).toContain('Google-1')
 
     unmount(component)
   })

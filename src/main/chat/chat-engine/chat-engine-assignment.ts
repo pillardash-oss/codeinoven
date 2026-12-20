@@ -818,6 +818,7 @@ export class ChatEngineAssignment {
   coordinatorSteeringInstruction(): string {
     return [
       'A worker already carries the full Assignment API contract and the instruction to report when its work is done: the application writes both into every worker prompt and appends them to every update you forward.',
+      'Assignment workers commit their own changes by default. Do not tell a worker not to commit unless the user explicitly asked you to; a steer instruction must not suppress that.',
       'Write a steer instruction as the change in the work and nothing else. Never restate the protocol: no endpoint names, no report status values, no evidence submission steps, and no operationId. The application supplies those after your instruction.'
     ].join(' ')
   }
@@ -835,7 +836,7 @@ export class ChatEngineAssignment {
       'The approved Assignment may include user annotations. Treat every open annotation as a signed correction to its anchored section and incorporate it before dispatching affected work.',
       'Do not assign blocked tasks. When a worker reports, audit its checklist and evidence, then call the review endpoint. A passing review unblocks dependent tasks. A rework review automatically returns the same approved task and your complete review findings to its worker; do not create a replacement Assignment or ask the user to sign off again.',
       'Senior-owned tasks are already approved work. Complete them in this coordinator thread without asking the user for assistant implementation permission. Submit baseline and check evidence with this coordinator thread ID, report the task, and review it before continuing.',
-      'A task whose worker crashed or whose deliverable was rejected is marked failed   that is not terminal. A stopped worker leaves an attention task without a report. Re-dispatch either state by calling assign-task again: the API retires the stale worker and returns a fresh worker thread. Attention tasks that contain a report must be reviewed instead.',
+      'A task whose worker crashed or whose deliverable was rejected is marked failed   that is not terminal. A stopped worker leaves an attention task without a report. Re-dispatch either state by calling assign-task again: the API reuses the original worker thread and its full context whenever that thread still exists, even after weeks, and creates a fresh worker only if it was evicted. Attention tasks that contain a report must be reviewed instead.',
       'Task rework remains inside the signed Assignment. Let review-task dispatch it directly. Only propose a new Assignment when the user has requested genuinely new product scope that is not a correction of the approved task.',
       this.host.units['assignment-run'].assignmentApiInstructions(
         this.host.units['assignment-run'].assignmentApiCapability({
@@ -949,7 +950,7 @@ export class ChatEngineAssignment {
       return ''
     }
     const assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
-    if (!assignment || assignment.id !== thread.assignmentId || assignment.status === 'completed') {
+    if (!assignment || assignment.id !== thread.assignmentId) {
       return ''
     }
     await this.host.units['assignment-run'].ensureAssignmentApi()
@@ -968,6 +969,11 @@ export class ChatEngineAssignment {
       this.coordinatorSteeringInstruction(),
       'After a successful steer, tell the user exactly which worker and task were updated and that its live progress is visible in the Assignment coordinator panel, where the worker row opens its thread.',
       'If a targeted task has no worker thread, use the normal dependency and assignment rules; do not call steer-worker without a linked thread.',
+      ...(assignment.status === 'completed'
+        ? [
+            'This Assignment is completed, and its finished work can still be sent back to its existing workers from this thread: steer-worker reactivates the linked worker task for its original worker thread, reopen-task returns a completed task as rework for assign-task, and add-followup-task appends a new task. Never ask the user to create a new Assignment to correct or reassign existing work.'
+          ]
+        : []),
       this.host.units['assignment-run'].assignmentApiInstructions(token),
       'Current Assignment routing state:',
       JSON.stringify(
@@ -1014,12 +1020,94 @@ export class ChatEngineAssignment {
    * never be overwritten by a generation that was already on its way.
    */
   cancelAssignmentDraftRun(projectId: string, coordinatorThreadId: string): void {
+    this.clearAssignmentImplementation(projectId, coordinatorThreadId)
     this.draftRun.cancel(projectId, coordinatorThreadId)
   }
 
   /** A user Stop ends the draft run and leaves its card honest about it. */
   stopAssignmentDraftRun(projectId: string, coordinatorThreadId: string): void {
+    this.clearAssignmentImplementation(projectId, coordinatorThreadId)
     this.draftRun.cancel(projectId, coordinatorThreadId, 'stopped')
+  }
+
+  /**
+   * Remember that the Assignment draft the user asked for must be signed off and
+   * implemented as soon as it exists and this coordinator is idle.
+   */
+  requestAssignmentImplementation(projectId: string, coordinatorThreadId: string): void {
+    this.host.state.autoImplementAssignmentThreads.add(
+      this.assignmentDraftKey(projectId, coordinatorThreadId)
+    )
+  }
+
+  clearAssignmentImplementation(projectId: string, coordinatorThreadId: string): void {
+    this.host.state.autoImplementAssignmentThreads.delete(
+      this.assignmentDraftKey(projectId, coordinatorThreadId)
+    )
+  }
+
+  /**
+   * Sign off and start an Assignment whose draft was requested for immediate
+   * implementation, once the draft exists and the coordinator has no live turn.
+   * Returns true when this call started the Assignment.
+   */
+  async maybeAutoStartAssignment(projectId: string, coordinatorThreadId: string): Promise<boolean> {
+    const key = this.assignmentDraftKey(projectId, coordinatorThreadId)
+    if (!this.host.state.autoImplementAssignmentThreads.has(key)) return false
+    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    if (!assignment) return false
+    if (assignment.status !== 'draft') {
+      this.host.state.autoImplementAssignmentThreads.delete(key)
+      return false
+    }
+    const thread = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
+    const sessionId = thread?.sessionId
+    const status = sessionId ? this.host.sessionStatuses.get(sessionId)?.state : undefined
+    if (status === 'working' || status === 'waiting') return false
+    this.host.state.autoImplementAssignmentThreads.delete(key)
+    try {
+      const lifecycle = this.host.state.engineeringLifecycleEngine.get(
+        projectId,
+        coordinatorThreadId
+      )
+      if (lifecycle?.humanGate === 'assignment_approval' && lifecycle.resumeToken) {
+        this.host.state.engineeringLifecycleEngine.resume(
+          projectId,
+          coordinatorThreadId,
+          lifecycle.resumeToken,
+          'continue'
+        )
+      }
+      const started = await this.host.units['assignment-run'].startAssignment(
+        projectId,
+        coordinatorThreadId,
+        'internal'
+      )
+      const after = this.host.state.engineeringLifecycleEngine.get(projectId, coordinatorThreadId)
+      if (after?.activeStage === 'assignment') {
+        this.host.state.engineeringLifecycleEngine.completeStage(
+          projectId,
+          coordinatorThreadId,
+          'assignment'
+        )
+      }
+      this.host.broadcast({
+        type: 'assignment.ready',
+        sessionId: thread?.sessionId ?? '',
+        projectId,
+        threadId: coordinatorThreadId,
+        assignmentId: started.id,
+        version: started.version
+      })
+      return true
+    } catch (error) {
+      Logger.error('Assignment could not be auto-started', {
+        projectId,
+        threadId: coordinatorThreadId,
+        error: rawErrorMessage(error)
+      })
+      return false
+    }
   }
 
   /**

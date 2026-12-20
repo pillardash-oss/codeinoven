@@ -157,22 +157,51 @@ export function bankedResetSummary(resets: AgentBankedResets | undefined): strin
 /** A longer window takes the shoe over from the session window once it is this full. */
 const BINDING_WINDOW_PERCENT = 90
 
+export interface HeadlineQuotaContext {
+  /** Harness that reported the windows, for harness-specific metering rules. */
+  harnessId?: string
+  /** Model selected on the surface; some harnesses meter limits per model family. */
+  modelId?: string
+}
+
+/**
+ * Antigravity meters Gemini and Claude/GPT as separate pools, each labelled with
+ * its pool name. Only the pool that serves the selected model is the user's
+ * limit. Gemini currently spends its weekly window only, so a 5-hour bucket from
+ * either pool must not headline ahead of it.
+ */
+function antigravityPoolWindows(
+  limits: readonly AgentRateLimitWindow[],
+  context: HeadlineQuotaContext
+): readonly AgentRateLimitWindow[] {
+  if (context.harnessId !== 'antigravity' || !context.modelId) return limits
+  const modelId = context.modelId.toLocaleLowerCase('en-US')
+  const gemini = modelId.includes('gemini')
+  const poolPrefix = gemini ? /^gemini(?:\s|$)/iu : /^(?:claude|gpt)(?:\s|$)/iu
+  const inPool = limits.filter((limit) => poolPrefix.test(limit.label.trim()))
+  if (inPool.length === 0) return limits
+  if (!gemini) return inPool
+  const weekly = inPool.filter((limit) => quotaWindowKind(limit.windowMinutes) === 'weekly')
+  return weekly.length > 0 ? weekly : inPool
+}
+
 /**
  * The one window the composer shoe states: the shortest account-wide window,
  * unless a longer one is nearly spent and will stop the user first. Windows
  * scoped to one model, and windows that have already reset, never headline.
  */
 export function headlineQuotaWindow(
-  limits: readonly AgentRateLimitWindow[]
+  limits: readonly AgentRateLimitWindow[],
+  context: HeadlineQuotaContext = {}
 ): AgentRateLimitWindow | undefined {
   const now = Date.now()
-  const windows = limits
-    .filter(
-      (limit) =>
-        !limit.model &&
-        quotaPercent(limit) !== undefined &&
-        (limit.resetsAt === undefined || limit.resetsAt > now)
-    )
+  const eligible = limits.filter(
+    (limit) =>
+      !limit.model &&
+      quotaPercent(limit) !== undefined &&
+      (limit.resetsAt === undefined || limit.resetsAt > now)
+  )
+  const windows = antigravityPoolWindows(eligible, context)
     // By length only: providers list their main window before its variants.
     .toSorted((left, right) => (left.windowMinutes ?? Infinity) - (right.windowMinutes ?? Infinity))
   let headline = windows[0]

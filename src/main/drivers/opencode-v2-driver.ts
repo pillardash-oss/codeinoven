@@ -1,7 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { attachmentScratchDirectory } from './attachment-data-url'
 import type {
-  AgentEvent,
   AgentMessage,
   AgentQuestionRequest,
   AgentRateLimitWindow,
@@ -40,13 +39,7 @@ import {
 } from '../providers/live-provider-models'
 import { SecretsService } from '../secrets/secrets-service'
 import { buildTitlePrompt, HEARTBEAT_PROMPT, sanitizeGeneratedTitle } from '../chat/title-generator'
-import {
-  OpenCodeV2Client,
-  OpenCodeV2RequestError,
-  parseOpenCodeV2SseFrame,
-  splitOpenCodeV2SseBuffer,
-  type OpenCodeV2SseEvent
-} from '../opencode-v2/opencode-v2-client'
+import { OpenCodeV2Client, OpenCodeV2RequestError } from '../opencode-v2/opencode-v2-client'
 import {
   startOpenCodeV2Server,
   type OpenCodeV2ServerHandle
@@ -58,95 +51,40 @@ import {
 import { OPENCODE_COMMAND } from '../../lib/opencode-version'
 import { mapOpenCodeV2Commands, openCodeV2ModelVariants } from './opencode-v2/v2-catalog'
 import { OpenCodeV2BackgroundWork } from './opencode-v2/v2-background-work'
-import {
-  eventSessionId,
-  mapOpenCodeV2Event,
-  opencodeBackgroundReport,
-  type OpenCodeV2EventContext
-} from './opencode-v2/v2-events'
 import { buildOpenCodeV2FormReply, mapOpenCodeV2PendingForms } from './opencode-v2/v2-forms'
-import { isOpenCodeV2AbortError, openCodeV2Issue } from './opencode-v2/v2-issues'
-import { mapOpenCodeV2Messages } from './opencode-v2/v2-messages'
-import { narrationActionLabel, toolInputActionLabel } from '../../lib/tool-action-label'
+import { openCodeV2Issue } from './opencode-v2/v2-issues'
 import {
   buildOpenCodeV2ModelRef,
   buildOpenCodeV2PermissionRuleset,
   buildOpenCodeV2PromptBody,
   buildOpenCodeV2PromptPayload,
   buildOpenCodeV2SyntheticBody,
+  isOpenCodeV2ReadOnlyPlanOptions,
   wrapOpenCodeV2SystemContext
 } from './opencode-v2/v2-prompt'
 import {
   narrowOpenCodeV2RuntimeForProvider,
+  openCodeV2PlanConfigContent,
   prepareOpenCodeV2UtilityRuntime
 } from './opencode-v2/v2-utility-runtime'
 import { recordValue, stringValue } from './opencode-v2/v2-values'
-
-const MODEL_DISCOVERY_TIMEOUT_MS = 30_000
-/**
- * How long a freshly spawned server gets to publish its catalog.
- *
- * V2 boots its model and agent catalogs asynchronously: immediately after
- * `serve` starts, `/api/model` and `/api/agent` answer with empty lists. A read
- * taken in that window would show the user an empty model list, so a fresh
- * handle is polled until it settles (a warm handle is read once).
- */
-const CATALOG_SETTLE_TIMEOUT_MS = 45_000
-const CATALOG_POLL_INTERVAL_MS = 500
-/**
- * Ceiling for a request that has to wait out the server's first boot.
- *
- * V2 boots a location (plugins, providers, catalogs) on its first request for
- * that directory, which takes tens of seconds; a prompt is only acknowledged
- * after its input is durably admitted, and admission waits for the same boot.
- * The default request timeout would abort a perfectly healthy first turn.
- */
-const CATALOG_REQUEST_TIMEOUT_MS = 60_000
-const ADMISSION_TIMEOUT_MS = 120_000
-const SSE_RECONNECT_MS = 1_000
-const TITLE_GENERATION_TIMEOUT_MS = 180_000
-const TITLE_RESULT_POLL_INTERVAL_MS = 250
-/**
- * Messages page size. V2 rejects a `limit` above 200 (`Expected a value less
- * than or equal to 200`), so a full transcript is read by following the cursor.
- */
-const MESSAGE_PAGE_SIZE = 200
-/** Hard cap on history pages, so a corrupt cursor cannot spin forever. */
-const MESSAGE_PAGE_LIMIT = 20
-
-/** Fetch wraps socket errors in `TypeError.cause`; inspect only a short chain. */
-function isConnectionRefused(error: unknown): boolean {
-  const seen = new Set<unknown>()
-  let current: unknown = error
-  for (let depth = 0; depth < 5 && current && !seen.has(current); depth += 1) {
-    seen.add(current)
-    if (typeof current !== 'object') return false
-    const record = current as Record<string, unknown>
-    if (record['code'] === 'ECONNREFUSED') return true
-    current = record['cause']
-  }
-  return false
-}
-
-interface ServerHandle {
-  projectPath: string
-  runtimeId: string | null
-  /** Epoch ms the process was spawned, so a fresh catalog read can wait for it. */
-  startedAt: number
-  port: number
-  baseUrl: string
-  password: string
-  client: OpenCodeV2Client
-  process: ChildProcess
-  /** Idempotent teardown of the spawned process (SIGTERM, then SIGKILL). */
-  close(): Promise<void>
-  /** Aborts the SSE subscription loop when the server is disposed. */
-  abortController: AbortController
-}
-
-interface IsolatedHandle extends ServerHandle {
-  sessionId: string
-}
+import {
+  ADMISSION_TIMEOUT_MS,
+  CATALOG_POLL_INTERVAL_MS,
+  CATALOG_REQUEST_TIMEOUT_MS,
+  CATALOG_SETTLE_TIMEOUT_MS,
+  MODEL_DISCOVERY_TIMEOUT_MS,
+  PLAN_READ_ONLY_RUNTIME_ID,
+  TITLE_GENERATION_TIMEOUT_MS,
+  TITLE_RESULT_POLL_INTERVAL_MS
+} from './opencode-v2-driver/opencode-v2-driver-constants'
+import { isConnectionRefused } from './opencode-v2-driver/opencode-v2-driver-connection'
+import {
+  OpenCodeV2DriverEvents,
+  type OpenCodeV2DriverEventsHost
+} from './opencode-v2-driver/opencode-v2-driver-events'
+import type { IsolatedHandle, ServerHandle } from './opencode-v2-driver/opencode-v2-driver-types'
+import { fetchOpenCodeV2Messages } from './opencode-v2-driver/opencode-v2-driver-wire'
 
 /**
  * Driver for OpenCode V2 (the `opencode` command, `@opencode/cli`).
@@ -270,6 +208,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   private idleSweepTimer: ReturnType<typeof setInterval> | null = null
 
   private accountUsageRequest: Promise<{ rateLimits: AgentRateLimitWindow[] } | null> | null = null
+  private readonly events: OpenCodeV2DriverEvents
 
   constructor(
     private readonly baseUrlProviders?: BaseUrlProviderService,
@@ -277,7 +216,55 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     private readonly accountEnvironment: NodeJS.ProcessEnv = {},
     /** The probed OpenCode binary to spawn; V1 and V2 share one harness entry. */
     private readonly command: string = OPENCODE_COMMAND
-  ) {}
+  ) {
+    // The host is a plain object literal so the event unit reaches the driver's
+    // private state and operations through closures bound to this instance.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const driver = this
+    const host: OpenCodeV2DriverEventsHost = {
+      get assistantMessages() {
+        return driver.assistantMessages
+      },
+      get toolNames() {
+        return driver.toolNames
+      },
+      get callLabels() {
+        return driver.callLabels
+      },
+      get narrations() {
+        return driver.narrations
+      },
+      get stepErrors() {
+        return driver.stepErrors
+      },
+      get pendingRequests() {
+        return driver.pendingRequests
+      },
+      get compactionMessages() {
+        return driver.compactionMessages
+      },
+      get backgroundWork() {
+        return driver.backgroundWork
+      },
+      get processObserver() {
+        return driver.processObserver
+      },
+      get activeSessions() {
+        return driver.activeSessions
+      },
+      get auxiliarySessions() {
+        return driver.auxiliarySessions
+      },
+      get eventCallback() {
+        return driver.eventCallback
+      },
+      failServer: (handle, reason) => driver.failServer(handle, reason),
+      noteServerTraffic: (port) => driver.noteServerTraffic(port),
+      noteSessionActivity: (sessionId) => driver.noteSessionActivity(sessionId),
+      isSessionLive: (sessionId) => driver.isSessionLive(sessionId)
+    }
+    this.events = new OpenCodeV2DriverEvents(host)
+  }
 
   // ─── HarnessDriver interface ──────────────────────────────────────────────
 
@@ -419,11 +406,14 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     opts: SendPromptOptions,
     isolated?: IsolatedSessionHandle
   ): Promise<void> {
+    const readOnlyPlan = isOpenCodeV2ReadOnlyPlanOptions(opts)
     const handle =
       this.resolveIsolatedSession(isolated) ??
-      (this.utilityRuntimes.has(opts.sessionId)
-        ? await this.ensureTurnServer(projectPath, opts.sessionId, opts.settings.providerId)
-        : await this.ensureServer(projectPath))
+      (readOnlyPlan
+        ? await this.ensurePlanTurnServer(projectPath, opts.sessionId)
+        : this.utilityRuntimes.has(opts.sessionId)
+          ? await this.ensureTurnServer(projectPath, opts.sessionId, opts.settings.providerId)
+          : await this.ensureServer(projectPath))
 
     this.activeSessions.set(opts.sessionId, projectPath)
     this.noteSessionActivity(opts.sessionId)
@@ -641,8 +631,8 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     })
     for (const sessionId of ownedSessions) {
       this.activeSessions.delete(sessionId)
-      this.emit({ type: 'session.error', sessionId, error: issue.message, issue })
-      this.emit({ type: 'session.idle', sessionId })
+      this.events.emit({ type: 'session.error', sessionId, error: issue.message, issue })
+      this.events.emit({ type: 'session.idle', sessionId })
       if (this.turnServers.get(sessionId)?.process === handle.process) {
         this.turnServers.delete(sessionId)
       }
@@ -707,7 +697,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       await transport.client.json(`/api/session/${encodeURIComponent(sessionId)}`, {
         timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS
       })
-      return this.fetchMessages(transport, sessionId)
+      return fetchOpenCodeV2Messages(transport, sessionId)
     }
     try {
       return await readHistory(handle)
@@ -1264,7 +1254,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
         )
       }
       try {
-        const messages = await this.fetchMessages(handle, sessionId)
+        const messages = await fetchOpenCodeV2Messages(handle, sessionId)
         lastReadError = null
         const response = [...messages].reverse().find((message) => message.role === 'assistant')
         if (response?.error) throw new Error(response.error)
@@ -1314,7 +1304,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     if (this.projectSubscriptions.has(projectPath)) return
     const controller = new AbortController()
     this.projectSubscriptions.set(projectPath, controller)
-    this.subscribeEvents(this.scopedHandle(handle, projectPath), controller.signal)
+    this.events.subscribeEvents(this.scopedHandle(handle, projectPath), controller.signal)
   }
 
   private async ensureTurnServer(
@@ -1341,6 +1331,40 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
         handle.process.kill()
         throw new Error('Utility runtime was released before the turn server became ready')
       }
+      this.turnServers.set(sessionId, handle)
+      this.processObserver?.watchProcess(
+        sessionId,
+        handle.process.pid,
+        `${this.command} serve`,
+        projectPath
+      )
+      handle.process.once('exit', () => {
+        if (this.turnServers.get(sessionId) === handle) this.turnServers.delete(sessionId)
+      })
+      return handle
+    } finally {
+      if (this.turnStarting.get(sessionId) === promise) this.turnStarting.delete(sessionId)
+    }
+  }
+
+  /** A private plan server whose inline config disables user MCP servers. */
+  private async ensurePlanTurnServer(
+    projectPath: string,
+    sessionId: string
+  ): Promise<ServerHandle> {
+    const existing = this.turnServers.get(sessionId)
+    if (existing?.runtimeId === PLAN_READ_ONLY_RUNTIME_ID) return existing
+    if (existing) await this.stopTurnServer(sessionId)
+    const pending = this.turnStarting.get(sessionId)
+    if (pending) {
+      const handle = await pending
+      if (handle.runtimeId === PLAN_READ_ONLY_RUNTIME_ID) return handle
+      await this.stopTurnServer(sessionId)
+    }
+    const promise = this.startIsolatedServer(projectPath, undefined, { planReadOnly: true })
+    this.turnStarting.set(sessionId, promise)
+    try {
+      const handle = await promise
       this.turnServers.set(sessionId, handle)
       this.processObserver?.watchProcess(
         sessionId,
@@ -1395,14 +1419,18 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
   /** Spawn a private `serve` process, independent of the project pool. */
   private async startIsolatedServer(
     projectPath: string,
-    runtime?: PreparedUtilityRuntime
+    runtime?: PreparedUtilityRuntime,
+    options?: { planReadOnly?: boolean }
   ): Promise<Omit<IsolatedHandle, 'sessionId'>> {
     const overlay = runtime
       ? undefined
       : await this.prepareUtilityRuntime({ projectPath, resolvedUtilities: [] })
-    const configContent = runtime
+    const baseConfigContent = runtime
       ? runtime.env['OPENCODE_CONFIG_CONTENT']
       : overlay?.env?.['OPENCODE_CONFIG_CONTENT']
+    const configContent = options?.planReadOnly
+      ? await openCodeV2PlanConfigContent(baseConfigContent, projectPath)
+      : baseConfigContent
     const env = runtime
       ? await this.buildEnv(runtime)
       : await buildProcessEnvironmentAsync({
@@ -1417,7 +1445,11 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
       ...(configContent ? { configContent } : {}),
       label: `isolated ${projectPath}`
     })
-    const handle = this.toHandle(spawned, projectPath, runtime?.id ?? null)
+    const handle = this.toHandle(
+      spawned,
+      projectPath,
+      options?.planReadOnly ? PLAN_READ_ONLY_RUNTIME_ID : (runtime?.id ?? null)
+    )
     // The terminal's interrupt can reach the whole foreground process group in
     // development, so tie the SSE subscription to the process lifecycle: a
     // reconnect timer must never keep Electron alive after the server is gone.
@@ -1428,7 +1460,7 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
         `OpenCode V2 server exited unexpectedly (code ${code ?? 'unknown'}, signal ${signal ?? 'none'})`
       )
     })
-    this.subscribeEvents(handle)
+    this.events.subscribeEvents(handle)
     return handle
   }
 
@@ -1619,336 +1651,4 @@ export class OpenCodeV2Driver implements HarnessDriver, IsolatedSessionDriver {
     }
     this.stopSharedServer()
   }
-
-  // ─── Event stream ─────────────────────────────────────────────────────────
-
-  /** Subscribe to the server's SSE bus and forward events, reconnecting on drops. */
-  private subscribeEvents(
-    handle: ServerHandle,
-    signal: AbortSignal = handle.abortController.signal
-  ): void {
-    void (async () => {
-      while (!signal.aborted) {
-        try {
-          const response = await handle.client.request('/api/event', {
-            accept: 'text/event-stream',
-            // A long-lived stream carries its own liveness: the request timeout
-            // is disabled rather than set, so a large value can never overflow
-            // into an immediate abort.
-            timeoutMs: 0,
-            signal
-          })
-          if (!response.ok || !response.body) {
-            this.failServer(
-              handle,
-              `OpenCode V2 event stream became unavailable (HTTP ${response.status})`
-            )
-            break
-          }
-          const reader = response.body.getReader()
-          const decoder = new TextDecoder()
-          let buffer = ''
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done || signal.aborted) break
-            // A streaming turn issues no HTTP requests of its own, so incoming
-            // frames are its heartbeat against the idle reaper.
-            this.noteServerTraffic(handle.port)
-            buffer += decoder.decode(value, { stream: true })
-            const { frames, rest } = splitOpenCodeV2SseBuffer(buffer)
-            buffer = rest
-            for (const frame of frames) {
-              const event = parseOpenCodeV2SseFrame(frame)
-              if (event) this.routeEvent(event)
-            }
-          }
-        } catch (error) {
-          if (signal.aborted) break
-          if (isConnectionRefused(error)) {
-            this.failServer(handle, 'OpenCode stopped accepting event stream connections')
-            break
-          }
-          Logger.dev('OpenCode V2 SSE connection dropped, reconnecting:', error)
-          await new Promise((resolve) => setTimeout(resolve, SSE_RECONNECT_MS))
-        }
-      }
-    })()
-  }
-
-  /** Record what an event teaches the driver, then forward what it maps to. */
-  private routeEvent(event: OpenCodeV2SseEvent): void {
-    const sessionId = eventSessionId(event)
-    const assistantMessageId = stringValue(event.data['assistantMessageID'])
-    if (sessionId && assistantMessageId) this.assistantMessages.set(sessionId, assistantMessageId)
-    switch (event.type) {
-      case 'session.text.ended': {
-        // The block the model just finished is the lead-in to whatever it calls
-        // next. Keep only the label it yields, so a text that says nothing about
-        // an action consumes the previous one instead of reusing it.
-        if (sessionId) {
-          const label = narrationActionLabel(stringValue(event.data['text']))
-          if (label) this.narrations.set(sessionId, label)
-          else this.narrations.delete(sessionId)
-        }
-        break
-      }
-      case 'session.tool.input.started': {
-        const callId = stringValue(event.data['id'])
-        const name = stringValue(event.data['name'])
-        if (sessionId && callId && name) {
-          const names = this.toolNames.get(sessionId) ?? new Map<string, string>()
-          names.set(callId, name)
-          this.toolNames.set(sessionId, names)
-        }
-        break
-      }
-      case 'session.step.ended':
-      case 'session.step.failed':
-        if (sessionId) {
-          if (event.type === 'session.step.failed') {
-            this.stepErrors.set(sessionId, event.data['error'])
-          }
-          // A lead-in introduces the calls of the step it was written in. Keeping
-          // it past that step made every later row of the turn repeat one sentence.
-          this.narrations.delete(sessionId)
-        }
-        break
-      case 'permission.asked': {
-        const requestId = stringValue(event.data['id'])
-        if (requestId && sessionId) this.pendingRequests.set(requestId, sessionId)
-        break
-      }
-      case 'permission.replied': {
-        const requestId = stringValue(event.data['requestID'])
-        if (requestId) this.pendingRequests.delete(requestId)
-        break
-      }
-      case 'form.created': {
-        const form = recordValue(event.data['form'])
-        const formId = stringValue(form?.['id'])
-        if (formId && sessionId) this.pendingRequests.set(formId, sessionId)
-        break
-      }
-      case 'form.replied':
-      case 'form.cancelled': {
-        const formId = stringValue(event.data['id'])
-        if (formId) this.pendingRequests.delete(formId)
-        break
-      }
-      case 'session.compaction.started': {
-        const messageId = stringValue(event.data['inputID'])
-        if (sessionId && messageId) this.compactionMessages.set(sessionId, messageId)
-        break
-      }
-      case 'session.compaction.ended':
-        if (sessionId) this.compactionMessages.delete(sessionId)
-        break
-      default:
-        break
-    }
-
-    if (sessionId) this.noteSessionActivity(sessionId)
-    if (this.isTerminalExecutionEvent(event.type)) {
-      this.finalizeExecution(event, sessionId)
-      return
-    }
-
-    // The server publishes a background job's completion itself, as a synthetic
-    // message that names the job, before it wakes the session. That report is
-    // the only exact statement of which job ended, so it settles that one and
-    // leaves the commands still running beside it alone.
-    const finishedBackgroundJob = opencodeBackgroundReport(event)
-    if (finishedBackgroundJob && sessionId) {
-      this.backgroundWork.settleReported(sessionId, finishedBackgroundJob, this.processObserver)
-    }
-
-    const context: OpenCodeV2EventContext = {
-      ...(assistantMessageId ? { assistantMessageId } : {}),
-      ...(sessionId && this.compactionMessages.has(sessionId)
-        ? { compactionMessageId: this.compactionMessages.get(sessionId) as string }
-        : {}),
-      toolNames: this.toolNames.get(sessionId)
-    }
-    for (const mapped of mapOpenCodeV2Event(event, context)) {
-      if (mapped.type === 'message.part.updated' && sessionId) {
-        this.backgroundWork.observePart(sessionId, mapped.part)
-        this.backgroundWork.watch(
-          sessionId,
-          this.activeSessions.get(sessionId),
-          this.processObserver
-        )
-      }
-      this.emit(this.withCallLabel(mapped, sessionId))
-    }
-
-    // OpenCode resumes a session on its own once the background work that made
-    // the model end its turn finishes. The engine hears the wake through the
-    // `working` status this event maps to, and a session that was settled starts
-    // a turn here with no prompt of ours, because the notification is already in
-    // the session. What the wake proves is only that *a* job ended, so the
-    // tracker settles just the jobs that are provably done; one still running
-    // keeps its row and keeps pinning the server it needs for its own wake.
-    if (event.type === 'session.execution.started' && sessionId) {
-      // An execution inside a turn this app dispatched is not a wake: those
-      // commands are still running and their notification has not arrived yet.
-      if (!this.isSessionLive(sessionId)) {
-        this.backgroundWork.wake(sessionId, this.processObserver)
-      }
-    }
-  }
-
-  /**
-   * Name the call with the intent the model stated before making it.
-   *
-   * The label is applied to every snapshot of the call, because each V2 event is
-   * mapped into a fresh part and only the snapshots that carry it keep the row
-   * from falling back to its raw tool name. The lead-in is taken on whichever
-   * snapshot of the call arrives first after the model wrote it, so a harness
-   * that ends the text block a beat later still labels the call.
-   */
-  private withCallLabel(event: AgentEvent, sessionId: string | undefined): AgentEvent {
-    if (event.type !== 'message.part.updated' || event.part.type !== 'tool') return event
-    if (event.part.actionLabel) return event
-    // A call already labelled keeps that label on every later snapshot. Its
-    // progress and success events carry no arguments, so the checks below
-    // would skip them and the final row fell back to its tool name.
-    const given = sessionId ? this.callLabels.get(sessionId)?.get(event.part.callID) : undefined
-    if (given) return { ...event, part: { ...event.part, actionLabel: given } }
-    // The call's own description says what it does. Stamping the lead-in first
-    // blocked it, so every bash row repeated the sentence before it.
-    const input = event.part.state.input ?? {}
-    if (toolInputActionLabel(input)) return event
-    // Arguments still streaming: wait for them before falling back to prose.
-    if (Object.keys(input).length === 0) return event
-    const label = this.callLabelFor(sessionId, event.part.callID)
-    if (!label) return event
-    return { ...event, part: { ...event.part, actionLabel: label } }
-  }
-
-  /** The label one call carries: the one it was given, or the model's lead-in. */
-  private callLabelFor(sessionId: string | undefined, callID: string): string | undefined {
-    if (!sessionId) return undefined
-    const labels = this.callLabels.get(sessionId)
-    const given = labels?.get(callID)
-    if (given) return given
-    const narration = this.narrations.get(sessionId)
-    if (!narration) return undefined
-    const next = labels ?? new Map<string, string>()
-    next.set(callID, narration)
-    this.callLabels.set(sessionId, next)
-    // A lead-in introduces one call. Reusing it labelled every call of the step
-    // with the same sentence, so the next call falls back to its own name.
-    this.narrations.delete(sessionId)
-    return narration
-  }
-
-  /** The three V2 events that end a turn. */
-  private isTerminalExecutionEvent(type: string): boolean {
-    return (
-      type === 'session.execution.succeeded' ||
-      type === 'session.execution.failed' ||
-      type === 'session.execution.interrupted'
-    )
-  }
-
-  /**
-   * Close a turn exactly once.
-   *
-   * V2's only turn terminal is `session.execution.*`: a step may fail and be
-   * retried several times inside one turn, so a `session.step.failed` must never
-   * end it. The message-level event carries the failure because the engine
-   * treats `message.completed` with an error as the provider failure for that
-   * turn (a second `session.error` would report the same failure twice).
-   */
-  private finalizeExecution(event: OpenCodeV2SseEvent, sessionId: string): void {
-    if (!sessionId) return
-    const messageId = this.assistantMessages.get(sessionId)
-    const stepError = this.stepErrors.get(sessionId)
-    this.activeSessions.delete(sessionId)
-    this.assistantMessages.delete(sessionId)
-    this.stepErrors.delete(sessionId)
-    this.toolNames.delete(sessionId)
-    this.compactionMessages.delete(sessionId)
-    this.callLabels.delete(sessionId)
-    this.narrations.delete(sessionId)
-
-    if (event.type === 'session.execution.failed') {
-      const raw = event.data['error'] ?? stepError
-      const issue = openCodeV2Issue(raw, 'The OpenCode V2 session failed')
-      if (messageId) {
-        this.emit({
-          type: 'message.completed',
-          sessionId,
-          messageId,
-          error: issue.message,
-          ...(issue.rawError === undefined ? {} : { rawError: issue.rawError }),
-          issue
-        })
-      } else {
-        this.emit({
-          type: 'session.error',
-          sessionId,
-          error: issue.message,
-          ...(issue.rawError === undefined ? {} : { rawError: issue.rawError }),
-          issue
-        })
-      }
-      this.emit({ type: 'session.idle', sessionId })
-      return
-    }
-
-    // A user interrupt is not a failure: the turn ends with whatever the model
-    // produced, and the engine already knows why it stopped.
-    if (event.type === 'session.execution.succeeded' && messageId) {
-      this.emit({ type: 'message.completed', sessionId, messageId })
-    }
-    if (
-      event.type === 'session.execution.interrupted' &&
-      stepError &&
-      !isOpenCodeV2AbortError(stepError)
-    ) {
-      Logger.dev('OpenCode V2 turn interrupted after a step error:', stepError)
-    }
-    this.emit({ type: 'session.idle', sessionId })
-  }
-
-  private emit(event: AgentEvent): void {
-    if ('sessionId' in event && this.auxiliarySessions.has(event.sessionId)) {
-      // Auxiliary sessions are private utility work: their completion is read
-      // from the isolated transcript so a fast reply cannot race the stream.
-      return
-    }
-    this.eventCallback?.(event)
-  }
-
-  // ─── Wire-format reads ────────────────────────────────────────────────────
-
-  /** Load a session's full transcript, oldest first, following the page cursor. */
-  private async fetchMessages(handle: ServerHandle, sessionId: string): Promise<AgentMessage[]> {
-    const messages: AgentMessage[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < MESSAGE_PAGE_LIMIT; page += 1) {
-      // V2 rejects a cursor combined with `order` ("Cursor cannot be combined
-      // with order"), so only the first page states its direction; every later
-      // page is addressed purely by the cursor, which carries the order the
-      // first page established.
-      const query = cursor
-        ? new URLSearchParams({ cursor })
-        : new URLSearchParams({ order: 'asc', limit: String(MESSAGE_PAGE_SIZE) })
-      const response = await handle.client.json(
-        `/api/session/${encodeURIComponent(sessionId)}/message?${query.toString()}`,
-        { timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS }
-      )
-      messages.push(...mapOpenCodeV2Messages(response))
-      const next = readNextCursor(response)
-      if (!next || next === cursor) break
-      cursor = next
-    }
-    return messages
-  }
-}
-
-/** Read the opaque `cursor.next` of a paginated V2 page. */
-function readNextCursor(payload: unknown): string | undefined {
-  return stringValue(recordValue(recordValue(payload)?.['cursor'])?.['next'])
 }

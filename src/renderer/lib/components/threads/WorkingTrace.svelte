@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { inlineEdits } from './inline-edits.svelte'
-  import { hasProjectEdit } from './tool-diff'
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
   import { onDestroy, tick } from 'svelte'
   import { slide } from 'svelte/transition'
   import { foldSlide } from '$lib/components/shared/card-motion'
   import ActionSheet from '../ui/ActionSheet.svelte'
   import type { MenuItem } from '$lib/components/shared/ThreadDropdown.svelte'
-  import type { AgentPart, OvenPrepareStep, ThinkingLevel } from '$shared/types'
+  import type {
+    AgentPart,
+    OvenPrepareStep,
+    ThinkingLevel,
+    TurnCheckpointChangeSummary
+  } from '$shared/types'
   import type { TraceSpan } from '$shared/working-trace-span'
   import { traceEndInstant } from '$shared/working-trace-span'
   import type { OvenAppearance } from '$shared/ovens'
@@ -172,6 +175,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onToggle?: (open: boolean, userOpened: boolean, userFolded: boolean) => void
     /**
      * Tell the conversation the reader took the viewport by working inside this
@@ -238,6 +242,7 @@
     threadId,
     checkpointId = null,
     checkpointPaths = [],
+    checkpointChanges = [],
     onToggle,
     onReaderClaimsViewport,
     onOpenSubagent,
@@ -300,8 +305,7 @@
   let foldRequest: { open: boolean; activity: number } | null = null
   let imageUrls = new FileBlobUrlManager()
   const visibleParts = $derived(latestWorkingTraceParts(parts))
-  const showEdits = $derived(inlineEdits.enabled && visibleParts.some(hasProjectEdit))
-  const isOpen = $derived((controlled ? !folded : localOpen) || (showEdits && !userFolded))
+  const isOpen = $derived(controlled ? !folded : localOpen)
   /** The conversation this trace belongs to: the key its steps' expansion state
    *  is remembered against, for as long as the reader stays in the thread. */
   const stepScope = $derived(traceStepScope(projectId, threadId))
@@ -311,6 +315,12 @@
       (part) => part.type !== 'text' && traceStepExpansion.isOpen(stepScope, part.id)
     )
   )
+  /** True while a page is being pulled in above the mounted rows. The chain
+   *  key is the step that opened it, so prepending an older page remounts the
+   *  chain that now starts at the older step. Its fold animation must stay off
+   *  during that remount, or the body measures mid-slide and the reader's
+   *  place is corrected by a height the transition has not finished growing. */
+  let pagingOlder = $state(false)
   /** The trace's root. It exists only to find the transcript scroller the trace
    *  lives in, because the trace no longer owns a scroller of its own. */
   let traceRootEl = $state<HTMLDivElement>()
@@ -355,6 +365,12 @@
    *  it, so a trace showing only its newest window still states the real size
    *  and the figure never climbs as older pages load. */
   const stepCount = $derived(Math.max(mountedStepCount, totalSteps))
+  /** Whether older mounted steps exist beyond what is currently on screen.
+   *  The durable fold's own `hasOlder` flag can lag behind a live header when
+   *  parts arrived through a path that did not also toggle it; the turn's own
+   *  step total is the second witness, so a trace that reports more steps than
+   *  it has mounted can still ask for the older page. */
+  const hasOlderSteps = $derived(olderPartsAvailable || totalSteps > mountedStepCount)
   /** The trace's whole wall-clock span, from its earliest entry to its latest.
    *  The turn's own span wins when the durable fold reported one: the mounted
    *  entries are only the pages loaded so far. */
@@ -390,9 +406,10 @@
   async function pullOlderPage(byReader = false): Promise<void> {
     if (loadingOlderParts) return
     loadingOlderParts = true
+    pagingOlder = true
     try {
       for (let pulled = 0; pulled < TRACE_FILL_LIMIT; pulled += 1) {
-        if (!olderPartsAvailable || !onLoadOlderParts) return
+        if (!hasOlderSteps || !onLoadOlderParts) return
         const body = traceBodyEl
         if (!body || !pagingRoot) return
         // The body is the trace's own content box: its height moves only when
@@ -417,6 +434,8 @@
         if (!traceTopReached()) return
       }
     } finally {
+      await tick()
+      pagingOlder = false
       loadingOlderParts = false
       // A batch can end while the oldest mounted row is still in the top zone:
       // a page made mostly of bookkeeping entries (step markers, task-list
@@ -500,7 +519,7 @@
     if (!el || !isOpen) return
     const onWheel = (event: WheelEvent): void => {
       if (event.deltaY >= 0) return
-      if (!active || !olderPartsAvailable || !onLoadOlderParts) return
+      if (!active || !hasOlderSteps || !onLoadOlderParts) return
       if (!oldestMountedWorkVisible()) return
       const now = Date.now()
       if (now - lastWheelOlderAt < 250) return
@@ -518,7 +537,7 @@
   // scrolls this trace by hand any more.
   $effect(() => {
     const root = pagingRoot
-    if (!root || !isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
+    if (!root || !isOpen || !active || !hasOlderSteps || !onLoadOlderParts) return
     let previousTop = root.scrollTop
     const onScroll = (): void => {
       const top = root.scrollTop
@@ -583,8 +602,8 @@
     void visibleParts.length
     void parts.length
     void isOpen
-    void olderPartsAvailable
-    if (!isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
+    void hasOlderSteps
+    if (!isOpen || !active || !hasOlderSteps || !onLoadOlderParts) return
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return
@@ -776,7 +795,7 @@
     if (holdsExpandedStep) return
     if ((done || sawLiveWork) && !autoClosedOnSettle) {
       autoClosedOnSettle = true
-      if (isOpen && !showEdits) foldToHeader()
+      if (isOpen) foldToHeader()
       setFold(false, false, localUserFolded)
       openedAtActivity = activity
     }
@@ -912,6 +931,7 @@
           {chain}
           {flat}
           ownScroll={bodyMaxHeightRem !== undefined}
+          animate={!pagingOlder}
           {formatOutput}
           scope={stepScope}
           onReaderInteraction={markReaderInteraction}
@@ -926,6 +946,7 @@
           {threadId}
           {checkpointId}
           {checkpointPaths}
+          {checkpointChanges}
           {onOpenSubagent}
         />
       {/each}

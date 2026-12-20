@@ -10,6 +10,7 @@ describe('piCioCoreToolsExtension', () => {
       systemPromptPath: "/project/user's files/system-prompt.txt",
       historyRecapPath: '/project/history\nrecap.json',
       allowedToolsPath: '/project/allowed-tools.json',
+      readOnlyPath: '/project/read-only.flag',
       oversizedFlagPath: '/project/oversized-recovery.json',
       stopFlagPath: '/project/stop.json',
       handoffWorkersPath: "/project/user's files/handoff-workers.json",
