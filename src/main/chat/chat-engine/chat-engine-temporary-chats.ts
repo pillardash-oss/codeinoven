@@ -352,21 +352,36 @@ export class ChatEngineTemporaryChats {
     )
     try {
       const ownerThread = await this.host.threadManager.getThread(projectId, threadId)
-      const memoryPrompt = await this.host.state.memoryService.formatCurrent(
+      const memoryContext = {
         projectId,
         threadId,
-        modelKey(settings.harnessId, settings.providerId, settings.modelId),
-        ownerThread?.assistantId,
-        ownerThread?.scopeBucketId
+        modelKey: modelKey(settings.harnessId, settings.providerId, settings.modelId),
+        assistantId: ownerThread?.assistantId,
+        scopeBucketId: ownerThread?.scopeBucketId
+      }
+      const memoryPrompt = await this.host.state.memoryService.formatCurrent(
+        memoryContext.projectId,
+        memoryContext.threadId,
+        memoryContext.modelKey,
+        memoryContext.assistantId,
+        memoryContext.scopeBucketId
+      )
+      const memoryReminder = await this.host.state.memoryService.reminderCurrent(
+        memoryContext.projectId,
+        memoryContext.threadId,
+        memoryContext.modelKey,
+        memoryContext.assistantId,
+        memoryContext.scopeBucketId
       )
       const systemPrompt = [
-        TEMPORARY_CHAT_SYSTEM_PROMPT,
         memoryPrompt,
+        TEMPORARY_CHAT_SYSTEM_PROMPT,
         temporary.contextApplied && context
           ? ''
           : context
             ? `Parent conversation context (hidden from the temporary chat UI):\n${context}`
-            : ''
+            : '',
+        memoryReminder
       ]
         .filter(Boolean)
         .join('\n\n')

@@ -1027,7 +1027,7 @@
               {/if}
               {#if rowState.showProjectMeta}
                 <span
-                  class="flex min-w-0 items-center gap-1 text-[0.625rem] text-muted"
+                  class="flex items-center gap-1 text-[0.625rem] text-muted"
                   title={rowState.projectName ?? undefined}
                 >
                   {#if projectIconUrl}
@@ -1039,10 +1039,12 @@
                     />
                   {:else if projectIconGlyph}
                     {@const ContainerIcon = projectIconGlyph}
-                    <ContainerIcon size={12} strokeWidth={1.8} aria-hidden="true" />
+                    <span class="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      <ContainerIcon size={12} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
                   {/if}
                   {#if rowState.projectName && !hideProjectName}
-                    <span class="truncate">{rowState.projectName}</span>
+                    <span class="min-w-0 truncate">{rowState.projectName}</span>
                   {/if}
                 </span>
               {/if}

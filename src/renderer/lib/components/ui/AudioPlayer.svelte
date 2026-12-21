@@ -90,6 +90,15 @@
     const element = audio
     if (!element) return
     if (element.paused) {
+      // Playback at the end of the recording starts again from the top: neither
+      // browser nor platform agrees on whether play() rewinds a finished track.
+      if (
+        element.ended ||
+        (Number.isFinite(element.duration) && element.currentTime >= element.duration)
+      ) {
+        element.currentTime = 0
+        currentTime = 0
+      }
       try {
         await element.play()
         playing = true

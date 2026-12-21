@@ -74,3 +74,32 @@ export function abbreviatedScopeName(name: string): string {
   if (!firstWord || rest.length === 0) return trimmed
   return `${head}${firstWord}\u2026`
 }
+
+/**
+ * Whether a thread's git branch and the name of its scope describe the same
+ * work, so the row can drop the duplicate branch label.
+ *
+ * Managed scope branches are generated as `cio/<slug>`, where the slug is the
+ * scope name lowercased with punctuation and spaces collapsed to hyphens. Both
+ * the prefix and that slug form are the same name, never a second fact the row
+ * needs to repeat next to the scope chip.
+ */
+export function branchMatchesScopeName(branch: string, scopeName: string): boolean {
+  const cleanBranch = branch.trim()
+  const branchWithoutPrefix = cleanBranch.startsWith('cio/')
+    ? cleanBranch.slice('cio/'.length)
+    : cleanBranch
+  const cleanScope = scopeName.trim()
+  if (!branchWithoutPrefix || !cleanScope) return false
+  if (branchWithoutPrefix.toLowerCase() === cleanScope.toLowerCase()) return true
+  return slugifyName(branchWithoutPrefix) === slugifyName(cleanScope)
+}
+
+function slugifyName(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-+|-+$)/g, '')
+}

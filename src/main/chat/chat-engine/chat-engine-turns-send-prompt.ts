@@ -61,6 +61,7 @@ import {
 } from '../../../lib/gateway-tools'
 import { PRD_DOCUMENT_JSON_SCHEMA } from '../../../lib/prd/prd-validation'
 import { threadTitleSeed } from '../../../lib/thread-title'
+import { modelKey } from '../../../lib/model-keys'
 import { deriveTitleFromText } from '../title-generator'
 import { createTurnDispatchTimer } from '../turn-dispatch-timer'
 import { createAutoTitleLauncher } from '../title-generation-policy'
@@ -1465,6 +1466,15 @@ export class ChatEngineTurnsSendPrompt {
           `The ${ASSIGNMENT_PLAN_TOOL_NAME} contract in this conversation is one JSON object matching this schema and nothing else: ${JSON.stringify(ASSIGNMENT_PLAN_SCHEMA)}`
         ].join('\n\n')
       : ''
+    const memoryReminder = await this.host.state.memoryService.reminderCurrent(
+      projectId,
+      threadId,
+      settings.providerId && settings.modelId
+        ? modelKey(settings.harnessId, settings.providerId, settings.modelId)
+        : undefined,
+      targetThread?.assistantId,
+      targetThread?.scopeBucketId
+    )
     const systemBasePrompt = brainstormingTurn
       ? composeBrainstormSystemPrompt({
           activeBrainstormTurn: activeBrainstormSession,
@@ -1478,7 +1488,8 @@ export class ChatEngineTurnsSendPrompt {
           imageDescriptorNote,
           behaviorPrompt: promptBehavior,
           utilityInstructions,
-          assistantInstruction
+          assistantInstruction,
+          memoryReminder
         })
       : composeTurnSystemPrompt({
           chatPrompt: chatSystemPrompt,
@@ -1488,6 +1499,7 @@ export class ChatEngineTurnsSendPrompt {
           behaviorPrompt: promptBehavior,
           utilityInstructions,
           assistantInstruction,
+          memoryReminder,
           behaviorMode
         })
     // The single production budget/composition decision: build the raw recap,
@@ -1711,7 +1723,8 @@ export class ChatEngineTurnsSendPrompt {
             imageDescriptorNote,
             behaviorPrompt,
             utilityInstructions,
-            assistantInstruction
+            assistantInstruction,
+            memoryReminder
           }),
           allowedTools:
             activeBrainstormSession && driverId === 'opencode'
@@ -1834,6 +1847,7 @@ export class ChatEngineTurnsSendPrompt {
                 behaviorPrompt,
                 utilityInstructions,
                 assistantInstruction,
+                memoryReminder,
                 behaviorMode
               }) || undefined,
             allowedTools: planMode

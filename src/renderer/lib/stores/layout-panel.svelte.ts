@@ -97,13 +97,20 @@ class LayoutPanelState {
     this.readingColumn = { owner, left, width }
   }
 
-  /** Give the reading column up, but only if this surface still holds it. */
+  /**
+   * Give the reading column up, but only if this surface still holds it.
+   *
+   * The last measured coordinates stay published on purpose: switching threads
+   * tears down the old conversation before the next one mounts and reports, and
+   * dropping the column in that gap made the thread's name snap to the end of
+   * the header's chrome for a frame and then jump back. The next surface to
+   * report replaces them; ownership is what stops a stale surface from doing so.
+   */
   clearReadingColumn(owner: object): void {
     if (this.readingOwner !== owner) return
     this.readingOwner = null
     this.readingLeft = 0
     this.readingWidth = 0
-    this.readingColumn = null
   }
 
   /** Docked width of the sidebar on screen, zero when none is docked. */

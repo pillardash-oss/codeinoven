@@ -725,6 +725,8 @@ export function composeTurnSystemPrompt(input: {
    * accumulates a copy per turn.
    */
   assistantInstruction?: string
+  /** Short standing-rules reminder appended last, right before the reply. */
+  memoryReminder?: string
   behaviorMode: 'implement' | 'brainstorm' | 'chat' | 'assistant'
 }): string {
   // A chat and an assistant task are both non-engineering conversations, so
@@ -746,7 +748,8 @@ export function composeTurnSystemPrompt(input: {
     dayToDayConversation ? RESPONSE_STYLE_INSTRUCTION : undefined,
     conversational ? MERMAID_OUTPUT_INSTRUCTION : undefined,
     conversational ? ARTIFACT_OUTPUT_INSTRUCTION : undefined,
-    conversational ? QUESTION_TOOL_INSTRUCTION : undefined
+    conversational ? QUESTION_TOOL_INSTRUCTION : undefined,
+    input.memoryReminder
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -769,6 +772,8 @@ export function composeBrainstormSystemPrompt(input: {
   utilityInstructions: string
   /** The assistant contract, when the planning turn belongs to an assistant thread. */
   assistantInstruction?: string
+  /** Short standing-rules reminder appended last, right before the reply. */
+  memoryReminder?: string
 }): string {
   const prdTurnPrompt = input.prdDiscussionPrompt ?? ''
   const assignmentTurnPrompt = input.assignmentDiscussionPrompt ?? ''
@@ -791,7 +796,8 @@ export function composeBrainstormSystemPrompt(input: {
     input.utilityInstructions,
     input.assistantInstruction,
     ARTIFACT_OUTPUT_INSTRUCTION,
-    'In studio output, keep artifact fences inside the appropriate Markdown string field and preserve the required structured output contract.'
+    'In studio output, keep artifact fences inside the appropriate Markdown string field and preserve the required structured output contract.',
+    input.memoryReminder
   ]
     .filter(Boolean)
     .join('\n\n')
