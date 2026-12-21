@@ -40,7 +40,7 @@ import { temporaryChatUnread } from '$lib/stores/temporary-chat-unread.svelte'
 import { threadNotesState } from '$lib/stores/thread-notes.svelte'
 import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { isThreadLiveWorking } from '$lib/thread-status-badge'
-import { threadScopeBucket } from '$lib/threads/thread-scope'
+import { branchMatchesScopeName, threadScopeBucket } from '$lib/threads/thread-scope'
 import { threadStatusPolicy, settledThreadReadsUnread } from '$shared/thread-status-policy'
 import { resolveModelProvider } from '$shared/provider-identity'
 import type { Thread } from '$shared/types'
@@ -706,10 +706,14 @@ export class ThreadRowState {
    *  hover card, so a row only carries the box icon. */
   readonly oven = $derived(this.isRemote ? ovens.identity(this.thread.settings?.ovenId) : null)
 
-  /** Git branch the thread's checkout is on, when main resolved one. */
+  /** Git branch the thread's checkout is on, when main resolved one.
+   *  A branch that merely restates the scope's own name (managed `cio/<slug>`
+   *  branches included) is left off the row so the scope chip keeps the space. */
   readonly branch = $derived.by(() => {
     const name = this.thread.branch?.trim() || null
-    return name !== null && name === this.hideBranch ? null : name
+    if (name === null || name === this.hideBranch) return null
+    if (this.scopeBucket && branchMatchesScopeName(name, this.scopeBucket.name)) return null
+    return name
   })
 
   /** The branch as the row shows it: the whole name, and the browser's own
