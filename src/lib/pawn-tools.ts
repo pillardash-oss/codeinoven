@@ -65,7 +65,7 @@ const PAWN_INPUT_SCHEMA: Record<string, unknown> = {
     model: {
       type: 'string',
       description:
-        "Model override as 'provider/model-id' or a model id. Omit it to run on the model this thread is using; a bare model id keeps this thread's provider, account and harness."
+        "Model override as 'provider/model-id' or a model id. Omit it to run on the model this thread is using; a bare model id keeps this thread's provider, account and harness. Naming a different provider or harness without accountId runs on that harness's default account."
     },
     harnessId: {
       type: 'string',
@@ -85,7 +85,7 @@ const PAWN_INPUT_SCHEMA: Record<string, unknown> = {
     accountId: {
       type: 'string',
       description:
-        "Run the pawn on this saved account instead of this harness's default one, e.g. a second Claude subscription with capacity left. Read cio_orchestrate_targets for the real account ids."
+        "Run the pawn on this saved account instead of the target harness's default one, e.g. a second Claude subscription with capacity left. Omit it to run on the account the app marks as default for the target harness, even when that harness has multiple accounts; name an accountId only when the user specified that account. Read cio_orchestrate_targets for the real account ids."
     },
     ovenId: {
       type: 'string',
@@ -119,7 +119,7 @@ export const PAWN_TOOLS: GatewayToolDefinition[] = [
     name: PAWN_AGENT_TOOL_NAME,
     description: `Spawn or continue a pawn agent for ${APP_NAME}: an independent worker thread that answers only to you, the agent that spawned it. The user cannot prompt it; they can watch it work. Use a pawn when the work needs the project's real tools and its own full context   long implementations, broad refactors, independent verification, research that would otherwise flood your context   and hand back only a final report.
 
-Where a pawn runs. With no target named, the pawn inherits everything you are: the same harness, the same account, the same model, the same Oven, so it is you working on a thread of your own. Name harnessId, providerId and modelId to run it on another harness, accountId to run it on another account of the same harness, ovenId to run it on another machine, and permissionLevel to change how much it may do unsupervised. That is the whole difference between the worker shapes: a sub-agent lives inside the harness that started it and can only ever be that harness on that account, while a pawn is a real thread, so a cross-harness, cross-account or cross-Oven worker is simply a thread opened there. Nothing about the work is special-cased per harness: the pawn reports its result back to you the same way wherever it ran.
+Where a pawn runs. With no target named, the pawn inherits everything you are: the same harness, the same account, the same model, the same Oven, so it is you working on a thread of your own. Name harnessId, providerId and modelId to run it on another harness, accountId to run it on another account of the same harness, ovenId to run it on another machine, and permissionLevel to change how much it may do unsupervised. When you name a harness, provider or model without an accountId, the pawn runs on the account the app marks as default for that harness, even when the harness has multiple accounts: use that default unless the user specified another account, rather than picking an account yourself. That is the whole difference between the worker shapes: a sub-agent lives inside the harness that started it and can only ever be that harness on that account, while a pawn is a real thread, so a cross-harness, cross-account or cross-Oven worker is simply a thread opened there. Nothing about the work is special-cased per harness: the pawn reports its result back to you the same way wherever it ran.
 
 Choosing the shape. Same harness, same account and no larger job than the harness's own sub-agent can carry: use cio_spawn_agent, whose workers stay nested in this harness and cost it nothing outside its own turn. Anything else   another harness, another account, another Oven, or more runs in flight than the four-worker cap   is a pawn. cio_create_assignment stays the tool for work the user wants to monitor and prompt personally.
 
