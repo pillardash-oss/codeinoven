@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { diffDetails, type DiffLine } from '../../../src/renderer/lib/components/files/file-diff'
+import {
+  diffDetails,
+  diffDetailsFromLines,
+  type DiffLine
+} from '../../../src/renderer/lib/components/files/file-diff'
 
 /** Build `count` distinct, mostly-unique filler lines so line-shift tests are realistic. */
 function filler(count: number, tag: string): string[] {
@@ -77,5 +81,30 @@ describe('diffDetails', () => {
     expect(changedKinds(created)).toEqual({ added: 3, deleted: 0 })
     const deleted = diffDetails('a\nb\nc', undefined)
     expect(changedKinds(deleted)).toEqual({ added: 0, deleted: 3 })
+  })
+
+  it('builds hunks and counts from already computed lines', () => {
+    const lines: DiffLine[] = [
+      { kind: 'context', text: 'a', beforeLine: 1, afterLine: 1 },
+      { kind: 'deleted', text: 'b', beforeLine: 2 },
+      { kind: 'added', text: 'B', afterLine: 2 },
+      { kind: 'context', text: 'c', beforeLine: 3, afterLine: 3 }
+    ]
+    const details = diffDetailsFromLines(lines)
+
+    expect(details.lines).toBe(lines)
+    expect(details.additions).toBe(1)
+    expect(details.deletions).toBe(1)
+    expect(details.hunks).toEqual([
+      {
+        id: 'change:1',
+        changeStart: 1,
+        changeEnd: 2,
+        additions: 1,
+        deletions: 1,
+        contextBefore: 1,
+        contextAfter: 1
+      }
+    ])
   })
 })

@@ -20,10 +20,6 @@
   import ChatComposerImageGate from './ChatComposerImageGate.svelte'
   import ChatComposerOvenSetupCard from './ChatComposerOvenSetupCard.svelte'
   import ChatComposerPermissionPicker from './ChatComposerPermissionPicker.svelte'
-  import ComposerModePicker from './ComposerModePicker.svelte'
-  import { composerReadOnly, setComposerReadOnly } from '$lib/stores/composer-mode'
-  import { supportsReadOnlyTurn } from '$shared/read-only-turn'
-  import { isRemoteOvenId } from '$shared/ovens'
   import { isRealProjectId } from '$shared/types'
   import ChatComposerPlusMenu from './ChatComposerPlusMenu.svelte'
   import { isEditablePastedTextAttachment } from './chat-composer-attachments'
@@ -39,8 +35,6 @@
 
   let {
     onSend,
-    planAvailable = false,
-    planReady = false,
     disabled = false,
     directReply = null,
     directReplyBusy = false,
@@ -124,21 +118,9 @@
     shoe,
     onNeedsAiAccount
   }: Props = $props()
-  const showOptions = $derived(
-    planAvailable && !!projectId && !!threadId && !readOnlyMode && !hidePermissionSelector
-  )
-  const canPlan = $derived(
-    supportsReadOnlyTurn(settings?.harnessId ?? harnessId, isRemoteOvenId(settings?.ovenId))
-  )
   const projectThread = $derived(isRealProjectId(projectId))
-  const planning = $derived(
-    showOptions && canPlan && !!projectId && !!threadId && composerReadOnly(projectId, threadId)
-  )
   const board = createChatComposer(() => ({
-    onSend: planning
-      ? (text, files, direct, paths, tasks, after, threads) =>
-          onSend(text, files, direct, paths, tasks, after, threads, true)
-      : onSend,
+    onSend,
     disabled,
     directReply,
     directReplyBusy,
@@ -153,9 +135,9 @@
     settings,
     onSettingsChange,
     onAccountSelected,
-    actions: planning ? [] : actions,
-    onActionSelect: planning ? undefined : onActionSelect,
-    onSlashCommand: planning ? undefined : onSlashCommand,
+    actions,
+    onActionSelect,
+    onSlashCommand,
     usageCreditsCommandId,
     providers,
     harnessId,
@@ -249,25 +231,9 @@
   export function focusComposerAtSavedCaret(): void {
     return board.submit.focusComposerAtSavedCaret()
   }
-  function changeMode(plan: boolean) {
-    if (disabled || !projectId || !threadId || !canPlan) return
-    board.handleDropData.closeAllMenus()
-    setComposerReadOnly(projectId, threadId, plan)
-  }
 </script>
 
 <svelte:window onkeydown={board.captureComposerRoot.onWindowKeydown} />
-{#if planning && planReady && !working && !directReply}
-  <button
-    type="button"
-    class="mb-2 border px-3 py-1 text-xs hover:bg-elevated"
-    {disabled}
-    onclick={() => {
-      changeMode(false)
-      onSend('Implement the reviewed plan from your previous response.', [])
-    }}>Implement plan</button
-  >
-{/if}
 {#if board.handleDropData.preview.file}
   {@const previewAttachment = board.handleDropData.preview.file}
   {#await loadCachedPanelModule('module:lib/components/chats/AttachmentPreview.svelte', () => import('./AttachmentPreview.svelte')) then { default: AttachmentPreview }}
@@ -545,9 +511,6 @@
           : ''
       }`}
     >
-      {#if showOptions}
-        <ComposerModePicker {canPlan} {planning} {disabled} onChange={changeMode} />
-      {/if}
       <ChatComposerPermissionPicker
         readOnlyMode={board.props.readOnlyMode}
         hidePermissionSelector={board.props.hidePermissionSelector}

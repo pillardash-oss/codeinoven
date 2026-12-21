@@ -501,16 +501,6 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
 
   pendingQuestionRequests = $state<PendingAgentQuestionRequest[]>([])
 
-  private planRequestId = $state<string>()
-  planReady = $derived.by(() => {
-    if (!this.planRequestId || this.errorMessage) return false
-    const rows = this.root.loadOlderMessages.messages
-    return (
-      rows.at(-1)?.role === 'assistant' &&
-      rows.findLast((row) => row.role === 'user')?.id === this.planRequestId
-    )
-  })
-
   async sendMessage(
     text: string,
     attachments: PromptAttachment[],
@@ -909,7 +899,6 @@ export class ThreadViewHandleAgentEvent extends BoardUnit<ThreadView> {
       let dispatched = false
       try {
         handedOff = true
-        this.planRequestId = planMode ? turnUserMessageId : undefined
         const sendPromise = threadMessages.send(
           projectId,
           id,

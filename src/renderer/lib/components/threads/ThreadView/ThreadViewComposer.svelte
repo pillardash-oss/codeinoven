@@ -1361,8 +1361,6 @@
                   onRemoveAllReferences={board.steerQueuedMessage.clearComposerReferences}
                   onEditReference={board.steerQueuedMessage.editResponseReference}
                   onSend={board.harnessUsage.sendComposerMessage}
-                  planAvailable={!board.props.controller && !board.directReply.target}
-                  planReady={board.handleAgentEvent.planReady}
                   onNeedsAiAccount={() =>
                     (board.unmirroredTraceStartTime.aiAccountPromptOpen = true)}
                   historyMessages={board.editVideoNote.composerHistoryTexts}

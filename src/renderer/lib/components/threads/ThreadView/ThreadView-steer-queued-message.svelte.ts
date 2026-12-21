@@ -7,7 +7,6 @@ import {
   type StartAfterThreadReference
 } from '$lib/stores/renderer-recovery.svelte'
 import { threadMessages } from '$lib/stores/thread-messages.svelte'
-import { setComposerReadOnly } from '$lib/stores/composer-mode'
 import { claimQueuedMessage, releaseQueuedMessage } from '$lib/stores/queued-message-claim'
 import { queuedResourceWait } from '$lib/stores/queued-resource-wait.svelte'
 import type { ThreadResourceGateAnswer } from '$shared/resource-admission'
@@ -851,7 +850,6 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
       ? (queue.find((queued) => queued.id === entryId) ?? null)
       : (queue[0] ?? null)
     if (!entry) return
-    setComposerReadOnly(projectId, id, entry.planMode === true)
     rendererRecovery.setDraft(
       projectId,
       id,

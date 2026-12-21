@@ -15,9 +15,6 @@ export interface ToolFileDiff {
   truncated: boolean
 }
 
-const MAX_DIFF_LINES = 120
-const CONTEXT_LINES = 3
-
 function recordValue(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null
 }
@@ -33,29 +30,6 @@ function filePath(record: Record<string, unknown>, fallback = 'Changed file'): s
   return (
     firstString(record, ['path', 'filePath', 'file_path', 'notebook_path', 'filename']) ?? fallback
   )
-}
-
-function bounded(lines: ToolDiffLine[]): Pick<ToolFileDiff, 'lines' | 'truncated'> {
-  if (lines.length <= MAX_DIFF_LINES) return { lines, truncated: false }
-  return { lines: lines.slice(0, MAX_DIFF_LINES), truncated: true }
-}
-
-function compactContext(lines: ToolDiffLine[]): ToolDiffLine[] {
-  const changedIndexes = lines
-    .map((line, index) => (line.kind === 'context' ? -1 : index))
-    .filter((index) => index >= 0)
-  if (changedIndexes.length === 0) return []
-  const visible = new Set<number>()
-  for (const index of changedIndexes) {
-    for (
-      let candidate = Math.max(0, index - CONTEXT_LINES);
-      candidate <= Math.min(lines.length - 1, index + CONTEXT_LINES);
-      candidate += 1
-    ) {
-      visible.add(candidate)
-    }
-  }
-  return lines.filter((_, index) => visible.has(index))
 }
 
 function snippetDiff(beforeSource: string, afterSource: string): ToolDiffLine[] {
@@ -91,7 +65,7 @@ function snippetDiff(beforeSource: string, afterSource: string): ToolDiffLine[] 
       text
     }))
   ]
-  return compactContext(lines)
+  return lines
 }
 
 function fullLineDiff(
@@ -105,7 +79,7 @@ function fullLineDiff(
   // prefix/suffix snippet rendered a small edit in a large file as a whole-file
   // rewrite, because a line insertion shifts every subsequent line.
   const lines = computeDiffLines(beforeSource, afterSource, beforeStartLine, afterStartLine)
-  return compactContext(lines as unknown as ToolDiffLine[])
+  return lines as unknown as ToolDiffLine[]
 }
 
 function patchDiffs(source: string, fallbackPath: string): ToolFileDiff[] {
@@ -181,7 +155,7 @@ function patchDiffs(source: string, fallbackPath: string): ToolFileDiff[] {
 
   return [...files.entries()]
     .filter(([, lines]) => lines.some((line) => line.kind !== 'context'))
-    .map(([path, lines]) => ({ path, ...bounded(compactContext(lines)) }))
+    .map(([path, lines]) => ({ path, lines, truncated: false }))
 }
 
 /** Cline's replace_in_file tool sends SEARCH/REPLACE blocks, not a unified
@@ -195,7 +169,7 @@ function searchReplaceDiffs(source: string, path: string): ToolFileDiff[] {
     matched = true
     lines.push(...snippetDiff(match[1] ?? '', match[2] ?? ''))
   }
-  return matched ? [{ path, ...bounded(lines) }] : []
+  return matched ? [{ path, lines, truncated: false }] : []
 }
 
 function recordDiff(record: Record<string, unknown>, fallbackPath: string): ToolFileDiff[] {
@@ -210,7 +184,7 @@ function recordDiff(record: Record<string, unknown>, fallbackPath: string): Tool
   const after = firstString(record, ['new_string', 'newString', 'new_str', 'after', 'newText'])
   if (before !== undefined && after !== undefined) {
     const lines = snippetDiff(before, after)
-    return lines.length > 0 ? [{ path, ...bounded(lines) }] : []
+    return lines.length > 0 ? [{ path, lines, truncated: false }] : []
   }
 
   const content = firstString(record, ['content', 'text'])
@@ -220,7 +194,7 @@ function recordDiff(record: Record<string, unknown>, fallbackPath: string): Tool
       text,
       afterLine: index + 1
     }))
-    return [{ path, ...bounded(lines) }]
+    return [{ path, lines, truncated: false }]
   }
   return []
 }
@@ -331,8 +305,8 @@ export function checkpointToolDiff(diff: TurnCheckpointFileDiff): ToolFileDiff |
   return lines.length > 0
     ? {
         path: diff.path,
-        ...bounded(lines),
-        truncated: diff.truncated || lines.length > MAX_DIFF_LINES
+        lines,
+        truncated: diff.truncated
       }
     : null
 }
