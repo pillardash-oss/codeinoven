@@ -328,8 +328,8 @@
    * Which find the reader can offer, and it is never both.
    *
    * The source view is an editor: it counts its own matches and owns replace.
-   * Every other readable view (annotate, a Markdown preview, a diff) exists only
-   * as rendered DOM, so its text is found by a document search instead. Asking
+   * Every other readable view (a rendered preview, a diff) exists only as
+   * rendered DOM, so its text is found by a document search instead. Asking
    * the editor for matches in those views answered nothing, which is why find
    * used to look broken the moment the document was not the raw file.
    */
@@ -385,7 +385,6 @@
   }
   let documentFindAvailable = $derived.by(() => {
     if (!activeTab) return false
-    if (activeTab.view === 'annotate') return showAnnotateToggle && activeThreadId !== null
     // An HTML, PDF or converted document preview is a sandboxed frame, so its
     // text is not reachable from this document at all. Only the Markdown
     // preview renders into the reader's own DOM.
@@ -468,32 +467,22 @@
   let visibleLineCount = $derived(visibleContent.split('\n').length)
   let showLineNumbers = $state(true)
   const wrapLines = $derived(wrapTextState.wrapped)
-  /** The annotate view is offered for the rendered documents that can carry a
-   *  note (Markdown), and never while the conflict editor owns the body. */
-  let showAnnotateToggle = $derived(canAnnotateDocument(previewFlags) && !activeFileInMergeEditor)
+  /** The rendered documents that can carry a note (Markdown), and never while
+   *  the conflict editor owns the body. Preview renders these with the annotator
+   *  whenever a conversation is open to attach notes to. */
+  let annotatableDocument = $derived(canAnnotateDocument(previewFlags) && !activeFileInMergeEditor)
   /** An annotation is a composer reference, so there has to be a conversation
-   *  open for it to attach to; the toolbar explains that instead of hiding. */
-  let annotateDisabled = $derived(!activeThreadId || deletedAtCheckpoint)
-  /**
-   * The annotator is the only thing that can render the annotation view, so a
-   * document that lost it (no conversation open, no annotatable content, or a
-   * file deleted at the checkpoint) falls back to its rendered preview rather
-   * than an empty body. Markdown opens in the annotation view by default, which
-   * is why this repair can be reached without the reader ever pressing the
-   * toggle.
-   */
-  $effect(() => {
-    const tab = activeTab
-    if (!tab || tab.view !== 'annotate') return
-    if (showAnnotateToggle && !annotateDisabled) return
-    projectFilesWorkspace.setView(projectId, tab.id, showAnnotateToggle ? 'preview' : 'source')
-  })
+   *  open for the preview to attach notes to. Without one the document still
+   *  renders as an ordinary Markdown preview. */
+  let annotationActive = $derived(
+    annotatableDocument && activeThreadId !== null && !deletedAtCheckpoint
+  )
   /** The active document as a read-aloud target. Read-aloud is offered for
    *  exactly the documents that carry annotations, the rendered Markdown whose
    *  text the viewer holds as plain source; the speaker control then hides
    *  itself while no text-to-speech model is installed. */
   let documentReadAloud = $derived.by<DocumentReadAloud | null>(() => {
-    if (!activeTab || !showAnnotateToggle) return null
+    if (!activeTab || !annotatableDocument) return null
     return {
       messageId: documentReadAloudId(projectId, activeTab.path),
       markdown: visibleContent,
@@ -1264,8 +1253,6 @@
           {diffStats}
           {previewKindLabel}
           showPreviewToggle={hasAnyPreview(previewFlags)}
-          {showAnnotateToggle}
-          {annotateDisabled}
           readAloud={documentReadAloud}
           {deletedAtCheckpoint}
           showUndoRedo={canUndoRedo}
@@ -1417,14 +1404,14 @@
         {:else}
           <p class="px-3 py-4 text-xs text-muted" role="status">Computing diff…</p>
         {/if}
-      {:else if activeTab.view === 'annotate' && showAnnotateToggle && activeThreadId}
+      {:else if activeTab?.view === 'preview' && annotationActive && activeThreadId}
         <ProjectFilesPanelAnnotator
           {projectId}
           threadId={activeThreadId}
           path={activeTab.path}
           content={visibleContent}
         />
-      {:else if activeTab.view === 'preview' && hasAnyPreview(previewFlags)}
+      {:else if activeTab?.view === 'preview' && hasAnyPreview(previewFlags)}
         <ProjectFilesPanelPreviewPane
           path={activeTab.path}
           flags={previewFlags}
@@ -1729,8 +1716,6 @@
           {diffStats}
           {previewKindLabel}
           showPreviewToggle={hasAnyPreview(previewFlags)}
-          {showAnnotateToggle}
-          {annotateDisabled}
           readAloud={documentReadAloud}
           {deletedAtCheckpoint}
           showUndoRedo={canUndoRedo}
@@ -1832,7 +1817,7 @@
           {:else}
             <p class="px-3 py-4 text-xs text-muted" role="status">Computing diff…</p>
           {/if}
-        {:else if activeTab?.view === 'annotate' && showAnnotateToggle && activeThreadId}
+        {:else if activeTab?.view === 'preview' && annotationActive && activeThreadId}
           <ProjectFilesPanelAnnotator
             {projectId}
             threadId={activeThreadId}

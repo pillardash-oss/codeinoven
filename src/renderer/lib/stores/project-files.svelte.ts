@@ -336,14 +336,10 @@ class ProjectFilesWorkspace {
 
   /**
    * What the open-view decision needs to know about this project: the view the
-   * reader chose for Markdown (remembered per project) and whether annotations
-   * have a conversation to attach to right now.
+   * reader chose for Markdown, remembered per project.
    */
   private documentViewContext(projectId: string): DocumentViewContext {
-    return {
-      markdownView: fileExplorerStore.project(projectId).markdownView,
-      annotateAvailable: contextSidebarState.threadIdForProject(projectId) !== null
-    }
+    return { markdownView: fileExplorerStore.project(projectId).markdownView }
   }
 
   /**
@@ -353,7 +349,7 @@ class ProjectFilesWorkspace {
    */
   rememberDocumentView(projectId: string, path: string, view: ProjectFileView): void {
     if (!isMarkdownPreviewPath(path)) return
-    if (view !== 'annotate' && view !== 'preview' && view !== 'source') return
+    if (view !== 'preview' && view !== 'source') return
     fileExplorerStore.update(projectId, { markdownView: view })
   }
 
@@ -530,11 +526,7 @@ class ProjectFilesWorkspace {
     // diff view, so the user never has to re-select the mode for every file.
     const activeTab = state.tabs.find((candidate) => candidate.id === state.activeTabId)
     if (preferredView === 'diff') {
-      const following = stickyDocumentView(
-        activeTab?.view,
-        path,
-        this.documentViewContext(projectId)
-      )
+      const following = stickyDocumentView(activeTab?.view, path)
       if (following !== 'source') preferredView = following
     }
     const tabId = `checkpoint:${threadId}:${checkpointId}:${path}`
@@ -789,8 +781,8 @@ class ProjectFilesWorkspace {
    * Point the tab showing `path` at a view, preferring the tab that is on screen.
    *
    * A document can be asked for in a view by something other than the panel
-   * itself (an annotation sends its document to the annotate view), and by then
-   * the tab usually exists: `openFile` focuses an already-open tab without
+   * itself (an annotation sends its document to the rendered preview), and by
+   * then the tab usually exists: `openFile` focuses an already-open tab without
    * touching the view the reader chose for it, so the view has to be set here.
    */
   setViewForPath(projectId: string, path: string, view: ProjectFileView): void {
