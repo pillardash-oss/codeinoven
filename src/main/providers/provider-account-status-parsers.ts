@@ -2,7 +2,7 @@ import { antigravityModelSlugs } from '../drivers/antigravity-model-output'
 import { holdAntigravitySelfUpdate } from '../drivers/antigravity/antigravity-self-update'
 import { buildProcessEnvironmentAsync } from '../drivers/cli-environment'
 import type { HarnessAuthAccount, HarnessAuthStatus } from '../drivers/driver.interface'
-import { runHarnessCommand } from '../drivers/harness-runtime'
+import { HarnessCommandError, runHarnessCommand } from '../drivers/harness-runtime'
 
 /**
  * Per-harness status parsers, plus the probe that feeds the one harness without
@@ -130,7 +130,9 @@ export function parseCodexStatus(output: string, succeeded: boolean): HarnessAut
  */
 function parseAntigravityStatus(output: string, succeeded: boolean): HarnessAuthStatus {
   const clean = stripAnsi(output).trim()
-  if (/please sign in|sign in to view|authentication required/iu.test(clean)) {
+  if (
+    /please sign in|sign in to view|authentication required|not logged (?:in|into)/iu.test(clean)
+  ) {
     return { state: 'unauthenticated', accounts: [] }
   }
   const hasSlugs = antigravityModelSlugs(clean).length > 0
@@ -187,12 +189,19 @@ export async function readAntigravityStatus(
     })
     result = { succeeded: true, ...output }
   } catch (error) {
-    result = {
-      succeeded: false,
-      stdout: '',
-      stderr: error instanceof Error ? error.message : String(error)
-    }
+    // `runHarnessCommand` rejects non-zero exits with a truncated `message`
+    // (the first line only) and keeps the full output on the error. `agy
+    // models` prints a progress line before the sign-in notice, so keeping only
+    // the message made a logged-out account look like an unverifiable failure.
+    result =
+      error instanceof HarnessCommandError
+        ? { succeeded: false, stdout: error.stdout, stderr: error.stderr }
+        : {
+            succeeded: false,
+            stdout: '',
+            stderr: error instanceof Error ? error.message : String(error)
+          }
   }
-  const output = result.stdout.trim() || result.stderr.trim()
+  const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
   return parseAntigravityStatus(output, result.succeeded)
 }

@@ -257,10 +257,10 @@ export async function openProjectFileFromAbsolutePath(
 
 /**
  * Bring one document on screen to be annotated: reveal it in the project's file
- * tree and open it in the annotate view, which is the only surface that draws a
- * document annotation's passage and note. Returns whether the document was
- * opened, so the caller can report one that has since been deleted instead of
- * opening an empty editor for it.
+ * tree and open it in its rendered preview, which draws a document annotation's
+ * passage and note. Returns whether the document was opened, so the caller can
+ * report one that has since been deleted instead of opening an empty editor for
+ * it.
  *
  * A file that cannot carry a note is opened in its source view instead: only
  * rendered Markdown has selectable text to anchor an annotation to, so a document
@@ -276,7 +276,7 @@ export async function revealAnnotatedDocument(projectId: string, path: string): 
   const entry = await exactEntry(projectId, path)
   if (!entry || entry.kind !== 'file') return false
   const view: ProjectFileView = canAnnotateDocument(filePreviewFlags(entry.path))
-    ? 'annotate'
+    ? 'preview'
     : 'source'
   await revealEntry(projectId, entry, undefined, view)
   // `openFile` focuses a document that is already open without touching its

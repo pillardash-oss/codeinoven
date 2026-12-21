@@ -20,7 +20,7 @@ import {
   supportsFilePreview
 } from '$lib/mime'
 
-export type ProjectFileView = 'diff' | 'preview' | 'annotate' | 'source'
+export type ProjectFileView = 'diff' | 'preview' | 'source'
 
 export interface ProjectFileSession {
   source: ProjectTextFile
@@ -197,32 +197,28 @@ export interface DocumentViewContext {
   /** The view the reader last chose for Markdown, or null while they never
    *  chose one. */
   markdownView: MarkdownViewPreference | null
-  /** The annotation view attaches to a conversation, so it only exists with one
-   *  open; without it a Markdown document falls back to its rendered preview. */
-  annotateAvailable: boolean
 }
 
 /**
  * The view a Markdown document opens in.
  *
- * Markdown is read and marked up rather than typed, so it opens ready to
- * annotate. The reader's own choice wins from then on: choosing the source view
- * for a document keeps every later Markdown document in the source view.
+ * Markdown is read and marked up rather than typed, so it opens in its rendered
+ * preview, where annotations work on any document that can carry them. The
+ * reader's own choice wins from then on: choosing the source view for a document
+ * keeps every later Markdown document in the source view.
  */
 export function markdownOpenView(context: DocumentViewContext): ProjectFileView {
-  if (context.markdownView === 'source' || context.markdownView === 'preview') {
-    return context.markdownView
-  }
-  return context.annotateAvailable ? 'annotate' : 'preview'
+  if (context.markdownView === 'source') return 'source'
+  return 'preview'
 }
 
 /**
  * The view a working tab shows after it is re-pointed at another file.
  *
  * A document view belongs to the file that renders it, so it follows only a file
- * that can render it: Markdown opens the way Markdown always opens, an
- * `annotate` view of any other file falls back to a plain preview or the
- * editor's source view, and `diff`/`source` are always kept. A file with no text
+ * that can render it: Markdown opens the way Markdown always opens, a preview of
+ * a file that cannot render falls back to the editor's source view, and
+ * `diff`/`source` are always kept. A file with no text
  * session (image, PDF, media, converted document) is always previewed, so a
  * swap never downgrades the file editor's own view.
  */
@@ -233,7 +229,6 @@ export function documentViewFor(
 ): ProjectFileView {
   if (isMarkdownPreviewPath(nextPath)) return markdownOpenView(context)
   if (isPreviewableBinary(mimeFromPath(nextPath))) return 'preview'
-  if (current === 'annotate') return supportsFilePreview(nextPath) ? 'preview' : 'source'
   if (current === 'preview' && supportsFilePreview(nextPath)) return 'preview'
   return current
 }
@@ -271,17 +266,15 @@ export function followingDocumentView(
  * The view a checkpoint file list keeps from the document already on screen.
  *
  * Walking a list of changed files must not make the reader re-pick a mode for
- * every file, yet a diff is what that list is for: an annotation view stays only
- * on Markdown, a preview stays only on a file that renders, and everything else
- * returns `source` so the caller keeps its own diff default.
+ * every file, yet a diff is what that list is for: Markdown keeps its rendered
+ * view when it opens that way, a preview stays only on a file that renders, and
+ * everything else returns `source` so the caller keeps its own diff default.
  */
 export function stickyDocumentView(
   current: ProjectFileView | undefined,
-  nextPath: string,
-  context: DocumentViewContext
+  nextPath: string
 ): ProjectFileView {
   if (current === 'preview' && supportsFilePreview(nextPath)) return 'preview'
-  if (current === 'annotate' && isMarkdownPreviewPath(nextPath)) return markdownOpenView(context)
   return 'source'
 }
 

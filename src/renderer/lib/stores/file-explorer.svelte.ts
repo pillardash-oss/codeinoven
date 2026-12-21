@@ -20,7 +20,7 @@ export const FILE_EXPLORER_MAX_WIDTH = 480
  * than shown as raw text. Persisted per project as the reader's own choice, so
  * a reader who works in code view is never dragged back to another view.
  */
-export type MarkdownViewPreference = 'annotate' | 'preview' | 'source'
+export type MarkdownViewPreference = 'preview' | 'source'
 
 export interface FileExplorerProjectState {
   expandedDirectories: Record<string, boolean>
@@ -31,7 +31,7 @@ export interface FileExplorerProjectState {
   /** User choice to keep the automatically applied checkpoint filter off. */
   lastTurnAutoOverride: boolean
   /** View the reader last chose for a Markdown document, or null while they
-   *  never chose one: Markdown then opens ready to annotate. */
+   *  never chose one: Markdown then opens in its rendered preview. */
   markdownView: MarkdownViewPreference | null
 }
 
@@ -99,7 +99,9 @@ function parseWidth(value: unknown): number {
 }
 
 function parseMarkdownView(value: unknown): MarkdownViewPreference | null {
-  return value === 'annotate' || value === 'preview' || value === 'source' ? value : null
+  // Legacy snapshots stored the annotated preview as their own `annotate` view.
+  if (value === 'annotate' || value === 'preview') return 'preview'
+  return value === 'source' ? 'source' : null
 }
 
 function parseProjectState(value: unknown): FileExplorerProjectState | null {

@@ -234,7 +234,10 @@
         scrubbing = false
       }}
       onInput={(value) => (scrubValue = value)}
-      onCommit={() => seekTo(scrubValue)}
+      onCommit={() => {
+        scrubbing = false
+        seekTo(scrubValue)
+      }}
     />
 
     <span class="shrink-0 font-mono text-[0.6875rem] tabular-nums text-dimmed">

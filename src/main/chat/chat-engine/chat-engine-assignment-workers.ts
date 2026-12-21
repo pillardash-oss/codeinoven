@@ -91,7 +91,15 @@ export class ChatEngineAssignmentWorkers {
   ): Promise<ChildSessionInfo> {
     const tracked = this.host.state.childSessionOwners.get(sessionId)
     if (tracked) {
-      if (tracked.projectId !== projectId || tracked.threadId !== threadId) {
+      if (
+        tracked.projectId !== projectId ||
+        !(await this.childSessionAccessibleFromThread(
+          projectId,
+          threadId,
+          sessionId,
+          tracked.threadId
+        ))
+      ) {
         throw new Error('Sub-agent session does not belong to this thread')
       }
       return tracked
@@ -105,7 +113,9 @@ export class ChatEngineAssignmentWorkers {
     // a reopen (where nothing is tracked in memory yet) still finds the pawn:
     // the thread must point back at the thread whose card opened it.
     const pawnThread = (await this.host.threadManager.listThreads(projectId)).find(
-      (candidate) => candidate.sessionId === sessionId && candidate.coordinatorThreadId === threadId
+      (candidate) =>
+        candidate.sessionId === sessionId &&
+        (candidate.coordinatorThreadId === threadId || candidate.id === threadId)
     )
     if (pawnThread) {
       const pawnDriverId = pawnThread.settings?.harnessId ?? DEFAULT_HARNESS
@@ -158,6 +168,28 @@ export class ChatEngineAssignmentWorkers {
     }
     this.host.state.childSessionOwners.set(sessionId, owner)
     return owner
+  }
+
+  /**
+   * A pawn's session belongs to two threads at once: the pawn's own thread,
+   * which owns the conversation, and the thread that spawned it, whose card
+   * opens the same session. Both may read and act on it, and neither may be
+   * locked out because the other resolved the owner first.
+   */
+  private async childSessionAccessibleFromThread(
+    projectId: string,
+    threadId: string,
+    sessionId: string,
+    ownerThreadId: string
+  ): Promise<boolean> {
+    if (threadId === ownerThreadId) return true
+    const [requested, owner] = await Promise.all([
+      this.host.threadManager.getThread(projectId, threadId),
+      this.host.threadManager.getThread(projectId, ownerThreadId)
+    ])
+    if (requested?.sessionId === sessionId) return true
+    if (owner?.coordinatorThreadId === threadId) return true
+    return requested?.coordinatorThreadId === ownerThreadId
   }
 
   /** Return retained lifecycle state for one verified child session. */
@@ -994,15 +1026,11 @@ export class ChatEngineAssignmentWorkers {
       result.assignment.coordinatorThreadId
     )
     const featureSlug = coordinator?.featureSlug ?? 'feature'
-    const { stoppedByUserAt: _stoppedByUserAt, ...resumedWorkerSettings } =
-      result.thread.settings
+    const { stoppedByUserAt: _stoppedByUserAt, ...resumedWorkerSettings } = result.thread.settings
     const workerSettings = validateThreadSettings(resumedWorkerSettings)
     // Re-dispatching to an existing worker is an explicit assignment action, so
     // it must clear any durable Stop latch left from the failure or user stop.
-    await this.host.threadManager.clearStoppedByUser(
-      result.assignment.projectId,
-      result.thread.id
-    )
+    await this.host.threadManager.clearStoppedByUser(result.assignment.projectId, result.thread.id)
     const reportInstruction = this.workerReportInstruction({
       assignmentId: result.assignment.id,
       threadId: result.thread.id,
