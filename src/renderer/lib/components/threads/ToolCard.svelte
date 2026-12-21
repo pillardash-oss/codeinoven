@@ -93,6 +93,7 @@
   let start = $derived(part.state.time?.start)
   let end = $derived(part.state.time?.end)
   let isRunning = $derived(part.state.status === 'running')
+  const ongoing = $derived(part.state.status === 'running' || part.state.status === 'pending')
   const displayDiffs = $derived(fileDiffs.length > 0 ? fileDiffs : checkpointDiffs)
 
   $effect(() => {
@@ -430,7 +431,7 @@
         </p>
       {/if}
       {#if displayDiffs.length > 0}
-        <InlineToolDiff diffs={displayDiffs} />
+        <InlineToolDiff diffs={displayDiffs} {ongoing} />
       {:else if giantInput !== null}
         <div>
           <p class="mb-1 text-[0.625rem] font-semibold uppercase tracking-wide text-dimmed">

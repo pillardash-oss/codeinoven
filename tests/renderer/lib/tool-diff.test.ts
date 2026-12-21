@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentPart, TurnCheckpointChangeSummary } from '../../../src/lib/types'
 import {
   checkpointPathsForTool,
+  checkpointToolDiff,
   hasProjectEdit,
   toolFileDiffs
 } from '../../../src/renderer/lib/components/threads/tool-diff'
@@ -76,5 +77,39 @@ describe('tool diffs for non-edit tools', () => {
     })
 
     expect(checkpointPathsForTool(editPart, ['src/a.ts'])).toEqual(['src/a.ts'])
+  })
+
+  it('returns every line of a completed write beyond the old 120-line preview cap', () => {
+    const content = Array.from({ length: 150 }, (_, index) => `line ${index + 1}`).join('\n')
+    const writePart = toolPart('write-1', 'Write', { file_path: 'src/a.ts', content })
+
+    const [diff] = toolFileDiffs(writePart)
+    expect(diff.lines).toHaveLength(150)
+    expect(diff.truncated).toBe(false)
+  })
+
+  it('keeps a settled checkpoint diff whole and only mirrors its source truncation', () => {
+    const before = Array.from({ length: 150 }, (_, index) => `old ${index}`).join('\n')
+    const after = Array.from({ length: 150 }, (_, index) => `new ${index}`).join('\n')
+    const full = checkpointToolDiff({
+      path: 'src/a.ts',
+      kind: 'modified',
+      binary: false,
+      before,
+      after,
+      truncated: false
+    })
+    const truncated = checkpointToolDiff({
+      path: 'src/a.ts',
+      kind: 'modified',
+      binary: false,
+      before,
+      after,
+      truncated: true
+    })
+
+    expect(full?.lines).toHaveLength(300)
+    expect(full?.truncated).toBe(false)
+    expect(truncated?.truncated).toBe(true)
   })
 })

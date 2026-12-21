@@ -296,7 +296,13 @@ export function diffDetails(
   beforeStartLine = 1,
   afterStartLine = 1
 ): DiffDetails {
-  const lines = highlightDiffLines(computeDiffLines(before, after, beforeStartLine, afterStartLine))
+  return diffDetailsFromLines(
+    highlightDiffLines(computeDiffLines(before, after, beforeStartLine, afterStartLine))
+  )
+}
+
+/** Build hunks and counts from diff lines that were already computed. */
+export function diffDetailsFromLines(lines: DiffLine[]): DiffDetails {
   return {
     lines,
     hunks: diffHunks(lines),
