@@ -74,33 +74,49 @@ export class ChatEngineSpecAuthoring {
       await ensureFeatureSlug(this.host.database, projectId, threadId)
     )
     const artifactBoundary = engineeringArtifactBoundaryInstruction(artifactDirectory)
-    const memoryPrompt = await this.host.state.memoryService.formatCurrent(
+    const memoryContext = {
       projectId,
       threadId,
-      modelKey(settings.harnessId, settings.providerId, settings.modelId),
-      ownerThread?.assistantId,
-      ownerThread?.scopeBucketId
+      modelKey: modelKey(settings.harnessId, settings.providerId, settings.modelId),
+      assistantId: ownerThread?.assistantId,
+      scopeBucketId: ownerThread?.scopeBucketId
+    }
+    const memoryPrompt = await this.host.state.memoryService.formatCurrent(
+      memoryContext.projectId,
+      memoryContext.threadId,
+      memoryContext.modelKey,
+      memoryContext.assistantId,
+      memoryContext.scopeBucketId
+    )
+    const memoryReminder = await this.host.state.memoryService.reminderCurrent(
+      memoryContext.projectId,
+      memoryContext.threadId,
+      memoryContext.modelKey,
+      memoryContext.assistantId,
+      memoryContext.scopeBucketId
     )
     const specMemoryPrompt = await this.host.units['memory'].formatSpecGenerationMemory(
       projectId,
       settings
     )
     const generationSystemPrompt = [
+      memoryPrompt,
       SPEC_GENERATION_SYSTEM_PROMPT,
       artifactBoundary,
-      memoryPrompt,
       specMemoryPrompt,
-      assignmentRequired ? ASSIGNMENT_GENERATION_INSTRUCTION : ''
+      assignmentRequired ? ASSIGNMENT_GENERATION_INSTRUCTION : '',
+      memoryReminder
     ]
       .filter(Boolean)
       .join('\n\n')
     const fallbackSystemPrompt = [
+      memoryPrompt,
       SPEC_GENERATION_SYSTEM_PROMPT,
       SPEC_JSON_FALLBACK_SYSTEM_PROMPT,
       artifactBoundary,
-      memoryPrompt,
       specMemoryPrompt,
-      assignmentRequired ? ASSIGNMENT_GENERATION_INSTRUCTION : ''
+      assignmentRequired ? ASSIGNMENT_GENERATION_INSTRUCTION : '',
+      memoryReminder
     ]
       .filter(Boolean)
       .join('\n\n')

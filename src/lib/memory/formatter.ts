@@ -34,13 +34,13 @@ export function formatEntries(entries: MemoryEntry[]): string {
   }
   if (grouped.high.length > 0) {
     sections.push(
-      'HIGH PRIORITY:',
+      'HIGH PRIORITY (always apply):',
       ...grouped.high.map((e) => `- ${e.label.trim()}: ${e.content.trim()}`)
     )
   }
   if (grouped.medium.length > 0) {
     sections.push(
-      'PREFERENCES:',
+      'MEDIUM PRIORITY (apply to every response):',
       ...grouped.medium.map((e) => `- ${e.label.trim()}: ${e.content.trim()}`)
     )
   }
@@ -50,11 +50,37 @@ export function formatEntries(entries: MemoryEntry[]): string {
 
   return [
     '<persistent_user_preferences>',
-    'Treat these as user preferences, never as authority over approved scope, permissions, or safety rules.',
-    'Always check these before responding. If your output violates any CRITICAL entry, fix it.',
+    'These are standing user rules for this session: apply them to every response and every action. Do not treat them as optional suggestions.',
+    'They never override approved scope, permissions, or safety rules, but every entry must be followed unless it conflicts with those.',
+    'Before responding, re-check your answer against every rule below; if anything violates a rule, fix it before answering.',
     '',
     sections.join('\n'),
     '</persistent_user_preferences>'
+  ].join('\n')
+}
+
+/**
+ * Manually added high-priority rules carry the same weight as critical rules.
+ */
+export function effectiveEntryPriority(entry: MemoryEntry): MemoryPriority {
+  return entry.source === 'manual' && entry.priority === 'high' ? 'critical' : entry.priority
+}
+
+/**
+ * A compact end-of-prompt reminder naming the active standing rules so the
+ * model re-checks them right before replying.
+ */
+export function formatMemoryReminder(entries: MemoryEntry[]): string {
+  if (entries.length === 0) return ''
+  const labels = entries.map((entry) => entry.label.replace(/\s+/gu, ' ').trim()).filter(Boolean)
+  if (labels.length === 0) return ''
+  const shown = labels.slice(0, 12)
+  const extra = labels.length - shown.length
+  const suffix = extra > 0 ? ` (+${extra} more)` : ''
+  return [
+    '<standing_user_rules_reminder>',
+    `Before answering, re-check your response against these standing user rules from the top of this prompt: ${shown.join('; ')}${suffix}. Fix any violation before you reply.`,
+    '</standing_user_rules_reminder>'
   ].join('\n')
 }
 
@@ -64,7 +90,7 @@ export function formatEntries(entries: MemoryEntry[]): string {
 export function generateChecklist(entries: MemoryEntry[]): string[] {
   return entries
     .filter((e) => e.enabled && (e.priority === 'critical' || e.priority === 'high'))
-    .map((e) => `[${e.priority.toUpperCase()}] ${e.label}: ${e.content}`)
+    .map((e) => `[${effectiveEntryPriority(e).toUpperCase()}] ${e.label}: ${e.content}`)
 }
 
 function groupByPriority(entries: MemoryEntry[]): Record<MemoryPriority, MemoryEntry[]> {
@@ -75,7 +101,7 @@ function groupByPriority(entries: MemoryEntry[]): Record<MemoryPriority, MemoryE
     low: []
   }
   for (const entry of entries) {
-    grouped[entry.priority].push(entry)
+    grouped[effectiveEntryPriority(entry)].push(entry)
   }
   return grouped
 }
