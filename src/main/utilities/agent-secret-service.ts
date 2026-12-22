@@ -7,7 +7,7 @@ import {
   AGENT_SECRET_ROOT as SECRET_ROOT,
   SECRET_ENVIRONMENT_VARIABLE_PATTERN
 } from '../../lib/secret-request'
-import { validateTargetEnvironmentVariable } from '../../lib/secret-names'
+import { validateCollectedSecretEnvironmentVariable } from '../../lib/secret-names'
 import { agentThreadSecretRef } from '../secrets/secret-refs'
 
 /** Where a thread's free-standing secrets live inside the app config root. */
@@ -160,7 +160,7 @@ export class AgentSecretService {
   }
 
   async store(request: AgentSecretStoreRequest): Promise<AgentStoredSecret> {
-    validateTargetEnvironmentVariable(request.environmentVariable)
+    validateCollectedSecretEnvironmentVariable(request.environmentVariable)
     if (!request.value) throw new TypeError('Secret value must not be empty')
     if (request.utilityId) {
       await this.bindUtilityCredential(request)
