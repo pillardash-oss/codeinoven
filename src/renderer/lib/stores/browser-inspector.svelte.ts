@@ -233,6 +233,16 @@ already have come and gone, which is why the list is watched rather than read
    */
   private readonly publishedMarkers = new Map<string, string>()
   /**
+   * Tabs whose page main could not find when markers were published.
+   *
+   * A sidebar can list a tab main has already destroyed, and the reference
+   * store notifies on every draft and pin change. Retrying the same missing tab
+   * on each notification turned one stale row into thousands of failed IPC
+   * calls, so a tab that answered `Browser tab does not exist` is skipped until
+   * the page reports its state again or the sidebar drops it.
+   */
+  private readonly missingMarkers = new Set<string>()
+  /**
    * Reads in flight, so one tab is never asked about twice at once.
    *
    * The promise is kept rather than a plain flag because a caller that needs an
@@ -479,8 +489,10 @@ already have come and gone, which is why the list is watched rather than read
     const theme = this.themeTokens()
     void invoke('browser:inspectSetArmed', tabId, armed, theme ?? undefined)
       .then(() => {
-        if (armed) this.publishMarkers(tabId)
-        else void invoke('browser:inspectFocus', tabId, null, false).catch(() => {})
+        if (armed) {
+          this.missingMarkers.delete(tabId)
+          this.publishMarkers(tabId)
+        } else void invoke('browser:inspectFocus', tabId, null, false).catch(() => {})
       })
       .catch(() => this.armed.delete(tabId))
   }
@@ -536,6 +548,7 @@ already have come and gone, which is why the list is watched rather than read
     // A closed tab's record goes with it, so a long session does not keep the id
     // of every tab it ever showed.
     for (const id of this.statesRead.ids()) if (!open.has(id)) this.statesRead.delete(id)
+    for (const id of [...this.missingMarkers]) if (!open.has(id)) this.missingMarkers.delete(id)
   }
 
   /**
@@ -888,6 +901,9 @@ already have come and gone, which is why the list is watched rather than read
     this.armed.add(tabId)
     const theme = this.themeTokens()
     await invoke('browser:inspectSetArmed', tabId, true, theme ?? undefined)
+    // The tab exists in main if arming it succeeded, so any previous missing-tab
+    // refusal no longer applies.
+    this.missingMarkers.delete(tabId)
     // The pins come from every place a comment on this tab can live, not only from
     // the conversation that owns the tab now: a screen tab keeps its id across a
     // re-scope, the comment being focused was written by another conversation, and
@@ -907,6 +923,9 @@ already have come and gone, which is why the list is watched rather than read
 
   /** Mirror the design a tab is serving, and republish its pins when it changes. */
   private notePageState(tabId: string, design: BrowserDesignTab | null, url: string): void {
+    // A state report means main has the tab, so a previous missing-tab refusal is
+    // no longer true and the pins are published again.
+    this.missingMarkers.delete(tabId)
     if (design) {
       this.designs.set(tabId, design, url)
       this.publishMarkers(tabId)
@@ -1045,12 +1064,17 @@ already have come and gone, which is why the list is watched rather than read
     // one whose comments live in another conversation, is.
     if (!this.ownerOf(tabId) && markers.length === 0) return
     const signature = markerSignature(markers)
+    if (this.missingMarkers.has(tabId)) return
     if (this.publishedMarkers.get(tabId) === signature) return
     this.publishedMarkers.set(tabId, signature)
-    void invoke('browser:inspectMarkers', tabId, markers).catch(() => {
-      // The tab may have gone since it was listed; forget the set so a reopened
-      // tab with the same pins is published rather than suppressed by it.
+    void invoke('browser:inspectMarkers', tabId, markers).catch((failure: unknown) => {
+      // Forget the set so a reopened tab with the same pins is published rather
+      // than suppressed by it, and remember a tab main says does not exist until
+      // a page report or the tab list changes.
       this.publishedMarkers.delete(tabId)
+      if (failure instanceof Error && failure.message.includes('Browser tab does not exist')) {
+        this.missingMarkers.add(tabId)
+      }
     })
   }
 

@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, powerMonitor } from 'electron'
 import { totalmem } from 'node:os'
 import type { PerfProcessSample } from '../../lib/perf-trace'
 import { Logger } from './logger'
@@ -197,17 +197,27 @@ const LOOP_LAG_INTERVAL_MS = 1_000
 /** Lag at or above this is worth a record; a healthy timer is a few milliseconds. */
 const LOOP_LAG_REPORT_MS = 200
 
+/**
+ * Longer than any plausible main-thread stall, so the wake from machine sleep
+ * (where timers stop across the whole OS) is not recorded as one.
+ */
+const LOOP_LAG_MAX_REPORT_MS = 120_000
+
 let lagTimer: ReturnType<typeof setInterval> | null = null
+let resetLagBaseline: (() => void) | null = null
 
 /** Start the main-process event-loop lag heartbeat. Idempotent. */
 export function startMainLoopLagSampling(intervalMs: number = LOOP_LAG_INTERVAL_MS): void {
   if (lagTimer !== null) return
   let expected = Date.now() + intervalMs
+  const reset = (): void => {
+    expected = Date.now() + intervalMs
+  }
   lagTimer = setInterval(() => {
     const now = Date.now()
     const lag = now - expected
     expected = now + intervalMs
-    if (lag < LOOP_LAG_REPORT_MS) return
+    if (lag < LOOP_LAG_REPORT_MS || lag > LOOP_LAG_MAX_REPORT_MS) return
     perfTrace.record({
       id: `loop-lag-${now}`,
       kind: 'mark',
@@ -220,6 +230,12 @@ export function startMainLoopLagSampling(intervalMs: number = LOOP_LAG_INTERVAL_
     })
   }, intervalMs)
   lagTimer.unref?.()
+  // Machine sleep stops every timer at once. Without resetting the baseline the
+  // first tick after wake reports the whole sleep as one blocked main thread,
+  // which made most recorded "lag" marks hours long and buried the real ones.
+  resetLagBaseline = reset
+  powerMonitor.on('suspend', reset)
+  powerMonitor.on('resume', reset)
 }
 
 /** Stop the lag heartbeat. Used by the quit path and by tests. */
@@ -227,4 +243,10 @@ export function stopMainLoopLagSampling(): void {
   if (lagTimer === null) return
   clearInterval(lagTimer)
   lagTimer = null
+  const reset = resetLagBaseline
+  resetLagBaseline = null
+  if (reset) {
+    powerMonitor.removeListener('suspend', reset)
+    powerMonitor.removeListener('resume', reset)
+  }
 }

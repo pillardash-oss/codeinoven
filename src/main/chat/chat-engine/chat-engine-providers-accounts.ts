@@ -406,30 +406,31 @@ export class ChatEngineProvidersAccounts {
       this.host.state.sharedProviderCatalog?.catalogs ??
       this.host.state.providerCache.get(projectId) ??
       []
-    const results: DriverDiscovery[] = []
-    for (let offset = 0; offset < drivers.length; offset += 4) {
-      const batch = await Promise.all(
-        drivers.slice(offset, offset + 4).map(async (driver): Promise<DriverDiscovery> => {
-          // A probe may spawn a harness runtime of its own (an ACP agent, an
-          // OpenCode server). Record the directory as a resource this harness
-          // may be holding: discovery registers no session, so this is the only
-          // thing that tells the idle reaper the path exists and may be handed
-          // back once the harness goes quiet.
-          this.host.units['turns'].trackProjectResourcePath(projectId, driver.id, projectPath)
-          try {
-            return await this.discoverDriverProviders(driver, projectPath)
-          } catch (error) {
-            Logger.info('Harness provider discovery skipped', {
-              driverId: driver.id,
-              error: error instanceof Error ? error.message : String(error)
-            })
-            const catalogs = previous.filter((catalog) => catalog.harnessId === driver.id)
-            return { catalogs, probe: Promise.resolve(catalogs) }
-          }
-        })
-      )
-      results.push(...batch)
-    }
+    // Start every driver through the global probe queue (which bounds how many
+    // harnesses actually run at once) and let each discovery's own budget expire
+    // independently. Waiting out one batch before starting the next made a
+    // discovery with twenty managed-account drivers cost one budget per four
+    // drivers (five seconds) instead of the single budget it is meant to pay.
+    const results = await Promise.all(
+      drivers.map(async (driver): Promise<DriverDiscovery> => {
+        // A probe may spawn a harness runtime of its own (an ACP agent, an
+        // OpenCode server). Record the directory as a resource this harness
+        // may be holding: discovery registers no session, so this is the only
+        // thing that tells the idle reaper the path exists and may be handed
+        // back once the harness goes quiet.
+        this.host.units['turns'].trackProjectResourcePath(projectId, driver.id, projectPath)
+        try {
+          return await this.discoverDriverProviders(driver, projectPath)
+        } catch (error) {
+          Logger.info('Harness provider discovery skipped', {
+            driverId: driver.id,
+            error: error instanceof Error ? error.message : String(error)
+          })
+          const catalogs = previous.filter((catalog) => catalog.harnessId === driver.id)
+          return { catalogs, probe: Promise.resolve(catalogs) }
+        }
+      })
+    )
     const merged = mergeProviderCatalogs(
       results.flatMap((entry, index) => {
         // A timeout is not an empty catalog. Keep this harness's last result

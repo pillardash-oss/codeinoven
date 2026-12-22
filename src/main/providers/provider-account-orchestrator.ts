@@ -3,6 +3,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { OfferedProvider } from '../../lib/types'
 import { isCodeInOvenCustomProviderId } from '../../lib/custom-provider-id'
+import { createWorkQueue } from '../../lib/bounded-work'
 import { harnessSupportsMultipleAccounts } from '../agents/harness-registry'
 import { findAcpAgent, isAcpAgentId } from '../drivers/acp/acp-agents-store'
 import { holdAntigravitySelfUpdate } from '../drivers/antigravity/antigravity-self-update'
@@ -125,7 +126,15 @@ async function markNativeActiveAccounts(
  * harness's credential store directly (OpenCode, Cline, Pi, Antigravity).
  */
 export class ProviderAccountOrchestrator {
-  private statusQueueTail: Promise<void> = Promise.resolve()
+  /** One status queue per harness: probes of the same harness never overlap. */
+  private readonly statusQueues = new Map<string, Promise<void>>()
+  /**
+   * Bound how many different harnesses probe at once. A status read spawns a
+   * harness process and can wait up to the full status timeout, so a panel
+   * refreshing every harness must not launch them all in parallel, while
+   * different harnesses still do not wait on each other's queue.
+   */
+  private readonly statusSlots = createWorkQueue(4, 64)
   /** Live in-app OAuth sign-ins (Pi), awaiting user prompts / completion. */
   private oauthSessions = new Map<
     string,
@@ -350,7 +359,7 @@ export class ProviderAccountOrchestrator {
     environment: NodeJS.ProcessEnv = {}
   ): Promise<HarnessAuthStatus> {
     if (isAcpAgentId(harnessId)) return this.acpStatus(harnessId, projectPath)
-    return this.enqueueStatus(async () => {
+    return this.enqueueStatus(harnessId, async () => {
       const definition = await this.resolveDefinition(harnessId)
       if (definition.readStatus) {
         return markNativeActiveAccounts(
@@ -809,13 +818,25 @@ export class ProviderAccountOrchestrator {
     }
   }
 
-  /** Serialize status reads and CLI probes across every renderer caller. */
-  private enqueueStatus<T>(task: () => Promise<T>): Promise<T> {
-    const preceding = this.statusQueueTail
+  /**
+   * Serialize status reads for one harness, and bound probes across harnesses.
+   *
+   * Two reads of the same harness share its credential home and must not run
+   * together; a read of harness A must not wait behind a slow probe of harness
+   * B, which is what turned a panel refresh into one long serial queue.
+   */
+  private enqueueStatus<T>(harnessId: string, task: () => Promise<T>): Promise<T> {
+    const preceding = this.statusQueues.get(harnessId) ?? Promise.resolve()
     let release: () => void = () => undefined
-    this.statusQueueTail = new Promise<void>((resolve) => {
+    const tail = new Promise<void>((resolve) => {
       release = resolve
     })
-    return preceding.then(task).finally(release)
+    this.statusQueues.set(harnessId, tail)
+    return preceding
+      .then(() => this.statusSlots(task))
+      .finally(() => {
+        release()
+        if (this.statusQueues.get(harnessId) === tail) this.statusQueues.delete(harnessId)
+      })
   }
 }
