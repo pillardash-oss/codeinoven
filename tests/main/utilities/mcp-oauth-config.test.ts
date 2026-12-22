@@ -69,6 +69,14 @@ describe('MCP OAuth configuration', () => {
     })
   })
 
+  it('accepts a scope longer than the old 4000-character bound', () => {
+    const scope = Array.from({ length: 900 }, (_, index) => `scope:item-${index}`).join(' ')
+    expect(scope.length).toBeGreaterThan(4_000)
+    expect(parseMcpOAuthConfig({ scope })).toEqual({ enabled: true, scope })
+    expect(parseMcpOAuthAuthorizeRequest({ scope: ` ${scope} ` })).toEqual({ scope })
+    expect(() => parseMcpOAuthConfig({ scope: '   ' })).toThrow(/not be empty/iu)
+  })
+
   it('refuses a field name that reads as a secret, so no config can carry a grant', () => {
     expect(() => parseMcpOAuthConfig({ clientSecret: 'shh' })).toThrow(/not supported/iu)
     expect(() => parseMcpOAuthConfig({ accessToken: 'shh' })).toThrow(/not supported/iu)
@@ -121,7 +129,9 @@ describe('MCP OAuth configuration', () => {
         config: {
           transport: 'http',
           url: 'https://mcp.example/mcp',
-          oauth: { clientSecret: 'shh' } as unknown as UtilityDefinitionFor<'mcp'>['config']['oauth']
+          oauth: {
+            clientSecret: 'shh'
+          } as unknown as UtilityDefinitionFor<'mcp'>['config']['oauth']
         }
       })
       // The registry refuses a secret-shaped config field before any parser sees
