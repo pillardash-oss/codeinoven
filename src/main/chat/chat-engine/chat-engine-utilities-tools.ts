@@ -893,10 +893,13 @@ export class ChatEngineUtilitiesTools {
     }
     if (!openTools.delete(toolPartId)) return
     if (openTools.size > 0) return
-    this.closeUnboundedToolWindow(session)
+    this.closeUnboundedToolWindow(session, part)
   }
 
-  closeUnboundedToolWindow(session: SessionInfo): void {
+  closeUnboundedToolWindow(
+    session: SessionInfo,
+    closingPart?: Extract<AgentPart, { type: 'tool' }>
+  ): void {
     const start = session.unboundedWindowStart
     const toolIds = session.unboundedWindowToolIds ?? new Set<string>()
     session.unboundedWindowToolIds = undefined
@@ -966,9 +969,11 @@ export class ChatEngineUtilitiesTools {
             session.changedPaths.delete(path)
           }
         }
+        const claimableMoved: string[] = []
         for (const path of moved) {
           if (userMoved?.has(path)) continue
           if (session.userTouchedPaths?.has(path)) continue
+          claimableMoved.push(path)
           // Tool provenance enriches the card when available. A measured file
           // change survives even when the tool's write syntax is opaque.
           const sources = session.changeSources?.get(path) ?? []
@@ -988,6 +993,21 @@ export class ChatEngineUtilitiesTools {
           if (enriched.length > 0) session.changeSources?.set(path, enriched)
           session.changedPaths.add(path)
         }
+        // The journal is the settled turn's source of truth. A command can hide
+        // writes behind a repo script, a wrapper or a harness mode that no
+        // static operand scan can follow; the fingerprint diff saw the file
+        // move, so content-verify it and record it against the call that closed
+        // the window. Otherwise the card drops a real batch edit completely.
+        if (claimableMoved.length > 0 && turnId && closingPart && toolIds.has(closingPart.id)) {
+          await this.recordWindowToolJournal(
+            session,
+            turnId,
+            closingPart,
+            claimableMoved,
+            before.capturedAt,
+            after.capturedAt
+          )
+        }
       } catch (error) {
         Logger.error('turn change window scan failed:', error)
       }
@@ -1001,6 +1021,56 @@ export class ChatEngineUtilitiesTools {
     )
     pendingScans.add(verified)
     void verified.finally(() => pendingScans.delete(verified))
+  }
+
+  /**
+   * Record content-verified paths that moved during one tool window into the
+   * turn journal. Static per-tool writes are awaited first so paths they already
+   * recorded compare against their after-state and are skipped here instead of
+   * duplicated. The source keeps the window verification so the entry never
+   * pretends to be an exact parsed target.
+   */
+  private async recordWindowToolJournal(
+    session: SessionInfo,
+    turnId: string,
+    part: Extract<AgentPart, { type: 'tool' }>,
+    paths: readonly string[],
+    startedAt: number,
+    endedAt: number
+  ): Promise<void> {
+    if (part.state.status !== 'completed') return
+    const source = fileChangeSource(part)
+    if (!source) return
+    const pendingWrites = [...(session.pendingJournalWrites ?? [])]
+    if (pendingWrites.length > 0) {
+      await Promise.all(pendingWrites.map((write) => write.catch(() => undefined)))
+    }
+    if (session.activeTurnId !== turnId) return
+    try {
+      const changed = await this.host.checkpointManager.recordToolCallJournalChange({
+        projectId: session.projectId,
+        threadId: session.threadId,
+        turnId,
+        projectPath: session.projectPath,
+        toolPartId: part.id,
+        paths,
+        source: {
+          ...source,
+          verification: 'shell-window-and-content',
+          window: { startedAt, endedAt }
+        }
+      })
+      if (changed.length > 0) {
+        this.host.broadcast({
+          type: 'checkpoint.liveUpdated',
+          sessionId: session.sessionId,
+          projectId: session.projectId,
+          threadId: session.threadId
+        })
+      }
+    } catch (error) {
+      Logger.dev('Window journal recording failed:', error)
+    }
   }
 
   /**
