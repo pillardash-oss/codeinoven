@@ -911,7 +911,7 @@ export function piCoreToolsSubagentSource(): string {
   }
 
   /** Built-in worker tools wrapped with the same permission gate as the primary. */
-  function gatedWorkerTools(parentCtx, touchedFiles) {
+  function gatedWorkerTools(parentCtx, touchedFiles, workerShellChannel) {
     async function gate(toolName, params, skipSensitive = false) {
       const cuaBypass = unmanagedCuaShellReason(toolName, recordValue(params) ?? {})
       if (cuaBypass) return cuaBypass
@@ -969,12 +969,54 @@ export function piCoreToolsSubagentSource(): string {
       createEditToolDefinition(parentCtx.cwd),
       createWriteToolDefinition(parentCtx.cwd)
     ]
-    return builtins.map(function (definition) {
-      const inner = definition.execute.bind(definition)
+    /**
+     * Give a worker's shell tool the same background mode the primary agent's
+     * shell has, but wake the worker session instead of the primary. A worker
+     * that starts a long build, download or test run keeps owning the task: the
+     * worker run stays running until the command finishes, the worker is
+     * prompted with its output, and only then does the primary receive the
+     * worker's final result.
+     */
+    function workerBackgroundOptions(definition) {
       return {
-        ...definition,
+        owner: workerShellChannel ? workerShellChannel.owner : undefined,
+        ui: parentCtx && parentCtx.ui,
+        notify: workerShellChannel ? workerShellChannel.notify : undefined,
+        launch:
+          definition.name === 'bash'
+            ? function (command, cwd, ctx) {
+                const config = getShellConfig()
+                const env = __cioShellEnvironment(ctx)
+                const args = Array.isArray(config.args) ? config.args.slice() : []
+                let stdinCommand
+                if (config.commandTransport === 'stdin') stdinCommand = command
+                else if (config.commandTransport === 'env')
+                  env[SHELL_COMMAND_ENV_VAR] = command
+                else args.push(command)
+                return {
+                  file: config.shell,
+                  args,
+                  env,
+                  ...(stdinCommand !== undefined ? { stdinCommand } : {})
+                }
+              }
+            : backgroundLaunchFor(definition)
+      }
+    }
+    return builtins.map(function (definition) {
+      const toolName = definition.name
+      let toolDefinition = definition
+      if (toolName === 'bash' || toolName === 'powershell' || toolName === 'cmd') {
+        toolDefinition = __cioBackgroundShells(
+          pi,
+          process.env.CIO_STOP_FLAG_PATH || ''
+        ).wrap(definition, workerBackgroundOptions(definition))
+      }
+      const inner = toolDefinition.execute.bind(toolDefinition)
+      return {
+        ...toolDefinition,
         async execute(toolCallId, params, signal, onUpdate, ctx) {
-          const denial = await gate(definition.name, params)
+          const denial = await gate(toolName, params)
           if (denial) {
             return { content: [{ type: 'text', text: denial }] }
           }
@@ -983,7 +1025,7 @@ export function piCoreToolsSubagentSource(): string {
           // in its final message instead.
           if (
             touchedFiles &&
-            (definition.name === 'edit' || definition.name === 'write') &&
+            (toolName === 'edit' || toolName === 'write') &&
             typeof params === 'object' &&
             params !== null &&
             typeof params.path === 'string' &&
@@ -1108,6 +1150,38 @@ export function piCoreToolsSubagentSource(): string {
     // Declared before the session is built: gatedWorkerTools receives this
     // array at creation time, so it must not sit in the temporal dead zone.
     const touchedFiles = []
+    const workerShellOwner = { childSessionId: '' }
+    const workerShellChannel = {
+      session: null,
+      record: null,
+      owner: workerShellOwner,
+      notify: null,
+      notifyChain: Promise.resolve()
+    }
+    workerShellChannel.notify = function (_shellRecord, content) {
+      const run = workerShellChannel.notifyChain.then(function () {
+        const target = workerShellChannel.session
+        const ownerRecord = workerShellChannel.record
+        if (!target) return undefined
+        if (
+          !ownerRecord ||
+          ownerRecord.stopRequested ||
+          ownerRecord.status === 'aborted' ||
+          ownerRecord.handedOff
+        ) {
+          return undefined
+        }
+        const framed =
+          'A background command you started has finished and woke you. Continue the task you were doing. If another background command is still running when this turn ends you will be woken again when it finishes; otherwise complete the work and report to the agent that spawned you.\\n\\n' +
+          content
+        return target.prompt(framed, {
+          expandPromptTemplates: false,
+          streamingBehavior: 'steer'
+        })
+      })
+      workerShellChannel.notifyChain = run.catch(function () {})
+      return run
+    }
     let session
     let sharedServices = false
     try {
@@ -1133,7 +1207,7 @@ export function piCoreToolsSubagentSource(): string {
         sessionManager,
         resolvedModel,
         spec,
-        gatedWorkerTools(parentCtx, touchedFiles).concat([
+        gatedWorkerTools(parentCtx, touchedFiles, workerShellChannel).concat([
           createAgentMessageTool(agentId, spec.purpose),
           createWorkerSpawnTool()
         ])
@@ -1183,6 +1257,9 @@ export function piCoreToolsSubagentSource(): string {
       resumed: handoff !== undefined,
       session
     }
+    workerShellOwner.childSessionId = childSessionId
+    workerShellChannel.session = session
+    workerShellChannel.record = record
     subAgents.set(agentId, record)
     publishLiveSubAgents()
     // The child's transcript streams to the app from the moment the session
@@ -1234,6 +1311,19 @@ export function piCoreToolsSubagentSource(): string {
         await session.prompt(handoff ? handoffWorkerPrompt(spec, agentId) : workerPrompt(spec, agentId), {
           expandPromptTemplates: false
         })
+        // A worker that backgrounded a long command is not done when its first
+        // turn ends: keep the worker running until every shell it started has
+        // finished and the follow-up wake turn has settled. Each completion
+        // wakes the worker session with its output, and the loop repeats if
+        // that continuation starts another background command.
+        const workerShells = __cioBackgroundShells(pi, process.env.CIO_STOP_FLAG_PATH || '')
+        while (
+          record.status === 'running' &&
+          !record.handedOff &&
+          workerShells.hasOwnerActivity(workerShellOwner)
+        ) {
+          await workerShells.waitForOwnerIdle(workerShellOwner)
+        }
         // A worker the user stopped never resolves as a completion: an aborted
         // child run resolves its prompt, so the status must not be reset here.
         // A handed-off worker is still running, just on another instance.
