@@ -26,6 +26,16 @@ describe('parseJsonTree', () => {
     expect(id?.text).toBe('1780424117672123456')
   })
 
+  it('shows escaped newlines as real lines inside the string token', () => {
+    const parsed = parseJsonTree('{"content":"first\\nsecond"}')
+    expect(parsed.root?.children[0].text).toBe('"first\nsecond"')
+  })
+
+  it('keeps a literal backslash-n and escaped quotes escaped', () => {
+    const parsed = parseJsonTree('{"content":"literal\\\\n and \\"quote\\""}')
+    expect(parsed.root?.children[0].text).toBe('"literal\\\\n and \\"quote\\""')
+  })
+
   it('accepts JSONC comments and trailing commas', () => {
     const parsed = parseJsonTree('{\n  // note\n  "a": 1,\n}')
     expect(parsed.error).toBeNull()

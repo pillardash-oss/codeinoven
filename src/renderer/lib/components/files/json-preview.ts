@@ -43,9 +43,33 @@ function propertyKey(keyNode: JsonNode | undefined, source: string): string {
   return source.slice(keyNode.offset, keyNode.offset + keyNode.length)
 }
 
+function escapeControlCharacters(value: string): string {
+  let escaped = ''
+  for (const char of value) {
+    escaped += char.charCodeAt(0) < 0x20 && char !== '\n' ? JSON.stringify(char).slice(1, -1) : char
+  }
+  return escaped
+}
+
+function displayString(value: string): string {
+  // Newlines are part of what the string says, so show them as lines instead
+  // of the two-character `\n` escape. Other escapes stay escaped: a literal
+  // backslash-n and a real line break are different values, and quotes inside
+  // the value must not look like the closing quote of the token.
+  const body = escapeControlCharacters(
+    value
+      .replace(/\r\n?/gu, '\n')
+      .replace(/\\/gu, '\\\\')
+      .replace(/"/gu, '\\"')
+      .replace(/\t/gu, '  ')
+  )
+  return `"${body}"`
+}
+
 function primitiveText(node: JsonNode, source: string): string {
-  if (node.type === 'string')
-    return JSON.stringify(typeof node.value === 'string' ? node.value : '')
+  if (node.type === 'string') {
+    return displayString(typeof node.value === 'string' ? node.value : '')
+  }
   if (node.type === 'number') {
     // Keep the exact number token: parsing a large id through JS numbers would
     // round it and make the tree disagree with the file.
