@@ -151,7 +151,7 @@
   }
 
   const rowTitleClass =
-    'min-w-0 flex-1 cursor-pointer truncate text-left text-[0.6875rem] leading-snug transition-colors'
+    'block w-full min-w-0 flex-1 cursor-pointer truncate text-left text-[0.6875rem] leading-snug transition-colors'
   const rowActionClass =
     'flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center text-dimmed transition-colors hover:bg-elevated hover:text-foreground disabled:cursor-default disabled:opacity-40'
 </script>
@@ -284,7 +284,7 @@
           : 'No notifications match this view right now.'}
     />
   {:else}
-    <div class="min-h-0 flex-1 overflow-y-auto px-1 py-1">
+    <div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 py-1">
       {#each groups as group (group.label)}
         <div class="mb-1">
           <p
