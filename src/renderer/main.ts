@@ -1,4 +1,6 @@
 import { mount } from 'svelte'
+// Install the Exceptions-panel sink before any module can report an error.
+import './lib/stores/app-errors.svelte'
 import App from './App.svelte'
 import './app.css'
 import { installRendererErrorCapture } from './lib/system/renderer-logger'

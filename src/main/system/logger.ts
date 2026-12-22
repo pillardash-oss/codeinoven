@@ -31,6 +31,13 @@ interface LogDaySinks {
   error: string
 }
 
+/** One error-level log line, mirrored to consumers outside the written sinks. */
+export interface LoggerErrorEvent {
+  message: string
+  details?: string
+  timestamp: number
+}
+
 /**
  * Structured main-process logger.
  * The application Agent behavior contract forbids `console.*`   all logging goes through this class.
@@ -52,6 +59,7 @@ interface LogDaySinks {
  */
 export class Logger {
   private static remoteOutput = false
+  private static readonly errorListeners = new Set<(event: LoggerErrorEvent) => void>()
 
   /** Remote RPC stdout contains protocol messages only. */
   static useStandardError(): void {
@@ -271,21 +279,81 @@ export class Logger {
     })()
   }
 
-  private static write(level: LogLevel, args: unknown[]): void {
+  /**
+   * Subscribe to every error-level line this process writes.
+   *
+   * Registered before startup so an exception logged before any window exists
+   * still reaches the Exceptions panel snapshot. The callback must never throw;
+   * logger failures and listener failures stay separate.
+   */
+  static onError(listener: (event: LoggerErrorEvent) => void): () => void {
+    Logger.errorListeners.add(listener)
+    return () => Logger.errorListeners.delete(listener)
+  }
+
+  private static formatMessage(level: LogLevel, args: unknown[]): string {
+    return Logger.format(level, args).slice(level.length + 3)
+  }
+
+  /**
+   * Shape one error line for the Exceptions panel: the first string argument is
+   * the headline a caller wrote, and the remaining arguments (usually an Error
+   * with its stack) are the details behind it.
+   */
+  private static errorEvent(args: unknown[], message: string, timestamp: number): LoggerErrorEvent {
+    const first = args[0]
+    if (typeof first === 'string' && first.trim()) {
+      const headlineText = Logger.redact(first).trim()
+      const headline =
+        headlineText.split('\n', 1)[0]?.trim() || message.split('\n', 1)[0] || 'App error'
+      const extras: string[] = []
+      if (headlineText !== headline) extras.push(headlineText)
+      if (args.length > 1) extras.push(Logger.formatMessage('error', args.slice(1)))
+      return {
+        message: headline,
+        ...(extras.length ? { details: extras.join('\n') } : {}),
+        timestamp
+      }
+    }
+    const full = message.trim()
+    const headline = full.split('\n', 1)[0]?.trim() || 'App error'
+    return {
+      message: headline,
+      ...(full !== headline ? { details: full } : {}),
+      timestamp
+    }
+  }
+
+  private static notifyError(event: LoggerErrorEvent): void {
+    if (Logger.errorListeners.size === 0) return
+    for (const listener of [...Logger.errorListeners]) {
+      try {
+        listener(event)
+      } catch {
+        // A listener is diagnostic plumbing and must never break logging.
+      }
+    }
+  }
+
+  private static write(level: LogLevel, args: unknown[], mirrorError = true): void {
     const formatted = Logger.format(level, args)
+    const message = formatted.slice(level.length + 3)
+    const now = new Date()
+    if (level === 'error' && mirrorError) {
+      Logger.notifyError(Logger.errorEvent(args, message, now.getTime()))
+    }
     const stream = level === 'error' || Logger.remoteOutput ? process.stderr : process.stdout
     if (stream.writableLength < 1024 * 1024) stream.write(`${formatted}\n`)
 
     const sinks = Logger.resolveDaySinks()
     if (!sinks) return
-    const now = new Date()
     const record: LogRecord = {
       timestamp: now.toISOString(),
       unix: now.getTime(),
       level,
       appVersion: Logger.environment.appVersion,
       os: Logger.osLabel(),
-      message: formatted.slice(level.length + 3)
+      message
     }
     Logger.writeEnvironmentBanner(sinks)
     Logger.enqueue(sinks, sinks.jsonl, `${JSON.stringify(record)}\n`)
@@ -314,6 +382,17 @@ export class Logger {
   /** Error log line (written to stderr). */
   static error(...args: unknown[]): void {
     Logger.write('error', args)
+  }
+
+  /**
+   * Error log line that originated in a renderer.
+   *
+   * It is written to the durable log like any other error, but the renderer's
+   * Exceptions panel already captured it (and receives it through its own id),
+   * so it is not mirrored back to every window and counted twice.
+   */
+  static errorFromRenderer(...args: unknown[]): void {
+    Logger.write('error', args, false)
   }
 
   static async flush(): Promise<void> {

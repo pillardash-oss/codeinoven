@@ -40,6 +40,7 @@ import { startupTelemetry, type StartupStep } from './system/startup-telemetry'
 // at the three places that actually start it.
 import { startupBudgetViolation } from './system/startup-budget'
 import { installProcessCrashDiagnostics } from './system/lifecycle-diagnostics'
+import { installAppErrorBridge } from './system/app-error-bridge'
 import { ThreadCreationCoordinator } from './chat/thread-creation-coordinator'
 import { ThreadDeletionCoordinator } from './chat/thread-deletion-coordinator'
 import { appRendererNavigationTargets, trustedIpcMain as ipcMain } from './ipc/trusted-ipc-main'
@@ -179,6 +180,11 @@ function registerSignalHandlers(): void {
   }
 }
 registerSignalHandlers()
+
+// Mirror every main-process error into the Exceptions panel before the crash
+// policy and the first startup work can log one. The bridge keeps a bounded
+// snapshot for a renderer that is not attached yet.
+installAppErrorBridge()
 
 // Start event-loop delay tracking as early as the process allows so the
 // telemetry histogram captures the whole boot window, including module
