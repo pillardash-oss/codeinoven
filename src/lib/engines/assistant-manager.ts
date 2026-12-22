@@ -96,8 +96,8 @@ export class AssistantManager {
    * definition of that order, shared with the sidebar that renders it, so no
    * assistant ever moves because someone edited it.
    */
-  listAssistants(): Assistant[] {
-    return sortAssistants(this.assistantRepo.list())
+  async listAssistants(): Promise<Assistant[]> {
+    return sortAssistants(await this.assistantRepo.listViaWorker())
   }
 
   /**
@@ -114,11 +114,11 @@ export class AssistantManager {
     return -this.now()
   }
 
-  getAssistant(assistantId: string): Assistant | null {
-    return this.assistantRepo.get(assistantId)
+  async getAssistant(assistantId: string): Promise<Assistant | null> {
+    return this.assistantRepo.getViaWorker(assistantId)
   }
 
-  createAssistant(input: CreateAssistantInput): Assistant {
+  async createAssistant(input: CreateAssistantInput): Promise<Assistant> {
     return this.writeNewAssistant(input, generateId())
   }
 
@@ -132,20 +132,22 @@ export class AssistantManager {
    * keeps them. The row is written under a reserved id so no amount of renaming,
    * importing or restoring can produce a second Don.
    */
-  ensureBuiltinAssistant(input: CreateAssistantInput): { assistant: Assistant; created: boolean } {
-    const existing = this.assistantRepo.get(DON_ASSISTANT_ID)
+  async ensureBuiltinAssistant(
+    input: CreateAssistantInput
+  ): Promise<{ assistant: Assistant; created: boolean }> {
+    const existing = await this.assistantRepo.getViaWorker(DON_ASSISTANT_ID)
     if (existing) return { assistant: existing, created: false }
-    const assistant = this.writeNewAssistant({ ...input, builtin: true }, DON_ASSISTANT_ID, {
+    const assistant = await this.writeNewAssistant({ ...input, builtin: true }, DON_ASSISTANT_ID, {
       pinned: true
     })
     return { assistant, created: true }
   }
 
-  private writeNewAssistant(
+  private async writeNewAssistant(
     input: CreateAssistantInput,
     id: string,
     overrides: { pinned?: boolean } = {}
-  ): Assistant {
+  ): Promise<Assistant> {
     const now = this.now()
     // An unscheduled assistant has no schedule at all: the flag is authoritative,
     // so a caller that passes both is read as unscheduled and its schedule is
@@ -185,7 +187,7 @@ export class AssistantManager {
     // an import) starts its history at that document, so the first edit after it
     // has a version to go back to instead of becoming the oldest one on record.
     if (assistant.knowledge.trim().length > 0) {
-      this.knowledgeRevisionRepo.append({
+      await this.knowledgeRevisionRepo.append({
         id: generateId(),
         assistantId: assistant.id,
         knowledge: assistant.knowledge,
@@ -196,7 +198,7 @@ export class AssistantManager {
     return assistant
   }
 
-  updateAssistant(
+  async updateAssistant(
     assistantId: string,
     input: UpdateAssistantInput,
     /**
@@ -205,8 +207,8 @@ export class AssistantManager {
      * save that gives an assistant its first knowledge is a setup.
      */
     history: { cause?: AssistantKnowledgeRevisionCause; label?: string } = {}
-  ): Assistant {
-    const existing = this.assistantRepo.get(assistantId)
+  ): Promise<Assistant> {
+    const existing = await this.assistantRepo.getViaWorker(assistantId)
     if (!existing) throw new Error(`Assistant not found: ${assistantId}`)
     const now = this.now()
     const knowledgeChanged = input.knowledge !== undefined && input.knowledge !== existing.knowledge
@@ -265,7 +267,7 @@ export class AssistantManager {
       updatedAt: now
     }
     this.assistantRepo.upsert(updated)
-    if (knowledgeChanged) this.recordKnowledgeRevision(existing, updated, history)
+    if (knowledgeChanged) await this.recordKnowledgeRevision(existing, updated, history)
     return updated
   }
 
@@ -282,14 +284,14 @@ export class AssistantManager {
    * current document is written first. Without that, the first edit after an
    * upgrade would be the oldest version on record and leave nothing to go back to.
    */
-  private recordKnowledgeRevision(
+  private async recordKnowledgeRevision(
     previous: Assistant,
     next: Assistant,
     history: { cause?: AssistantKnowledgeRevisionCause; label?: string }
-  ): void {
+  ): Promise<void> {
     const hadKnowledge = previous.knowledge.trim().length > 0
-    if (hadKnowledge && this.knowledgeRevisionRepo.count(previous.id) === 0) {
-      this.knowledgeRevisionRepo.append({
+    if (hadKnowledge && (await this.knowledgeRevisionRepo.count(previous.id)) === 0) {
+      await this.knowledgeRevisionRepo.append({
         id: generateId(),
         assistantId: previous.id,
         knowledge: previous.knowledge,
@@ -298,7 +300,7 @@ export class AssistantManager {
         createdAt: previous.knowledgeUpdatedAt ?? previous.createdAt
       })
     }
-    this.knowledgeRevisionRepo.append({
+    await this.knowledgeRevisionRepo.append({
       id: generateId(),
       assistantId: next.id,
       knowledge: next.knowledge,
@@ -329,17 +331,16 @@ export class AssistantManager {
    * the history cannot be rewritten by restoring. The reason is recorded on the
    * entry, which is what lets the timeline say where a version came from.
    */
-  restoreKnowledgeRevision(assistantId: string, revisionId: string): Promise<Assistant> {
+  async restoreKnowledgeRevision(assistantId: string, revisionId: string): Promise<Assistant> {
     // The version is read on the worker, the way any interaction-path read is, and
     // the write that follows is the ordinary save of that document.
-    return this.knowledgeRevisionRepo.getViaWorker(assistantId, revisionId).then((revision) => {
-      if (!revision) throw new Error(`Knowledge version not found: ${revisionId}`)
-      return this.updateAssistant(
-        assistantId,
-        { knowledge: revision.knowledge },
-        { cause: 'restore', label: `Restored version ${revision.sequence}` }
-      )
-    })
+    const revision = await this.knowledgeRevisionRepo.getViaWorker(assistantId, revisionId)
+    if (!revision) throw new Error(`Knowledge version not found: ${revisionId}`)
+    return this.updateAssistant(
+      assistantId,
+      { knowledge: revision.knowledge },
+      { cause: 'restore', label: `Restored version ${revision.sequence}` }
+    )
   }
 
   /**
@@ -348,7 +349,7 @@ export class AssistantManager {
    * stay in place so clearing the image later restores the prior appearance.
    */
   async setIcon(assistantId: string, image: CustomIconImage): Promise<Assistant> {
-    const existing = this.assistantRepo.get(assistantId)
+    const existing = await this.assistantRepo.getViaWorker(assistantId)
     if (!existing) throw new Error(`Assistant not found: ${assistantId}`)
 
     const iconFile = await storeCustomIconFile(getAssistantPath(assistantId), image, existing.icon)
@@ -359,7 +360,7 @@ export class AssistantManager {
 
   /** Remove an assistant's custom icon image, if it has one. */
   async clearIcon(assistantId: string): Promise<Assistant> {
-    const existing = this.assistantRepo.get(assistantId)
+    const existing = await this.assistantRepo.getViaWorker(assistantId)
     if (!existing) throw new Error(`Assistant not found: ${assistantId}`)
 
     if (existing.icon) await removeIconFile(getAssistantPath(assistantId), existing.icon)
@@ -371,7 +372,7 @@ export class AssistantManager {
 
   /** Read an assistant's custom icon image as a data URL, or null when it has none. */
   async getIconDataUrl(assistantId: string): Promise<string | null> {
-    const assistant = this.assistantRepo.get(assistantId)
+    const assistant = await this.assistantRepo.getViaWorker(assistantId)
     if (!assistant?.icon) return null
     return readIconDataUrl(getAssistantPath(assistantId), assistant.icon)
   }
@@ -401,7 +402,7 @@ export class AssistantManager {
     // The app's own orchestrator is not the user's to delete: Don's thread is the
     // one place delegated work reports back to, so removing it would strand every
     // delegation and leave the front door missing on the next launch.
-    const target = this.assistantRepo.get(assistantId)
+    const target = await this.assistantRepo.getViaWorker(assistantId)
     if (target && assistantIsBuiltin(target)) {
       throw new Error(`${target.name} is part of CodeInOven and cannot be deleted`)
     }
@@ -411,12 +412,12 @@ export class AssistantManager {
     const collect = (threads: Thread[]): void => {
       for (const thread of threads) owned.set(thread.id, thread)
     }
-    collect(this.allAssistantThreads(assistantId))
+    collect(await this.allAssistantThreads(assistantId))
     for (const thread of owned.values()) {
       if (isAssistantRunThread(thread)) continue
       await this.removeAssistantThread(thread)
     }
-    const leftovers = this.allAssistantThreads(assistantId)
+    const leftovers = await this.allAssistantThreads(assistantId)
     collect(leftovers)
     for (const thread of leftovers) {
       await this.removeAssistantThread(thread)
@@ -478,14 +479,14 @@ export class AssistantManager {
       // assistant left for it to belong to.
       await this.threadDeleter(thread.id, { allowAssistantSetupThread: true })
     } catch (error) {
-      if (!this.threadRepo.get(thread.id)) return
+      if (!(await this.threadRepo.get(thread.id))) return
       throw error
     }
   }
 
   /** Pin or unpin an assistant. Pinning records the time so newest pins sort first. */
-  setPinned(assistantId: string, pinned: boolean): Assistant {
-    const existing = this.assistantRepo.get(assistantId)
+  async setPinned(assistantId: string, pinned: boolean): Promise<Assistant> {
+    const existing = await this.assistantRepo.getViaWorker(assistantId)
     if (!existing) throw new Error(`Assistant not found: ${assistantId}`)
     // A built-in assistant already holds the first slot, so pinning it is not a
     // state the sidebar can express and unpinning it cannot move it.
@@ -505,10 +506,10 @@ export class AssistantManager {
    * the top down. A position is not content, so `updatedAt` stays where it was
    * and the assistant's "updated" label keeps reporting its last real edit.
    */
-  reorderAssistants(orderedIds: string[]): Assistant[] {
+  async reorderAssistants(orderedIds: string[]): Promise<Assistant[]> {
     const result: Assistant[] = []
     for (let index = 0; index < orderedIds.length; index++) {
-      const existing = this.assistantRepo.get(orderedIds[index])
+      const existing = await this.assistantRepo.getViaWorker(orderedIds[index])
       if (!existing) continue
       // The built-in assistant keeps the first slot whatever the drag produced, so
       // its stored position is never rewritten by an arrangement.
@@ -539,9 +540,9 @@ export class AssistantManager {
    * `listAssistantClockTargets`: an assistant with no task thread at all is run by
    * its own roundup instead of being silently dropped from the schedule.
    */
-  listAssistantTasks(): Thread[] {
+  async listAssistantTasks(): Promise<Thread[]> {
     return this.taskThreadsFrom(
-      this.threadRepo.listByProject(ASSISTANT_SPACE_ID, ASSISTANT_SPACE_OPTIONS)
+      await this.threadRepo.listByProjectViaWorker(ASSISTANT_SPACE_ID, ASSISTANT_SPACE_OPTIONS)
     )
   }
 
@@ -562,15 +563,17 @@ export class AssistantManager {
    * sidebar state ("take the authoring host out of my lists"), never a statement
    * about the assistant's clock, so it must not cost the user their runs.
    */
-  listAssistantClockTargets(): Thread[] {
+  async listAssistantClockTargets(): Promise<Thread[]> {
     return this.clockTargetsFrom(
-      this.threadRepo.listByProject(ASSISTANT_SPACE_ID, ASSISTANT_SPACE_OPTIONS)
+      await this.threadRepo.listByProjectViaWorker(ASSISTANT_SPACE_ID, ASSISTANT_SPACE_OPTIONS)
     )
   }
 
   /** The clock targets of one assistant. */
-  listAssistantClockTargetsFor(assistantId: string): Thread[] {
-    return this.listAssistantClockTargets().filter((thread) => thread.assistantId === assistantId)
+  async listAssistantClockTargetsFor(assistantId: string): Promise<Thread[]> {
+    return (await this.listAssistantClockTargets()).filter(
+      (thread) => thread.assistantId === assistantId
+    )
   }
 
   /** The clock targets, read on the database worker (see `listAssistantTasksViaWorker`). */
@@ -632,14 +635,15 @@ export class AssistantManager {
     return [...newest.values()]
   }
 
-  private clockTargetsFrom(rows: readonly Thread[]): Thread[] {
+  private async clockTargetsFrom(rows: readonly Thread[]): Promise<Thread[]> {
     // Only a function that is actually scheduled can be fired. `scheduled: false`
     // (or an on-demand assistant the task follows) is the user's own thread, not
     // a job the clock owns, so it neither runs on a slot nor stands in for the
     // assistant's roundup.
-    const scheduledTasks = this.taskThreadsFrom(rows).filter((task) =>
-      this.resolveTaskScheduled(task)
-    )
+    const scheduledTasks: Thread[] = []
+    for (const task of this.taskThreadsFrom(rows)) {
+      if (await this.resolveTaskScheduled(task)) scheduledTasks.push(task)
+    }
     const scheduledAssistants = new Set(
       scheduledTasks
         .map((task) => task.assistantId)
@@ -655,28 +659,29 @@ export class AssistantManager {
    * (`Thread.assistantTaskId`), so it never lands in the task's own
    * conversation and the two never blur together.
    */
-  listTaskRuns(taskId: string): Thread[] {
-    return this.threadRepo
-      .listByProject(ASSISTANT_SPACE_ID, { includeArchived: false })
+  async listTaskRuns(taskId: string): Promise<Thread[]> {
+    return (
+      await this.threadRepo.listByProjectViaWorker(ASSISTANT_SPACE_ID, { includeArchived: false })
+    )
       .filter((thread) => thread.assistantTaskId === taskId)
       .sort((a, b) => b.createdAt - a.createdAt)
   }
 
   /** The task a run thread belongs to, or null when it is not a run. */
-  taskIdForRun(runThreadId: string): string | null {
-    return this.threadRepo.get(runThreadId)?.assistantTaskId ?? null
+  async taskIdForRun(runThreadId: string): Promise<string | null> {
+    return (await this.threadRepo.get(runThreadId))?.assistantTaskId ?? null
   }
 
   /** Tasks grouped under one assistant, ordered by activity. */
-  listAssistantTasksFor(assistantId: string): Thread[] {
-    return this.listAssistantTasks().filter((task) => task.assistantId === assistantId)
+  async listAssistantTasksFor(assistantId: string): Promise<Thread[]> {
+    return (await this.listAssistantTasks()).filter((task) => task.assistantId === assistantId)
   }
 
   /** Every thread of an assistant, hidden ones included. */
-  private allAssistantThreads(assistantId: string): Thread[] {
-    return this.threadRepo
-      .listByProject(ASSISTANT_SPACE_ID, { includeArchived: true })
-      .filter((task) => task.assistantId === assistantId)
+  private async allAssistantThreads(assistantId: string): Promise<Thread[]> {
+    return (
+      await this.threadRepo.listByProjectViaWorker(ASSISTANT_SPACE_ID, { includeArchived: true })
+    ).filter((task) => task.assistantId === assistantId)
   }
 
   /**
@@ -684,8 +689,8 @@ export class AssistantManager {
    * hidden. An assistant is created with exactly one, the user can only hide it,
    * so this is how the panel knows what it is hiding and revealing.
    */
-  knowledgeThread(assistantId: string): Thread | null {
-    const threads = this.allAssistantThreads(assistantId).filter(isAssistantSetupThread)
+  async knowledgeThread(assistantId: string): Promise<Thread | null> {
+    const threads = (await this.allAssistantThreads(assistantId)).filter(isAssistantSetupThread)
     if (threads.length === 0) return null
     return threads.reduce((newest, thread) =>
       thread.createdAt > newest.createdAt ? thread : newest
@@ -700,8 +705,8 @@ export class AssistantManager {
    * still runs its roundup on it (`listAssistantClockTargets`), because hiding the
    * authoring host is a sidebar choice, not a request to stop the schedule.
    */
-  setKnowledgeHidden(assistantId: string, hidden: boolean): Thread {
-    const existing = this.knowledgeThread(assistantId)
+  async setKnowledgeHidden(assistantId: string, hidden: boolean): Promise<Thread> {
+    const existing = await this.knowledgeThread(assistantId)
     if (!existing) throw new Error(`Assistant has no knowledge thread: ${assistantId}`)
     const updated: Thread = {
       ...existing,
@@ -724,8 +729,8 @@ export class AssistantManager {
    * because the two drifting apart is how one assistant's instructions, name and
    * schedule once landed on another.
    */
-  threadAuthoringBelongsTo(threadId: string, assistantId: string): boolean {
-    const thread = this.threadRepo.get(threadId)
+  async threadAuthoringBelongsTo(threadId: string, assistantId: string): Promise<boolean> {
+    const thread = await this.threadRepo.get(threadId)
     return thread?.projectId === ASSISTANT_SPACE_ID && thread.assistantId === assistantId
   }
 
@@ -738,8 +743,8 @@ export class AssistantManager {
    * previous assistant's knowledge, name, schedule and connections. The two belong
    * together for the assistant's whole life, which is why this refuses to move it.
    */
-  assignTask(threadId: string, assistantId: string | null): Thread {
-    const existing = this.threadRepo.get(threadId)
+  async assignTask(threadId: string, assistantId: string | null): Promise<Thread> {
+    const existing = await this.threadRepo.get(threadId)
     if (!existing) throw new Error(`Thread not found: ${threadId}`)
     if (
       existing.assistantId &&
@@ -760,8 +765,11 @@ export class AssistantManager {
   }
 
   /** Set (or clear) a task's per-task schedule override. */
-  setTaskScheduleOverride(threadId: string, schedule: AssistantSchedule | null): Thread {
-    const existing = this.threadRepo.get(threadId)
+  async setTaskScheduleOverride(
+    threadId: string,
+    schedule: AssistantSchedule | null
+  ): Promise<Thread> {
+    const existing = await this.threadRepo.get(threadId)
     if (!existing) throw new Error(`Thread not found: ${threadId}`)
     const updated: Thread = {
       ...existing,
@@ -778,8 +786,8 @@ export class AssistantManager {
    * clock even under a scheduled one, and `null` clears the override so the
    * task follows its assistant again.
    */
-  setTaskScheduled(threadId: string, scheduled: boolean | null): Thread {
-    const existing = this.threadRepo.get(threadId)
+  async setTaskScheduled(threadId: string, scheduled: boolean | null): Promise<Thread> {
+    const existing = await this.threadRepo.get(threadId)
     if (!existing) throw new Error(`Thread not found: ${threadId}`)
     const updated: Thread = {
       ...existing,
@@ -791,8 +799,8 @@ export class AssistantManager {
   }
 
   /** Record that a scheduled run fired on a task. */
-  setTaskLastRun(threadId: string, at: number): Thread {
-    const existing = this.threadRepo.get(threadId)
+  async setTaskLastRun(threadId: string, at: number): Promise<Thread> {
+    const existing = await this.threadRepo.get(threadId)
     if (!existing) throw new Error(`Thread not found: ${threadId}`)
     const updated: Thread = { ...existing, lastRunAt: at, updatedAt: this.now() }
     this.threadRepo.upsert(updated)
@@ -804,8 +812,8 @@ export class AssistantManager {
    * task removed while its run was in flight simply reports null so the caller
    * does not fail on a deleted row.
    */
-  markTaskRunSuccess(threadId: string, at: number): Thread | null {
-    const existing = this.threadRepo.get(threadId)
+  async markTaskRunSuccess(threadId: string, at: number): Promise<Thread | null> {
+    const existing = await this.threadRepo.get(threadId)
     if (!existing) return null
     const updated: Thread = { ...existing, lastSuccessAt: at, updatedAt: this.now() }
     this.threadRepo.upsert(updated)
@@ -818,8 +826,8 @@ export class AssistantManager {
    * only claims a slot as missed, so the panel's "last run" never reports a
    * slot that never ran. Best-effort on a task removed mid-dispatch.
    */
-  markTaskRunDispatched(threadId: string, at: number): Thread | null {
-    const existing = this.threadRepo.get(threadId)
+  async markTaskRunDispatched(threadId: string, at: number): Promise<Thread | null> {
+    const existing = await this.threadRepo.get(threadId)
     if (!existing) return null
     const updated: Thread = { ...existing, lastDispatchedAt: at, updatedAt: this.now() }
     this.threadRepo.upsert(updated)
@@ -833,21 +841,21 @@ export class AssistantManager {
    * follows its assistant's flag; an assistant-less task is unscheduled unless it
    * carries its own schedule.
    */
-  resolveTaskScheduled(task: Thread): boolean {
+  async resolveTaskScheduled(task: Thread): Promise<boolean> {
     if (task.scheduled !== undefined) return task.scheduled
     if (!task.assistantId) return task.scheduleOverride !== undefined
-    const assistant = this.assistantRepo.get(task.assistantId)
+    const assistant = await this.assistantRepo.getViaWorker(task.assistantId)
     if (!assistant) return task.scheduleOverride !== undefined
     return assistantIsScheduled(assistant)
   }
 
   /** The schedule a task runs on: its override when set, else its assistant's. A
    *  task that is not scheduled has none, so nothing fires for it. */
-  resolveTaskSchedule(task: Thread): AssistantSchedule | null {
-    if (!this.resolveTaskScheduled(task)) return null
+  async resolveTaskSchedule(task: Thread): Promise<AssistantSchedule | null> {
+    if (!(await this.resolveTaskScheduled(task))) return null
     if (task.scheduleOverride) return task.scheduleOverride
     if (!task.assistantId) return null
-    const assistant = this.assistantRepo.get(task.assistantId)
+    const assistant = await this.assistantRepo.getViaWorker(task.assistantId)
     return assistant?.schedule ?? null
   }
 
@@ -867,9 +875,9 @@ export class AssistantManager {
    * 09:00 was immediately badged as having missed that morning's 09:00 fire   a
    * run the task could never have produced, because it did not exist yet.
    */
-  resolveTaskScheduleAnchor(task: Thread): number {
+  async resolveTaskScheduleAnchor(task: Thread): Promise<number> {
     if (!task.assistantId || task.scheduleOverride) return task.createdAt
-    const assistant = this.assistantRepo.get(task.assistantId)
+    const assistant = await this.assistantRepo.getViaWorker(task.assistantId)
     const assistantAnchor = assistant?.scheduleUpdatedAt ?? assistant?.createdAt ?? 0
     return Math.max(task.createdAt, assistantAnchor)
   }
@@ -879,15 +887,15 @@ export class AssistantManager {
    * knowledge but the scheduler never fires them; an assistant-less task is never
    * paused.
    */
-  isTaskPaused(task: Thread): boolean {
+  async isTaskPaused(task: Thread): Promise<boolean> {
     if (!task.assistantId) return false
-    return this.assistantRepo.get(task.assistantId)?.paused === true
+    return (await this.assistantRepo.getViaWorker(task.assistantId))?.paused === true
   }
 
   /** The knowledge a task runs under, from its assistant. */
-  resolveTaskKnowledge(task: Thread): string {
+  async resolveTaskKnowledge(task: Thread): Promise<string> {
     if (!task.assistantId) return ''
-    const assistant = this.assistantRepo.get(task.assistantId)
+    const assistant = await this.assistantRepo.getViaWorker(task.assistantId)
     return assistant?.knowledge ?? ''
   }
 
@@ -895,8 +903,8 @@ export class AssistantManager {
    * The model set a task runs on, from its assistant. An assistant-less task has
    * none: its own thread settings are authoritative.
    */
-  resolveTaskAgents(task: Thread): AssistantAgents | undefined {
+  async resolveTaskAgents(task: Thread): Promise<AssistantAgents | undefined> {
     if (!task.assistantId) return undefined
-    return this.assistantRepo.get(task.assistantId)?.agents
+    return (await this.assistantRepo.getViaWorker(task.assistantId))?.agents
   }
 }

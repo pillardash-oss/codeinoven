@@ -74,20 +74,20 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
         'Project ID',
         'Coordinator thread ID'
       )
-      return assignmentEngine.getActive(ids.projectId, ids.threadId)
+      return await assignmentEngine.getActive(ids.projectId, ids.threadId)
     }
   )
   ipcMain.handle(
     'assignment:listVersions',
-    (_, projectId: unknown, coordinatorThreadId: unknown, assignmentId: unknown) => {
+    async (_, projectId: unknown, coordinatorThreadId: unknown, assignmentId: unknown) => {
       const safeProjectId = validateEntityId(projectId, 'Project ID')
       const safeCoordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
       const safeAssignmentId = validateEntityId(assignmentId, 'Assignment ID')
-      const active = assignmentEngine.getActive(safeProjectId, safeCoordinatorThreadId)
+      const active = await assignmentEngine.getActive(safeProjectId, safeCoordinatorThreadId)
       if (!active || active.id !== safeAssignmentId) {
         throw new Error('Assignment does not belong to this coordinator thread')
       }
-      return assignmentEngine.listVersions(safeAssignmentId)
+      return await assignmentEngine.listVersions(safeAssignmentId)
     }
   )
   ipcMain.handle(
@@ -112,7 +112,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     ) => {
       const safeProjectId = validateEntityId(projectId, 'Project ID')
       const safeThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-      const active = assignmentEngine.getActive(safeProjectId, safeThreadId)
+      const active = await assignmentEngine.getActive(safeProjectId, safeThreadId)
       if (!active) throw new Error('Assignment not found')
       return assignmentEngine.addAnnotation(
         safeProjectId,
@@ -214,7 +214,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     async (_event, projectId: unknown, coordinatorThreadId: unknown, content: unknown) => {
       const safeProjectId = validateEntityId(projectId, 'Project ID')
       const safeThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-      const active = assignmentEngine.getActive(safeProjectId, safeThreadId)
+      const active = await assignmentEngine.getActive(safeProjectId, safeThreadId)
       if (!active) throw new Error('Assignment not found')
       const safeContent = validateAssignmentContent(content)
       const targetPath = await assignmentEngine.markdownPath(safeProjectId, safeThreadId)
@@ -229,7 +229,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     async (_event, projectId: unknown, coordinatorThreadId: unknown, content: unknown) => {
       const safeProjectId = validateEntityId(projectId, 'Project ID')
       const safeThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-      const active = assignmentEngine.getActive(safeProjectId, safeThreadId)
+      const active = await assignmentEngine.getActive(safeProjectId, safeThreadId)
       if (!active) throw new Error('Assignment not found')
       const safeContent = validateAssignmentContent(content)
       const targetPath = await assignmentEngine.markdownPath(safeProjectId, safeThreadId)
@@ -410,7 +410,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     async (_, projectId: unknown, threadId: unknown, brainstormId: unknown, version: unknown) => {
       const safeProjectId = validateEntityId(projectId, 'Project ID')
       const safeThreadId = validateEntityId(threadId, 'Thread ID')
-      const lifecycle = ctx.engineeringLifecycleEngine.ensure(safeProjectId, safeThreadId)
+      const lifecycle = await ctx.engineeringLifecycleEngine.ensure(safeProjectId, safeThreadId)
       if (
         (lifecycle.activeStage && lifecycle.activeStage !== 'brainstorm') ||
         (lifecycle.humanGate &&
@@ -426,11 +426,11 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
         requireVersion(version),
         ''
       )
-      ctx.engineeringLifecycleEngine.advance(safeProjectId, safeThreadId, {
+      await ctx.engineeringLifecycleEngine.advance(safeProjectId, safeThreadId, {
         ...(lifecycle.activeStage === 'brainstorm' ? { completedStage: 'brainstorm' } : {}),
         terminal: true
       })
-      ctx.engineeringLifecycleEngine.select(safeProjectId, safeThreadId, { stages: [] })
+      await ctx.engineeringLifecycleEngine.select(safeProjectId, safeThreadId, { stages: [] })
       await threadManager.updateThread(safeProjectId, safeThreadId, {
         implementationBrainstorm: { id: finalized.id, version: finalized.version }
       })
@@ -468,7 +468,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
       const validThreadId = validateEntityId(threadId, 'Thread ID')
       const validBrainstormId = validateEntityId(brainstormId, 'Brainstorm ID')
       const validVersion = requireVersion(version)
-      const document = brainstormEngine.getVersion(
+      const document = await brainstormEngine.getVersion(
         validProjectId,
         validThreadId,
         validBrainstormId,
@@ -500,7 +500,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
       const validThreadId = validateEntityId(threadId, 'Thread ID')
       const validBrainstormId = validateEntityId(brainstormId, 'Brainstorm ID')
       const validVersion = requireVersion(version)
-      const document = brainstormEngine.getVersion(
+      const document = await brainstormEngine.getVersion(
         validProjectId,
         validThreadId,
         validBrainstormId,
@@ -669,7 +669,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     const safeThreadId = validateEntityId(threadId, 'Thread ID')
     const safePrdId = validateEntityId(prdId, 'PRD ID')
     const safeVersion = requireVersion(version)
-    const document = prdEngine.getVersion(safeProjectId, safeThreadId, safePrdId, safeVersion)
+    const document = await prdEngine.getVersion(safeProjectId, safeThreadId, safePrdId, safeVersion)
     if (!document) throw new Error('PRD version not found')
     const targetPath = await prdEngine.markdownPath(
       safeProjectId,
@@ -930,7 +930,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
   ipcMain.handle('audit:complete', async (_, projectId: unknown, threadId: unknown) => {
     const validProjectId = validateEntityId(projectId, 'Project ID')
     const validThreadId = validateEntityId(threadId, 'Thread ID')
-    const assignment = assignmentEngine.getActive(validProjectId, validThreadId)
+    const assignment = await assignmentEngine.getActive(validProjectId, validThreadId)
     if (
       assignment?.status === 'completed' &&
       assignment.auditCycle &&
@@ -952,7 +952,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     // without the user accepting it: the studio then offered nothing but
     // Retract. An audit that is still working is never settled here, and a
     // report is only accepted while it is the report under review.
-    const report = auditEngine.getActive(validProjectId, validThreadId)
+    const report = await auditEngine.getActive(validProjectId, validThreadId)
     if (thread) {
       if (thread.auditState === 'running' || thread.auditState === 'reworking') {
         throw new Error('The audit is still working. Accept its report when it is ready')
@@ -969,11 +969,11 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
   ipcMain.handle('audit:retract', async (_, projectId: unknown, threadId: unknown) => {
     const validProjectId = validateEntityId(projectId, 'Project ID')
     const validThreadId = validateEntityId(threadId, 'Thread ID')
-    const assignment = assignmentEngine.getActive(validProjectId, validThreadId)
+    const assignment = await assignmentEngine.getActive(validProjectId, validThreadId)
     if (assignment?.status === 'completed' && assignment.auditCycle?.status === 'completed') {
       await assignmentEngine.retractAuditCycle(validProjectId, validThreadId)
     }
-    const report = auditEngine.getActive(validProjectId, validThreadId)
+    const report = await auditEngine.getActive(validProjectId, validThreadId)
     if (!report && assignment?.auditCycle?.status !== 'available') {
       throw new Error('This thread has no accepted audit report to retract')
     }
@@ -999,7 +999,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
     // and the studios while the composer prompt disappears. The cycle alone is
     // the condition: a plan whose tasks were reopened after the offer appeared
     // still shows the card, so it must still be dismissible.
-    const assignment = assignmentEngine.getActive(validProjectId, validThreadId)
+    const assignment = await assignmentEngine.getActive(validProjectId, validThreadId)
     if (
       assignment?.auditCycle &&
       ['available', 'report_ready'].includes(assignment.auditCycle.status)
@@ -1047,7 +1047,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
       const validThreadId = validateEntityId(threadId, 'Thread ID')
       const validReportId = validateEntityId(reportId, 'Audit report ID')
       const validVersion = requireVersion(version)
-      const report = auditEngine.getVersion(
+      const report = await auditEngine.getVersion(
         validProjectId,
         validThreadId,
         validReportId,
@@ -1073,7 +1073,7 @@ export function registerSpecHandlers(ctx: IpcHandlerContext): void {
       const validThreadId = validateEntityId(threadId, 'Thread ID')
       const validReportId = validateEntityId(reportId, 'Audit report ID')
       const validVersion = requireVersion(version)
-      const report = auditEngine.getVersion(
+      const report = await auditEngine.getVersion(
         validProjectId,
         validThreadId,
         validReportId,

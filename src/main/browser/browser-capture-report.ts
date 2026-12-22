@@ -38,7 +38,7 @@ export interface CapturingTabSource {
     }
   }
   readonly projects: {
-    get(projectId: string): { name: string } | null
+    get(projectId: string): Promise<{ name: string } | null>
   }
 }
 
@@ -49,9 +49,9 @@ export interface CapturingTabSource {
  * reports nothing: the gate must never be held open by its own bookkeeping, and
  * the close prompt must never be blocked by a report it could not read.
  */
-export function getCapturingTabsReport(
+export async function getCapturingTabsReport(
   source: CapturingTabSource | null | undefined
-): CloseConfirmationTab[] {
+): Promise<CloseConfirmationTab[]> {
   if (!source) return []
   try {
     const tabs: CloseConfirmationTab[] = []
@@ -69,7 +69,7 @@ export function getCapturingTabsReport(
         // A page whose view is already gone still holds its record for a
         // moment. Its capture is going with it, so the tab is named by project.
       }
-      const project = source.projects.get(tab.projectId)
+      const project = await source.projects.get(tab.projectId)
       tabs.push({
         tabId,
         title: title || url || 'Untitled tab',

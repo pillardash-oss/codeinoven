@@ -1383,8 +1383,8 @@
             </h3>
             <p class="mb-3 text-xs leading-relaxed text-dimmed">
               Stale content of every workspace's <code>.cio</code> scratch folder (projects, scopes, chats,
-              assistants, and browser tabs) is removed once a day. Folders you exclude below are never
-              touched.
+              assistants, and browser tabs) is removed once a day. Old renderer heap snapshots follow
+              the same retention, and folders you exclude below are never touched.
             </p>
             <div class="space-y-3">
               <div class="flex items-center justify-between gap-4">

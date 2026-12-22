@@ -9,12 +9,12 @@ import type { ProjectManager } from '../../../lib/engines/project-manager'
 import { runSetupCommand } from '../scope-worktree-process'
 import { propagateEnvironment } from './scope-worktree-environment'
 
-function bucketIdFor(
+async function bucketIdFor(
   scopes: ScopeManager,
   projectId: string,
   descriptor: ManagedWorktreeDescriptor
-): string {
-  const board = scopes.getBoard(projectId)
+): Promise<string> {
+  const board = await scopes.getBoard(projectId)
   const bucket = board.buckets.find(
     (candidate) =>
       candidate.root.kind === 'worktree' &&
@@ -61,7 +61,7 @@ export async function runEnvironmentAndSetup(
 
   const records: ScopeSetupCommandRecord[] = [...carried]
   const startedAt = Date.now()
-  scopes.attachManagedRoot(projectId, bucketIdFor(scopes, projectId, descriptor), {
+  await scopes.attachManagedRoot(projectId, await bucketIdFor(scopes, projectId, descriptor), {
     ...descriptor,
     setup: { state: 'running', commands: [...carried], startedAt }
   })
@@ -84,7 +84,7 @@ export async function runEnvironmentAndSetup(
     } catch (error) {
       // Missing executable or spawn failure: mark interrupted/preserve.
       records[index] = { ...record, state: 'interrupted', finishedAt: Date.now() }
-      scopes.attachManagedRoot(projectId, bucketIdFor(scopes, projectId, descriptor), {
+      await scopes.attachManagedRoot(projectId, await bucketIdFor(scopes, projectId, descriptor), {
         ...descriptor,
         setup: { state: 'interrupted', commands: records, startedAt, finishedAt: Date.now() }
       })
@@ -97,7 +97,7 @@ export async function runEnvironmentAndSetup(
       finishedAt: Date.now()
     }
     if (result.exitCode !== 0) {
-      scopes.attachManagedRoot(projectId, bucketIdFor(scopes, projectId, descriptor), {
+      await scopes.attachManagedRoot(projectId, await bucketIdFor(scopes, projectId, descriptor), {
         ...descriptor,
         setup: {
           state: 'failed',
@@ -111,7 +111,7 @@ export async function runEnvironmentAndSetup(
     }
   }
 
-  scopes.attachManagedRoot(projectId, bucketIdFor(scopes, projectId, descriptor), {
+  await scopes.attachManagedRoot(projectId, await bucketIdFor(scopes, projectId, descriptor), {
     ...descriptor,
     setup: {
       state: 'succeeded',

@@ -32,7 +32,7 @@ const ENV_ANSWER = [
 const QUESTION =
   'Categorize environment variables into a usable grouped format classroom sections defaults env variables'
 
-function seed(db: Database): void {
+async function seed(db: Database): Promise<void> {
   db.run(
     `INSERT OR IGNORE INTO projects(id, name, path, source, provider_id, workflow_id, thread_limit, change_tracking_mode, created_at, updated_at)
      VALUES(?, 'Evidence', '/p', 'local', 'openai', 'default', 70, 'manual', 1, 1)`,
@@ -51,7 +51,7 @@ function seed(db: Database): void {
     )
   }
   const messages = new AgentMessageRepo(db)
-  messages.upsert(
+  await messages.upsert(
     {
       id: 'msg-question',
       role: 'user',
@@ -67,7 +67,7 @@ function seed(db: Database): void {
     },
     ANSWER_THREAD_ID
   )
-  messages.upsert(
+  await messages.upsert(
     {
       id: 'msg-answer',
       role: 'assistant',
@@ -76,7 +76,7 @@ function seed(db: Database): void {
     },
     ANSWER_THREAD_ID
   )
-  messages.upsert(
+  await messages.upsert(
     {
       id: 'msg-unrelated',
       role: 'assistant',
@@ -100,7 +100,7 @@ describe('thread search evidence for sentence queries', () => {
 
   beforeEach(async () => {
     db = await createTestDb()
-    seed(db)
+    await seed(db)
     service = new ThreadSearchService(db, new ThreadRepo(db))
   })
 

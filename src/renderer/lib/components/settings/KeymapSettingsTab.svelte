@@ -14,7 +14,7 @@
     modifierTapTokens
   } from '$lib/keymap/keymap-capture'
   import { findKeymapBindingConflicts, type KeymapConflict } from '$lib/keymap/keymap-conflicts'
-  import { showToastError } from '$lib/stores/app-errors.svelte'
+  import { captureFailure, showToastError } from '$lib/stores/app-errors.svelte'
 
   const isMac = isMacPlatform()
   const totalShortcuts = KEYMAP.categories.reduce((total, category) => {
@@ -82,7 +82,10 @@
     const shortcut = keymapShortcut(id)
     try {
       await keymapState.save(next)
-    } catch {
+    } catch (error) {
+      captureFailure(error, 'That shortcut could not be saved', {
+        description: 'The keys are unchanged. Try again in a moment.'
+      })
       showToastError('That shortcut could not be saved', {
         description: 'The keys are unchanged. Try again in a moment.',
         id: 'keymap-save-failed'
@@ -202,7 +205,8 @@
           [id]: `${keymapShortcut(id)?.label ?? id} is back on its default keys.`
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        captureFailure(error, 'That shortcut could not be reset')
         showToastError('That shortcut could not be reset', { id: 'keymap-reset-failed' })
       })
   }

@@ -404,7 +404,7 @@ export class ChatEngineTurnsSendPrompt {
       specAction === 'implement' &&
       !planMode &&
       settings.loopMode === true &&
-      !this.host.state.assignmentEngine.getActive(projectId, threadId)
+      !(await this.host.state.assignmentEngine.getActive(projectId, threadId))
     ) {
       await this.host.ensureAchievementScope(projectId, threadId)
       targetThread = await this.host.threadManager.getThread(projectId, threadId)
@@ -499,7 +499,7 @@ export class ChatEngineTurnsSendPrompt {
     // connection the run needs that is not set up, asking the user for what
     // only the user can give. The app's own next-steps message is not a run, so
     // it carries neither the contract nor management.
-    const assistantRun = this.host.assistantRunHiddenContext(targetThread)
+    const assistantRun = await this.host.assistantRunHiddenContext(targetThread)
     const assistantTaskTurn =
       assistantRun !== undefined && !(origin === 'internal' && isAssistantNextStepsPrompt(text))
     // A user turn on the Getting started thread of an assistant that is already
@@ -509,7 +509,8 @@ export class ChatEngineTurnsSendPrompt {
     // gets, because a tweak can need a capability this thread has to install.
     const assistantKnowledgeUpdateTurn =
       origin === 'user' &&
-      this.host.units['assistant-authoring'].assistantConversation(targetThread) === 'update'
+      (await this.host.units['assistant-authoring'].assistantConversation(targetThread)) ===
+        'update'
     // The contract belongs to the thread, not to one send path. A scheduled run
     // and a user follow-up on the same task are both the assistant's assistant, so
     // both carry the self-provisioning contract and the run grant; gating it on
@@ -522,7 +523,10 @@ export class ChatEngineTurnsSendPrompt {
     // kept in the harness transcript and replayed once more on every later turn,
     // which would accumulate one copy per turn for the life of the thread.
     const assistantInstruction = assistantTaskTurn
-      ? composeAssistantInstruction(this.host.assistantPersonaLayers(targetThread), assistantRun)
+      ? composeAssistantInstruction(
+          await this.host.assistantPersonaLayers(targetThread),
+          assistantRun
+        )
       : origin === 'user'
         ? await this.host.assistantAuthoringInstruction(projectId, threadId, targetThread)
         : undefined
@@ -699,7 +703,7 @@ export class ChatEngineTurnsSendPrompt {
     if (!project) throw new Error(`Project not found: ${projectId}`)
     const engineeringActive =
       project.id !== INBOX_PROJECT_ID &&
-      this.host.units['turns'].engineeringLifecycleActive(projectId, threadId)
+      (await this.host.units['turns'].engineeringLifecycleActive(projectId, threadId))
     let titleParentSessionId: string | undefined
     // Other harnesses can title immediately. Claude receives the parent session
     // identity after dispatch so only its auxiliary title process waits for that
@@ -730,7 +734,10 @@ export class ChatEngineTurnsSendPrompt {
     // lifecycle take the brainstorming path. Parking must not depend on
     // `selection`: a completed manual circle resets `selection` to 'none' while
     // keeping `startedAt` set, and that thread stays in implementation mode.
-    const lifecycleForMode = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+    const lifecycleForMode = await this.host.state.engineeringLifecycleEngine.get(
+      projectId,
+      threadId
+    )
     const lifecycleParked =
       lifecycleForMode !== null &&
       lifecycleForMode.activeStage === undefined &&
@@ -740,7 +747,7 @@ export class ChatEngineTurnsSendPrompt {
     // answers the user there, so a plain message must reach the coordinator
     // prompt instead of reopening the specification pipeline or stalling on a
     // Brainstorm entry card. Explicit studio actions still take the planning path.
-    const ownedAssignment = this.host.state.assignmentEngine.getActive(projectId, threadId)
+    const ownedAssignment = await this.host.state.assignmentEngine.getActive(projectId, threadId)
     const assignmentInProgress = ownedAssignment !== null && ownedAssignment.status !== 'draft'
     const explicitPlanningAction = specAction === 'request' || specAction === 'review'
     // Achievement is an implementation stage, never a planning one: its loop owns
@@ -781,7 +788,7 @@ export class ChatEngineTurnsSendPrompt {
       !preloadedActiveSpec &&
       (lifecycleForMode?.activeStage === 'prd' ||
         lifecycleForMode?.humanGate === 'prd_finalization') &&
-      this.host.state.prdEngine.getWorkflowState(projectId, threadId)?.stage === 'drafting'
+      (await this.host.state.prdEngine.getWorkflowState(projectId, threadId))?.stage === 'drafting'
     // The Assignment stage is conversational for the same reason the PRD stage
     // is: a message can describe work that cannot be decomposed yet, and the
     // honest answer there is a focused question, not an invented task graph.
@@ -804,12 +811,15 @@ export class ChatEngineTurnsSendPrompt {
       !prdDiscussionTurn &&
       !assignmentDiscussionTurn
     ) {
-      let brainstormWorkflow = this.host.state.brainstormEngine.getWorkflowState(
+      let brainstormWorkflow = await this.host.state.brainstormEngine.getWorkflowState(
         projectId,
         threadId
       )
       if (!brainstormWorkflow) {
-        brainstormWorkflow = this.host.state.brainstormEngine.ensureWorkflow(projectId, threadId)
+        brainstormWorkflow = await this.host.state.brainstormEngine.ensureWorkflow(
+          projectId,
+          threadId
+        )
       }
       if (!brainstormWorkflow.entryChoice) {
         void scheduleAutoTitle()
@@ -1277,7 +1287,7 @@ export class ChatEngineTurnsSendPrompt {
     // invocation, and it is derived from the thread on every turn rather than
     // memoized, so it ends the moment the knowledge is saved.
     const assistantAuthoringTurn =
-      this.host.units['assistant-authoring'].isAssistantAuthoringThread(targetThread)
+      await this.host.units['assistant-authoring'].isAssistantAuthoringThread(targetThread)
     // Once @cio-utility has been invoked in this thread (earlier or now), later
     // turns keep the setup contract reusable without repeating the invocation.
     // Other utilities were already freely invocable whenever the gateway runs,

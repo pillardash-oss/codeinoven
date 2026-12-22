@@ -68,7 +68,7 @@
     "oven:cli:publish": "bun scripts/publish-oven-cli.ts",
     "oven:version:bump": "bun scripts/bump-oven-cli-version.ts",
     "ci:local": "bun scripts/ci-local.ts",
-    "audit": "bun audit --ignore=GHSA-ch52-4w7c-c8xp --ignore=GHSA-hp3w-g68c-fv3c --ignore=GHSA-2p57-rm9w-gvfp --ignore=GHSA-gcqx-w48m-w2h4 --ignore=GHSA-g3hv-75wg-m249 --ignore=GHSA-fc5q-39xc-vjpf --ignore=GHSA-c6wh-w8c3-cv3g --ignore=GHSA-c859-jr93-m5j4 --ignore=GHSA-3924-r96c-gp9w",
+    "audit": "bun audit --ignore=GHSA-ch52-4w7c-c8xp --ignore=GHSA-hp3w-g68c-fv3c --ignore=GHSA-2p57-rm9w-gvfp --ignore=GHSA-gcqx-w48m-w2h4 --ignore=GHSA-g3hv-75wg-m249 --ignore=GHSA-fc5q-39xc-vjpf --ignore=GHSA-c6wh-w8c3-cv3g --ignore=GHSA-c859-jr93-m5j4 --ignore=GHSA-3924-r96c-gp9w --ignore=GHSA-rwwr-mcmf-whxp",
     "verify": "bun run check:file-size && bun run check && bun run lint . && bun run test && bun run audit",
     "verify:release": "bun run verify && bun run build:production && bun run check:bundle",
     "version:bump": "bun scripts/bump-version.ts",

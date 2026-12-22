@@ -881,10 +881,10 @@ export class ChatEngine {
   async readAssistantCheckpoint(assistantId: string): Promise<string | null> {
     return this.units['assistant-authoring'].readAssistantCheckpoint(assistantId)
   }
-  assistantRunHiddenContext(thread: Thread | null | undefined): string | undefined {
+  async assistantRunHiddenContext(thread: Thread | null | undefined): Promise<string | undefined> {
     return this.units['assistant-authoring'].assistantRunHiddenContext(thread)
   }
-  assistantPersonaLayers(thread: Thread | null | undefined): string | undefined {
+  async assistantPersonaLayers(thread: Thread | null | undefined): Promise<string | undefined> {
     return this.units['assistant-authoring'].assistantPersonaLayers(thread)
   }
   async truncateMessages(
@@ -1702,11 +1702,13 @@ export class ChatEngine {
   attachRetryScheduler(scheduler: RetrySchedulerService): void {
     return this.units['runtime-connectivity'].attachRetryScheduler(scheduler)
   }
-  attachAssistantAgentsResolver(resolver: (task: Thread) => AssistantAgents | undefined): void {
+  attachAssistantAgentsResolver(
+    resolver: (task: Thread) => Promise<AssistantAgents | undefined>
+  ): void {
     return this.units['assistant-authoring'].attachAssistantAgentsResolver(resolver)
   }
   attachAssistantRunSettledRecorder(
-    recorder: ((threadId: string, status: ThreadStatus) => void) | null
+    recorder: ((threadId: string, status: ThreadStatus) => void | Promise<void>) | null
   ): void {
     return this.units['assistant-authoring'].attachAssistantRunSettledRecorder(recorder)
   }

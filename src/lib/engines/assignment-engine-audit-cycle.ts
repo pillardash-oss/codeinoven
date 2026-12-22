@@ -26,7 +26,7 @@ export class AssignmentAuditCycleBook {
   }
 
   async begin(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.status !== 'completed') {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -55,7 +55,7 @@ export class AssignmentAuditCycleBook {
     coordinatorThreadId: string,
     failure: string
   ): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.status !== 'completed' || active.auditCycle?.status !== 'running') {
       throw new AssignmentEngineError('invalid_transition', 'Assignment audit is not running')
     }
@@ -77,7 +77,7 @@ export class AssignmentAuditCycleBook {
     reportId: string,
     reportVersion: number
   ): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.status !== 'completed' || active.auditCycle?.status !== 'running') {
       throw new AssignmentEngineError('invalid_transition', 'Assignment audit is not running')
     }
@@ -98,7 +98,7 @@ export class AssignmentAuditCycleBook {
   }
 
   async beginRework(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.status !== 'completed' || !active.auditCycle) {
       throw new AssignmentEngineError('invalid_transition', 'Assignment audit report is not ready')
     }
@@ -119,7 +119,7 @@ export class AssignmentAuditCycleBook {
   }
 
   async complete(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (
       active.status !== 'completed' ||
       !active.auditCycle ||
@@ -141,7 +141,7 @@ export class AssignmentAuditCycleBook {
    *  submit rework notes or accept it again. A cycle accepted straight from the
    *  offer (no report generated) returns to `available` instead. */
   async retract(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.status !== 'completed' || active.auditCycle?.status !== 'completed') {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -163,7 +163,7 @@ export class AssignmentAuditCycleBook {
    *  must stay dismissible, or Cancel on the composer card silently does nothing
    *  and the card returns on the next refresh. */
   async dismissOffer(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     const status = active.auditCycle?.status
     if (!active.auditCycle || (status !== 'available' && status !== 'report_ready')) {
       throw new AssignmentEngineError(
@@ -191,7 +191,7 @@ export class AssignmentAuditCycleBook {
 
   /** Bring a dismissed offer back, so the composer prompt can start the audit. */
   async restoreOffer(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.status !== 'completed' || active.auditCycle?.status !== 'available') {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -203,7 +203,7 @@ export class AssignmentAuditCycleBook {
   }
 
   async makeAvailable(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (
       active.status !== 'completed' ||
       !active.auditCycle ||
@@ -252,7 +252,7 @@ export class AssignmentAuditCycleBook {
     // The one write path for the cycle, so an offered audit can never be stored
     // on a plan that has since reopened work: `settleAuditOffer` drops it there.
     const updated = settleAuditOffer({ ...active, auditCycle, updatedAt: this.now() })
-    this.repo.save(updated, active.version)
+    await this.repo.save(updated, active.version)
     await this.artifacts.writeMarkdown(updated)
     this.onChanged?.(updated)
     return updated

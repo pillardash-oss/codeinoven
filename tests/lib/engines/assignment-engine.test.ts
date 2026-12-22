@@ -481,7 +481,7 @@ describe('AssignmentEngine', () => {
       'only after the Assignment completes'
     )
 
-    const active = engine.getActive('project-1', coordinatorId)
+    const active = await engine.getActive('project-1', coordinatorId)
     if (!active) throw new Error('Assignment should be active')
     db.run(
       'UPDATE assignment_workflow SET status=? WHERE project_id=? AND coordinator_thread_id=?',
@@ -498,7 +498,7 @@ describe('AssignmentEngine', () => {
 
     const first = await engine.ensureAuditorThread('project-1', coordinatorId, SETTINGS)
     const second = await engine.ensureAuditorThread('project-1', coordinatorId, SETTINGS)
-    const completed = engine.getActive('project-1', coordinatorId)
+    const completed = await engine.getActive('project-1', coordinatorId)
 
     expect(first.id).toBe(second.id)
     expect(first.title).toBe('audit-aaron: Sparkling water website')
@@ -533,7 +533,7 @@ describe('AssignmentEngine', () => {
       provenance: { source: 'agent', actor: 'Sr. Engineer' }
     })
     await engine.activate('project-1', coordinatorId)
-    const active = engine.getActive('project-1', coordinatorId)
+    const active = await engine.getActive('project-1', coordinatorId)
     if (!active) throw new Error('Assignment should be active')
     const completedPlan = {
       ...active,
@@ -642,7 +642,7 @@ describe('AssignmentEngine', () => {
     const assigned = await engine.assignTask('assignment-1', 'design', 'assign-design')
     const workerThreadId = assigned.thread?.id
     if (!workerThreadId) throw new Error('Assignment worker thread was not created')
-    const active = engine.getActive('project-1', coordinatorId)
+    const active = await engine.getActive('project-1', coordinatorId)
     if (!active) throw new Error('Assignment should be active')
     const completedPlan = {
       ...active,
@@ -898,7 +898,7 @@ describe('AssignmentEngine', () => {
     await engine.activate('project-1', coordinatorId)
 
     engine.saveApiPort(54916)
-    expect(engine.loadApiPort()).toBe(54916)
+    expect(await engine.loadApiPort()).toBe(54916)
     engine.saveApiCapability('token-a', {
       role: 'worker',
       assignmentId: 'assignment-1',
@@ -917,8 +917,8 @@ describe('AssignmentEngine', () => {
       () => 100,
       () => 'unused'
     )
-    expect(restarted.loadApiPort()).toBe(54916)
-    const restored = restarted.loadApiCapabilities()
+    expect(await restarted.loadApiPort()).toBe(54916)
+    const restored = await restarted.loadApiCapabilities()
     expect(restored.get('token-a')).toEqual({
       role: 'worker',
       assignmentId: 'assignment-1',
@@ -931,6 +931,6 @@ describe('AssignmentEngine', () => {
       threadId: coordinatorId
     })
     restarted.removeApiCapabilitiesForAssignment('assignment-1')
-    expect(restarted.loadApiCapabilities().size).toBe(0)
+    expect((await restarted.loadApiCapabilities()).size).toBe(0)
   })
 })

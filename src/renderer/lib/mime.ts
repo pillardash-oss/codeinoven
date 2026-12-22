@@ -226,6 +226,7 @@ export function isDocumentPreviewPath(path: string): boolean {
 
 const MARKDOWN_PREVIEW_EXTENSION_PATTERN = /\.(?:md|mdown|markdown)$/iu
 const HTML_PREVIEW_EXTENSION_PATTERN = /\.(?:html|htm)$/iu
+const JSON_PREVIEW_EXTENSION_PATTERN = /\.(?:json|jsonc)$/iu
 
 /** True when the files panel renders this path as Markdown. Such a file is the
  *  only preview that can carry annotations: it is rendered as selectable text in
@@ -243,8 +244,16 @@ export function isHtmlPreviewPath(path: string): boolean {
   return HTML_PREVIEW_EXTENSION_PATTERN.test(path)
 }
 
+/** True when the files panel can render this path as beautified JSON. JSONC is
+ *  included because the formatter preserves comments while laying the document
+ *  out like JSON. */
+export function isJsonPreviewPath(path: string): boolean {
+  return JSON_PREVIEW_EXTENSION_PATTERN.test(path)
+}
+
 /** True when the files panel can render this path in preview mode (image or
- *  SVG, PDF, video, audio, converted Office/CSV document, Markdown, or HTML).
+ *  SVG, PDF, video, audio, converted Office/CSV document, Markdown, HTML or
+ *  JSON).
  *  Used to keep the viewer's preview mode sticky while navigating file lists. */
 export function supportsFilePreview(path: string): boolean {
   const mime = mimeFromPath(path)
@@ -255,6 +264,7 @@ export function supportsFilePreview(path: string): boolean {
     isAudioMime(mime) ||
     isDocumentPreviewPath(path) ||
     isMarkdownPreviewPath(path) ||
-    isHtmlPreviewPath(path)
+    isHtmlPreviewPath(path) ||
+    isJsonPreviewPath(path)
   )
 }

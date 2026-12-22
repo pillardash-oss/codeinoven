@@ -128,13 +128,13 @@ export class ChatEngineAudit {
   async implementationAuditEligible(thread: Thread | null): Promise<boolean> {
     if (!thread?.settings) return false
     if (
-      this.host.units['turns'].engineeringLifecycleActive(thread.projectId, thread.id) ||
+      (await this.host.units['turns'].engineeringLifecycleActive(thread.projectId, thread.id)) ||
       thread.settings.loopMode
     ) {
       return true
     }
     if (
-      this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)?.status ===
+      (await this.host.state.assignmentEngine.getActive(thread.projectId, thread.id))?.status ===
       'completed'
     )
       return true
@@ -221,7 +221,10 @@ export class ChatEngineAudit {
         'Implementation audits require Engineering, Achievement, or a completed Assignment'
       )
     }
-    const completedAssignment = this.host.state.assignmentEngine.getActive(projectId, threadId)
+    const completedAssignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      threadId
+    )
     if (completedAssignment?.status === 'completed') {
       return (await this.host.generateAssignmentAudit(projectId, threadId, settings)).report
     }
@@ -274,7 +277,7 @@ export class ChatEngineAudit {
     if (!(await this.implementationAuditEligible(coordinator))) {
       throw new Error('An approved Engineering implementation is required before audit.')
     }
-    const activeAssignment = this.host.state.assignmentEngine.getActive(
+    const activeAssignment = await this.host.state.assignmentEngine.getActive(
       projectId,
       coordinatorThreadId
     )
@@ -802,7 +805,7 @@ export class ChatEngineAudit {
         auditorThreadId: assignment.auditorThreadId,
         error: failure
       })
-      const current = this.host.state.assignmentEngine.getActive(
+      const current = await this.host.state.assignmentEngine.getActive(
         assignment.projectId,
         assignment.coordinatorThreadId
       )
@@ -843,7 +846,10 @@ export class ChatEngineAudit {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
     settings = validateThreadSettings(settings)
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment || assignment.status !== 'completed') {
       throw new Error('A completed Assignment is required before its durable audit can start.')
     }
@@ -874,7 +880,10 @@ export class ChatEngineAudit {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
     settings = validateThreadSettings(settings)
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (assignment) {
       if (assignment.status !== 'completed') {
         throw new Error('Achievement waits for its signed-off Assignment to complete before audit.')
@@ -917,7 +926,7 @@ export class ChatEngineAudit {
       throw new TypeError('Audit report version must be a positive integer')
     }
     feedback = validateBoundedString(feedback, 'Audit feedback', 0, 20_000)
-    if (this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)) {
+    if (await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)) {
       throw new Error('Assignment-backed Achievement uses Assignment audit feedback.')
     }
     const coordinator = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
@@ -935,9 +944,9 @@ export class ChatEngineAudit {
     ) {
       throw new Error('The selected audit report is not ready for feedback.')
     }
-    const report = this.host.state.auditEngine
-      .listVersions(projectId, coordinatorThreadId, reportId)
-      .find((candidate) => candidate.version === reportVersion)
+    const report = (
+      await this.host.state.auditEngine.listVersions(projectId, coordinatorThreadId, reportId)
+    ).find((candidate) => candidate.version === reportVersion)
     if (!report)
       throw new Error(
         achievement ? 'Achievement audit report not found.' : 'Audit report not found.'
@@ -1057,7 +1066,7 @@ export class ChatEngineAudit {
   ): Promise<Thread> {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-    if (this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)) {
+    if (await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)) {
       throw new Error('Assignment-backed Achievement uses the Assignment audit lifecycle.')
     }
     const coordinator = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
@@ -1088,7 +1097,10 @@ export class ChatEngineAudit {
       throw new TypeError('Audit report version must be a positive integer')
     }
     feedback = validateBoundedString(feedback, 'Audit feedback', 0, 20_000)
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (
       !assignment ||
       !['completed', 'running'].includes(assignment.status) ||
@@ -1099,9 +1111,9 @@ export class ChatEngineAudit {
     ) {
       throw new Error('The selected Assignment audit report is not ready for feedback.')
     }
-    const report = this.host.state.auditEngine
-      .listVersions(projectId, coordinatorThreadId, reportId)
-      .find((candidate) => candidate.version === reportVersion)
+    const report = (
+      await this.host.state.auditEngine.listVersions(projectId, coordinatorThreadId, reportId)
+    ).find((candidate) => candidate.version === reportVersion)
     if (!report) throw new Error('Assignment audit report not found.')
 
     const updated = await this.host.state.assignmentEngine.beginAuditRework(
@@ -1184,7 +1196,7 @@ export class ChatEngineAudit {
       projectId,
       featureSlug,
       join('audit', 'latest-repair.json'),
-      requireLocalProject(this.host.database, projectId)
+      await requireLocalProject(this.host.database, projectId)
     )
     if (raw === null) return null
     let value: unknown
@@ -1332,7 +1344,7 @@ export class ChatEngineAudit {
     ) {
       return
     }
-    const assignment = this.host.state.assignmentEngine.getActive(
+    const assignment = await this.host.state.assignmentEngine.getActive(
       auditor.projectId,
       auditor.coordinatorThreadId
     )

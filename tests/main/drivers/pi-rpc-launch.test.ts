@@ -207,6 +207,7 @@ class FakeHost implements PiRpcSessionsHost {
     TMP: string
   }> => ({ TMPDIR: '/tmp/cio', TEMP: '/tmp/cio', TMP: '/tmp/cio' })
   readonly materializeCoreToolsExtension = async (): Promise<string> => '/tmp/cio/cio-core-tools.js'
+  readonly extensionEnvironment = async (): Promise<Record<string, string>> => ({})
   readonly materializeProvidersExtension = async (): Promise<string | null> => null
   readonly providerExtensionEnv = (): Record<string, string> | undefined => undefined
   readonly forgetCioSession = (): void => undefined
@@ -220,6 +221,7 @@ class FakeHost implements PiRpcSessionsHost {
   readonly publishWatchLists = (): void => undefined
   readonly failChildStreams = (): void => undefined
   readonly hasLiveChildSession = (): boolean => false
+  readonly hasLiveBackgroundShell = (): boolean => false
   readonly hasPendingUiRequest = (): boolean => false
   readonly forgetUsage = (): void => undefined
   readonly finishTurn = async (): Promise<void> => undefined

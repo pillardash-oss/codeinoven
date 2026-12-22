@@ -173,7 +173,7 @@ export class ChatEngineAssignmentRun {
     const server = createServer((request, response) => {
       void this.handleAssignmentApiRequest(request, response)
     })
-    const persistedPort = this.host.state.assignmentEngine.loadApiPort()
+    const persistedPort = await this.host.state.assignmentEngine.loadApiPort()
     let boundPort: number | null = null
     if (persistedPort !== null) {
       try {
@@ -188,10 +188,15 @@ export class ChatEngineAssignmentRun {
     this.host.state.assignmentApiServer = server
     this.host.state.assignmentApiBaseUrl = `http://127.0.0.1:${boundPort}`
     this.host.state.assignmentEngine.saveApiPort(boundPort)
-    for (const [token, capability] of this.host.state.assignmentEngine.loadApiCapabilities()) {
+    for (const [
+      token,
+      capability
+    ] of await this.host.state.assignmentEngine.loadApiCapabilities()) {
       if (
         capability.role === 'worker' &&
-        !this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(capability)
+        !(await this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(
+          capability
+        ))
       ) {
         this.host.state.assignmentEngine.removeApiCapability(token)
         void this.host.units['assignment-workers']
@@ -227,12 +232,14 @@ export class ChatEngineAssignmentRun {
       }
       const body = await readAssignmentApiBody(request)
       const path = new URL(request.url ?? '/', this.host.state.assignmentApiBaseUrl).pathname
-      this.assertAssignmentApiCapability(token, capability, path, body)
+      await this.assertAssignmentApiCapability(token, capability, path, body)
       const requestAssignmentId = apiString(body.assignmentId, 'assignmentId')
       await this.withAssignmentApiLock(requestAssignmentId, async () => {
         if (path === '/v1/assignments/get') {
           const assignmentId = apiString(body.assignmentId, 'assignmentId')
-          const assignment = this.host.state.assignmentEngine.listVersions(assignmentId).at(-1)
+          const assignment = (await this.host.state.assignmentEngine.listVersions(assignmentId)).at(
+            -1
+          )
           let auditReport: AuditReport | null = null
           if (
             assignment?.auditCycle?.reportId &&
@@ -240,12 +247,12 @@ export class ChatEngineAssignmentRun {
           ) {
             try {
               auditReport =
-                this.host.state.auditEngine.getVersion(
+                (await this.host.state.auditEngine.getVersion(
                   assignment.projectId,
                   assignment.coordinatorThreadId,
                   assignment.auditCycle.reportId,
                   assignment.auditCycle.reportVersion
-                ) ?? null
+                )) ?? null
             } catch {
               auditReport = null
             }
@@ -257,8 +264,9 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/assign-task') {
-          const previousTask = this.host.state.assignmentEngine
-            .listVersions(requestAssignmentId)
+          const previousTask = (
+            await this.host.state.assignmentEngine.listVersions(requestAssignmentId)
+          )
             .at(-1)
             ?.content.tasks.find((task) => task.id === body.taskId)
           const result = await this.host.state.assignmentEngine.assignTask(
@@ -436,9 +444,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/reopen-task') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           const assignment = await this.host.state.assignmentEngine.reopenCompletedTask(
             current.projectId,
@@ -449,9 +459,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/add-followup-task') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           const assignment = await this.host.state.assignmentEngine.appendFollowUpTask(
             current.projectId,
@@ -462,9 +474,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/propose-rework-assignment') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           const coordinator = await this.host.threadManager.getThread(
             current.projectId,
@@ -495,9 +509,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/request-reaudit') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           if (
             current.auditCycle?.status === 'running' ||
@@ -629,12 +645,12 @@ export class ChatEngineAssignmentRun {
     return token
   }
 
-  assertAssignmentApiCapability(
+  async assertAssignmentApiCapability(
     token: string,
     capability: AssignmentApiCapability,
     path: string,
     body: Record<string, unknown>
-  ): void {
+  ): Promise<void> {
     const assignmentId = apiString(body.assignmentId, 'assignmentId')
     if (assignmentId !== capability.assignmentId) {
       throw new AssignmentApiRequestError(
@@ -643,7 +659,11 @@ export class ChatEngineAssignmentRun {
       )
     }
     if (capability.role === 'worker') {
-      if (!this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(capability)) {
+      if (
+        !(await this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(
+          capability
+        ))
+      ) {
         this.host.state.assignmentApiCapabilities.delete(token)
         this.host.state.assignmentEngine.removeApiCapability(token)
         throw new AssignmentApiRequestError(401, 'Worker capability has expired')

@@ -55,7 +55,7 @@ export class AssignmentWorkerScopeService implements AssignmentWorkerScopeProvis
       case 'inherit':
         return request.assignmentScopeBucketId
       case 'scope':
-        return this.requireBoardScope(request.projectId, request.choice.bucketId)
+        return await this.requireBoardScope(request.projectId, request.choice.bucketId)
       case 'dedicated':
         return await this.ensureDedicatedScope(request)
     }
@@ -66,10 +66,10 @@ export class AssignmentWorkerScopeService implements AssignmentWorkerScopeProvis
    * because the choice is made before sign-off and the board can change while a
    * long Assignment runs.
    */
-  private requireBoardScope(projectId: string, bucketId: string): string {
-    const bucket = this.scopes
-      .getBoard(projectId)
-      .buckets.find((candidate) => candidate.id === bucketId)
+  private async requireBoardScope(projectId: string, bucketId: string): Promise<string> {
+    const bucket = (await this.scopes.getBoard(projectId)).buckets.find(
+      (candidate) => candidate.id === bucketId
+    )
     if (!bucket) {
       throw new AssignmentEngineError(
         'scope_unavailable',
@@ -86,9 +86,9 @@ export class AssignmentWorkerScopeService implements AssignmentWorkerScopeProvis
    */
   private async ensureDedicatedScope(request: WorkerScopeRequest): Promise<string> {
     if (request.existingBucketId !== undefined) {
-      const existing = this.scopes
-        .getBoard(request.projectId)
-        .buckets.find((candidate) => candidate.id === request.existingBucketId)
+      const existing = (await this.scopes.getBoard(request.projectId)).buckets.find(
+        (candidate) => candidate.id === request.existingBucketId
+      )
       // Only a worktree counts as reuse. A project-rooted bucket means the
       // checkout is gone, so the worker needs a real one rather than the
       // project's own directory, which would defeat the isolation it asked for.
@@ -109,12 +109,12 @@ export class AssignmentWorkerScopeService implements AssignmentWorkerScopeProvis
       )
     }
 
-    const board = this.scopes.getBoard(request.projectId)
+    const board = await this.scopes.getBoard(request.projectId)
     const name = uniqueScopeName(
       board.buckets.map((candidate) => candidate.name),
       `${request.workerName}: ${request.taskTitle}`.slice(0, WORKER_SCOPE_NAME_LIMIT)
     )
-    const bucket = this.scopes.createBucket(request.projectId, { name }).bucket
+    const bucket = (await this.scopes.createBucket(request.projectId, { name })).bucket
     const target: ScopeTarget = {
       projectId: request.projectId,
       scopeBucketId: bucket.id
@@ -136,18 +136,18 @@ export class AssignmentWorkerScopeService implements AssignmentWorkerScopeProvis
       })
       return bucket.id
     } catch (cause) {
-      this.rollbackEmptyBucket(request.projectId, bucket)
+      await this.rollbackEmptyBucket(request.projectId, bucket)
       throw cause
     }
   }
 
   /** Drop a bucket whose worktree never landed, never a bucket already in use. */
-  private rollbackEmptyBucket(projectId: string, bucket: ScopeBucket): void {
-    const current = this.scopes
-      .getBoard(projectId)
-      .buckets.find((candidate) => candidate.id === bucket.id)
+  private async rollbackEmptyBucket(projectId: string, bucket: ScopeBucket): Promise<void> {
+    const current = (await this.scopes.getBoard(projectId)).buckets.find(
+      (candidate) => candidate.id === bucket.id
+    )
     if (current && current.root.kind === 'project') {
-      this.scopes.deleteBucket(projectId, bucket.id)
+      await this.scopes.deleteBucket(projectId, bucket.id)
     }
   }
 

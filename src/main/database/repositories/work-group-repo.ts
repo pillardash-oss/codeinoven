@@ -46,11 +46,42 @@ interface WorkGroupBoardRow {
   updated_at: number
 }
 
+interface SqlStatement {
+  sql: string
+  params: unknown[]
+}
+
 /** Longest group name the board accepts, so one name cannot fill the panel. */
 const MAX_GROUP_NAME = 80
 
 /** Longest folder path a membership row may name. Matches the board's own paths. */
 const MAX_DIRECTORY = 1024
+
+/**
+ * Renumber a board's groups so a deletion leaves no gap in the order.
+ *
+ * Written as one statement so it can run inside the removal transaction without
+ * a read on the main thread. Counting the rows that precede each group by the
+ * board's own order gives it the same 0-based position the scan-and-update pair
+ * did, with the rowid only deciding an otherwise unordered tie.
+ */
+const REINDEX_GROUPS_SQL = `UPDATE work_groups
+   SET position = (
+     SELECT COUNT(*)
+       FROM work_groups AS earlier
+      WHERE earlier.project_id = work_groups.project_id
+        AND earlier.kind = work_groups.kind
+        AND (
+          earlier.position < work_groups.position
+          OR (earlier.position = work_groups.position AND earlier.created_at < work_groups.created_at)
+          OR (
+            earlier.position = work_groups.position
+            AND earlier.created_at = work_groups.created_at
+            AND earlier.rowid < work_groups.rowid
+          )
+        )
+   )
+ WHERE project_id = ? AND kind = ?`
 
 function kindOf(value: string): AuthoredWorkKind {
   return value === 'video' ? 'video' : 'design'
@@ -115,24 +146,25 @@ export class WorkGroupRepo {
    * One query per part rather than a join, because the three are different shapes
    * and a join would repeat the boards row for every design in a project.
    */
-  state(projectId: string, kind: AuthoredWorkKind): WorkGroupState {
-    const groups = this.db
-      .all<WorkGroupRow>(
-        'SELECT id, kind, name, position, collapsed, created_at, updated_at FROM work_groups WHERE project_id = ? AND kind = ? ORDER BY position, created_at',
-        projectId,
-        kind
-      )
-      .map(toGroup)
-    const memberRows = this.db.all<WorkGroupMemberRow>(
+  async state(projectId: string, kind: AuthoredWorkKind): Promise<WorkGroupState> {
+    const groupRows = await this.readRows<WorkGroupRow>(
+      'SELECT id, kind, name, position, collapsed, created_at, updated_at FROM work_groups WHERE project_id = ? AND kind = ? ORDER BY position, created_at',
+      [projectId, kind],
+      0
+    )
+    const groups = groupRows.map(toGroup)
+    const memberRows = await this.readRows<WorkGroupMemberRow>(
       'SELECT directory, group_id, position, updated_at FROM work_group_members WHERE project_id = ? AND kind = ? ORDER BY position',
-      projectId,
-      kind
+      [projectId, kind],
+      0
     )
-    const board = this.db.get<WorkGroupBoardRow>(
-      'SELECT view, updated_at FROM work_group_boards WHERE project_id = ? AND kind = ?',
-      projectId,
-      kind
-    )
+    const board = (
+      await this.readRows<WorkGroupBoardRow>(
+        'SELECT view, updated_at FROM work_group_boards WHERE project_id = ? AND kind = ?',
+        [projectId, kind],
+        1
+      )
+    )[0]
     const stamps = [
       board?.updated_at ?? 0,
       ...groups.map((group) => group.updatedAt),
@@ -149,47 +181,43 @@ export class WorkGroupRepo {
   }
 
   /** Make a group at the end of the board's order. */
-  create(projectId: string, kind: AuthoredWorkKind, rawName: string): WorkGroupState {
+  async create(
+    projectId: string,
+    kind: AuthoredWorkKind,
+    rawName: string
+  ): Promise<WorkGroupState> {
     const name = requireGroupName(rawName)
-    this.refuseDuplicateName(projectId, kind, name, null)
+    await this.refuseDuplicateName(projectId, kind, name, null)
     const now = Date.now()
-    const last = this.db.get<{ position: number | null }>(
+    const [last] = await this.readRows<{ position: number | null }>(
       'SELECT MAX(position) AS position FROM work_groups WHERE project_id = ? AND kind = ?',
-      projectId,
-      kind
+      [projectId, kind],
+      1
     )
-    this.db.transaction(() => {
-      this.db.run(
-        'INSERT INTO work_groups (id, project_id, kind, name, position, collapsed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
-        uuidv7(),
-        projectId,
-        kind,
-        name,
-        (last?.position ?? -1) + 1,
-        now,
-        now
-      )
-      this.stampBoard(projectId, kind, now)
-    })
-    return this.state(projectId, kind)
+    await this.transact([
+      {
+        sql: 'INSERT INTO work_groups (id, project_id, kind, name, position, collapsed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+        params: [uuidv7(), projectId, kind, name, (last?.position ?? -1) + 1, now, now]
+      },
+      this.stampBoardStatement(projectId, kind, now)
+    ])
+    return await this.state(projectId, kind)
   }
 
   /** Rename a group. Designs keep their membership, because the id is unchanged. */
-  rename(projectId: string, groupId: string, rawName: string): WorkGroupState {
+  async rename(projectId: string, groupId: string, rawName: string): Promise<WorkGroupState> {
     const name = requireGroupName(rawName)
-    const group = this.requireGroup(projectId, groupId)
-    this.refuseDuplicateName(projectId, group.kind, name, groupId)
+    const group = await this.requireGroup(projectId, groupId)
+    await this.refuseDuplicateName(projectId, group.kind, name, groupId)
     const now = Date.now()
-    this.db.transaction(() => {
-      this.db.run(
-        'UPDATE work_groups SET name = ?, updated_at = ? WHERE id = ?',
-        name,
-        now,
-        groupId
-      )
-      this.stampBoard(projectId, group.kind, now)
-    })
-    return this.state(projectId, group.kind)
+    await this.transact([
+      {
+        sql: 'UPDATE work_groups SET name = ?, updated_at = ? WHERE id = ?',
+        params: [name, now, groupId]
+      },
+      this.stampBoardStatement(projectId, group.kind, now)
+    ])
+    return await this.state(projectId, group.kind)
   }
 
   /**
@@ -199,40 +227,42 @@ export class WorkGroupRepo {
    * written is in anyway. Deleting an organisation the user made must never be a
    * way to lose the work it described.
    */
-  remove(projectId: string, groupId: string): WorkGroupState {
-    const group = this.requireGroup(projectId, groupId)
+  async remove(projectId: string, groupId: string): Promise<WorkGroupState> {
+    const group = await this.requireGroup(projectId, groupId)
     const now = Date.now()
-    this.db.transaction(() => {
-      this.db.run('DELETE FROM work_group_members WHERE group_id = ?', groupId)
-      this.db.run('DELETE FROM work_groups WHERE id = ?', groupId)
-      this.reindexGroups(projectId, group.kind)
-      this.stampBoard(projectId, group.kind, now)
-    })
-    return this.state(projectId, group.kind)
+    await this.transact([
+      { sql: 'DELETE FROM work_group_members WHERE group_id = ?', params: [groupId] },
+      { sql: 'DELETE FROM work_groups WHERE id = ?', params: [groupId] },
+      { sql: REINDEX_GROUPS_SQL, params: [projectId, group.kind] },
+      this.stampBoardStatement(projectId, group.kind, now)
+    ])
+    return await this.state(projectId, group.kind)
   }
 
   /** Fold or unfold a group, which is a persisted part of the arrangement. */
-  setCollapsed(projectId: string, groupId: string, collapsed: boolean): WorkGroupState {
-    const group = this.requireGroup(projectId, groupId)
+  async setCollapsed(
+    projectId: string,
+    groupId: string,
+    collapsed: boolean
+  ): Promise<WorkGroupState> {
+    const group = await this.requireGroup(projectId, groupId)
     const now = Date.now()
-    this.db.transaction(() => {
-      this.db.run(
-        'UPDATE work_groups SET collapsed = ?, updated_at = ? WHERE id = ?',
-        collapsed ? 1 : 0,
-        now,
-        groupId
-      )
-      this.stampBoard(projectId, group.kind, now)
-    })
-    return this.state(projectId, group.kind)
+    await this.transact([
+      {
+        sql: 'UPDATE work_groups SET collapsed = ?, updated_at = ? WHERE id = ?',
+        params: [collapsed ? 1 : 0, now, groupId]
+      },
+      this.stampBoardStatement(projectId, group.kind, now)
+    ])
+    return await this.state(projectId, group.kind)
   }
 
   /** Put the groups in the order the user dragged them into. */
-  reorder(projectId: string, kind: AuthoredWorkKind, ids: string[]): WorkGroupState {
-    const existing = this.db.all<{ id: string }>(
+  async reorder(projectId: string, kind: AuthoredWorkKind, ids: string[]): Promise<WorkGroupState> {
+    const existing = await this.readRows<{ id: string }>(
       'SELECT id FROM work_groups WHERE project_id = ? AND kind = ? ORDER BY position, created_at',
-      projectId,
-      kind
+      [projectId, kind],
+      0
     )
     const known = new Set(existing.map((row) => row.id))
     // An id the project does not hold is a stale board, not a reason to reorder
@@ -243,19 +273,13 @@ export class WorkGroupRepo {
       ...existing.map((row) => row.id).filter((id) => !ids.includes(id))
     ]
     const now = Date.now()
-    this.db.transaction(() => {
-      order.forEach((id, index) => {
-        this.db.run(
-          'UPDATE work_groups SET position = ?, updated_at = ? WHERE id = ? AND project_id = ?',
-          index,
-          now,
-          id,
-          projectId
-        )
-      })
-      this.stampBoard(projectId, kind, now)
-    })
-    return this.state(projectId, kind)
+    const statements: SqlStatement[] = order.map((id, index) => ({
+      sql: 'UPDATE work_groups SET position = ?, updated_at = ? WHERE id = ? AND project_id = ?',
+      params: [index, now, id, projectId]
+    }))
+    statements.push(this.stampBoardStatement(projectId, kind, now))
+    await this.transact(statements)
+    return await this.state(projectId, kind)
   }
 
   /**
@@ -267,25 +291,30 @@ export class WorkGroupRepo {
    * caller asked, so a drag between two groups leaves both lists contiguous and
    * the next drop lands where the user expects it.
    */
-  move(projectId: string, kind: AuthoredWorkKind, moves: WorkGroupMove[]): WorkGroupState {
-    if (moves.length === 0) return this.state(projectId, kind)
+  async move(
+    projectId: string,
+    kind: AuthoredWorkKind,
+    moves: WorkGroupMove[]
+  ): Promise<WorkGroupState> {
+    if (moves.length === 0) return await this.state(projectId, kind)
     const groups = new Set(
-      this.db
-        .all<{ id: string }>(
+      (
+        await this.readRows<{ id: string }>(
           'SELECT id FROM work_groups WHERE project_id = ? AND kind = ?',
-          projectId,
-          kind
+          [projectId, kind],
+          0
         )
-        .map((row) => row.id)
+      ).map((row) => row.id)
     )
     // Every group's current order, so a drop is a splice into a list the user is
     // looking at rather than an append onto whatever the rows happen to be.
     const order = new Map<string, string[]>()
-    for (const row of this.db.all<WorkGroupMemberRow>(
+    const memberRows = await this.readRows<WorkGroupMemberRow>(
       'SELECT directory, group_id, position, updated_at FROM work_group_members WHERE project_id = ? AND kind = ? ORDER BY position',
-      projectId,
-      kind
-    )) {
+      [projectId, kind],
+      0
+    )
+    for (const row of memberRows) {
       const list = order.get(row.group_id) ?? []
       list.push(row.directory)
       order.set(row.group_id, list)
@@ -306,43 +335,39 @@ export class WorkGroupRepo {
       order.set(target, list)
     }
     const now = Date.now()
-    this.db.transaction(() => {
-      this.db.run(
-        'DELETE FROM work_group_members WHERE project_id = ? AND kind = ?',
-        projectId,
-        kind
-      )
-      for (const [groupId, list] of order) {
-        list.forEach((directory, position) => {
-          this.db.run(
-            'INSERT INTO work_group_members (project_id, kind, directory, group_id, position, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-            projectId,
-            kind,
-            directory,
-            groupId,
-            position,
-            now
-          )
-        })
+    const statements: SqlStatement[] = [
+      {
+        sql: 'DELETE FROM work_group_members WHERE project_id = ? AND kind = ?',
+        params: [projectId, kind]
       }
-      this.stampBoard(projectId, kind, now)
-    })
-    return this.state(projectId, kind)
+    ]
+    for (const [groupId, list] of order) {
+      list.forEach((directory, position) => {
+        statements.push({
+          sql: 'INSERT INTO work_group_members (project_id, kind, directory, group_id, position, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+          params: [projectId, kind, directory, groupId, position, now]
+        })
+      })
+    }
+    statements.push(this.stampBoardStatement(projectId, kind, now))
+    await this.transact(statements)
+    return await this.state(projectId, kind)
   }
 
   /** Remember how the board draws the work: pictures, or the folded list. */
-  setView(projectId: string, kind: AuthoredWorkKind, view: WorkGroupView): WorkGroupState {
+  async setView(
+    projectId: string,
+    kind: AuthoredWorkKind,
+    view: WorkGroupView
+  ): Promise<WorkGroupState> {
     const now = Date.now()
-    this.db.run(
+    await this.execute(
       `INSERT INTO work_group_boards (project_id, kind, view, updated_at)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(project_id, kind) DO UPDATE SET view = excluded.view, updated_at = excluded.updated_at`,
-      projectId,
-      kind,
-      requireView(view),
-      now
+      [projectId, kind, requireView(view), now]
     )
-    return this.state(projectId, kind)
+    return await this.state(projectId, kind)
   }
 
   /**
@@ -353,20 +378,27 @@ export class WorkGroupRepo {
    * exactly the moment the user renamed it. Children are rewritten too, because a
    * folder that moves takes its pages with it.
    */
-  relocate(input: { projectId: string; kind: AuthoredWorkKind; from: string; to: string }): void {
+  async relocate(input: {
+    projectId: string
+    kind: AuthoredWorkKind
+    from: string
+    to: string
+  }): Promise<void> {
     if (input.from === input.to) return
     const escaped = input.from.replace(/[%_\\]/gu, '\\$&')
-    this.db.run(
+    await this.execute(
       `UPDATE work_group_members
           SET directory = ? || substr(directory, ?), updated_at = ?
         WHERE project_id = ? AND kind = ? AND (directory = ? OR directory LIKE ? ESCAPE '\\')`,
-      input.to,
-      input.from.length + 1,
-      Date.now(),
-      input.projectId,
-      input.kind,
-      input.from,
-      `${escaped}/%`
+      [
+        input.to,
+        input.from.length + 1,
+        Date.now(),
+        input.projectId,
+        input.kind,
+        input.from,
+        `${escaped}/%`
+      ]
     )
   }
 
@@ -384,66 +416,48 @@ export class WorkGroupRepo {
    * something nothing can open. The board's stamp moves with it, which is what
    * tells every open window to read the arrangement again.
    */
-  removeDirectory(projectId: string, kind: AuthoredWorkKind, directory: string): WorkGroupState {
+  async removeDirectory(
+    projectId: string,
+    kind: AuthoredWorkKind,
+    directory: string
+  ): Promise<WorkGroupState> {
     const escaped = directory.replace(/[%_\\]/gu, '\\$&')
     const now = Date.now()
-    this.db.transaction(() => {
-      this.db.run(
-        `DELETE FROM work_group_members
+    await this.transact([
+      {
+        sql: `DELETE FROM work_group_members
           WHERE project_id = ? AND kind = ? AND (directory = ? OR directory LIKE ? ESCAPE '\\')`,
-        projectId,
-        kind,
-        directory,
-        `${escaped}/%`
-      )
-      this.stampBoard(projectId, kind, now)
-    })
-    return this.state(projectId, kind)
+        params: [projectId, kind, directory, `${escaped}/%`]
+      },
+      this.stampBoardStatement(projectId, kind, now)
+    ])
+    return await this.state(projectId, kind)
   }
 
-  private requireGroup(projectId: string, groupId: string): WorkGroup {
+  private async requireGroup(projectId: string, groupId: string): Promise<WorkGroup> {
     if (typeof groupId !== 'string' || groupId === '') throw new TypeError('A group id is required')
-    const row = this.db.get<WorkGroupRow>(
+    const [row] = await this.readRows<WorkGroupRow>(
       'SELECT id, kind, name, position, collapsed, created_at, updated_at FROM work_groups WHERE id = ? AND project_id = ?',
-      groupId,
-      projectId
+      [groupId, projectId],
+      1
     )
     if (!row) throw new TypeError('That group no longer exists on this board')
     return toGroup(row)
   }
 
   /** Names are unique per board, so two groups can never look like one. */
-  private refuseDuplicateName(
+  private async refuseDuplicateName(
     projectId: string,
     kind: AuthoredWorkKind,
     name: string,
     exceptId: string | null
-  ): void {
-    const clash = this.db.get<{ id: string }>(
+  ): Promise<void> {
+    const [clash] = await this.readRows<{ id: string }>(
       'SELECT id FROM work_groups WHERE project_id = ? AND kind = ? AND name = ? COLLATE NOCASE AND id IS NOT ?',
-      projectId,
-      kind,
-      name,
-      exceptId
+      [projectId, kind, name, exceptId],
+      1
     )
     if (clash) throw new TypeError(`A group named "${name}" already exists`)
-  }
-
-  /** Renumber a board's groups so a deletion leaves no gap in the order. */
-  private reindexGroups(projectId: string, kind: AuthoredWorkKind): void {
-    const rows = this.db.all<{ id: string }>(
-      'SELECT id FROM work_groups WHERE project_id = ? AND kind = ? ORDER BY position, created_at',
-      projectId,
-      kind
-    )
-    rows.forEach((row, index) => {
-      this.db.run(
-        'UPDATE work_groups SET position = ? WHERE id = ? AND project_id = ?',
-        index,
-        row.id,
-        projectId
-      )
-    })
   }
 
   /**
@@ -453,14 +467,31 @@ export class WorkGroupRepo {
    * honest answer to "has the user rearranged anything since I looked": the view,
    * a group, and a membership all move it.
    */
-  private stampBoard(projectId: string, kind: AuthoredWorkKind, at: number): void {
-    this.db.run(
-      `INSERT INTO work_group_boards (project_id, kind, view, updated_at)
+  private stampBoardStatement(projectId: string, kind: AuthoredWorkKind, at: number): SqlStatement {
+    return {
+      sql: `INSERT INTO work_group_boards (project_id, kind, view, updated_at)
        VALUES (?, ?, 'cards', ?)
        ON CONFLICT(project_id, kind) DO UPDATE SET updated_at = excluded.updated_at`,
-      projectId,
-      kind,
-      at
-    )
+      params: [projectId, kind, at]
+    }
+  }
+
+  /** Read rows on the database worker, falling back to the primary when absent. */
+  private async readRows<T>(sql: string, params: unknown[], maxRows: number): Promise<T[]> {
+    const result = await this.db.queryViaWorker(sql, params, maxRows)
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the work group board')
+    return result.rows as unknown as T[]
+  }
+
+  /** Apply an atomic set of board writes on the database worker. */
+  private async transact(statements: SqlStatement[]): Promise<void> {
+    const result = await this.db.transactionViaWorker(statements)
+    if (!result.ok) throw new Error(result.error ?? 'Could not save the work group board')
+  }
+
+  /** Apply one board write on the database worker. */
+  private async execute(sql: string, params: unknown[]): Promise<void> {
+    const result = await this.db.executeViaWorker(sql, params)
+    if (!result.ok) throw new Error(result.error ?? 'Could not save the work group board')
   }
 }

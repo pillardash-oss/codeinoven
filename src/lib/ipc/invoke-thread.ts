@@ -14,6 +14,7 @@ import type {
   ScopeSlice,
   TaskManagerSnapshot,
   Thread,
+  ThreadAttachmentSummary,
   ThreadContextUsage,
   ThreadMessageCursor,
   ThreadMessagePage,
@@ -292,6 +293,10 @@ export const invokeThreadContract = {
   'thread:loadUserMessages': {} as Contract<
     [projectId: string, threadId: string],
     UserMessageSummary[]
+  >,
+  'thread:listAttachments': {} as Contract<
+    [projectId: string, threadId: string],
+    ThreadAttachmentSummary[]
   >,
   'thread:loadStreamParts': {} as Contract<
     [projectId: string, threadId: string, query?: import('../types').TurnStreamPartsQuery],

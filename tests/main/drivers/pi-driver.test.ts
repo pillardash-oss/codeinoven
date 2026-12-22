@@ -10,11 +10,13 @@ import {
   PI_STATUS_IDLE,
   PI_STATUS_WORKING
 } from '../../../src/main/drivers/pi-status-extension'
+import { CIO_BACKGROUND_SHELL_STATUS_KEY } from '../../../src/lib/core-tools'
 import type {
   CliLineParseContext,
   PersistentCliSession
 } from '../../../src/main/drivers/persistent-cli-driver'
 import type { SessionAgentEvent } from '../../../src/lib/types'
+import { piCoreToolsExtensionPath } from '../../../src/main/drivers/pi/pi-extension-paths'
 
 const rpcMock = vi.hoisted(() => {
   const clients: Array<{
@@ -519,11 +521,9 @@ describe('PiDriver', () => {
     const driver = new PiDriver(source)
     const sessionId = await driver.createSession(projectPath(), 'Pi')
     await driver.sendPrompt(projectPath(), { sessionId, settings, text: 'go', attachments: [] })
-    const moduleSource = String(
-      await source.readRaw(join('runtime', 'cio-core-tools', sessionId, 'cio-core-tools.ts'))
-    )
+    const moduleSource = String(await source.readRaw(piCoreToolsExtensionPath()))
     expect(moduleSource).toContain("pi.on('context'")
-    expect(moduleSource).toContain('oversized-recovery.json')
+    expect(moduleSource).toContain('CIO_OVERSIZED_FLAG_PATH')
   })
 
   it('surfaces the failure after the oversized-recovery cap is exhausted', async () => {
@@ -1128,5 +1128,68 @@ describe('PiDriver', () => {
     expect(result?.events ?? []).toEqual([])
     // And it must not be mistaken for a user message.
     expect(context.session.messages).toHaveLength(0)
+  })
+
+  it('tracks background shells and starts a wake turn for extension-initiated work', async () => {
+    const driver = new PiDriver(await storage())
+    const sessionId = await driver.createSession(projectPath(), 'Pi')
+    const events: Array<{ type: string; status?: { state?: string } }> = []
+    driver.onEvent((event) => events.push(event as { type: string; status?: { state?: string } }))
+    await driver.sendPrompt(projectPath(), {
+      sessionId,
+      settings,
+      text: 'go',
+      attachments: []
+    })
+    const client = rpcMock.client
+    expect(client).toBeDefined()
+    client.emit({ type: 'agent_settled' })
+    await vi.waitFor(() => expect(driver.hasActiveTurn(sessionId)).toBe(false))
+
+    client.emitStatus({
+      type: 'extension_ui_request',
+      id: 'bg-status-1',
+      method: 'setStatus',
+      statusKey: CIO_BACKGROUND_SHELL_STATUS_KEY,
+      statusText: JSON.stringify({
+        shells: [
+          {
+            shellId: 'bg_1',
+            pid: 4321,
+            command: 'bun test',
+            cwd: projectPath(),
+            startedAt: Date.now()
+          }
+        ]
+      })
+    })
+    expect(driver.backgroundWorkSessions()).toContain(sessionId)
+
+    client.emitStatus({
+      type: 'extension_ui_request',
+      id: 'bg-wake',
+      method: 'setStatus',
+      statusKey: PI_STATUS_EXTENSION_KEY,
+      statusText: PI_STATUS_WORKING
+    })
+    await vi.waitFor(() => {
+      expect(events).toContainEqual({
+        type: 'session.status',
+        sessionId,
+        status: { state: 'working' }
+      })
+    })
+    expect(driver.hasActiveTurn(sessionId)).toBe(true)
+
+    client.emitStatus({
+      type: 'extension_ui_request',
+      id: 'bg-status-2',
+      method: 'setStatus',
+      statusKey: CIO_BACKGROUND_SHELL_STATUS_KEY,
+      statusText: JSON.stringify({ shells: [] })
+    })
+    expect(driver.backgroundWorkSessions()).toEqual([])
+    client.emit({ type: 'agent_settled' })
+    await vi.waitFor(() => expect(driver.hasActiveTurn(sessionId)).toBe(false))
   })
 })

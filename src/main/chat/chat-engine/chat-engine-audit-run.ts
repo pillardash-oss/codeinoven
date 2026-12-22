@@ -137,9 +137,13 @@ export class ChatEngineAuditRun {
     // against the previous findings instead of re-judging the whole thread.
     const previousReport =
       coordinator.activeAuditId !== undefined
-        ? (this.host.state.auditEngine
-            .listVersions(projectId, coordinatorThreadId, coordinator.activeAuditId)
-            .sort((left, right) => right.version - left.version)[0] ?? null)
+        ? ((
+            await this.host.state.auditEngine.listVersions(
+              projectId,
+              coordinatorThreadId,
+              coordinator.activeAuditId
+            )
+          ).sort((left, right) => right.version - left.version)[0] ?? null)
         : null
     const previousReportPath = previousReport
       ? await this.host.units['media-artifacts'].artifactRef(
@@ -593,7 +597,10 @@ export class ChatEngineAuditRun {
     // the repository. An approved specification wins whenever it exists.
     const activeSpec = await this.host.units['spec'].getActiveSpec(projectId, coordinatorThreadId)
     const spec = activeSpec && activeSpec.status === 'approved' ? activeSpec : null
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment || assignment.status !== 'completed') {
       throw new Error('A completed Assignment is required before its durable audit can start.')
     }
@@ -1058,7 +1065,7 @@ export class ChatEngineAuditRun {
     this.host.units['audit-progress'].endRun(auditorThread.id)
 
     const failure = terminalFailure
-    const stoppedAssignment = this.host.state.assignmentEngine.getActive(
+    const stoppedAssignment = await this.host.state.assignmentEngine.getActive(
       projectId,
       coordinatorThreadId
     )

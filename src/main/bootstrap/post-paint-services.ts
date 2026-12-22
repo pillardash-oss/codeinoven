@@ -45,6 +45,7 @@ import {
   trimHistoricalCheckpointMapsOnLaunch
 } from '../storage/checkpoint/checkpoint-startup-maintenance'
 import { Logger } from '../system/logger'
+import { heapSnapshots } from '../system/perf-heap-snapshot'
 import { resolveAutoAnswerScope } from '../system/auto-answer-scope'
 import {
   broadcastThreadAuthoredWorkUpdated,
@@ -378,7 +379,15 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       Promise.resolve(false),
     onProgress: broadcastCioCleanupProgress,
     onStateChanged: broadcastCioCleanupState,
-    onSweepComplete: () => state.designService?.reconcileHistory() ?? Promise.resolve()
+    onSweepComplete: async () => {
+      await state.designService?.reconcileHistory()
+      try {
+        const config = await storage.getConfig()
+        await heapSnapshots.prune(config.cioCleanupRetentionDays)
+      } catch (error) {
+        Logger.dev('Heap snapshot cleanup skipped:', error)
+      }
+    }
   })
   state.computerUsePipService = new ComputerUsePipService(storage)
   state.harnessManifestService = new HarnessManifestService(storage)
@@ -630,7 +639,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
             return { posted: false, error: 'There is no group chat to reply in' }
           }
           const assistant = thread.assistantId
-            ? assistantManager.getAssistant(thread.assistantId)
+            ? await assistantManager.getAssistant(thread.assistantId)
             : null
           const author = assistant ? delegationAuthor(assistant) : thread.dispatchOrigin?.author
           if (!author) return { posted: false, error: 'This conversation has no speaker to name' }
@@ -681,20 +690,18 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
           // is meant to hold: a teammate the team already has is never hired
           // twice, and a model that skipped reading the roster is told where the
           // work actually goes instead of quietly growing a second one.
-          const existing = assistantManager
-            .listAssistants()
-            .find(
-              (candidate) =>
-                !assistantIsBuiltin(candidate) &&
-                candidate.name.trim().toLowerCase() === input.name.trim().toLowerCase()
-            )
+          const existing = (await assistantManager.listAssistants()).find(
+            (candidate) =>
+              !assistantIsBuiltin(candidate) &&
+              candidate.name.trim().toLowerCase() === input.name.trim().toLowerCase()
+          )
           if (existing) {
             throw new Error(
               `There is already an assistant called ${existing.name}. Dispatch the work to it instead of hiring a second one.`
             )
           }
           const selection = modelSelectionFromThreadSettings(requesting?.settings)
-          const assistant = assistantManager.createAssistant({
+          const assistant = await assistantManager.createAssistant({
             name: input.name,
             description: input.purpose,
             // The teammate arrives complete. Don is the one that hires it, so Don
@@ -713,7 +720,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
             agents: withDefaultAssistantPrimary({ fallbacks: [] }, selection),
             scheduled: false
           })
-          broadcastAssistantsChanged(assistantManager.listAssistants())
+          broadcastAssistantsChanged(await assistantManager.listAssistants())
           if (!requesting?.settings) {
             throw new Error('This conversation has no model to give the new assistant')
           }
@@ -744,8 +751,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       chatEngine.attachDonRuntime({
         executor,
         delegations,
-        resolveAuthor: (assistantId) => {
-          const assistant = assistantManager.getAssistant(assistantId)
+        resolveAuthor: async (assistantId) => {
+          const assistant = await assistantManager.getAssistant(assistantId)
           return assistant ? delegationAuthor(assistant) : null
         }
       })
@@ -774,9 +781,10 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   // Background wake: the machine is held awake inside the lead window before a
   // due scheduled run, capped so a mis-scheduled task cannot pin it. The next
   // due moment is read lazily from the scheduler, so a change is never cached.
-  state.powerWakeService.attachScheduledRunSource(
-    () => state.assistantScheduler?.nextDueAt(Date.now()) ?? null
-  )
+  state.powerWakeService.attachScheduledRunSource(async () => {
+    const due = await state.assistantScheduler?.nextDueAt(Date.now())
+    return due ?? null
+  })
   try {
     const backgroundConfig = await storage.getConfig()
     state.powerWakeService.setBackgroundPolicy({
@@ -792,14 +800,14 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
   }
   // Scheduled assistant runs fall over to the assistant's next model when the
   // current one fails, instead of waiting out the failed provider's reset.
-  state.chatEngine.attachAssistantAgentsResolver((task) =>
+  state.chatEngine.attachAssistantAgentsResolver(async (task) =>
     state.assistantManager?.resolveTaskAgents(task)
   )
   // A settled turn on an assistant task is reported to the assistant scheduler,
   // which knows whether it dispatched a run on that task and stamps the last
   // successful run once the run's turn actually completes.
-  state.chatEngine.attachAssistantRunSettledRecorder((threadId, status) => {
-    state.assistantScheduler?.settleRun(threadId, status)
+  state.chatEngine.attachAssistantRunSettledRecorder(async (threadId, status) => {
+    await state.assistantScheduler?.settleRun(threadId, status)
     // A settled run's outcome now belongs in the "While you were away" list.
     broadcastBackgroundRunsChanged(state.assistantScheduler?.listBackgroundRuns() ?? [])
   })
@@ -1734,8 +1742,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
             // Exactly one live instance wakes a thread, the same rule the assistant
             // scheduler follows. Without it two open windows fired one wake twice.
             isOwner: () => instanceRegistry.isIncumbentInstance(),
-            findThread: (threadId) => {
-              const thread = new ThreadRepo(database).get(threadId)
+            findThread: async (threadId) => {
+              const thread = await new ThreadRepo(database).get(threadId)
               if (!thread) return null
               return {
                 projectId: thread.projectId,
@@ -1808,7 +1816,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
                 // wake is the signal that re-verifies it and, when the device came
                 // back connected, resumes every thread parked on the connection.
                 state.connectivity?.signal('device wake')
-                state.assistantScheduler?.evaluate()
+                void state.assistantScheduler?.evaluate()
                 if (state.backgroundLifecycle?.autoRunMissedRuns) {
                   void state.assistantScheduler
                     ?.runPendingMisses()

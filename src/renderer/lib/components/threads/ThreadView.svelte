@@ -834,7 +834,7 @@
           filename={item.filename}
           startAt={board.studioTemporaryChatContext.messageViewer?.startAt}
           autoPlay={board.studioTemporaryChatContext.messageViewer?.playing ?? false}
-          messageId={board.studioTemporaryChatContext.messageViewer?.messageId}
+          messageId={item.messageId}
           marks={board.composerScope.marksFor(item.url)}
           editingId={board.unmirroredTraceStartTime.imageMarkEditorId}
           onEditClosed={board.unmirroredTraceStartTime.clearImageMarkEditor}
@@ -850,7 +850,7 @@
           url={item.url}
           src={board.state.imageUrls.getUrl(item.url)}
           filename={item.filename}
-          messageId={board.studioTemporaryChatContext.messageViewer?.messageId}
+          messageId={item.messageId}
           marks={board.composerScope.marksFor(item.url)}
           editingId={board.unmirroredTraceStartTime.imageMarkEditorId}
           onEditClosed={board.unmirroredTraceStartTime.clearImageMarkEditor}

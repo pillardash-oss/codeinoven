@@ -1,4 +1,5 @@
 import type { RendererLogEntry, RendererLogLevel } from '$shared/ipc-contract'
+import { notifyRendererErrorSink } from '$shared/renderer-error-sink'
 import type { AppBridge } from '../../../preload/index'
 
 declare global {
@@ -33,10 +34,12 @@ function send(
   level: RendererLogLevel,
   message: string,
   stack: string | undefined,
-  source: RendererLogEntry['source']
+  source: RendererLogEntry['source'],
+  id?: string
 ): void {
   if (typeof window === 'undefined' || !window.api) return
   const entry: RendererLogEntry = {
+    ...(id ? { id } : {}),
     level,
     message: clip(message, MAX_MESSAGE_CHARS),
     ...(stack ? { stack: clip(stack, MAX_STACK_CHARS) } : {}),
@@ -44,6 +47,13 @@ function send(
     at: Date.now()
   }
   void window.api.invoke('renderer:log', entry).catch(() => undefined)
+}
+
+/** Stable identity shared by the panel entry and its main-process snapshot copy. */
+function newRendererErrorId(): string {
+  const webCrypto = globalThis.crypto
+  if (webCrypto && typeof webCrypto.randomUUID === 'function') return webCrypto.randomUUID()
+  return `renderer-error-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
 function describeReason(reason: unknown): { message: string; stack: string | undefined } {
@@ -60,8 +70,13 @@ function describeReason(reason: unknown): { message: string; stack: string | und
 
 /** Forward an expected renderer failure to the durable main-process logger. */
 export function logRendererError(message: string, cause?: unknown): void {
+  const id = newRendererErrorId()
   const detail = cause === undefined ? { message, stack: undefined } : describeReason(cause)
-  send('error', message, detail.stack, 'error')
+  // Mirror the failure into the Exceptions panel immediately: a caught failure
+  // the user never saw as a toast is still a visual record they can copy and
+  // report. Main also keeps the snapshot copy for a later renderer attach.
+  notifyRendererErrorSink(id, message, cause)
+  send('error', message, detail.stack, 'error', id)
 }
 
 /** Forward a dev-only diagnostic (never surfaced in production) to the durable log. */

@@ -134,7 +134,7 @@ interface GatewayHandoff {
  *  predates the published timeout. */
 const HUMAN_PACED_TIMEOUT_MS = 600000
 
-const HANDOFF_PATH = '__HANDOFF_PATH__'
+const HANDOFF_PATH = process.env.CIO_GATEWAY_HANDOFF_PATH || ''
 
 interface GatewayFailure extends Error {
   gatewayInactive?: boolean

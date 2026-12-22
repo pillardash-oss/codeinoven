@@ -277,6 +277,9 @@ export const IPC_EVENT_CONTRACT = {
    *  embedded view or an auxiliary window that the top-level document's own
    *  `document.hasFocus()` cannot. */
   'notification:show': [] as unknown as [payload: AgentNotificationPayload, appFocused: boolean],
+  /** One exception recorded by the main process, mirrored into every renderer's
+   *  Exceptions tab so a failure the user never saw still has a visual record. */
+  'app:error': [] as unknown as [entry: import('./app-errors').AppErrorRecord],
   /** Transient in-app toast (error/info, optional navigation action). An error
    *  toast keeps `details` behind its Copy action and is also filed in the App
    *  Errors panel. `id` lets the process that raised a condition withdraw the

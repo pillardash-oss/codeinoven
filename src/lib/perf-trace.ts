@@ -305,7 +305,7 @@ export interface PerfMemoryReport {
 export const PERF_SLOW_RECORD_MS = 250
 
 /** Memory-sample cadence when the full trace is on (a dev, probe or test build). */
-export const PERF_MEMORY_INTERVAL_FULL_MS = 5_000
+export const PERF_MEMORY_INTERVAL_FULL_MS = 15_000
 
 /** Memory-sample cadence in a shipped build, where only the trend matters. */
 export const PERF_MEMORY_INTERVAL_PRODUCTION_MS = 60_000

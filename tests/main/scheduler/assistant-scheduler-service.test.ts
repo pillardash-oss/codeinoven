@@ -55,7 +55,7 @@ describe('AssistantSchedulerService', () => {
     const moment = clock
     const inception = moment - 2 * 60 * 60 * 1000
     clock = inception
-    const assistant = assistants.createAssistant({ name: 'Assistant', schedule, knowledge })
+    const assistant = await assistants.createAssistant({ name: 'Assistant', schedule, knowledge })
     clock = moment
     const task = await threads.createThread({
       projectId: ASSISTANT_SPACE_ID,
@@ -70,7 +70,7 @@ describe('AssistantSchedulerService', () => {
     new ThreadRepo(db).upsert({ ...task, createdAt: inception, lastActivity: inception })
     // Return the regrouped row: the scheduler reads a task's assistant from the
     // thread it is handed, exactly as the app hands it a fresh row.
-    const grouped = assistants.assignTask(task.id, assistant.id)
+    const grouped = await assistants.assignTask(task.id, assistant.id)
     return { task: grouped, assistant }
   }
 
@@ -86,7 +86,7 @@ describe('AssistantSchedulerService', () => {
     const moment = clock
     const inception = moment - 2 * 60 * 60 * 1000
     clock = inception
-    const assistant = assistants.createAssistant({
+    const assistant = await assistants.createAssistant({
       name: 'Amebo',
       schedule,
       scheduleName: "Amebo's Roundup",
@@ -103,7 +103,7 @@ describe('AssistantSchedulerService', () => {
     // Pin the authoring host to the assistant's inception, exactly as
     // `makeScheduledTask` does for a task, so the due slot is a real fire.
     new ThreadRepo(db).upsert({ ...setup, createdAt: inception, lastActivity: inception })
-    return { setup: assistants.knowledgeThread(assistant.id) ?? setup, assistant }
+    return { setup: (await assistants.knowledgeThread(assistant.id)) ?? setup, assistant }
   }
 
   function service(): AssistantSchedulerService {
@@ -130,7 +130,7 @@ describe('AssistantSchedulerService', () => {
     const { assistant, task } = await makeScheduledTask({ cadence: 'hourly', times: [] })
     const scheduler = service()
     await scheduler.start() // startedAt === clock; does not fire during detection
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0].assistant?.id).toBe(assistant.id)
@@ -139,7 +139,7 @@ describe('AssistantSchedulerService', () => {
     expect(dispatched[0].run.assistantTaskId).toBe(task.id)
     expect(dispatched[0].run.assistantId).toBe(assistant.id)
     // A second tick in the same slot must not fire again.
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     expect(dispatched).toHaveLength(1)
     expect(scheduler.listMissedRuns()).toHaveLength(0)
@@ -150,15 +150,15 @@ describe('AssistantSchedulerService', () => {
     const { task, assistant } = await makeScheduledTask({ cadence: 'hourly', times: [] })
     const scheduler = service()
     await scheduler.start()
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     const run = dispatched[0].run
     expect(run.assistantTaskId).toBe(task.id)
     // The run thread carries a schedule through its assistant, yet only its task
     // is evaluated: a run can never have a run.
-    expect(assistants.listAssistantTasks().map((entry) => entry.id)).toEqual([task.id])
-    expect(assistants.listTaskRuns(task.id).map((entry) => entry.id)).toEqual([run.id])
-    scheduler.evaluate()
+    expect((await assistants.listAssistantTasks()).map((entry) => entry.id)).toEqual([task.id])
+    expect((await assistants.listTaskRuns(task.id)).map((entry) => entry.id)).toEqual([run.id])
+    await scheduler.evaluate()
     await scheduler.flush()
     expect(dispatched).toHaveLength(1)
     expect(assistant.id).toBeTruthy()
@@ -169,18 +169,18 @@ describe('AssistantSchedulerService', () => {
     const { task } = await makeScheduledTask({ cadence: 'hourly', times: [] })
     const scheduler = service()
     await scheduler.start()
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     const run = dispatched[0].run
-    scheduler.settleRun(run.id, 'completed')
-    const updated = assistants.listAssistantTasks().find((entry) => entry.id === task.id)
+    await scheduler.settleRun(run.id, 'completed')
+    const updated = (await assistants.listAssistantTasks()).find((entry) => entry.id === task.id)
     expect(updated?.lastSuccessAt).toBe(clock)
     scheduler.dispose()
   })
 
   it('gives every manual run its own thread', async () => {
     const { task, assistant } = await makeScheduledTask({ cadence: 'daily', times: ['09:00'] })
-    assistants.updateAssistant(assistant.id, { knowledge: 'Check the inbox, then report.' })
+    await assistants.updateAssistant(assistant.id, { knowledge: 'Check the inbox, then report.' })
     const scheduler = service()
     await scheduler.start()
     const first = await scheduler.runTaskNow(task)
@@ -192,10 +192,10 @@ describe('AssistantSchedulerService', () => {
 
   it('passes the assistant knowledge to the dispatch as prompt context', async () => {
     const { assistant } = await makeScheduledTask({ cadence: 'hourly', times: [] })
-    assistants.updateAssistant(assistant.id, { knowledge: 'Check the inbox, then report.' })
+    await assistants.updateAssistant(assistant.id, { knowledge: 'Check the inbox, then report.' })
     const scheduler = service()
     await scheduler.start()
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     expect(dispatched[0].assistant?.knowledge).toBe('Check the inbox, then report.')
     scheduler.dispose()
@@ -221,8 +221,8 @@ describe('AssistantSchedulerService', () => {
     await makeScheduledTask({ cadence: 'daily', times: ['09:00'] })
     const scheduler = service()
     await scheduler.start()
-    scheduler.evaluate()
-    scheduler.evaluate()
+    await scheduler.evaluate()
+    await scheduler.evaluate()
     expect(scheduler.listMissedRuns()).toHaveLength(1)
     scheduler.dispose()
   })
@@ -246,7 +246,7 @@ describe('AssistantSchedulerService', () => {
     const run = await scheduler.runMissedRunNow(missed.id)
     expect(dispatched).toHaveLength(1)
     expect(run?.assistantTaskId).toBe(task.id)
-    scheduler.settleRun(run?.id ?? '', 'completed')
+    await scheduler.settleRun(run?.id ?? '', 'completed')
     expect(scheduler.listMissedRuns()).toHaveLength(0)
     scheduler.dispose()
   })
@@ -273,7 +273,7 @@ describe('AssistantSchedulerService', () => {
     // The assistant (and its schedule) came into being at 10:00, so the 09:00
     // slot the same day was never due for it. This is the reported bug: a
     // assistant created in the afternoon must not badge a morning slot as missed.
-    const assistant = assistants.createAssistant({
+    const assistant = await assistants.createAssistant({
       name: 'Assistant',
       schedule: { cadence: 'daily', times: ['09:00'] },
       knowledge: 'Do the thing.'
@@ -283,7 +283,7 @@ describe('AssistantSchedulerService', () => {
       providerId: 'pi',
       title: 'Task'
     })
-    assistants.assignTask(task.id, assistant.id)
+    await assistants.assignTask(task.id, assistant.id)
     const scheduler = service()
     await scheduler.start()
     expect(scheduler.listMissedRuns()).toHaveLength(0)
@@ -291,7 +291,7 @@ describe('AssistantSchedulerService', () => {
   })
 
   it('drops a persisted miss that predates the schedule on load', async () => {
-    const assistant = assistants.createAssistant({
+    const assistant = await assistants.createAssistant({
       name: 'Assistant',
       schedule: { cadence: 'daily', times: ['09:00'] },
       knowledge: 'Do the thing.'
@@ -301,7 +301,7 @@ describe('AssistantSchedulerService', () => {
       providerId: 'pi',
       title: 'Task'
     })
-    const grouped = assistants.assignTask(task.id, assistant.id)
+    const grouped = await assistants.assignTask(task.id, assistant.id)
     // Simulate a record written by an older build: a slot before the assistant
     // existed. The scheduler must drop it rather than keep badging it.
     const store = new MissedRunStore(storage)
@@ -324,7 +324,7 @@ describe('AssistantSchedulerService', () => {
     // A half-configured assistant cannot run, so it has nothing to fire or miss.
     const moment = clock
     clock = moment - 2 * 60 * 60 * 1000
-    const assistant = assistants.createAssistant({
+    const assistant = await assistants.createAssistant({
       name: 'Assistant',
       schedule: { cadence: 'daily', times: ['09:00'] }
     })
@@ -334,7 +334,7 @@ describe('AssistantSchedulerService', () => {
       providerId: 'pi',
       title: 'Task'
     })
-    assistants.assignTask(task.id, assistant.id)
+    await assistants.assignTask(task.id, assistant.id)
     const scheduler = service()
     await scheduler.start()
     expect(scheduler.listMissedRuns()).toHaveLength(0)
@@ -348,7 +348,7 @@ describe('AssistantSchedulerService', () => {
     })
     const scheduler = service()
     await scheduler.start()
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0].task.id).toBe(setup.id)
@@ -364,10 +364,10 @@ describe('AssistantSchedulerService', () => {
     })
     // Hiding the Getting started row is a sidebar choice. It must never be what
     // stops the assistant: that is how Amebo lost thirteen days of runs.
-    assistants.setKnowledgeHidden(assistant.id, true)
+    await assistants.setKnowledgeHidden(assistant.id, true)
     const scheduler = service()
     await scheduler.start()
-    scheduler.evaluate()
+    await scheduler.evaluate()
     await scheduler.flush()
     expect(dispatched).toHaveLength(1)
     expect(dispatched[0].task.id).toBe(setup.id)
@@ -391,8 +391,8 @@ describe('AssistantSchedulerService', () => {
         providerId: 'pi',
         title
       })
-      assistants.assignTask(onDemand.id, assistant.id)
-      assistants.setTaskScheduled(onDemand.id, false)
+      await assistants.assignTask(onDemand.id, assistant.id)
+      await assistants.setTaskScheduled(onDemand.id, false)
     }
     const scheduler = service()
     await scheduler.start()

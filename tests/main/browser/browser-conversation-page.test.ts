@@ -59,14 +59,14 @@ function makePages(input: { tabs: Record<string, BrowserTab> }) {
   return { pages: new BrowserServiceConversationPages(host), host }
 }
 
-describe('the page a browser conversation is given', () => {
+describe('the page a browser conversation is given', async () => {
   /**
    * A browser conversation's page arrives through `browser:bindAssistantPage`, not
    * through a thread-browser assignment. Reading only the assignment told the agent
    * the conversation had no page at all while the user was looking at one, and the
    * agent opened a second tab beside the page it had been asked to navigate.
    */
-  it('answers page "user" with the page the conversation is bound to', () => {
+  it('answers page "user" with the page the conversation is bound to', async () => {
     const tab = fakeTab({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
@@ -75,7 +75,7 @@ describe('the page a browser conversation is given', () => {
     const { pages, host } = makePages({ tabs: { 'tab-conversation': tab } })
     host.assistantPageTabIds.set(BROWSER_CONVERSATION, 'tab-conversation')
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
       contextKey: CONTEXT_KEY,
@@ -87,7 +87,7 @@ describe('the page a browser conversation is given', () => {
     expect(target?.attached).toBe(true)
   })
 
-  it('answers page "strip" with the same bound page', () => {
+  it('answers page "strip" with the same bound page', async () => {
     const tab = fakeTab({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
@@ -96,7 +96,7 @@ describe('the page a browser conversation is given', () => {
     const { pages, host } = makePages({ tabs: { 'tab-conversation': tab } })
     host.assistantPageTabIds.set(BROWSER_CONVERSATION, 'tab-conversation')
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
       contextKey: CONTEXT_KEY,
@@ -106,7 +106,7 @@ describe('the page a browser conversation is given', () => {
     expect(target?.tabId).toBe('tab-conversation')
   })
 
-  it('keeps a page the conversation was assigned above the bound one', () => {
+  it('keeps a page the conversation was assigned above the bound one', async () => {
     const bound = fakeTab({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
@@ -127,7 +127,7 @@ describe('the page a browser conversation is given', () => {
       url: 'https://example.com/a'
     })
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
       contextKey: CONTEXT_KEY,
@@ -137,7 +137,7 @@ describe('the page a browser conversation is given', () => {
     expect(target?.tabId).toBe('tab-assigned')
   })
 
-  it('still answers page "agent" with the page the agent opened', () => {
+  it('still answers page "agent" with the page the agent opened', async () => {
     const own = fakeTab({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
@@ -152,7 +152,7 @@ describe('the page a browser conversation is given', () => {
     host.agentTabIds.set(CONTEXT_KEY, 'tab-own')
     host.assistantPageTabIds.set(BROWSER_CONVERSATION, 'tab-bound')
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
       contextKey: CONTEXT_KEY,
@@ -162,11 +162,11 @@ describe('the page a browser conversation is given', () => {
     expect(target?.tabId).toBe('tab-own')
   })
 
-  it('reports no page when the bound tab is gone', () => {
+  it('reports no page when the bound tab is gone', async () => {
     const { pages, host } = makePages({ tabs: {} })
     host.assistantPageTabIds.set(BROWSER_CONVERSATION, 'tab-closed')
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: BROWSER_CONVERSATION,
       contextKey: CONTEXT_KEY,

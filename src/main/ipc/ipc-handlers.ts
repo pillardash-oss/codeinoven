@@ -180,9 +180,9 @@ export function registerIpcHandlers(
   // store initializes once and only a broadcast refreshes it. So whatever the
   // seed created is pushed the moment the seed finishes, instead of leaving Don
   // invisible until the next launch.
-  void ensureDonOrchestrator({ assistantManager, threadManager }).then((result) => {
+  void ensureDonOrchestrator({ assistantManager, threadManager }).then(async (result) => {
     if (result.assistantCreated) {
-      broadcastAssistantsChanged(assistantManager.listAssistants())
+      broadcastAssistantsChanged(await assistantManager.listAssistants())
     }
     if (result.thread && (result.threadCreated || result.threadSettingsRepaired)) {
       broadcastThreadUpdate(result.thread)
@@ -276,10 +276,10 @@ export function registerIpcHandlers(
     (value) => privilegedIpc.resolveScopedPath(value),
     projectManager,
     projectFilesService,
-    (id) =>
-      Object.fromEntries(
-        scopeManager.getBoard(id).buckets.map((bucket) => [bucket.id, bucket.name])
-      )
+    async (id) => {
+      const board = await scopeManager.getBoard(id)
+      return Object.fromEntries(board.buckets.map((bucket) => [bucket.id, bucket.name]))
+    }
   )
   /**
    * Preview reads for a remote thread.
@@ -344,7 +344,7 @@ export function registerIpcHandlers(
         // Healthy managed worktrees live beneath the config root and are added
         // individually   never by approving the whole config directory.
         for (const project of projects) {
-          const board = scopeManager.getBoard(project.id)
+          const board = await scopeManager.getBoard(project.id)
           for (const bucket of board.buckets) {
             if (bucket.root.kind !== 'worktree') continue
             try {

@@ -32,6 +32,8 @@ import {
 export class ChatEngineProvidersCatalog {
   /** Signature of the agent record each ACP driver was built from. */
   private readonly acpDriverSignatures = new Map<string, string>()
+  /** One custom-provider endpoint sweep in flight, shared by concurrent refreshes. */
+  private customProviderSweep: Promise<unknown> | null = null
 
   constructor(private readonly host: ChatEngine) {}
 
@@ -381,11 +383,14 @@ export class ChatEngineProvidersCatalog {
    */
   async catalogDrivers(): Promise<HarnessDriver[]> {
     const harnessEnv = await buildProcessEnvironmentAsync()
-    const defaultDrivers: HarnessDriver[] = []
-    for (const driver of this.host.drivers.values()) {
-      const command = findHarness(driver.id)?.command
-      if (await isHarnessAvailableAsync(driver.id, command, harnessEnv)) defaultDrivers.push(driver)
-    }
+    const defaultDrivers = (
+      await Promise.all(
+        [...this.host.drivers.values()].map(async (driver) => {
+          const command = findHarness(driver.id)?.command
+          return (await isHarnessAvailableAsync(driver.id, command, harnessEnv)) ? driver : null
+        })
+      )
+    ).filter((driver): driver is HarnessDriver => driver !== null)
 
     const managedAccounts = (await this.host.state.accountRegistry.list()).filter(
       (account) =>
@@ -393,7 +398,7 @@ export class ChatEngineProvidersCatalog {
         defaultDrivers.some((driver) => driver.id === account.harnessId) &&
         ['pi', 'opencode', 'codex', 'claude-code'].includes(account.harnessId)
     )
-    const managedDrivers = await mapInBatches(managedAccounts, 2, (account) =>
+    const managedDrivers = await mapInBatches(managedAccounts, 4, (account) =>
       this.host.driverForAccount(account.harnessId, account.id)
     )
     return [...defaultDrivers, ...managedDrivers]
@@ -454,18 +459,35 @@ export class ChatEngineProvidersCatalog {
       // re-fetch its own model catalog from upstream first; the two are
       // independent network passes, so they run together.
       await Promise.all([
-        refreshCustomProviderModels(
-          this.host.state.baseUrlProviders,
-          this.host.state.secretVault
-        ).catch(() => {
-          // Per-provider failures already preserve their old model lists.
-        }),
+        this.sweepCustomProviderModels(),
         options.refreshModelCatalogs === true
           ? this.refreshHarnessModelCatalogs()
           : Promise.resolve()
       ])
     }
     return this.host.listProviders(projectId, force)
+  }
+
+  /**
+   * Re-probe every custom provider's model endpoint once, however many forced
+   * catalog refreshes arrive while it runs. A startup warms several projects at
+   * once, and each used to pay its own network sweep before discovering
+   * anything, multiplying a ten-second endpoint timeout by the project count.
+   */
+  private sweepCustomProviderModels(): Promise<unknown> {
+    if (this.customProviderSweep) return this.customProviderSweep
+    const sweep = refreshCustomProviderModels(
+      this.host.state.baseUrlProviders,
+      this.host.state.secretVault
+    )
+      .catch(() => {
+        // Per-provider failures already preserve their old model lists.
+      })
+      .finally(() => {
+        if (this.customProviderSweep === sweep) this.customProviderSweep = null
+      })
+    this.customProviderSweep = sweep
+    return sweep
   }
 
   /**

@@ -36,11 +36,6 @@ export const invokeAssistantContract = {
    */
   'assistant:previews': {} as Contract<[], AssistantPreview[]>,
   /**
-   * The Don conversation to open when a surface only has a "Don" door. Don holds
-   * one conversation per topic, so this answers with the one that last moved.
-   */
-  'assistant:donThread': {} as Contract<[], { threadId: string | null }>,
-  /**
    * Open one more Don conversation: its own thread, its own context, its own tab.
    * The conversation it inherits from is the newest one that already has settings.
    */

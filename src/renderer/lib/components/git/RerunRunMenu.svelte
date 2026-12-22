@@ -5,7 +5,7 @@
   import CioUndo from '@pdslng/cio-icon/CioUndo.svelte'
   import { DropdownMenu } from 'bits-ui'
   import { toast } from 'svelte-sonner'
-  import { showToastError } from '$lib/stores/app-errors.svelte'
+  import { captureError, showToastError } from '$lib/stores/app-errors.svelte'
   import { gitState } from '$lib/stores/git.svelte'
   import type { GitHubWorkflowRun, WorkflowRerunMode } from '$shared/types'
 
@@ -65,7 +65,9 @@
     // A permission refusal already has its own panel notice with the fix link,
     // so it must not also raise a toast.
     if (gitState.githubPermission) return
-    showToastError(gitState.error ?? 'The workflow run could not be re-run')
+    const message = gitState.error ?? 'The workflow run could not be re-run'
+    captureError(gitState.error ?? message)
+    showToastError(message)
   }
 </script>
 

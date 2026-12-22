@@ -114,19 +114,21 @@ export class BrowserServicePermissions {
     }
     // Native OS popup composites above the WebContentsView: the page stays
     // live and interactive while the prompt is on screen.
-    this.showPendingPermission(remaining)
+    await this.showPendingPermission(remaining)
   }
 
   /** Put one pending request on the prompt card, labelled with its tab. Every
    *  path that raises a prompt shares this, so a permission request and an
    *  external-address handoff draw the same card and cannot drift apart. */
-  showPendingPermission(pending: PendingBrowserPermission): void {
+  async showPendingPermission(pending: PendingBrowserPermission): Promise<void> {
     const tab = this.host.tabs.get(pending.request.tabId)
+    const projectLabel = tab ? await this.permissionLabel(tab) : null
+    if (!this.host.pendingPermissions.has(pending.request.id)) return
     this.host.promptWindow.show(
       {
         request: pending.request,
         queueSize: this.host.pendingPermissions.size,
-        projectLabel: tab ? this.permissionLabel(tab) : null,
+        projectLabel,
         systemAccessDenied: pending.systemAccessDenied
       },
       this.promptAnchor()
@@ -184,7 +186,7 @@ export class BrowserServicePermissions {
       partition: browserPartitionFor(owner.projectId, owner.boxId)
     }
     this.host.pendingPermissions.set(id, pending)
-    this.showPendingPermission(pending)
+    void this.showPendingPermission(pending)
     return true
   }
 
@@ -318,7 +320,7 @@ export class BrowserServicePermissions {
       this.host.promptWindow.hide()
       return
     }
-    this.showPendingPermission(next.value)
+    void this.showPendingPermission(next.value)
   }
 
   /** Ask macOS for capture access only after the user allows the site. The
@@ -361,7 +363,7 @@ export class BrowserServicePermissions {
 
   /** Keep the denied request visible until the user dismisses it or retries. */
   promptSystemAccessDenied(pending: PendingBrowserPermission): void {
-    this.showPendingPermission(pending)
+    void this.showPendingPermission(pending)
   }
 
   /** Content-anchored placement data for the permission popup: the active tab's
@@ -373,12 +375,12 @@ export class BrowserServicePermissions {
 
   /** Resolve the "<project> - <thread>" context line for a tab's dialogs, or
    *  null when either record is missing (native dialog then stays untouched). */
-  dialogLabel(tab: BrowserTab): string | null {
+  async dialogLabel(tab: BrowserTab): Promise<string | null> {
     let project: Project | null
     let thread: Thread | null
     try {
-      project = this.host.projects.get(tab.projectId)
-      thread = this.host.threads.get(tab.threadId)
+      project = await this.host.projects.get(tab.projectId)
+      thread = await this.host.threads.get(tab.threadId)
     } catch (error: unknown) {
       Logger.error('Browser dialog context lookup failed:', error)
       return null
@@ -397,12 +399,12 @@ export class BrowserServicePermissions {
    *  when both records exist, the project name alone when only the project
    *  does, and null when the request cannot be tied to a project (the popup
    *  then shows just the requesting website). */
-  permissionLabel(tab: BrowserTab): string | null {
+  async permissionLabel(tab: BrowserTab): Promise<string | null> {
     let project: Project | null
     let thread: Thread | null
     try {
-      project = this.host.projects.get(tab.projectId)
-      thread = this.host.threads.get(tab.threadId)
+      project = await this.host.projects.get(tab.projectId)
+      thread = await this.host.threads.get(tab.threadId)
     } catch (error: unknown) {
       Logger.error('Browser permission label lookup failed:', error)
       return null
@@ -426,10 +428,10 @@ export class BrowserServicePermissions {
    *  (after thread renames or replays) rewraps the same original callables
    *  instead of stacking prefixes. `prompt()` is left untouched because
    *  Electron never renders it. */
-  injectDialogContext(tabId: string, frame?: WebFrameMain): void {
+  async injectDialogContext(tabId: string, frame?: WebFrameMain): Promise<void> {
     const tab = this.host.tabs.get(tabId)
     if (!tab) return
-    const label = this.dialogLabel(tab)
+    const label = await this.dialogLabel(tab)
     if (!label) return
     const script = dialogContextScript(label)
     const contents = tab.view.webContents

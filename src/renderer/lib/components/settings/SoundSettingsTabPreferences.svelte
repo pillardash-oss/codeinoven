@@ -133,7 +133,8 @@
       <p class="text-sm font-medium">Voice recording shortcut</p>
       <p class="text-xs text-dimmed">
         Starts dictation in whichever input with a microphone is on view the chat composer, a
-        selection comment, the temporary chat, or an open editor. While recording, Escape stops it.
+        selection comment, the temporary chat, or an open editor. Press the modifier three times to
+        open free voice transcription anywhere in the app. While recording, Escape stops it.
       </p>
     </div>
     <VoiceShortcutInput

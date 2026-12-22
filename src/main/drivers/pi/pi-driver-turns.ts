@@ -1,5 +1,8 @@
 import type { AgentEvent, AgentMessage, SessionAgentEvent } from '../../../lib/types'
-import { CIO_SUBAGENT_STREAM_STATUS_KEY } from '../../../lib/core-tools'
+import {
+  CIO_BACKGROUND_SHELL_STATUS_KEY,
+  CIO_SUBAGENT_STREAM_STATUS_KEY
+} from '../../../lib/core-tools'
 import { parseRecord } from '../../../lib/agent-interactions'
 import type { PersistentCliSession } from '../persistent-cli-driver'
 import type { CliLineParseContext, CliLineParseResult } from '../persistent-cli-driver'
@@ -93,6 +96,7 @@ export interface PiTurnLifecycleHost {
   noteTurnBusy?(sessionId: string, busy: boolean): void
   handleUsageStatus(record: Record<string, unknown>, sessionId: string): Promise<void>
   handleSubagentStreamStatus(record: Record<string, unknown>, sessionId: string): void
+  handleBackgroundShellStatus(record: Record<string, unknown>, sessionId: string): void
 }
 
 /**
@@ -520,10 +524,26 @@ export class PiTurnLifecycle {
       this.host.handleSubagentStreamStatus(record, sessionId)
       return
     }
+    if (stringValue(record['statusKey']) === CIO_BACKGROUND_SHELL_STATUS_KEY) {
+      this.host.handleBackgroundShellStatus(record, sessionId)
+      return
+    }
     if (stringValue(record['statusKey']) !== PI_STATUS_EXTENSION_KEY) return
     const text = stringValue(record['statusText'])
     if (!text) return
-    if (!this.activeTurns.has(sessionId)) return
+    if (!this.activeTurns.has(sessionId)) {
+      // An extension-initiated wake (a background shell or sub-agent finishing
+      // while the thread is settled) starts a new Pi run with no prompt from
+      // the app. Its `working` status is the harness-initiated turn signal the
+      // engine needs to open the turn and re-arm the turn's utility gateway.
+      // Only `working` qualifies; idle and compaction reports without a held
+      // turn belong to the driver's own finalization.
+      if (text === PI_STATUS_WORKING) {
+        this.addActiveTurn(sessionId)
+        this.host.emitEvent({ type: 'session.status', sessionId, status: { state: 'working' } })
+      }
+      return
+    }
     const state =
       text === PI_STATUS_WORKING || text === PI_STATUS_COMPACTING
         ? ({ state: 'working' } as const)

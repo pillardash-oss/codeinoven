@@ -179,6 +179,81 @@ describe('ThreadManager', () => {
     expect(await restartedManager.loadMessages('project1', thread.id)).toEqual(messages)
   })
 
+  it('lists attachment file parts across the whole thread, excluding raw text artifacts', async () => {
+    const { manager } = await createManager()
+    const thread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Attachment history'
+    })
+    const base = 1_700_000_000_000
+    const messages: AgentMessage[] = [
+      {
+        id: 'u-1',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            id: 'u-1-file',
+            messageID: 'u-1',
+            mime: 'image/png',
+            filename: 'first.png',
+            url: 'appfile://thread/project1/attachments/first.png'
+          }
+        ],
+        createdAt: base
+      },
+      {
+        id: 'cio-artifact-html',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'text',
+            id: 'artifact-text',
+            messageID: 'cio-artifact-html',
+            phase: 'final_answer',
+            text: '```artifact-html\n<p>raw</p>\n```'
+          }
+        ],
+        createdAt: base + 1
+      },
+      {
+        id: 'cio-artifact-video',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'file',
+            id: 'artifact-video',
+            messageID: 'cio-artifact-video',
+            mime: 'video/mp4',
+            filename: 'clip.mp4',
+            url: 'appfile://thread/project1/attachments/clip.mp4'
+          }
+        ],
+        createdAt: base + 2
+      }
+    ]
+    await manager.saveMessages('project1', thread.id, messages)
+
+    const attachments = await manager.listAttachments('project1', thread.id)
+    expect(attachments).toEqual([
+      {
+        messageId: 'u-1',
+        url: 'appfile://thread/project1/attachments/first.png',
+        filename: 'first.png',
+        mime: 'image/png',
+        annotatable: false
+      },
+      {
+        messageId: 'cio-artifact-video',
+        url: 'appfile://thread/project1/attachments/clip.mp4',
+        filename: 'clip.mp4',
+        mime: 'video/mp4',
+        annotatable: true
+      }
+    ])
+  })
+
   it('permanently deletes the oldest unpinned thread at the limit while preserving pinned threads', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-26T11:00:00.000Z'))
@@ -465,9 +540,9 @@ describe('ThreadManager', () => {
     // The parent keeps its transcript and the fork holds none of it: the history
     // lives in one place, and the fork points at it.
     const messages = new AgentMessageRepo(db)
-    expect(messages.countConversationByThread(parent.id)).toBe(2)
-    expect(messages.countByThread(fork.id)).toBe(0)
-    expect(messages.countConversationByThread(fork.id)).toBe(0)
+    expect(await messages.countConversationByThread(parent.id)).toBe(2)
+    expect(await messages.countByThread(fork.id)).toBe(0)
+    expect(await messages.countConversationByThread(fork.id)).toBe(0)
 
     const checkpoints = await new ThreadCheckpointRepo(db).listViaWorker(fork.id)
     expect(checkpoints).toHaveLength(1)
@@ -563,9 +638,9 @@ describe('ThreadManager', () => {
 
     // Still no copies: every row lives in the thread that wrote it.
     const messages = new AgentMessageRepo(db)
-    expect(messages.countConversationByThread(fork.id)).toBe(1)
-    expect(messages.countConversationByThread(grandchild.id)).toBe(0)
-    expect(messages.countConversationByThread(sibling.id)).toBe(0)
+    expect(await messages.countConversationByThread(fork.id)).toBe(1)
+    expect(await messages.countConversationByThread(grandchild.id)).toBe(0)
+    expect(await messages.countConversationByThread(sibling.id)).toBe(0)
   })
 
   it('uses readable suffixes when unrelated features have the same title', async () => {
@@ -609,17 +684,17 @@ describe('ThreadManager', () => {
     const first = await manager.upsertMessages('project1', thread.id, [a1, b], 'sess')
     expect(first.applied).toBe(2)
     expect(first.noop).toBe(false)
-    const cursorAfterFirst = repo.getProviderCursor(thread.id, 'sess')
+    const cursorAfterFirst = await repo.getProviderCursor(thread.id, 'sess')
     expect(cursorAfterFirst?.lastMessageId).toBe('delta-2')
 
     // True noop: identical transcript → zero writes (cursor row untouched).
-    const beforeNoop = repo.getProviderCursor(thread.id, 'sess')
+    const beforeNoop = await repo.getProviderCursor(thread.id, 'sess')
     const noop = await manager.upsertMessages('project1', thread.id, [a1, b], 'sess')
     expect(noop.applied).toBe(0)
     expect(noop.skipped).toBe(2)
     expect(noop.noop).toBe(true)
     expect(noop.cursor).toBeNull()
-    expect(repo.getProviderCursor(thread.id, 'sess')?.syncedAt).toBe(beforeNoop?.syncedAt)
+    expect((await repo.getProviderCursor(thread.id, 'sess'))?.syncedAt).toBe(beforeNoop?.syncedAt)
 
     // Same count and same final id, but the first message was edited in place.
     const a1Edited: AgentMessage = {

@@ -48,7 +48,7 @@ export class AssignmentWorkerSelection {
   ) {}
 
   async workerName(plan: AssignmentPlan): Promise<string> {
-    const latest = this.repo.listVersions(plan.id).at(-1) ?? plan
+    const latest = (await this.repo.listVersions(plan.id)).at(-1) ?? plan
     const used = new Set(
       latest.content.tasks
         .map((task) => task.workerName)

@@ -4,8 +4,9 @@
  *
  * This is the generalization of {@link PrimaryModifierTapDetector}'s shape. The
  * dictation binding is a double tap of a modifier (by default left Alt, Option
- * on macOS), and a third tap in the same window is a different gesture: the
- * Don Listening panel. Both have to be read from the same presses without either
+ * on macOS), and a third tap in the same window is a different gesture: free
+ * voice recording and transcription. Both have to be read from the same presses
+ * without either
  * one stealing the other's, so a caller runs this detector alongside its own
  * double-tap logic and treats the completing press as belonging to the longer
  * gesture.

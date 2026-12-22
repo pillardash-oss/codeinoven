@@ -77,13 +77,13 @@ async function seed(threads: readonly Seed[]): Promise<Database> {
 describe('the close and update prompt', () => {
   it('says nothing about a settled thread with no background work', async () => {
     const db = await seed([{ id: 'thread-settled', status: 'completed', title: 'Done' }])
-    expect(getActiveThreadProjects(db)).toEqual([])
+    expect(await getActiveThreadProjects(db)).toEqual([])
   })
 
   it('names a settled thread whose harness is still running a background command', async () => {
     const db = await seed([{ id: 'thread-settled', status: 'completed', title: 'Review shots' }])
 
-    const report = getActiveThreadProjects(db, () => [
+    const report = await getActiveThreadProjects(db, () => [
       { projectId: PROJECT_ID, threadId: 'thread-settled' }
     ])
 
@@ -102,7 +102,7 @@ describe('the close and update prompt', () => {
   it('lists a working thread once, even when it also holds background work', async () => {
     const db = await seed([{ id: 'thread-live', status: 'executing', title: 'Building' }])
 
-    const report = getActiveThreadProjects(db, () => [
+    const report = await getActiveThreadProjects(db, () => [
       { projectId: PROJECT_ID, threadId: 'thread-live' }
     ])
 
@@ -119,7 +119,9 @@ describe('the close and update prompt', () => {
     const db = await seed([{ id: 'thread-failed', status: 'failed', title: 'Broke' }])
 
     expect(
-      getActiveThreadProjects(db, () => [{ projectId: PROJECT_ID, threadId: 'thread-failed' }])
+      await getActiveThreadProjects(db, () => [
+        { projectId: PROJECT_ID, threadId: 'thread-failed' }
+      ])
     ).toEqual([])
   })
 })

@@ -43,7 +43,7 @@ export interface VideoPreviewExecutorOptions {
     directory: string
     entry: string | null
     kind: AuthoredWorkKind
-  }) => void
+  }) => void | Promise<void>
 }
 
 /**
@@ -83,7 +83,10 @@ export function createVideoPreviewExecutor(
       options.database,
       { projectId: context.projectId, threadId: context.threadId, kind: 'video' },
       typeof input['directory'] === 'string'
-        ? new DesignRepo(options.database).resolveDirectory(context.projectId, input['directory'])
+        ? await new DesignRepo(options.database).resolveDirectory(
+            context.projectId,
+            input['directory']
+          )
         : input['directory']
     )
     const attention = input['attention'] === 'focus' ? 'focus' : 'background'
@@ -101,7 +104,7 @@ export function createVideoPreviewExecutor(
         reveal: false
       }
     )
-    options.record({
+    await options.record({
       projectId: context.projectId,
       threadId: context.threadId,
       directory: result.directory,

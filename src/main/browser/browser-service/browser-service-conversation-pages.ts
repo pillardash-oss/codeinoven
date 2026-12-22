@@ -73,11 +73,11 @@ export class BrowserServiceConversationPages {
    * any page this conversation was given that is not mounted yet, which is the one
    * case worth naming without opening it.
    */
-  agentTabList(input: {
+  async agentTabList(input: {
     projectId: string
     threadId: string
     contextKey: string
-  }): BrowserAgentTabInfo[] {
+  }): Promise<BrowserAgentTabInfo[]> {
     const ownedTabId = this.host.agentTabIds.get(input.contextKey) ?? null
     const assistantTabIds = new Set(this.host.assistantPageTabIds.values())
     // What a call with no `page` would answer, so the list shows the model which
@@ -85,8 +85,8 @@ export class BrowserServiceConversationPages {
     // must never cost a process.
     const defaultTargetId =
       ownedTabId ??
-      this.liveConversationPage(input.projectId, input.threadId)?.tabId ??
-      this.threadBrowserPage(input.projectId, input.threadId)?.tabId ??
+      (await this.liveConversationPage(input.projectId, input.threadId))?.tabId ??
+      (await this.threadBrowserPage(input.projectId, input.threadId))?.tabId ??
       this.host.agentUserPageTabIds.get(input.contextKey) ??
       this.host.assistantPageTabIds.get(input.threadId) ??
       null
@@ -112,7 +112,7 @@ export class BrowserServiceConversationPages {
     // A page this conversation was given that has no view yet is still real: it is
     // restored on its own address the moment something reads it, and the agent
     // should know it exists before it opens a second copy of that site.
-    const assigned = this.threadBrowserPage(input.projectId, input.threadId)
+    const assigned = await this.threadBrowserPage(input.projectId, input.threadId)
     if (assigned && !this.host.tabs.get(assigned.tabId)) {
       rows.push({
         tabId: assigned.tabId,
@@ -153,10 +153,10 @@ export class BrowserServiceConversationPages {
    * exactly as an assigned page is, so "read the tab I am looking at" answers even
    * right after a restart.
    */
-  namedTab(
+  async namedTab(
     input: { projectId: string; threadId: string; contextKey: string },
     tabId: string
-  ): { tabId: string; tab: BrowserTab; attached: boolean } | null {
+  ): Promise<{ tabId: string; tab: BrowserTab; attached: boolean } | null> {
     const ownedTabId = this.host.agentTabIds.get(input.contextKey) ?? null
     const live = this.host.tabs.get(tabId)
     if (live) {
@@ -164,9 +164,9 @@ export class BrowserServiceConversationPages {
       if (live.projectId !== input.projectId && !assistantBound) return null
       return { tabId, tab: live, attached: tabId !== ownedTabId }
     }
-    const assigned = this.threadBrowserPage(input.projectId, input.threadId)
+    const assigned = await this.threadBrowserPage(input.projectId, input.threadId)
     if (!assigned || assigned.tabId !== tabId) return null
-    const restored = this.conversationPageTab(input.projectId, input.threadId)
+    const restored = await this.conversationPageTab(input.projectId, input.threadId)
     return restored ? { ...restored, attached: true } : null
   }
 
@@ -249,14 +249,14 @@ export class BrowserServiceConversationPages {
    * or points that thread at another one (see `threadBrowserPages`). Both `"user"`
    * and `"strip"` answer it, and neither can move it onto a sibling thread's page.
    */
-  utilityTarget(input: {
+  async utilityTarget(input: {
     projectId: string
     threadId: string
     contextKey: string
     page: BrowserUtilityPage | null
     tabId?: string | null
-  }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
-    const target = this.resolveTarget(input)
+  }): Promise<{ tabId: string; tab: BrowserTab; attached: boolean } | null> {
+    const target = await this.resolveTarget(input)
     if (target) {
       const contents = target.tab.view.webContents
       this.host.agentPageTargets.set(input.contextKey, {
@@ -293,13 +293,17 @@ export class BrowserServiceConversationPages {
    * files, and the conversation only needs the ones from pages it owns, was given,
    * or is reading.
    */
-  conversationTabIds(input: { projectId: string; threadId: string; contextKey: string }): string[] {
+  async conversationTabIds(input: {
+    projectId: string
+    threadId: string
+    contextKey: string
+  }): Promise<string[]> {
     const ids = new Set<string>()
     const owned = this.host.agentTabIds.get(input.contextKey)
     if (owned) ids.add(owned)
     const pinned = this.host.agentUserPageTabIds.get(input.contextKey)
     if (pinned) ids.add(pinned)
-    const assigned = this.liveConversationPage(input.projectId, input.threadId)
+    const assigned = await this.liveConversationPage(input.projectId, input.threadId)
     if (assigned) ids.add(assigned.tabId)
     const bound = this.host.assistantPageTabIds.get(input.threadId)
     if (bound) ids.add(bound)
@@ -310,20 +314,22 @@ export class BrowserServiceConversationPages {
   }
 
   /** The tab one browser utility call resolves to, before the ledger is updated. */
-  private resolveTarget(input: {
+  private async resolveTarget(input: {
     projectId: string
     threadId: string
     contextKey: string
     page: BrowserUtilityPage | null
     tabId?: string | null
-  }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
+  }): Promise<{ tabId: string; tab: BrowserTab; attached: boolean } | null> {
     const ownedTabId = this.host.agentTabIds.get(input.contextKey)
     const owned = ownedTabId ? this.host.tabs.get(ownedTabId) : undefined
     const ownedTarget =
       owned && ownedTabId ? { tabId: ownedTabId, tab: owned, attached: false } : null
-    if (input.page === 'tab') return input.tabId ? this.namedTab(input, input.tabId) : null
-    if (input.page === 'agent') return ownedTarget ?? this.reviveOwnedPage(input)
-    const assigned = this.assignedPage(input.projectId, input.threadId, input.contextKey)
+    if (input.page === 'tab') {
+      return input.tabId ? await this.namedTab(input, input.tabId) : null
+    }
+    if (input.page === 'agent') return ownedTarget ?? (await this.reviveOwnedPage(input))
+    const assigned = await this.assignedPage(input.projectId, input.threadId, input.contextKey)
     if (input.page === 'user' || input.page === 'strip') {
       // A page the agent opened may itself be the page assigned to this
       // conversation, and then it is still the agent's own page: nothing changes
@@ -338,7 +344,7 @@ export class BrowserServiceConversationPages {
       return bound ? { ...bound, attached: bound.tabId !== ownedTabId } : null
     }
     if (ownedTarget) return ownedTarget
-    const revived = this.reviveOwnedPage(input)
+    const revived = await this.reviveOwnedPage(input)
     if (revived) return revived
     if (assigned) return { ...assigned, attached: true }
     const bound = this.boundConversationPage(input.threadId)
@@ -355,18 +361,18 @@ export class BrowserServiceConversationPages {
    * a last address is genuinely gone, and only then does a call answer that the
    * conversation has no page of its own.
    */
-  private reviveOwnedPage(input: {
+  private async reviveOwnedPage(input: {
     projectId: string
     threadId: string
     contextKey: string
-  }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
+  }): Promise<{ tabId: string; tab: BrowserTab; attached: boolean } | null> {
     const tabId = this.host.agentTabIds.get(input.contextKey)
     if (!tabId) return null
     const last = this.host.agentPageTargets.get(input.contextKey)
     const url = last && last.tabId === tabId ? last.url : ''
     if (url === '') return null
     try {
-      const boxId = this.conversationBoxFor(input.projectId, input.threadId)
+      const boxId = await this.conversationBoxFor(input.projectId, input.threadId)
       const validated = this.host.validateTabNavigationUrl(input.projectId, boxId, url)
       const tab = this.host.ensureTab(tabId, input.projectId, input.threadId, boxId)
       tab.initialNavigationStarted = true
@@ -388,12 +394,15 @@ export class BrowserServiceConversationPages {
    * moment the binding is gone while the tab lives on, so a panel closing never
    * costs a thread the tab it was given.
    */
-  private assignedPage(
+  private async assignedPage(
     projectId: string,
     threadId: string,
     contextKey: string
-  ): { tabId: string; tab: BrowserTab } | null {
-    return this.conversationPageTab(projectId, threadId) ?? this.pinnedConversationPage(contextKey)
+  ): Promise<{ tabId: string; tab: BrowserTab } | null> {
+    return (
+      (await this.conversationPageTab(projectId, threadId)) ??
+      this.pinnedConversationPage(contextKey)
+    )
   }
 
   /**
@@ -420,8 +429,8 @@ export class BrowserServiceConversationPages {
    * bring a signed-in session into it, and a page opened into the conversation's own
    * empty jar would see none of that session.
    */
-  conversationBoxFor(projectId: string, threadId: string): string | null {
-    return this.threadBrowserPage(projectId, threadId)?.boxId ?? null
+  async conversationBoxFor(projectId: string, threadId: string): Promise<string | null> {
+    return (await this.threadBrowserPage(projectId, threadId))?.boxId ?? null
   }
 
   /**
@@ -431,13 +440,17 @@ export class BrowserServiceConversationPages {
    * conversation at a tab, and it is per conversation so that browsing in one
    * thread can never reassign another thread's page.
    */
-  bindConversationPage(projectId: string, threadId: string, page: BrowserThreadBrowserPage): void {
-    this.host.threadBrowserPages.set(this.conversationPageKey(projectId, threadId), page)
+  async bindConversationPage(
+    projectId: string,
+    threadId: string,
+    page: BrowserThreadBrowserPage
+  ): Promise<void> {
+    this.host.threadBrowserPages.set(await this.conversationPageKey(projectId, threadId), page)
   }
 
   /** Drop that binding, for a conversation whose thread browser holds no page. */
-  unbindConversationPage(projectId: string, threadId: string): void {
-    this.host.threadBrowserPages.delete(this.conversationPageKey(projectId, threadId))
+  async unbindConversationPage(projectId: string, threadId: string): Promise<void> {
+    this.host.threadBrowserPages.delete(await this.conversationPageKey(projectId, threadId))
   }
 
   /**
@@ -494,11 +507,11 @@ export class BrowserServiceConversationPages {
    * Used for what an answer advertises rather than for what it does, so it never
    * mounts anything: telling an agent about a page must not cost a process.
    */
-  liveConversationPage(
+  async liveConversationPage(
     projectId: string,
     threadId: string
-  ): { tabId: string; tab: BrowserTab } | null {
-    const binding = this.threadBrowserPage(projectId, threadId)
+  ): Promise<{ tabId: string; tab: BrowserTab } | null> {
+    const binding = await this.threadBrowserPage(projectId, threadId)
     if (!binding) return null
     const tab = this.host.tabs.get(binding.tabId)
     return tab ? { tabId: binding.tabId, tab } : null
@@ -513,11 +526,11 @@ export class BrowserServiceConversationPages {
    * exactly as an agent's own `open` mounts its page, so the agent can read it
    * without the user's view changing and without taking the tab over.
    */
-  conversationPageTab(
+  async conversationPageTab(
     projectId: string,
     threadId: string
-  ): { tabId: string; tab: BrowserTab } | null {
-    const binding = this.threadBrowserPage(projectId, threadId)
+  ): Promise<{ tabId: string; tab: BrowserTab } | null> {
+    const binding = await this.threadBrowserPage(projectId, threadId)
     if (!binding) return null
     const live = this.host.tabs.get(binding.tabId)
     if (live) return { tabId: binding.tabId, tab: live }
@@ -550,12 +563,12 @@ export class BrowserServiceConversationPages {
    * hint names the page and the argument that reaches it, and it is empty when the
    * page that answered already is that page.
    */
-  threadBrowserHint(
+  async threadBrowserHint(
     projectId: string,
     threadId: string,
     answeredTabId: string | null,
     contextKey: string
-  ): {
+  ): Promise<{
     threadBrowser?: {
       tabId: string
       url: string
@@ -565,8 +578,8 @@ export class BrowserServiceConversationPages {
     }
     /** The tab `page "user"` answers, present when the answer came from another. */
     userPage?: { tabId: string; url: string; title: string }
-  } {
-    const page = this.liveConversationPage(projectId, threadId)
+  }> {
+    const page = await this.liveConversationPage(projectId, threadId)
     const pinned = this.pinnedConversationPage(contextKey)
     const answered = answeredTabId
     const hint: {
@@ -616,11 +629,16 @@ export class BrowserServiceConversationPages {
    * can never hand a conversation a page from another project or another hidden
    * container.
    */
-  threadBrowserPage(projectId: string, threadId: string): BrowserThreadBrowserPage | null {
-    const page = this.host.threadBrowserPages.get(this.conversationPageKey(projectId, threadId))
+  async threadBrowserPage(
+    projectId: string,
+    threadId: string
+  ): Promise<BrowserThreadBrowserPage | null> {
+    const page = this.host.threadBrowserPages.get(
+      await this.conversationPageKey(projectId, threadId)
+    )
     if (!page) return null
-    const scope = this.conversationScope(projectId, threadId)
-    return this.conversationScope(page.projectId, page.threadId) === scope ? page : null
+    const scope = await this.conversationScope(projectId, threadId)
+    return (await this.conversationScope(page.projectId, page.threadId)) === scope ? page : null
   }
 
   /**
@@ -631,8 +649,8 @@ export class BrowserServiceConversationPages {
    * browser (an assistant's tasks) keeps that grouping, because those threads share
    * one strip and one page by design.
    */
-  private conversationPageKey(projectId: string, threadId: string): string {
-    const scope = this.conversationScope(projectId, threadId)
+  private async conversationPageKey(projectId: string, threadId: string): Promise<string> {
+    const scope = await this.conversationScope(projectId, threadId)
     const grouped = scope !== projectId && scope !== threadId
     return grouped ? scope : browserContextKey(projectId, threadId)
   }
@@ -646,7 +664,7 @@ export class BrowserServiceConversationPages {
    * never addressed by scope: those pages arrive through
    * `browser:bindAssistantPage`.
    */
-  conversationScope(projectId: string, threadId: string): string {
+  async conversationScope(projectId: string, threadId: string): Promise<string> {
     if (projectId === GLOBAL_BROWSER_PROJECT_ID) return `browser-conversation:${threadId}`
     // Only an assistant's tasks file a browser under something other than the
     // project or the thread, so only there does resolving a scope need the thread
@@ -654,7 +672,7 @@ export class BrowserServiceConversationPages {
     // path of every click.
     const assistantId =
       projectId === ASSISTANT_SPACE_ID
-        ? (this.host.threads.get(threadId)?.assistantId ?? null)
+        ? ((await this.host.threads.get(threadId))?.assistantId ?? null)
         : null
     return conversationScopeId(projectId, threadId, assistantId)
   }

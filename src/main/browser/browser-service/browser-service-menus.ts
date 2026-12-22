@@ -6,6 +6,7 @@ import { GLOBAL_BROWSER_PROJECT_ID, type BrowserViewBounds } from '../../../lib/
 import { getGlobalBrowserContextMenuBoxes } from '../../ipc/global-browser-ipc'
 import { sendToRenderer } from '../../ipc/renderer-delivery'
 import { Logger } from '../../system/logger'
+import { recordAppError } from '../../system/app-error-bridge'
 import {
   buildBrowserContextMenuItems,
   buildBrowserPageMenuItems,
@@ -264,6 +265,7 @@ export class BrowserServiceMenus {
                 .openSideWindow(owner, target)
                 .then((popupId) => {
                   if (popupId !== null || !liveWindowContents(this.host.window)) return
+                  recordAppError({ message: 'This link could not be opened in the side panel.' })
                   sendToRenderer(liveWindowContents(this.host.window), 'app:toast', {
                     message: 'This link could not be opened in the side panel.',
                     type: 'error'
@@ -372,6 +374,7 @@ export class BrowserServiceMenus {
     } catch (error: unknown) {
       Logger.error('Browser page could not be saved:', error)
       if (!liveWindowContents(this.host.window)) return
+      recordAppError({ message: 'This page could not be saved to that file.' })
       sendToRenderer(liveWindowContents(this.host.window), 'app:toast', {
         message: 'This page could not be saved to that file.',
         type: 'error'

@@ -180,7 +180,7 @@ export interface DictationActivitySource {
  */
 export interface CaptureActivitySource {
   /** Tabs in a call right now, with the devices each one holds. */
-  capturingTabs(): CloseConfirmationTab[]
+  capturingTabs(): Promise<CloseConfirmationTab[]>
 }
 
 /** A download holds the unattended install back only while its bytes arrive. */
@@ -199,7 +199,7 @@ export class UpdaterService {
   private storage: StorageEngine
   private chatEngine: SessionActivitySource | null = null
   /** How to name the working threads behind the engine's count, for the modal. */
-  private workingThreadReport: (() => CloseConfirmationProject[]) | undefined
+  private workingThreadReport: (() => Promise<CloseConfirmationProject[]>) | undefined
   private activitySources: SessionActivitySource[] = []
   /** The browser's live transfers, or null before the browser graph exists. */
   private downloadSource: DownloadActivitySource | null = null
@@ -605,7 +605,7 @@ export class UpdaterService {
    */
   setChatEngine(
     engine: SessionActivitySource | null,
-    workingThreads?: () => CloseConfirmationProject[]
+    workingThreads?: () => Promise<CloseConfirmationProject[]>
   ): void {
     this.chatEngine = engine
     this.workingThreadReport = engine ? workingThreads : undefined
@@ -734,10 +734,10 @@ export class UpdaterService {
    * a running download: the user asked, and the prompt that would have warned
    * about the meeting is theirs to skip.
    */
-  private blockingCaptures(): CloseConfirmationTab[] {
+  private async blockingCaptures(): Promise<CloseConfirmationTab[]> {
     if (this.installApproved || this.forceUpdateInBackground) return []
     try {
-      return this.captureSource?.capturingTabs() ?? []
+      return (await this.captureSource?.capturingTabs()) ?? []
     } catch (error: unknown) {
       Logger.error('Updater: failed to read browser calls', error)
       return []
@@ -753,10 +753,10 @@ export class UpdaterService {
    * source's own detail and can trail it by a poll, which is why the count is
    * sent separately rather than recomputed from the lists.
    */
-  blockers(): UpdateBlockers {
+  async blockers(): Promise<UpdateBlockers> {
     let projects: CloseConfirmationProject[] = []
     try {
-      projects = this.workingThreadReport?.() ?? []
+      projects = (await this.workingThreadReport?.()) ?? []
     } catch (error: unknown) {
       Logger.error('Updater: failed to describe working threads', error)
     }
@@ -764,7 +764,7 @@ export class UpdaterService {
     // modal's wording disagrees with the rows under it.
     const downloads = this.blockingDownloads()
     const localAiDownloads = this.blockingLocalAiDownloads()
-    const tabs = this.blockingCaptures()
+    const tabs = await this.blockingCaptures()
     const dictation = this.dictationActivity()
     const speechPhase: UpdateBlockerSpeechPhase | null =
       dictation.recording > 0 ? 'recording' : dictation.transcribing > 0 ? 'transcribing' : null
@@ -1466,7 +1466,7 @@ export class UpdaterService {
         threadCount === 0 && speechCount === 0 ? this.blockingLocalAiDownloads() : []
       // A tab in a call dies with the restart, so it holds the install back the
       // same way a recording does. Read last, for the same reason as downloads.
-      const tabs = threadCount === 0 && speechCount === 0 ? this.blockingCaptures() : []
+      const tabs = threadCount === 0 && speechCount === 0 ? await this.blockingCaptures() : []
       if (
         threadCount === 0 &&
         speechCount === 0 &&

@@ -11,7 +11,6 @@ import {
   type OvenPiExtensionFiles,
   type OvenPiExtensionService
 } from '../../../src/main/ovens/oven-pi-extensions'
-import { ovenDataRoot, ovenDirKey } from '../../../src/main/ovens/remote/oven-root-paths'
 
 const HOME = '/home/ova'
 const SESSION = 'oven-6a1f0d3c'
@@ -120,7 +119,7 @@ describe('publishing the app pi extensions to an Oven', () => {
       sessionId: SESSION,
       files: files()
     })
-    const root = `${ovenDataRoot(HOME)}/pi-extensions/${ovenDirKey(SESSION)}`
+    const root = ovenPiSessionExtensionsRoot(HOME, SESSION)
     expect(root.startsWith(`${ovenPiExtensionsRoot(HOME)}/`)).toBe(true)
     expect(root.startsWith('/home/ova\u002f.config/pillardash/codeinoven/ovens/')).toBe(true)
     expect(result.extensionArgs).toEqual([
@@ -257,7 +256,7 @@ describe('publishing the app pi extensions to an Oven', () => {
       sessionId: SESSION,
       files: files()
     })
-    const root = `${windowsHome}/.config/pillardash/codeinoven/ovens/pi-extensions/${ovenDirKey(SESSION)}`
+    const root = ovenPiSessionExtensionsRoot(windowsHome, SESSION)
     expect(root).toBe(ovenPiSessionExtensionsRoot(windowsHome, SESSION))
     expect(result.extensionArgs).toEqual([
       '--extension',

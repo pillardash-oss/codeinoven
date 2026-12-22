@@ -4,6 +4,7 @@ import { Logger } from '../../system/logger'
 import { DEFAULT_HARNESS } from '../../../lib/harness-default'
 import { validateEntityId } from '../../ipc/ipc-validation'
 import type { AgentMessage } from '../../../lib/types'
+import type { HarnessDriver } from '../../drivers/driver.interface'
 import {
   LEGACY_CHAT_ARTIFACTS_DIRECTORY,
   LEGACY_CHATS_ARTIFACTS_DIRECTORY,
@@ -115,6 +116,7 @@ export class ChatEngineThreadsDelete {
       // edited mirror (see ensureSession's prefill).
       try {
         if (projectPath) await driver?.deleteSession?.(projectPath, thread.sessionId)
+        if (projectPath) await driver?.deleteThreadSessions?.(projectPath, threadId)
       } catch (error) {
         Logger.dev('Stale session cleanup after message deletion failed:', error)
       }
@@ -270,6 +272,29 @@ export class ChatEngineThreadsDelete {
         tearDownSession(sessionId, childSessionInfo.get(sessionId))
       )
     )
+    // A thread can hold older session records from rotations, edits and
+    // harness switches; the current session id alone is not the whole durable
+    // footprint of a deleted thread. Remove every record every driver holds.
+    if (thread) {
+      const projectPath = await this.host.units['turns']
+        .resolveTeardownPath(thread)
+        .catch(() => null)
+      if (projectPath) {
+        const drivers = new Set<HarnessDriver>([
+          ...this.host.drivers.values(),
+          ...this.host.state.accountDrivers.values()
+        ])
+        await Promise.allSettled(
+          [...drivers].map(async (driver) => {
+            try {
+              await driver.deleteThreadSessions?.(projectPath, threadId)
+            } catch (error) {
+              Logger.dev('Thread deletion session sweep was incomplete:', error)
+            }
+          })
+        )
+      }
+    }
 
     // Spec generation and Achievement loop bookkeeping keyed by the thread.
     this.host.state.initialSpecTasks.delete(

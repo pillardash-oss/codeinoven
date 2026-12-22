@@ -34,6 +34,7 @@ import {
   errorMessage,
   followingDocumentView,
   hasNoTextSource,
+  normalizeProjectFileView,
   openDocumentView,
   stickyDocumentView,
   type DocumentViewContext,
@@ -136,7 +137,12 @@ class ProjectFilesWorkspace {
   ensureState(projectId: string): ProjectFilesState {
     const key = this.cacheKey(projectId)
     const existing = this.projects[key]
-    if (existing) return existing
+    if (existing) {
+      // Repair any view name an open tab kept from before the annotated preview
+      // merged into `preview`, so the tab renders and can be searched again.
+      for (const tab of existing.tabs) tab.view = normalizeProjectFileView(tab.view)
+      return existing
+    }
     const state = createProjectFilesState(projectId)
     const ovenThread = ovenRootThread(projectId)
     state.ovenThreadId = ovenThread?.id

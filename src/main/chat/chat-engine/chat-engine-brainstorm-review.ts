@@ -39,7 +39,7 @@ export class ChatEngineBrainstormReview {
     brainstormId = validateEntityId(brainstormId, 'Brainstorm ID')
     note = validateBoundedString(note, 'Brainstorm review note', 0, 20_000)
     if (!options.sessionTurn && !options.prototypeRequest) {
-      const current = this.host.state.brainstormEngine.getVersion(
+      const current = await this.host.state.brainstormEngine.getVersion(
         projectId,
         threadId,
         brainstormId,
@@ -101,16 +101,16 @@ export class ChatEngineBrainstormReview {
       })
     }
     try {
-      const current = this.host.state.brainstormEngine.getVersion(
+      const current = await this.host.state.brainstormEngine.getVersion(
         projectId,
         threadId,
         brainstormId,
         version
       )
       if (!current || current.status !== 'draft') throw new Error('Brainstorm draft is unavailable')
-      const lifecycle = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+      const lifecycle = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
       if (lifecycle?.humanGate === 'prototype_selection' && lifecycle.resumeToken) {
-        this.host.state.engineeringLifecycleEngine.resume(
+        await this.host.state.engineeringLifecycleEngine.resume(
           projectId,
           threadId,
           lifecycle.resumeToken,
@@ -243,7 +243,7 @@ export class ChatEngineBrainstormReview {
       }
       if (this.host.state.userAbortedBrainstormOperations.delete(operationKey)) {
         await this.host.threadManager.setStatus(projectId, threadId, 'interrupted', { read: true })
-        const unchanged = this.host.state.brainstormEngine.getVersion(
+        const unchanged = await this.host.state.brainstormEngine.getVersion(
           projectId,
           threadId,
           brainstormId,
@@ -251,7 +251,7 @@ export class ChatEngineBrainstormReview {
         )
         if (unchanged) return unchanged
       }
-      this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
+      await this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
       await this.host.threadManager.setStatus(projectId, threadId, 'spec', { read: false })
       throw error
     } finally {
@@ -274,7 +274,7 @@ export class ChatEngineBrainstormReview {
     sessionId: string,
     markdown: string
   ): Promise<{ path: string; version: number }> {
-    const workflow = this.host.state.brainstormEngine.getWorkflowState(projectId, threadId)
+    const workflow = await this.host.state.brainstormEngine.getWorkflowState(projectId, threadId)
     const turn = this.host.state.pendingBrainstormTurns.get(sessionId)
     if (workflow?.entryChoice !== 'brainstorm' || workflow.stage !== 'drafting' || !turn) {
       throw new Error('The Brainstorm interview is no longer active')
@@ -295,7 +295,7 @@ export class ChatEngineBrainstormReview {
       projectId,
       threadId,
       project: {
-        ...requireLocalProject(this.host.database, projectId),
+        ...(await requireLocalProject(this.host.database, projectId)),
         path: await this.host.resolveThreadPath(projectId, threadId)
       },
       featureSlug: await ensureFeatureSlug(this.host.database, projectId, threadId),

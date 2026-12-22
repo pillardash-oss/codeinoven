@@ -473,12 +473,12 @@ export class ChatEngineUtilities {
           ? designSessionBriefing(
               'tag',
               currentWorkRoot('design', projectId),
-              designGroupBriefing(this.host.database, projectId)
+              await designGroupBriefing(this.host.database, projectId)
             )
           : designSession === 'continue'
             ? designSessionContinuation(
                 currentWorkRoot('design', projectId),
-                designGroupBriefing(this.host.database, projectId)
+                await designGroupBriefing(this.host.database, projectId)
               )
             : ''
       // The video contract is the same shape as the design one, for the same
@@ -678,10 +678,19 @@ export class ChatEngineUtilities {
       } catch (error) {
         Logger.error('Harness utility runtime cleanup failed:', error)
       } finally {
+        // A temporary side chat shares its parent thread's id for the turn, so
+        // its cleanup must not purge secret files a live turn of that thread
+        // is still using; the last turn sharing the thread does the purge.
+        const sharesThread = [...this.host.state.utilityTurns.entries()].some(
+          ([otherSessionId, other]) =>
+            otherSessionId !== sessionId && other.threadId === turn.threadId
+        )
         await Promise.allSettled([
           turn.runtime?.cleanup(),
           turn.gateway.cleanup(),
-          this.host.state.agentSecrets.purgeSecretFiles(turn.threadId)
+          sharesThread
+            ? Promise.resolve()
+            : this.host.state.agentSecrets.purgeSecretFiles(turn.threadId)
         ])
         if (this.host.state.utilityTurns.get(sessionId) === turn)
           this.host.state.utilityTurns.delete(sessionId)
@@ -713,6 +722,8 @@ export class ChatEngineUtilities {
     const previous = this.host.state.utilityTurns.get(sessionId)
     if (previous?.cleanupPromise) await previous.cleanupPromise
     const steeringThread = await this.host.threadManager.getThread(projectId, threadId)
+    const assistantConversation =
+      await this.host.units['assistant-authoring'].assistantConversation(steeringThread)
     // An assistant's knowledge authoring thread keeps management for the whole
     // authoring conversation, exactly like a turn where the user typed
     // @cio-utility; a steer landing mid-conversation must not drop it. A run of
@@ -721,21 +732,17 @@ export class ChatEngineUtilities {
     // assistant's knowledge on its Getting started thread keeps it too, because the
     // tweak may need a capability installed.
     const allowManagement =
-      this.host.units['assistant-authoring'].assistantConversation(steeringThread) !== null ||
-      (await this.hasCioUtilityInvocation(projectId, threadId))
+      assistantConversation !== null || (await this.hasCioUtilityInvocation(projectId, threadId))
     // A steer landing mid-authoring keeps the checkpoint capability alive for
     // the rest of the turn, so an answer the user steered with is still saved.
     // A steer on a saved assistant's Getting started thread is an editing turn,
     // not an interview: it has no checkpoint to keep.
     const authoringAssistantId =
-      this.host.units['assistant-authoring'].assistantConversation(steeringThread) === 'authoring'
-        ? (steeringThread?.assistantId ?? null)
-        : null
+      assistantConversation === 'authoring' ? (steeringThread?.assistantId ?? null) : null
     // A steer landing on a standing assistant run keeps the delegation reach the
     // run started with: the grant is a property of the run, not of the message
     // that happened to rebuild the gateway, so an update must not drop it.
-    const delegationReach =
-      this.host.units['assistant-authoring'].assistantConversation(steeringThread) === 'run'
+    const delegationReach = assistantConversation === 'run'
     if (this.host.state.utilityTurns.has(sessionId)) {
       // A steer that invokes @cio-utility has to manage utilities for the rest of
       // the turn. A gateway fixes its tool set when the turn starts, and the live
@@ -821,7 +828,7 @@ export class ChatEngineUtilities {
                 )
             }
           : {}),
-        ...(this.host.units['assistant-authoring'].assistantConversation(steeringThread) === 'run'
+        ...(assistantConversation === 'run'
           ? {
               saveAssistantReport: (title: string, markdown?: string) =>
                 Promise.resolve(

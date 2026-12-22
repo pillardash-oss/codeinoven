@@ -120,7 +120,7 @@ export class ThreadScopeThreadsService {
   ): Promise<number> {
     const project = await this.projectRepo.getViaWorker(projectId)
     if (!project) throw new Error(`Project not found: ${projectId}`)
-    const scopedBuckets = scopedBucketIdsFromBoard(this.scopeManager.getBoard(projectId))
+    const scopedBuckets = scopedBucketIdsFromBoard(await this.scopeManager.getBoard(projectId))
     const candidates = await this.threadRepo.listCapacityCandidatesViaWorker(projectId)
     const regular = candidates.filter(
       (candidate) =>

@@ -77,9 +77,9 @@ export class BrainstormEngine {
     this.idFactory = options.generateId ?? generateId
   }
 
-  ensureWorkflow(projectId: string, threadId: string): BrainstormWorkflowState {
+  async ensureWorkflow(projectId: string, threadId: string): Promise<BrainstormWorkflowState> {
     this.assertScope(projectId, threadId)
-    const existing = this.getWorkflowState(projectId, threadId)
+    const existing = await this.getWorkflowState(projectId, threadId)
     if (existing) return existing
     const now = this.now()
     this.db.run(
@@ -97,12 +97,12 @@ export class BrainstormEngine {
     return { projectId, threadId, stage: 'choice_pending', updatedAt: now }
   }
 
-  chooseEntry(
+  async chooseEntry(
     projectId: string,
     threadId: string,
     choice: BrainstormEntryChoice
-  ): BrainstormWorkflowState {
-    const workflow = this.ensureWorkflow(projectId, threadId)
+  ): Promise<BrainstormWorkflowState> {
+    const workflow = await this.ensureWorkflow(projectId, threadId)
     if (workflow.entryChoice) {
       if (workflow.entryChoice === choice) return workflow
       throw new BrainstormEngineError(
@@ -138,9 +138,20 @@ export class BrainstormEngine {
     )
   }
 
-  getWorkflowState(projectId: string, threadId: string): BrainstormWorkflowState | null {
+  async getWorkflowState(
+    projectId: string,
+    threadId: string
+  ): Promise<BrainstormWorkflowState | null> {
     this.assertScope(projectId, threadId)
-    const row = this.db.get<{
+    const result = await this.db.queryViaWorker(
+      'SELECT project_id, thread_id, entry_choice, stage, active_brainstorm_id, active_brainstorm_version, finalized_brainstorm_version, finalized_input_hash, updated_at FROM brainstorm_workflow WHERE project_id=? AND thread_id=?',
+      [projectId, threadId],
+      1
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the Brainstorm workflow')
+    const raw = result.rows[0]
+    if (!raw) return null
+    const row = raw as unknown as {
       project_id: string
       thread_id: string
       entry_choice: BrainstormEntryChoice | null
@@ -150,12 +161,7 @@ export class BrainstormEngine {
       finalized_brainstorm_version: number | null
       finalized_input_hash: string | null
       updated_at: number
-    }>(
-      'SELECT project_id, thread_id, entry_choice, stage, active_brainstorm_id, active_brainstorm_version, finalized_brainstorm_version, finalized_input_hash, updated_at FROM brainstorm_workflow WHERE project_id=? AND thread_id=?',
-      projectId,
-      threadId
-    )
-    if (!row) return null
+    }
     return {
       projectId: row.project_id,
       threadId: row.thread_id,
@@ -170,7 +176,7 @@ export class BrainstormEngine {
   }
 
   async getActive(projectId: string, threadId: string): Promise<BrainstormDocument | null> {
-    const workflow = this.getWorkflowState(projectId, threadId)
+    const workflow = await this.getWorkflowState(projectId, threadId)
     if (!workflow?.activeBrainstormId || !workflow.activeBrainstormVersion) return null
     return this.getVersion(
       projectId,
@@ -222,41 +228,47 @@ export class BrainstormEngine {
     return typeof data === 'string' ? (JSON.parse(data) as BrainstormDocument) : null
   }
 
-  getVersion(
+  async getVersion(
     projectId: string,
     threadId: string,
     brainstormId: string,
     version: number
-  ): BrainstormDocument | null {
+  ): Promise<BrainstormDocument | null> {
     this.assertScope(projectId, threadId)
     this.assertId('brainstorm', brainstormId)
     this.assertVersion(version)
-    const row = this.db.get<{ data: string }>(
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM brainstorm_versions WHERE brainstorm_id=? AND version=? AND project_id=? AND thread_id=?',
-      brainstormId,
-      version,
-      projectId,
-      threadId
+      [brainstormId, version, projectId, threadId],
+      1
     )
-    return row ? (JSON.parse(row.data) as BrainstormDocument) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the Brainstorm version')
+    const data = result.rows[0]?.['data']
+    return typeof data === 'string' ? (JSON.parse(data) as BrainstormDocument) : null
   }
 
-  listVersions(projectId: string, threadId: string, brainstormId: string): BrainstormDocument[] {
+  async listVersions(
+    projectId: string,
+    threadId: string,
+    brainstormId: string
+  ): Promise<BrainstormDocument[]> {
     this.assertScope(projectId, threadId)
     this.assertId('brainstorm', brainstormId)
-    return this.db
-      .all<{ data: string }>(
-        'SELECT data FROM brainstorm_versions WHERE brainstorm_id=? AND project_id=? AND thread_id=? ORDER BY version',
-        brainstormId,
-        projectId,
-        threadId
-      )
-      .map((row) => JSON.parse(row.data) as BrainstormDocument)
+    const result = await this.db.queryViaWorker(
+      'SELECT data FROM brainstorm_versions WHERE brainstorm_id=? AND project_id=? AND thread_id=? ORDER BY version',
+      [brainstormId, projectId, threadId],
+      0
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Could not list Brainstorm versions')
+    return result.rows.flatMap((row) => {
+      const data = row['data']
+      return typeof data === 'string' ? [JSON.parse(data) as BrainstormDocument] : []
+    })
   }
 
   async createDraft(input: CreateBrainstormDraftInput): Promise<BrainstormDocument> {
     this.assertScope(input.projectId, input.threadId)
-    const workflow = this.ensureWorkflow(input.projectId, input.threadId)
+    const workflow = await this.ensureWorkflow(input.projectId, input.threadId)
     if (workflow.entryChoice !== 'brainstorm' || workflow.stage !== 'drafting') {
       throw new BrainstormEngineError(
         'invalid_transition',
@@ -296,7 +308,7 @@ export class BrainstormEngine {
     version: number,
     content: BrainstormContent
   ): Promise<BrainstormDocument> {
-    const document = this.requireMutableActive(projectId, threadId, brainstormId, version)
+    const document = await this.requireMutableActive(projectId, threadId, brainstormId, version)
     const updated = {
       ...document,
       content: parseGeneratedBrainstormContent(content),
@@ -308,7 +320,7 @@ export class BrainstormEngine {
   }
 
   async createVersion(input: CreateBrainstormVersionInput): Promise<BrainstormDocument> {
-    const workflow = this.getWorkflowState(input.projectId, input.threadId)
+    const workflow = await this.getWorkflowState(input.projectId, input.threadId)
     if (
       workflow?.stage !== 'drafting' ||
       workflow.activeBrainstormId !== input.brainstormId ||
@@ -322,7 +334,7 @@ export class BrainstormEngine {
         `Brainstorm v${input.baseVersion} is no longer active`
       )
     }
-    const previous = this.requireDocument(
+    const previous = await this.requireDocument(
       input.projectId,
       input.threadId,
       input.brainstormId,
@@ -365,7 +377,7 @@ export class BrainstormEngine {
     version: number,
     input: AddBrainstormAnnotationInput
   ): Promise<BrainstormDocument> {
-    const document = this.requireMutableActive(projectId, threadId, brainstormId, version)
+    const document = await this.requireMutableActive(projectId, threadId, brainstormId, version)
     if (!document.content.sections.some((section) => section.id === input.section)) {
       throw new BrainstormEngineError('invalid_transition', `Section ${input.section} is absent`)
     }
@@ -395,7 +407,7 @@ export class BrainstormEngine {
     body: string
   ): Promise<BrainstormDocument> {
     this.assertId('annotation', annotationId)
-    const document = this.requireMutableActive(projectId, threadId, brainstormId, version)
+    const document = await this.requireMutableActive(projectId, threadId, brainstormId, version)
     if (!document.annotations.some((annotation) => annotation.id === annotationId)) {
       throw new BrainstormEngineError('not_found', `Annotation not found: ${annotationId}`)
     }
@@ -421,7 +433,7 @@ export class BrainstormEngine {
     annotationId: string
   ): Promise<BrainstormDocument> {
     this.assertId('annotation', annotationId)
-    const document = this.requireMutableActive(projectId, threadId, brainstormId, version)
+    const document = await this.requireMutableActive(projectId, threadId, brainstormId, version)
     const existing = document.annotations.find((annotation) => annotation.id === annotationId)
     if (!existing)
       throw new BrainstormEngineError('not_found', `Annotation not found: ${annotationId}`)
@@ -448,7 +460,7 @@ export class BrainstormEngine {
     action: BrainstormDecisionAction,
     body: string
   ): Promise<BrainstormDocument> {
-    const document = this.requireMutableActive(projectId, threadId, brainstormId, version)
+    const document = await this.requireMutableActive(projectId, threadId, brainstormId, version)
     const trimmedBody = body.trim()
     if (!trimmedBody) return document
     const now = this.now()
@@ -472,7 +484,7 @@ export class BrainstormEngine {
     version: number,
     note = ''
   ): Promise<BrainstormDocument> {
-    const existing = this.requireDocument(projectId, threadId, brainstormId, version)
+    const existing = await this.requireDocument(projectId, threadId, brainstormId, version)
     if (existing.status === 'finalized') {
       await this.writeVersion(existing)
       this.db.run(
@@ -488,7 +500,7 @@ export class BrainstormEngine {
       )
       return existing
     }
-    let document = this.requireMutableActive(projectId, threadId, brainstormId, version)
+    let document = await this.requireMutableActive(projectId, threadId, brainstormId, version)
     const trimmedNote = note.trim()
     if (trimmedNote) {
       document = await this.addDecisionComment(
@@ -546,17 +558,17 @@ export class BrainstormEngine {
       projectId,
       featureSlug,
       join('versions', `${brainstormId}-v${version}-brainstorm.md`),
-      requireLocalProject(this.db, projectId)
+      await requireLocalProject(this.db, projectId)
     )
   }
 
-  private requireMutableActive(
+  private async requireMutableActive(
     projectId: string,
     threadId: string,
     brainstormId: string,
     version: number
-  ): BrainstormDocument {
-    const workflow = this.getWorkflowState(projectId, threadId)
+  ): Promise<BrainstormDocument> {
+    const workflow = await this.getWorkflowState(projectId, threadId)
     if (
       workflow?.stage !== 'drafting' ||
       workflow.activeBrainstormId !== brainstormId ||
@@ -564,20 +576,20 @@ export class BrainstormEngine {
     ) {
       throw new BrainstormEngineError('immutable', 'Only the active brainstorm draft is mutable')
     }
-    const document = this.requireDocument(projectId, threadId, brainstormId, version)
+    const document = await this.requireDocument(projectId, threadId, brainstormId, version)
     if (document.status !== 'draft') {
       throw new BrainstormEngineError('immutable', 'Finalized brainstorm documents are immutable')
     }
     return document
   }
 
-  private requireDocument(
+  private async requireDocument(
     projectId: string,
     threadId: string,
     brainstormId: string,
     version: number
-  ): BrainstormDocument {
-    const document = this.getVersion(projectId, threadId, brainstormId, version)
+  ): Promise<BrainstormDocument> {
+    const document = await this.getVersion(projectId, threadId, brainstormId, version)
     if (!document) {
       throw new BrainstormEngineError(
         'not_found',
@@ -617,7 +629,7 @@ export class BrainstormEngine {
     // for a Brainstorm an agent created on a plain conversation.
     markThreadEngineeringEngaged(this.db, document.projectId, document.threadId)
     const featureSlug = await ensureFeatureSlug(this.db, document.projectId, document.threadId)
-    const project = requireLocalProject(this.db, document.projectId)
+    const project = await requireLocalProject(this.db, document.projectId)
     const markdown = exportBrainstormMarkdown(document)
     const writes = [
       this.storage.writeProjectSpecRaw(

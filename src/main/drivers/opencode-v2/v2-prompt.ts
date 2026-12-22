@@ -101,31 +101,51 @@ export interface OpenCodeV2PermissionRule {
  * credential state through that permission. So `read` is deliberately absent:
  * a v2 turn can restrict everything that mutates, and cannot restrict reading,
  * without breaking the turn entirely.
+ *
+ * Each group carries the current V2 action and its legacy alias: V2 renamed
+ * the shell tool's permission action from `bash` to `shell` and the task
+ * action to `subagent`, and config keys are normalized while a session ruleset
+ * is compared verbatim. Emitting both keeps the deny effective on either
+ * spelling.
  */
-const RESTRICTABLE_TOOL_ACTIONS = [
-  'edit',
-  'glob',
-  'grep',
-  'bash',
-  'task',
-  'skill',
-  'lsp',
-  'question',
-  'webfetch',
-  'websearch',
-  'doom_loop'
+const RESTRICTABLE_ACTION_GROUPS = [
+  { action: 'edit', legacy: [] },
+  { action: 'glob', legacy: [] },
+  { action: 'grep', legacy: [] },
+  { action: 'shell', legacy: ['bash'] },
+  { action: 'subagent', legacy: ['task'] },
+  { action: 'skill', legacy: [] },
+  { action: 'lsp', legacy: [] },
+  { action: 'question', legacy: [] },
+  { action: 'webfetch', legacy: [] },
+  { action: 'websearch', legacy: [] },
+  { action: 'doom_loop', legacy: [] }
 ] as const
 
+const RESTRICTABLE_TOOL_ACTIONS = RESTRICTABLE_ACTION_GROUPS.flatMap((group) => [
+  group.action,
+  ...group.legacy
+])
+
 /** The same set, exported for the lean-agent config converter. */
-export const OPENCODE_V2_RESTRICTABLE_TOOL_ACTIONS = RESTRICTABLE_TOOL_ACTIONS
+export const OPENCODE_V2_RESTRICTABLE_TOOL_ACTIONS: readonly string[] = RESTRICTABLE_TOOL_ACTIONS
 
 /** App tool ids that are not V2 permission actions, mapped to the action they use. */
 const TOOL_ACTION_ALIASES: Record<string, string> = {
   write: 'edit',
   patch: 'edit',
+  apply_patch: 'edit',
+  bash: 'shell',
+  task: 'subagent',
   // `list` is a read-only v1 tool name; V2 has no action for it and directory
   // listing is covered by `read`, which is never restricted.
   list: 'read'
+}
+
+/** Every V2 permission action a config/agent key names, canonical first. */
+export function openCodeV2ActionAliases(action: string): string[] {
+  const canonical = TOOL_ACTION_ALIASES[action] ?? action
+  return canonical === action ? [action] : [canonical, action]
 }
 
 /**
@@ -139,12 +159,14 @@ const TOOL_ACTION_ALIASES: Record<string, string> = {
  *    project.
  *  - no allow-list → only `external_directory` is allowed outright (v1's
  *    behavior), so the harness's own defaults apply to every tool.
- *  - an allow-list → every restrictable tool action is denied, then the listed
- *    tools are granted back, then `external_directory` is allowed so an external
- *    read is auto-approved on unrestricted turns; read-only turns deny external
- *    directories. Explicit allowlists also apply in Full Access.
- *    `read` can never be part of the
- *    restriction (see {@link RESTRICTABLE_TOOL_ACTIONS}).
+ *  - an allow-list → every restrictable tool action outside the list is denied,
+ *    and the listed tools keep the agent's own permission rules (so an `ask`
+ *    from a lean chat agent still reaches the app policy and a brainstorm
+ *    agent keeps its scoped edit rules). Then `external_directory` is allowed
+ *    so an external read is auto-approved on unrestricted turns; read-only
+ *    turns deny external directories. Explicit allowlists also apply in Full
+ *    Access. `read` can never be part of the restriction (see
+ *    {@link RESTRICTABLE_ACTION_GROUPS}).
  */
 export function buildOpenCodeV2PermissionRuleset(
   opts: Pick<SendPromptOptions, 'settings' | 'allowedTools' | 'readOnly'>
@@ -165,14 +187,19 @@ export function buildOpenCodeV2PermissionRuleset(
     })
     return rules
   }
-  for (const action of RESTRICTABLE_TOOL_ACTIONS) {
-    rules.push({ action, resource: '*', effect: 'deny' })
-  }
-  for (const tool of opts.allowedTools) {
-    const action = TOOL_ACTION_ALIASES[tool.toLowerCase()] ?? tool
+  const allowedActions = new Set(
+    opts.allowedTools.map((tool) => TOOL_ACTION_ALIASES[tool.toLowerCase()] ?? tool.toLowerCase())
+  )
+  for (const group of RESTRICTABLE_ACTION_GROUPS) {
     // `read` and its alias are already permitted by omission from the deny set.
-    if (action === 'read') continue
-    rules.push({ action, resource: '*', effect: 'allow' })
+    // An allowed tool is left to the agent's own permissions instead of being
+    // granted wildcard `allow`: a lean chat agent marks writes and shell `ask`
+    // so this app's permission policy can prove them in the workspace, while
+    // the brainstorm agent keeps its scoped edit rules intact.
+    if (allowedActions.has(group.action)) continue
+    for (const action of [group.action, ...group.legacy]) {
+      rules.push({ action, resource: '*', effect: 'deny' })
+    }
   }
   rules.push({
     action: 'external_directory',

@@ -81,8 +81,8 @@ function makePages(input: { tabs: Record<string, BrowserTab>; activeTabId?: stri
   return { pages: new BrowserServiceConversationPages(host), host, loads, parked, mounted }
 }
 
-describe('the tabs an agent is told about', () => {
-  it('lists every tab with its owner, its id, and which one is on screen', () => {
+describe('the tabs an agent is told about', async () => {
+  it('lists every tab with its owner, its id, and which one is on screen', async () => {
     const { pages, host } = makePages({
       activeTabId: 'tab-user',
       tabs: {
@@ -96,7 +96,7 @@ describe('the tabs an agent is told about', () => {
     host.agentTabIds.set(CONTEXT_KEY, 'tab-agent')
     host.assistantPageTabIds.set('browser-conversation-one', 'tab-assistant')
 
-    const rows = pages.agentTabList({
+    const rows = await pages.agentTabList({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY
@@ -123,7 +123,7 @@ describe('the tabs an agent is told about', () => {
     expect(rows.some((row) => row.tabId === 'tab-elsewhere')).toBe(false)
   })
 
-  it('names the page this conversation was given before it is mounted', () => {
+  it('names the page this conversation was given before it is mounted', async () => {
     const { pages, host } = makePages({ tabs: {} })
     host.threadBrowserPages.set(CONTEXT_KEY, {
       tabId: 'tab-assigned',
@@ -133,7 +133,7 @@ describe('the tabs an agent is told about', () => {
       boxId: null
     })
 
-    const rows = pages.agentTabList({
+    const rows = await pages.agentTabList({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY
@@ -150,12 +150,12 @@ describe('the tabs an agent is told about', () => {
     ])
   })
 
-  it('reads the user tab a call names, and treats it as attached', () => {
+  it('reads the user tab a call names, and treats it as attached', async () => {
     const { pages } = makePages({
       tabs: { 'tab-user': fakeTab({ url: 'https://example.com/docs' }) }
     })
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY,
@@ -167,12 +167,12 @@ describe('the tabs an agent is told about', () => {
     expect(target?.attached).toBe(true)
   })
 
-  it('refuses a tab id that is not this conversation\u2019s browser', () => {
+  it('refuses a tab id that is not this conversation\u2019s browser', async () => {
     const { pages } = makePages({
       tabs: { 'tab-elsewhere': fakeTab({ projectId: OTHER_PROJECT_ID, url: 'https://x.test' }) }
     })
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY,
@@ -184,8 +184,8 @@ describe('the tabs an agent is told about', () => {
   })
 })
 
-describe('the tabs whose downloads belong to one conversation', () => {
-  it('covers the page it owns, the one it was given and the ones it is reading', () => {
+describe('the tabs whose downloads belong to one conversation', async () => {
+  it('covers the page it owns, the one it was given and the ones it is reading', async () => {
     const { pages, host } = makePages({
       tabs: { 'tab-agent': fakeTab({ url: 'https://example.com/a' }) }
     })
@@ -194,7 +194,7 @@ describe('the tabs whose downloads belong to one conversation', () => {
     host.agentTabClaimOwners.set('tab-read', { projectId: PROJECT_ID, threadId: THREAD_ID })
     host.agentTabClaimOwners.set('tab-sibling', { projectId: PROJECT_ID, threadId: 'thread-two' })
 
-    const ids = pages.conversationTabIds({
+    const ids = await pages.conversationTabIds({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY
@@ -208,14 +208,14 @@ describe('the tabs whose downloads belong to one conversation', () => {
 })
 
 /** A "browser tab" project thread keeps its downloads to itself. */
-describe('the page an agent owns after it was put to sleep', () => {
-  it('is mounted again on the address the conversation last used', () => {
+describe('the page an agent owns after it was put to sleep', async () => {
+  it('is mounted again on the address the conversation last used', async () => {
     const { pages, host, loads, mounted } = makePages({ tabs: {} })
     host.agentTabIds.set(CONTEXT_KEY, 'tab-agent')
     // Last call this conversation made on the page, recorded by `utilityTarget`.
     host.agentPageTargets.set(CONTEXT_KEY, { tabId: 'tab-agent', url: 'https://example.com/a' })
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY,
@@ -228,12 +228,12 @@ describe('the page an agent owns after it was put to sleep', () => {
     expect(loads).toEqual([{ tabId: 'tab-agent', url: 'https://example.com/a' }])
   })
 
-  it('restores the page a call with no page asks for, instead of reporting none', () => {
+  it('restores the page a call with no page asks for, instead of reporting none', async () => {
     const { pages, host, loads } = makePages({ tabs: {} })
     host.agentTabIds.set(CONTEXT_KEY, 'tab-agent')
     host.agentPageTargets.set(CONTEXT_KEY, { tabId: 'tab-agent', url: 'https://example.com/b' })
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY,
@@ -244,11 +244,11 @@ describe('the page an agent owns after it was put to sleep', () => {
     expect(loads).toEqual([{ tabId: 'tab-agent', url: 'https://example.com/b' }])
   })
 
-  it('reports nothing to restore when the page has no address', () => {
+  it('reports nothing to restore when the page has no address', async () => {
     const { pages, host, mounted } = makePages({ tabs: {} })
     host.agentTabIds.set(CONTEXT_KEY, 'tab-agent')
 
-    const target = pages.utilityTarget({
+    const target = await pages.utilityTarget({
       projectId: PROJECT_ID,
       threadId: THREAD_ID,
       contextKey: CONTEXT_KEY,
@@ -260,7 +260,7 @@ describe('the page an agent owns after it was put to sleep', () => {
   })
 })
 
-describe('a hibernation keeps the page a conversation owns', () => {
+describe('a hibernation keeps the page a conversation owns', async () => {
   /**
    * Just enough of the browser service for one destroy.
    *

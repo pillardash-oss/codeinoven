@@ -236,11 +236,6 @@ export class AssistantRepo {
     )
   }
 
-  get(id: string): Assistant | null {
-    const row = this.db.get<AssistantRow>('SELECT * FROM assistants WHERE id = ?', id)
-    return row ? rowToAssistant(row) : null
-  }
-
   /** Patch the clock choice without overwriting concurrent icon or identity edits. */
   updateScheduled(id: string, scheduled: boolean, updatedAt: number): void {
     this.db.run(
@@ -284,8 +279,12 @@ export class AssistantRepo {
    * knowledge that the panel is editing in the same window. Only the field the
    * caller passes is touched.
    */
-  updateIdentity(id: string, identity: { name?: string }, updatedAt: number): Assistant | null {
-    const existing = this.get(id)
+  async updateIdentity(
+    id: string,
+    identity: { name?: string },
+    updatedAt: number
+  ): Promise<Assistant | null> {
+    const existing = await this.getViaWorker(id)
     if (!existing) return null
     const next: Assistant = {
       ...existing,
@@ -298,8 +297,8 @@ export class AssistantRepo {
 
   /**
    * One assistant, read on the worker's connection. Interaction paths (a settled
-   * run's notification naming its assistant, say) use this instead of `get`, so a
-   * synchronous read never holds the Electron main thread.
+   * run's notification naming its assistant, say) use this, so a synchronous
+   * read never holds the Electron main thread.
    */
   async getViaWorker(id: string): Promise<Assistant | null> {
     const result = await this.db.queryViaWorker('SELECT * FROM assistants WHERE id = ?', [id], 1)
@@ -309,25 +308,10 @@ export class AssistantRepo {
   }
 
   /**
-   * Every assistant, in a stable storage order. Sidebar order is applied on top
-   * of this by `AssistantManager.listAssistants` through the shared comparator, so
-   * this one never has to agree with the sidebar about anything but being
-   * deterministic.
-   */
-  list(): Assistant[] {
-    return this.db
-      .all<AssistantRow>(
-        `SELECT * FROM assistants WHERE ${unarchivedEntitySql('assistant', 'assistants')} ORDER BY created_at DESC, id ASC`
-      )
-      .map(rowToAssistant)
-  }
-
-  /**
-   * Every assistant, read on the database worker.
-   *
-   * For a background service that must not touch SQLite on the main thread
-   * (see `docs/APP-BIBLE.md`): the same rows as `list()`, read where a page
-   * fault or a WAL wait cannot stall a frame.
+   * Every assistant, in a stable storage order, read on the database worker.
+   * Sidebar order is applied on top of this by `AssistantManager.listAssistants`
+   * through the shared comparator, so this one never has to agree with the
+   * sidebar about anything but being deterministic.
    */
   async listViaWorker(): Promise<Assistant[]> {
     const result = await this.db.queryViaWorker(

@@ -215,6 +215,35 @@ describe('design pins', () => {
     ])
   })
 
+  it('stops republishing pins to a tab main says does not exist until the page reports', async () => {
+    const { browserInspector, responseReferencesState } = await freshSession()
+    invoke.mockImplementation((channel: string) =>
+      channel === 'browser:inspectMarkers'
+        ? Promise.reject(new Error('Browser tab does not exist'))
+        : Promise.resolve(undefined)
+    )
+    browserInspector.start()
+    responseReferencesState.setForThread(PROJECT, THREAD, [designReference('marker-one')])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    invoke.mockClear()
+
+    // The reference store notifies on every draft and pin change. A stale tab
+    // must not turn each notification into another failed markers call.
+    responseReferencesState.updateCommentDraft(PROJECT, THREAD, 'marker-one', 'A')
+    responseReferencesState.setForThread(PROJECT, THREAD, [
+      designReference('marker-one'),
+      designReference('marker-two')
+    ])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(invoke).not.toHaveBeenCalledWith('browser:inspectMarkers', TAB, expect.anything())
+
+    // A page report proves main has the tab again, so the pins are published.
+    invoke.mockResolvedValue(undefined)
+    reportDesign(TAB)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(invoke).toHaveBeenCalledWith('browser:inspectMarkers', TAB, expect.anything())
+  })
+
   it('draws a comment written in another tab on the same design page', async () => {
     const session = await freshSession()
     const { browserInspector, responseReferencesState, sidebar } = session

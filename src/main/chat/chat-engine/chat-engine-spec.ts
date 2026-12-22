@@ -52,25 +52,28 @@ export class ChatEngineSpec {
       return
     try {
       const threads = await this.host.threadManager.listAllThreads()
+      const recoverable: typeof threads = []
+      for (const thread of threads) {
+        if (thread.status !== 'planning' && thread.status !== 'failed') continue
+        if (
+          await this.host.units['turns'].engineeringLifecycleActive(thread.projectId, thread.id)
+        ) {
+          recoverable.push(thread)
+        }
+      }
       await Promise.all(
-        threads
-          .filter(
-            (thread) =>
-              this.host.units['turns'].engineeringLifecycleActive(thread.projectId, thread.id) &&
-              (thread.status === 'planning' || thread.status === 'failed')
-          )
-          .map((thread) =>
-            this.host.units['spec-lifecycle']
-              .runPendingInitialSpec(thread.projectId, thread.id)
-              .catch((error) => {
-                Logger.error('Ready specification thread recovery failed', {
-                  projectId: thread.projectId,
-                  threadId: thread.id,
-                  error: rawErrorMessage(error)
-                })
-                return null
+        recoverable.map((thread) =>
+          this.host.units['spec-lifecycle']
+            .runPendingInitialSpec(thread.projectId, thread.id)
+            .catch((error) => {
+              Logger.error('Ready specification thread recovery failed', {
+                projectId: thread.projectId,
+                threadId: thread.id,
+                error: rawErrorMessage(error)
               })
-          )
+              return null
+            })
+        )
       )
     } catch (error) {
       Logger.error('Ready specification recovery failed', {
@@ -86,7 +89,7 @@ export class ChatEngineSpec {
     const engineeringThread = await this.host.threadManager.getThread(projectId, threadId)
     if (
       !engineeringThread ||
-      !this.host.units['turns'].engineeringLifecycleActive(projectId, threadId)
+      !(await this.host.units['turns'].engineeringLifecycleActive(projectId, threadId))
     ) {
       throw new Error('Specifications are available only in Engineering')
     }
@@ -121,7 +124,7 @@ export class ChatEngineSpec {
           permissionLevel: 'auto_review'
         }
       )
-      const activePrd = this.host.state.prdEngine.getActive(projectId, threadId)
+      const activePrd = await this.host.state.prdEngine.getActive(projectId, threadId)
       const finalizedPrd = activePrd?.status === 'finalized' ? activePrd : undefined
       const activeBrainstorm = await this.host.state.brainstormEngine.getActive(projectId, threadId)
       const finalizedBrainstorm =
@@ -265,7 +268,7 @@ export class ChatEngineSpec {
       featureSlug,
       relativePath,
       `${JSON.stringify(artifact, null, 2)}\n`,
-      requireLocalProject(this.host.database, input.projectId)
+      await requireLocalProject(this.host.database, input.projectId)
     )
     return artifactPath
   }
@@ -384,7 +387,7 @@ export class ChatEngineSpec {
           specVersion: spec.version
         })
       }
-      const existingAssignment = this.host.state.assignmentEngine.getActive(
+      const existingAssignment = await this.host.state.assignmentEngine.getActive(
         pending.projectId,
         pending.threadId
       )
@@ -434,9 +437,12 @@ export class ChatEngineSpec {
   }
 
   async publishInitialSpecReady(spec: EngineeringSpec, fallbackSessionId?: string): Promise<void> {
-    const lifecycle = this.host.state.engineeringLifecycleEngine.get(spec.projectId, spec.threadId)
+    const lifecycle = await this.host.state.engineeringLifecycleEngine.get(
+      spec.projectId,
+      spec.threadId
+    )
     if (lifecycle?.activeStage === 'spec') {
-      this.host.state.engineeringLifecycleEngine.advance(spec.projectId, spec.threadId, {
+      await this.host.state.engineeringLifecycleEngine.advance(spec.projectId, spec.threadId, {
         gate: 'spec_approval'
       })
     }

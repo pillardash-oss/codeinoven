@@ -598,7 +598,11 @@ export class ChatEngineSpecAuthoring {
       threadId,
       update: { type: 'completed' }
     })
-    this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, pending.error)
+    await this.host.units['turns'].markEngineeringLifecycleFailure(
+      projectId,
+      threadId,
+      pending.error
+    )
     Logger.error('Specification generation failed', {
       projectId,
       threadId,

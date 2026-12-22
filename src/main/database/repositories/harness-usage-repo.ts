@@ -386,32 +386,6 @@ export class HarnessUsageRepo {
       .catch((error: unknown) => Logger.error('Thread usage reconciliation failed:', error))
   }
 
-  /** Cost totals with explicit coverage; unavailable events never enter USD sums. */
-  costCoverage(threadId?: string): UsageCostCoverage {
-    const row = this.db.get<{
-      known_usd: number
-      estimated_usd: number
-      unavailable_events: number
-      total_events: number
-    }>(
-      `SELECT
-         COALESCE(SUM(CASE WHEN cost_status = 'known' THEN cost_usd ELSE 0 END), 0) AS known_usd,
-         COALESCE(SUM(CASE WHEN cost_status = 'estimated' THEN cost_usd ELSE 0 END), 0) AS estimated_usd,
-         SUM(CASE WHEN cost_status = 'unavailable' THEN 1 ELSE 0 END) AS unavailable_events,
-         COUNT(*) AS total_events
-       FROM usage_events
-       WHERE (? IS NULL OR thread_id = ?)`,
-      threadId ?? null,
-      threadId ?? null
-    )
-    return {
-      knownUsd: row?.known_usd ?? 0,
-      estimatedUsd: row?.estimated_usd ?? 0,
-      unavailableEvents: row?.unavailable_events ?? 0,
-      totalEvents: row?.total_events ?? 0
-    }
-  }
-
   /** Economically comparable metrics for completed successful user turns. */
   efficiencyKpis(range?: LocalProfileAnalyticsRange): Promise<UsageEfficiencyKpis> {
     return this.computeEfficiencyKpis(range)
@@ -630,15 +604,17 @@ export class HarnessUsageRepo {
   }
 
   /** Distinct harness ids used across a thread's session, newest activity first. */
-  harnessIdsFor(threadId: string): string[] {
-    const rows = this.db.all<{ harness_id: string }>(
+  async harnessIdsFor(threadId: string): Promise<string[]> {
+    const result = await this.db.queryViaWorker(
       `SELECT harness_id FROM harness_usage
        WHERE thread_id = ?
        GROUP BY harness_id
        ORDER BY MAX(last_used_at) DESC`,
-      threadId
+      [threadId],
+      0
     )
-    return rows.map((row) => row.harness_id)
+    if (!result.ok) throw new Error(result.error ?? 'Harness ids read failed')
+    return (result.rows as Array<{ harness_id: string }>).map((row) => row.harness_id)
   }
 
   /**
@@ -650,8 +626,8 @@ export class HarnessUsageRepo {
    * subquery groups by provider as well as harness so each row's share is
    * exact and the renderer's per-harness sum over provider rows stays correct.
    */
-  listByThread(projectId: string, threadId: string): HarnessUsage[] {
-    const rows = this.db.all<HarnessUsageWithCostStatusRow>(
+  async listByThread(projectId: string, threadId: string): Promise<HarnessUsage[]> {
+    const result = await this.db.queryViaWorker(
       `SELECT hu.*,
               COALESCE(status.priced_cost_events, 0) AS priced_cost_events,
               COALESCE(status.unavailable_cost_events, 0) AS unavailable_cost_events
@@ -668,17 +644,18 @@ export class HarnessUsageRepo {
          ON status.harness_id = hu.harness_id AND status.provider_id = hu.provider_id
        WHERE hu.project_id = ? AND hu.thread_id = ?
        ORDER BY hu.last_used_at DESC`,
-      threadId,
-      projectId,
-      threadId
+      [threadId, projectId, threadId],
+      0
     )
+    if (!result.ok) throw new Error(result.error ?? 'Harness usage read failed')
+    const rows = result.rows as unknown as HarnessUsageWithCostStatusRow[]
     const usages = rows.map((row) =>
       rowToHarnessUsage(row, {
         pricedCostEvents: row.priced_cost_events,
         unavailableCostEvents: row.unavailable_cost_events
       })
     )
-    const models = this.modelsFor(threadId)
+    const models = await this.modelsFor(threadId)
     if (models.length > 0) {
       const byKey = new Map<string, HarnessModelUsage[]>()
       for (const model of models) {
@@ -697,22 +674,16 @@ export class HarnessUsageRepo {
   }
 
   /** Per-model cumulative usage rows for one thread, cost descending. */
-  modelsFor(threadId: string): HarnessModelUsage[] {
-    const rows = this.db.all<HarnessModelUsageRow>(
+  async modelsFor(threadId: string): Promise<HarnessModelUsage[]> {
+    const result = await this.db.queryViaWorker(
       `SELECT * FROM harness_usage_models
        WHERE thread_id = ?
        ORDER BY cost_usd DESC, last_used_at DESC`,
-      threadId
+      [threadId],
+      0
     )
-    return rows.map(rowToHarnessModelUsage)
-  }
-
-  /** Every cumulative usage row across all threads (for analytics/aggregation). */
-  listAll(): HarnessUsage[] {
-    const rows = this.db.all<HarnessUsageRow>(
-      'SELECT * FROM harness_usage ORDER BY last_used_at DESC'
-    )
-    return rows.map((row) => rowToHarnessUsage(row))
+    if (!result.ok) throw new Error(result.error ?? 'Harness model usage read failed')
+    return (result.rows as unknown as HarnessModelUsageRow[]).map(rowToHarnessModelUsage)
   }
 
   /** Range-aware local Profile analytics derived only from usage snapshots. */

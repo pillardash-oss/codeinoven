@@ -1124,7 +1124,7 @@ export class ChatEngineThreadLifecycle {
       this.host.units['turns-sessions'].clearSessionWatchdog(sessionId)
     }
     if (thread.assignmentRole === 'coordinator' && thread.assignmentId) {
-      const assignment = this.host.state.assignmentEngine.getActive(projectId, threadId)
+      const assignment = await this.host.state.assignmentEngine.getActive(projectId, threadId)
       const hasFailedWorker = assignment?.content.tasks.some(
         (task) =>
           task.owner === 'worker' &&

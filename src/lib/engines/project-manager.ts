@@ -391,7 +391,7 @@ export class ProjectManager {
     return updated
   }
 
-  search(query: string, limit = 20): Project[] {
+  async search(query: string, limit = 20): Promise<Project[]> {
     return this.projectRepo.search(query, limit)
   }
 

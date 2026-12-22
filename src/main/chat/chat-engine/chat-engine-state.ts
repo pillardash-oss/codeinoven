@@ -652,7 +652,7 @@ export class ChatEngineState {
    * bootstrap, which owns the assistant manager; absent means assistant tasks get
    * no model fallback.
    */
-  assistantAgentsResolver: ((task: Thread) => AssistantAgents | undefined) | null = null
+  assistantAgentsResolver: ((task: Thread) => Promise<AssistantAgents | undefined>) | null = null
 
   /**
    * Records that an assistant task's turn settled with a final status, so the
@@ -660,7 +660,8 @@ export class ChatEngineState {
    * Attached by the bootstrap, which owns the assistant manager; absent means run
    * outcomes are not tracked.
    */
-  assistantRunSettled: ((threadId: string, status: ThreadStatus) => void) | null = null
+  assistantRunSettled: ((threadId: string, status: ThreadStatus) => void | Promise<void>) | null =
+    null
 
   /**
    * Receives one report per gate the engine resolves without the user: a

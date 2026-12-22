@@ -23,28 +23,28 @@ import { ThreadRepo } from './repositories/thread-repo'
 export type BackgroundWorkThreads = () => Array<{ projectId: string; threadId: string }>
 
 /** Projects that still have threads being worked on, most active first. */
-export function getActiveThreadProjects(
+export async function getActiveThreadProjects(
   database: Database,
   backgroundWorkThreads: BackgroundWorkThreads = () => []
-): CloseConfirmationProject[] {
+): Promise<CloseConfirmationProject[]> {
   try {
     const threadRepo = new ThreadRepo(database)
     const projectRepo = new ProjectRepo(database)
     // A remote Oven turn keeps running on that Oven while this app closes, so
     // it is not work a close or an install would interrupt: only work that dies
     // with this process belongs in the report.
-    const active = threadRepo
-      .listActive()
-      .filter((thread) => !isRemoteOvenId(thread.settings?.ovenId))
+    const active = (await threadRepo.listActive()).filter(
+      (thread) => !isRemoteOvenId(thread.settings?.ovenId)
+    )
     // A thread waiting on a background command is not running a turn, so it is
     // absent from `listActive`, yet a quit or an install kills that command and
     // the wake it would have produced. It belongs in the report for the same
     // reason a working thread does.
-    const backgroundIds = new Set(
-      backgroundWorkThreads()
-        .filter((entry) => !isRemoteOvenId(threadRepo.get(entry.threadId)?.settings?.ovenId))
-        .map((entry) => entry.threadId)
-    )
+    const backgroundIds = new Set<string>()
+    for (const entry of backgroundWorkThreads()) {
+      const thread = await threadRepo.get(entry.threadId)
+      if (!isRemoteOvenId(thread?.settings?.ovenId)) backgroundIds.add(entry.threadId)
+    }
     for (const threadId of backgroundIds) {
       if (active.some((thread) => thread.id === threadId)) backgroundIds.delete(threadId)
     }
@@ -53,7 +53,7 @@ export function getActiveThreadProjects(
     for (const thread of active) {
       let entry = byProject.get(thread.projectId)
       if (!entry) {
-        const project = projectRepo.get(thread.projectId)
+        const project = await projectRepo.get(thread.projectId)
         entry = {
           projectId: thread.projectId,
           projectName: project?.name ?? thread.projectId,
@@ -72,11 +72,11 @@ export function getActiveThreadProjects(
     // Threads held open by a background command, listed with the working ones
     // and marked, so the same prompt names every run an install would kill.
     for (const threadId of backgroundIds) {
-      const thread = threadRepo.get(threadId)
+      const thread = await threadRepo.get(threadId)
       if (!thread || thread.status !== 'completed') continue
       let entry = byProject.get(thread.projectId)
       if (!entry) {
-        const project = projectRepo.get(thread.projectId)
+        const project = await projectRepo.get(thread.projectId)
         entry = {
           projectId: thread.projectId,
           projectName: project?.name ?? thread.projectId,

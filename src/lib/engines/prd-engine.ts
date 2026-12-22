@@ -61,15 +61,17 @@ export class PrdEngine {
     this.idFactory = options.generateId ?? generateId
   }
 
-  ensureWorkflow(projectId: string, threadId: string): PrdWorkflowState {
-    this.assertScope(projectId, threadId)
-    const existing = this.getWorkflowState(projectId, threadId)
+  async ensureWorkflow(projectId: string, threadId: string): Promise<PrdWorkflowState> {
+    await this.assertScope(projectId, threadId)
+    const existing = await this.getWorkflowState(projectId, threadId)
     if (existing) return existing
-    const brainstorm = this.db.get<{ finalized_brainstorm_version: number | null }>(
+    const result = await this.db.queryViaWorker(
       'SELECT finalized_brainstorm_version FROM brainstorm_workflow WHERE project_id=? AND thread_id=?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the Brainstorm workflow')
+    const brainstorm = result.rows[0] as { finalized_brainstorm_version: number | null } | undefined
     const hasBrainstorm = Boolean(brainstorm?.finalized_brainstorm_version)
     const now = this.now()
     const stage = hasBrainstorm ? 'drafting' : 'choice_pending'
@@ -90,8 +92,12 @@ export class PrdEngine {
     }
   }
 
-  chooseEntry(projectId: string, threadId: string, choice: PrdEntryChoice): PrdWorkflowState {
-    const workflow = this.ensureWorkflow(projectId, threadId)
+  async chooseEntry(
+    projectId: string,
+    threadId: string,
+    choice: PrdEntryChoice
+  ): Promise<PrdWorkflowState> {
+    const workflow = await this.ensureWorkflow(projectId, threadId)
     if (workflow.stage !== 'choice_pending') {
       if (workflow.entryChoice === choice) return workflow
       throw new PrdEngineError('invalid_transition', 'PRD entry choice is already resolved')
@@ -109,17 +115,19 @@ export class PrdEngine {
     return { ...workflow, entryChoice: choice, stage, updatedAt: now }
   }
 
-  beginDrafting(projectId: string, threadId: string): PrdWorkflowState {
-    const workflow = this.ensureWorkflow(projectId, threadId)
+  async beginDrafting(projectId: string, threadId: string): Promise<PrdWorkflowState> {
+    const workflow = await this.ensureWorkflow(projectId, threadId)
     if (workflow.stage === 'drafting') return workflow
     if (workflow.stage !== 'brainstorming') {
       throw new PrdEngineError('invalid_transition', 'PRD workflow is not awaiting Brainstorm')
     }
-    const brainstorm = this.db.get<{ finalized_brainstorm_version: number | null }>(
+    const result = await this.db.queryViaWorker(
       'SELECT finalized_brainstorm_version FROM brainstorm_workflow WHERE project_id=? AND thread_id=?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the Brainstorm workflow')
+    const brainstorm = result.rows[0] as { finalized_brainstorm_version: number | null } | undefined
     if (!brainstorm?.finalized_brainstorm_version) {
       throw new PrdEngineError('invalid_transition', 'Finalize Brainstorm before starting the PRD')
     }
@@ -133,13 +141,21 @@ export class PrdEngine {
     return { ...workflow, stage: 'drafting', updatedAt: now }
   }
 
-  getWorkflowState(projectId: string, threadId: string): PrdWorkflowState | null {
+  async getWorkflowState(projectId: string, threadId: string): Promise<PrdWorkflowState | null> {
     // A thread that is gone has no PRD workflow, and a view that is still
     // hydrating it can only render a rejection as a broken thread. Reads answer
     // empty here; the mutations below keep `assertScope`, because writing PRD
     // state for a thread that is not there is a real error.
-    if (!this.threadScopeExists(projectId, threadId)) return null
-    const row = this.db.get<{
+    if (!(await this.threadScopeExists(projectId, threadId))) return null
+    const result = await this.db.queryViaWorker(
+      'SELECT entry_choice, stage, active_prd_id, active_prd_version, finalized_prd_version, finalized_input_hash, updated_at FROM prd_workflow WHERE project_id=? AND thread_id=?',
+      [projectId, threadId],
+      1
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the PRD workflow')
+    const raw = result.rows[0]
+    if (!raw) return null
+    const row = raw as unknown as {
       entry_choice: PrdEntryChoice | null
       stage: PrdWorkflowState['stage']
       active_prd_id: string | null
@@ -147,12 +163,7 @@ export class PrdEngine {
       finalized_prd_version: number | null
       finalized_input_hash: string | null
       updated_at: number
-    }>(
-      'SELECT entry_choice, stage, active_prd_id, active_prd_version, finalized_prd_version, finalized_input_hash, updated_at FROM prd_workflow WHERE project_id=? AND thread_id=?',
-      projectId,
-      threadId
-    )
-    if (!row) return null
+    }
     return {
       projectId,
       threadId,
@@ -166,42 +177,44 @@ export class PrdEngine {
     }
   }
 
-  getActive(projectId: string, threadId: string): PrdDocument | null {
-    const workflow = this.getWorkflowState(projectId, threadId)
+  async getActive(projectId: string, threadId: string): Promise<PrdDocument | null> {
+    const workflow = await this.getWorkflowState(projectId, threadId)
     if (!workflow?.activePrdId || !workflow.activePrdVersion) return null
     return this.getVersion(projectId, threadId, workflow.activePrdId, workflow.activePrdVersion)
   }
 
-  getVersion(
+  async getVersion(
     projectId: string,
     threadId: string,
     prdId: string,
     version: number
-  ): PrdDocument | null {
-    if (!this.threadScopeExists(projectId, threadId)) return null
+  ): Promise<PrdDocument | null> {
+    if (!(await this.threadScopeExists(projectId, threadId))) return null
     this.assertId('PRD', prdId)
     this.assertVersion(version)
-    const row = this.db.get<{ data: string }>(
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM prd_versions WHERE prd_id=? AND version=? AND project_id=? AND thread_id=?',
-      prdId,
-      version,
-      projectId,
-      threadId
+      [prdId, version, projectId, threadId],
+      1
     )
-    return row ? (JSON.parse(row.data) as PrdDocument) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the PRD version')
+    const data = result.rows[0]?.['data']
+    return typeof data === 'string' ? (JSON.parse(data) as PrdDocument) : null
   }
 
-  listVersions(projectId: string, threadId: string, prdId: string): PrdDocument[] {
-    if (!this.threadScopeExists(projectId, threadId)) return []
+  async listVersions(projectId: string, threadId: string, prdId: string): Promise<PrdDocument[]> {
+    if (!(await this.threadScopeExists(projectId, threadId))) return []
     this.assertId('PRD', prdId)
-    return this.db
-      .all<{ data: string }>(
-        'SELECT data FROM prd_versions WHERE prd_id=? AND project_id=? AND thread_id=? ORDER BY version',
-        prdId,
-        projectId,
-        threadId
-      )
-      .map((row) => JSON.parse(row.data) as PrdDocument)
+    const result = await this.db.queryViaWorker(
+      'SELECT data FROM prd_versions WHERE prd_id=? AND project_id=? AND thread_id=? ORDER BY version',
+      [prdId, projectId, threadId],
+      0
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Could not list PRD versions')
+    return result.rows.flatMap((row) => {
+      const data = row['data']
+      return typeof data === 'string' ? [JSON.parse(data) as PrdDocument] : []
+    })
   }
 
   async createDraft(
@@ -210,7 +223,7 @@ export class PrdEngine {
     content: PrdContent,
     provenance: NewPrdProvenance
   ): Promise<PrdDocument> {
-    const workflow = this.ensureWorkflow(projectId, threadId)
+    const workflow = await this.ensureWorkflow(projectId, threadId)
     if (workflow.stage !== 'drafting' || workflow.activePrdId) {
       throw new PrdEngineError('invalid_transition', 'PRD workflow is not ready for a new draft')
     }
@@ -242,7 +255,7 @@ export class PrdEngine {
     version: number,
     content: PrdContent
   ): Promise<PrdDocument> {
-    const document = this.requireMutable(projectId, threadId, prdId, version)
+    const document = await this.requireMutable(projectId, threadId, prdId, version)
     const updated = {
       ...document,
       content: parseGeneratedPrdContent(content),
@@ -261,8 +274,8 @@ export class PrdEngine {
   ): Promise<PrdDocument> {
     // A version is a write: a thread that is gone must fail as a missing thread
     // rather than as a workflow that happens to be in the wrong stage.
-    this.assertScope(projectId, threadId)
-    const workflow = this.getWorkflowState(projectId, threadId)
+    await this.assertScope(projectId, threadId)
+    const workflow = await this.getWorkflowState(projectId, threadId)
     if (
       workflow?.stage !== 'drafting' ||
       workflow.activePrdId !== prdId ||
@@ -270,7 +283,12 @@ export class PrdEngine {
     ) {
       throw new PrdEngineError('invalid_transition', 'PRD workflow is not drafting')
     }
-    const previous = this.requireMutable(projectId, threadId, prdId, workflow.activePrdVersion)
+    const previous = await this.requireMutable(
+      projectId,
+      threadId,
+      prdId,
+      workflow.activePrdVersion
+    )
     const now = this.now()
     await this.writeVersion({ ...previous, status: 'superseded', updatedAt: now }, false)
     const generatedContent = parseGeneratedPrdContent(content)
@@ -299,7 +317,7 @@ export class PrdEngine {
     version: number,
     input: AddPrdAnnotationInput
   ): Promise<PrdDocument> {
-    const document = this.requireMutable(projectId, threadId, prdId, version)
+    const document = await this.requireMutable(projectId, threadId, prdId, version)
     if (!document.content.sections.some((section) => section.id === input.section)) {
       throw new PrdEngineError('invalid_transition', `PRD section ${input.section} is absent`)
     }
@@ -329,7 +347,7 @@ export class PrdEngine {
     version: number,
     annotationId: string
   ): Promise<PrdDocument> {
-    const document = this.requireMutable(projectId, threadId, prdId, version)
+    const document = await this.requireMutable(projectId, threadId, prdId, version)
     const existing = document.annotations.find((annotation) => annotation.id === annotationId)
     if (!existing) throw new PrdEngineError('not_found', 'PRD annotation not found')
     if (existing.status === 'resolved') return document
@@ -355,7 +373,7 @@ export class PrdEngine {
     annotationId: string,
     body: string
   ): Promise<PrdDocument> {
-    const document = this.requireMutable(projectId, threadId, prdId, version)
+    const document = await this.requireMutable(projectId, threadId, prdId, version)
     if (!document.annotations.some((annotation) => annotation.id === annotationId)) {
       throw new PrdEngineError('not_found', 'PRD annotation not found')
     }
@@ -378,9 +396,9 @@ export class PrdEngine {
     prdId: string,
     version: number
   ): Promise<PrdDocument> {
-    const existing = this.requireDocument(projectId, threadId, prdId, version)
+    const existing = await this.requireDocument(projectId, threadId, prdId, version)
     if (existing.status === 'finalized') return existing
-    const document = this.requireMutable(projectId, threadId, prdId, version)
+    const document = await this.requireMutable(projectId, threadId, prdId, version)
     const finalizedInputHash = createHash('sha256')
       .update(JSON.stringify({ content: document.content, annotations: document.annotations }))
       .digest('hex')
@@ -410,7 +428,7 @@ export class PrdEngine {
     prdId: string,
     version: number
   ): Promise<string> {
-    this.assertScope(projectId, threadId)
+    await this.assertScope(projectId, threadId)
     this.assertId('PRD', prdId)
     this.assertVersion(version)
     const featureSlug = await ensureFeatureSlug(this.db, projectId, threadId)
@@ -418,18 +436,18 @@ export class PrdEngine {
       projectId,
       featureSlug,
       join('versions', `${prdId}-v${version}-prd.md`),
-      requireLocalProject(this.db, projectId)
+      await requireLocalProject(this.db, projectId)
     )
   }
 
-  private requireMutable(
+  private async requireMutable(
     projectId: string,
     threadId: string,
     prdId: string,
     version: number
-  ): PrdDocument {
-    this.assertScope(projectId, threadId)
-    const workflow = this.getWorkflowState(projectId, threadId)
+  ): Promise<PrdDocument> {
+    await this.assertScope(projectId, threadId)
+    const workflow = await this.getWorkflowState(projectId, threadId)
     if (
       workflow?.stage !== 'drafting' ||
       workflow.activePrdId !== prdId ||
@@ -437,20 +455,20 @@ export class PrdEngine {
     ) {
       throw new PrdEngineError('immutable', 'Only the active PRD draft is mutable')
     }
-    const document = this.requireDocument(projectId, threadId, prdId, version)
+    const document = await this.requireDocument(projectId, threadId, prdId, version)
     if (document.status !== 'draft')
       throw new PrdEngineError('immutable', 'Finalized PRDs are immutable')
     return document
   }
 
-  private requireDocument(
+  private async requireDocument(
     projectId: string,
     threadId: string,
     prdId: string,
     version: number
-  ): PrdDocument {
-    this.assertScope(projectId, threadId)
-    const document = this.getVersion(projectId, threadId, prdId, version)
+  ): Promise<PrdDocument> {
+    await this.assertScope(projectId, threadId)
+    const document = await this.getVersion(projectId, threadId, prdId, version)
     if (!document) throw new PrdEngineError('not_found', `PRD not found: ${prdId} v${version}`)
     return document
   }
@@ -472,7 +490,7 @@ export class PrdEngine {
     // PRD an agent created on a plain conversation.
     markThreadEngineeringEngaged(this.db, document.projectId, document.threadId)
     const featureSlug = await ensureFeatureSlug(this.db, document.projectId, document.threadId)
-    const project = requireLocalProject(this.db, document.projectId)
+    const project = await requireLocalProject(this.db, document.projectId)
     const writes = [
       this.storage.writeProjectSpecRaw(
         document.projectId,
@@ -514,10 +532,10 @@ export class PrdEngine {
     return id
   }
 
-  private assertScope(projectId: string, threadId: string): void {
+  private async assertScope(projectId: string, threadId: string): Promise<void> {
     this.assertId('project', projectId)
     this.assertId('thread', threadId)
-    const row = this.threadRow(threadId)
+    const row = await this.threadRow(threadId)
     // Distinguish a missing row (an optimistic create whose persistence has not
     // landed, or a deleted thread) from a genuine cross-project mismatch, so the
     // error names the real problem instead of blaming the project.
@@ -533,20 +551,26 @@ export class PrdEngine {
    * view that is only being torn down. A genuine cross-project call still
    * throws, because that is a caller bug rather than a vanished thread.
    */
-  private threadScopeExists(projectId: string, threadId: string): boolean {
+  private async threadScopeExists(projectId: string, threadId: string): Promise<boolean> {
     this.assertId('project', projectId)
     this.assertId('thread', threadId)
-    const row = this.threadRow(threadId)
+    const row = await this.threadRow(threadId)
     if (!row) return false
     this.assertProject(projectId, threadId, row.project_id)
     return true
   }
 
-  private threadRow(threadId: string): { project_id: string } | undefined {
-    return this.db.get<{ project_id: string }>(
+  private async threadRow(threadId: string): Promise<{ project_id: string } | undefined> {
+    const result = await this.db.queryViaWorker(
       'SELECT project_id FROM threads WHERE id=?',
-      threadId
+      [threadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the thread project')
+    const raw = result.rows[0]
+    if (!raw) return undefined
+    const projectId = raw['project_id']
+    return typeof projectId === 'string' ? { project_id: projectId } : undefined
   }
 
   private assertProject(projectId: string, threadId: string, ownerProjectId: string): void {

@@ -2,31 +2,27 @@ import { toast } from 'svelte-sonner'
 import { workspaceState } from '$lib/stores/workspace.svelte'
 import { copyText } from '$lib/copy-text'
 import { logEnvironmentLine, onLogEnvironment } from '$lib/system/log-environment'
+import { setRendererErrorSink } from '$shared/renderer-error-sink'
+import type { AppErrorKind, AppErrorRecord } from '$shared/ipc/app-errors'
 import { isBenignRendererErrorMessage } from '$shared/renderer-error-classification'
 
-export type AppErrorKind = 'error' | 'warning'
+export type { AppErrorKind }
 
 export interface AppErrorThreadRef {
   projectId: string
   threadId: string
 }
 
-export interface AppErrorEntry {
-  id: string
-  kind: AppErrorKind
-  message: string
-  timestamp: number
-  count: number
-  details?: string
+export interface AppErrorEntry extends AppErrorRecord {
   /** The build and host the entry was recorded on, e.g. `CodeInOven
    *  0.5.72-nightly.3 (dev) · macOS · arm64`. Its own field, so the stamp
    *  survives even for an entry that carries no stack trace. */
   environment?: string
-  projectId?: string
-  threadId?: string
 }
 
 export interface CaptureOptions {
+  /** Stable id when the same failure is also recorded by the main process. */
+  id?: string
   details?: string
   thread?: AppErrorThreadRef
 }
@@ -109,7 +105,11 @@ class AppErrorState {
     const normalized = message.trim()
     if (!normalized) return
     const details = AppErrorState.stamped(options?.details)
-    const existing = this._entries.find((e) => e.kind === kind && e.message === normalized)
+    const existing = this._entries.find(
+      (e) =>
+        (options?.id !== undefined && e.id === options.id) ||
+        (e.kind === kind && e.message === normalized)
+    )
     if (existing) {
       this._entries = this._entries.map((e) =>
         e.id === existing.id
@@ -125,7 +125,7 @@ class AppErrorState {
       return
     }
     const entry: AppErrorEntry = {
-      id: crypto.randomUUID(),
+      id: options?.id ?? crypto.randomUUID(),
       kind,
       message: normalized,
       timestamp: Date.now(),
@@ -136,6 +136,59 @@ class AppErrorState {
       environment: logEnvironmentLine()
     }
     this._entries = [entry, ...this._entries].slice(0, MAX_ENTRIES)
+  }
+
+  /**
+   * Adopt one exception recorded by the main process.
+   *
+   * Main kept it even while no window was attached, so a parked window or a
+   * renderer that reloads after a failure still paints the same row. Matching
+   * on id (or the same kind and message) keeps a live broadcast and the
+   * startup snapshot from doubling a failure.
+   */
+  ingest(record: AppErrorRecord): void {
+    const normalized = record.message.trim()
+    if (!normalized) return
+    const details = AppErrorState.stamped(record.details)
+    const count =
+      Number.isFinite(record.count) && record.count > 0 ? Math.max(1, Math.floor(record.count)) : 1
+    const existing = this._entries.find(
+      (e) => e.id === record.id || (e.kind === record.kind && e.message === normalized)
+    )
+    if (existing) {
+      this._entries = this._entries.map((e) =>
+        e.id === existing.id
+          ? {
+              ...e,
+              count: Math.max(e.count, count),
+              details: e.details ?? details,
+              projectId: e.projectId ?? record.projectId,
+              threadId: e.threadId ?? record.threadId,
+              environment: e.environment ?? logEnvironmentLine()
+            }
+          : e
+      )
+      return
+    }
+    const entry: AppErrorEntry = {
+      id: record.id,
+      kind: record.kind,
+      message: normalized,
+      timestamp: record.timestamp,
+      count,
+      details,
+      projectId: record.projectId,
+      threadId: record.threadId,
+      environment: logEnvironmentLine()
+    }
+    this._entries = [...this._entries, entry]
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, MAX_ENTRIES)
+  }
+
+  /** Adopt a snapshot of main-process exceptions, newest first. */
+  ingestMany(records: readonly AppErrorRecord[]): void {
+    for (const record of records) this.ingest(record)
   }
 
   dismiss(id: string): void {
@@ -175,6 +228,14 @@ export const appErrorState = new AppErrorState()
 // Entries can be recorded before the logger answers with its facts; stamp them
 // the moment the answer lands instead of leaving them without a build.
 onLogEnvironment(() => appErrorState.backfillEnvironment())
+
+// A caught renderer failure that only reached the durable log (no toast or
+// banner) still belongs in the Exceptions tab, with its stack and build.
+setRendererErrorSink((id, message, cause) => {
+  if (isBenignRendererErrorMessage(message)) return
+  const details = cause === undefined ? undefined : serializeError(cause)
+  appErrorState.capture('error', message, { id, details, thread: currentThreadRef() })
+})
 
 type ToastData = Parameters<typeof toast.error>[1]
 type ToastFn = (message: string, data?: ToastData) => string | number
@@ -329,8 +390,12 @@ export function captureError(message: string, options?: CaptureOptions): void {
 
 /** Show an error toast without re-capturing it. Pair with `captureError` when
  *  the caller records the error itself (with details) before toasting. */
-export function showToastError(message: string, data?: ToastData): string | number {
-  return originalError(message, withCopyButton(message, data))
+export function showToastError(
+  message: string,
+  data?: ToastData,
+  details?: string
+): string | number {
+  return originalError(message, withCopyButton(message, data, details))
 }
 
 /** Show a warning toast without recording it. Thread status notices ("needs

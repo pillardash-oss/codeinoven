@@ -29,6 +29,7 @@ import { PiRpcClient } from '../pi-rpc-client'
 import { piCustomProvidersExtension } from '../pi-providers-extension'
 import type { TitleModelCandidate } from '../persistent-cli-driver'
 import { piModelStoreSignature } from './pi-model-store'
+import { piProvidersExtensionPath } from './pi-extension-paths'
 import {
   clearLiveProviderModelCache,
   overlayLiveProviderModels
@@ -487,19 +488,20 @@ export class PiModelCatalog {
   }
 
   /**
-   * Materialize the per-session custom-providers extension next to the
-   * cio-core-tools module so the long-lived RPC process registers the same
-   * custom providers discovery showed (managed containers cannot see the
-   * harness-global models.json on their own). Rewritten on every process boot,
-   * so provider edits reach the next fresh session.
+   * Materialize the shared custom-providers extension for the app version so
+   * every session loads the same module instead of copying one per session.
+   * The content digest in the file name means two accounts with different
+   * provider overlays never overwrite each other's module.
    */
   async materializeProvidersExtension(sessionId: string): Promise<string | null> {
     try {
       const resolved = await this.resolveOverlayProviders()
       if (!resolved) return null
-      const extensionRelative = join('runtime', 'cio-providers', sessionId, 'providers.ts')
+      const source = piCustomProvidersExtension(resolved.providers)
+      const extensionRelative = piProvidersExtensionPath(source)
       const storage = this.host.storageFor?.(sessionId) ?? this.host.storage
-      await storage.writeRaw(extensionRelative, piCustomProvidersExtension(resolved.providers))
+      const existing = await storage.readRaw(extensionRelative).catch(() => null)
+      if (existing !== source) await storage.writeRaw(extensionRelative, source)
       this.host.setProvidersExtensionEnv(sessionId, resolved.env)
       return storage.resolve(extensionRelative)
     } catch (error) {

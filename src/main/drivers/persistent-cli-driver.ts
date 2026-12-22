@@ -265,18 +265,46 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     try {
       session = await this.requireSession(projectPath, sessionId)
     } catch (error) {
-      // A record that is already gone satisfies the deletion. The caller is
-      // discarding a stale session, and a session with no record (an Oven
-      // session, whose record lives on the Oven, or one already cleaned) has
-      // nothing left to destroy: failing here only turned best-effort cleanup
-      // into an error for work that was already done.
-      if (error instanceof Error && error.message.startsWith('CLI session is unavailable:')) return
-      throw error
+      // A record that is already gone satisfies the deletion. A record whose
+      // project path moved still belongs to this session id, so it is read by
+      // id and removed instead of being left behind as an orphan.
+      if (error instanceof Error && error.message.startsWith('CLI session is unavailable:')) {
+        const stored = await this.storage
+          .read<PersistentCliSession>(this.sessionPath(sessionId))
+          .catch(() => null)
+        if (!stored) return
+        session = stored
+      } else {
+        throw error
+      }
     }
     this.deletedSessions.add(session.id)
     this.releaseSessionRuntime(session.id)
     await this.deleteNativeTranscript(projectPath, session)
     await this.storage.remove(this.sessionPath(session.id))
+  }
+
+  /** Remove every durable session record this driver holds for a deleted thread. */
+  async deleteThreadSessions(projectPath: string, threadId: string): Promise<void> {
+    let names: string[]
+    try {
+      names = await this.storage.list(`drivers/${this.id}/sessions`)
+    } catch {
+      return
+    }
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue
+      const sessionId = name.slice(0, -'.json'.length)
+      const record = await this.storage
+        .read<PersistentCliSession>(this.sessionPath(sessionId))
+        .catch(() => null)
+      if (!record || record.threadId !== threadId) continue
+      try {
+        await this.deleteSession(projectPath, sessionId)
+      } catch {
+        // Best-effort: one unreadable record never blocks the thread teardown.
+      }
+    }
   }
 
   /**
@@ -1142,6 +1170,21 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     cwd: string
   ): void {
     this.processObserver?.watchProcess(sessionId, pid, command, cwd)
+  }
+
+  /** Register a command the harness itself backgrounded for one session. */
+  protected watchBackgroundCommand(
+    sessionId: string,
+    pid: number | undefined,
+    command: string,
+    cwd: string
+  ): void {
+    this.processObserver?.watchProcess(sessionId, pid, command, cwd, 'background-command')
+  }
+
+  /** Forget a background command's row once the command settled. */
+  protected unwatchBackgroundCommand(pid: number): void {
+    this.processObserver?.unwatchProcess?.(pid)
   }
 
   protected observeHarnessProcess(

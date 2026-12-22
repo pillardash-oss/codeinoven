@@ -503,7 +503,10 @@ class PerfTracer {
       }
     }
     sample()
-    this.memoryTimer = setInterval(sample, 5_000)
+    // Fifteen seconds keeps the memory trend readable without writing a line
+    // every five seconds all day: memory samples are recorded in shipped builds
+    // too, and at five seconds they were nearly half the trace file.
+    this.memoryTimer = setInterval(sample, 15_000)
     this.memoryTimer.unref?.()
   }
 

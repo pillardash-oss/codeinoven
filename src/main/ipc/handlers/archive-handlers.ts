@@ -108,7 +108,7 @@ export function registerArchiveHandlers(ctx: IpcHandlerContext): void {
     if (!result.ok) throw new Error('Could not update the archive')
     if (archived && kind === 'project') ctx.projectFilesService.disposeProject(id)
     await emitArchiveChange(kind, id, archived)
-    ctx.assistantScheduler?.refreshSchedule()
+    await ctx.assistantScheduler?.refreshSchedule()
     for (const window of BrowserWindow.getAllWindows()) {
       sendToRenderer(window.webContents, 'archive:changed', kind, id, archived)
     }

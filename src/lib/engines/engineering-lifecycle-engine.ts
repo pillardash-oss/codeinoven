@@ -147,14 +147,17 @@ export class EngineeringLifecycleEngine {
     this.tokenFactory = options.generateToken ?? generateLifecycleId
   }
 
-  get(projectId: string, threadId: string): EngineeringLifecycleState | null {
-    this.assertScope(projectId, threadId)
-    const row = this.db.get<LifecycleRow>(
+  async get(projectId: string, threadId: string): Promise<EngineeringLifecycleState | null> {
+    await this.assertScope(projectId, threadId)
+    const result = await this.db.queryViaWorker(
       'SELECT project_id, thread_id, selection, selected_stages_json, autopilot, active_stage, completed_stages_json, human_gate, resume_token, last_consumed_resume_token, failure, started_at, updated_at FROM engineering_lifecycle WHERE project_id=? AND thread_id=?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
-    if (!row) return null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the Engineering lifecycle')
+    const raw = result.rows[0]
+    if (!raw) return null
+    const row = raw as unknown as LifecycleRow
     const parsed = JSON.parse(row.completed_stages_json) as unknown
     const completedStages = Array.isArray(parsed)
       ? parsed.filter(
@@ -195,8 +198,8 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  ensure(projectId: string, threadId: string): EngineeringLifecycleState {
-    const existing = this.get(projectId, threadId)
+  async ensure(projectId: string, threadId: string): Promise<EngineeringLifecycleState> {
+    const existing = await this.get(projectId, threadId)
     if (existing) return existing
     const now = this.now()
     this.db.run(
@@ -219,12 +222,12 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  select(
+  async select(
     projectId: string,
     threadId: string,
     input: EngineeringLifecycleSelectionInput
-  ): EngineeringLifecycleState {
-    const current = this.ensure(projectId, threadId)
+  ): Promise<EngineeringLifecycleState> {
+    const current = await this.ensure(projectId, threadId)
     if (current.activeStage || current.humanGate) {
       throw new EngineeringLifecycleError(
         'invalid_transition',
@@ -278,15 +281,15 @@ export class EngineeringLifecycleEngine {
    * Transient run state (active stage, human gate, resume token, failure) is
    * never copied: the sibling is a fresh run, not a resumed one.
    */
-  inherit(
+  async inherit(
     destinationProjectId: string,
     destinationThreadId: string,
     input: EngineeringLifecycleInheritInput
-  ): EngineeringLifecycleState {
+  ): Promise<EngineeringLifecycleState> {
     const selectedStages = normalizeLifecycleStages(input.stages)
     const selection = representativeLifecycleSelection(selectedStages)
     const carryStartedAt = selectedStages.length === 0 && input.startedAt !== undefined
-    const current = this.ensure(destinationProjectId, destinationThreadId)
+    const current = await this.ensure(destinationProjectId, destinationThreadId)
     const now = this.now()
     this.db.run(
       'UPDATE engineering_lifecycle SET selection=?, selected_stages_json=?, autopilot=?, completed_stages_json=?, active_stage=NULL, human_gate=NULL, started_at=?, resume_token=NULL, last_consumed_resume_token=NULL, failure=NULL, updated_at=? WHERE project_id=? AND thread_id=?',
@@ -314,12 +317,12 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  start(
+  async start(
     projectId: string,
     threadId: string,
     stage?: EngineeringLifecycleStage
-  ): EngineeringLifecycleTransitionResult {
-    const current = this.ensure(projectId, threadId)
+  ): Promise<EngineeringLifecycleTransitionResult> {
+    const current = await this.ensure(projectId, threadId)
     if (current.selectedStages.length === 0) {
       throw new EngineeringLifecycleError('invalid_transition', 'Select an Engineering stage first')
     }
@@ -351,12 +354,12 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  advance(
+  async advance(
     projectId: string,
     threadId: string,
     input: EngineeringLifecycleAdvanceInput
-  ): EngineeringLifecycleState {
-    const current = this.require(projectId, threadId)
+  ): Promise<EngineeringLifecycleState> {
+    const current = await this.require(projectId, threadId)
     if (input.completedStage && current.activeStage !== input.completedStage) {
       throw new EngineeringLifecycleError(
         'invalid_transition',
@@ -400,12 +403,12 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  completeStage(
+  async completeStage(
     projectId: string,
     threadId: string,
     stage: EngineeringLifecycleStage
-  ): EngineeringLifecycleState {
-    const current = this.require(projectId, threadId)
+  ): Promise<EngineeringLifecycleState> {
+    const current = await this.require(projectId, threadId)
     if (current.activeStage !== stage) {
       throw new EngineeringLifecycleError(
         'invalid_transition',
@@ -453,15 +456,15 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  resume(
+  async resume(
     projectId: string,
     threadId: string,
     resumeToken: string,
     decision: EngineeringLifecycleDecision,
     nextStage?: EngineeringLifecycleStage
-  ): EngineeringLifecycleTransitionResult {
+  ): Promise<EngineeringLifecycleTransitionResult> {
     this.assertToken(resumeToken)
-    const current = this.require(projectId, threadId)
+    const current = await this.require(projectId, threadId)
     if (current.lastConsumedResumeToken === resumeToken) {
       return { state: current, idempotent: true }
     }
@@ -469,7 +472,7 @@ export class EngineeringLifecycleEngine {
       throw new EngineeringLifecycleError('stale_resume_token', 'The Engineering decision is stale')
     }
     if (decision === 'cancel') {
-      return { state: this.cancel(projectId, threadId, resumeToken), idempotent: false }
+      return { state: await this.cancel(projectId, threadId, resumeToken), idempotent: false }
     }
     const resumedStage =
       nextStage ??
@@ -498,12 +501,20 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  retry(projectId: string, threadId: string, resumeToken: string): EngineeringLifecycleState {
-    return this.resume(projectId, threadId, resumeToken, 'retry').state
+  async retry(
+    projectId: string,
+    threadId: string,
+    resumeToken: string
+  ): Promise<EngineeringLifecycleState> {
+    return (await this.resume(projectId, threadId, resumeToken, 'retry')).state
   }
 
-  fail(projectId: string, threadId: string, failure: string): EngineeringLifecycleState {
-    const current = this.require(projectId, threadId)
+  async fail(
+    projectId: string,
+    threadId: string,
+    failure: string
+  ): Promise<EngineeringLifecycleState> {
+    const current = await this.require(projectId, threadId)
     if (!current.activeStage || current.selectedStages.length === 0) {
       return current
     }
@@ -515,8 +526,8 @@ export class EngineeringLifecycleEngine {
   }
 
   /** Drop a terminal failure gate without consuming a retry or changing stages. */
-  clearFailure(projectId: string, threadId: string): EngineeringLifecycleState {
-    const current = this.require(projectId, threadId)
+  async clearFailure(projectId: string, threadId: string): Promise<EngineeringLifecycleState> {
+    const current = await this.require(projectId, threadId)
     if (current.humanGate !== 'terminal_failure') return current
     const now = this.now()
     this.db.run(
@@ -534,8 +545,12 @@ export class EngineeringLifecycleEngine {
     }
   }
 
-  cancel(projectId: string, threadId: string, resumeToken?: string): EngineeringLifecycleState {
-    const current = this.require(projectId, threadId)
+  async cancel(
+    projectId: string,
+    threadId: string,
+    resumeToken?: string
+  ): Promise<EngineeringLifecycleState> {
+    const current = await this.require(projectId, threadId)
     if (resumeToken !== undefined && current.resumeToken !== resumeToken) {
       throw new EngineeringLifecycleError(
         'stale_resume_token',
@@ -589,17 +604,23 @@ export class EngineeringLifecycleEngine {
     return left.every((stage, index) => stage === right[index])
   }
 
-  private require(projectId: string, threadId: string): EngineeringLifecycleState {
-    const state = this.get(projectId, threadId)
+  private async require(projectId: string, threadId: string): Promise<EngineeringLifecycleState> {
+    const state = await this.get(projectId, threadId)
     if (!state) throw new EngineeringLifecycleError('not_found', 'Engineering lifecycle not found')
     return state
   }
 
-  private assertScope(projectId: string, threadId: string): void {
-    const row = this.db.get<{ project_id: string }>(
+  private async assertScope(projectId: string, threadId: string): Promise<void> {
+    const result = await this.db.queryViaWorker(
       'SELECT project_id FROM threads WHERE id=?',
-      threadId
+      [threadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the thread project')
+    const row =
+      typeof result.rows[0]?.['project_id'] === 'string'
+        ? { project_id: result.rows[0]['project_id'] as string }
+        : undefined
     // Distinguish a missing row (failed/evicted creation) from a genuine
     // cross-project mismatch so the error names the real problem.
     if (!row) {

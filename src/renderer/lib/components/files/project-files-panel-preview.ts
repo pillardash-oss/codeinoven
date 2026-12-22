@@ -3,6 +3,7 @@ import {
   isDocumentPreviewPath,
   isHtmlPreviewPath,
   isImageMime,
+  isJsonPreviewPath,
   isMarkdownPreviewPath,
   isSvgMime,
   isVideoMime,
@@ -12,6 +13,7 @@ import {
 export interface FilePreviewFlags {
   markdown: boolean
   html: boolean
+  json: boolean
   pdf: boolean
   image: boolean
   svg: boolean
@@ -23,6 +25,7 @@ export interface FilePreviewFlags {
 const NO_PREVIEW: FilePreviewFlags = {
   markdown: false,
   html: false,
+  json: false,
   pdf: false,
   image: false,
   svg: false,
@@ -37,6 +40,7 @@ export function filePreviewFlags(path: string | null): FilePreviewFlags {
   return {
     markdown: isMarkdownPreviewPath(path),
     html: isHtmlPreviewPath(path),
+    json: isJsonPreviewPath(path),
     pdf: /\.pdf$/iu.test(path),
     image: isImageMime(mime),
     svg: isSvgMime(mime),
@@ -54,6 +58,7 @@ export function previewKindLabel(flags: FilePreviewFlags): string {
   if (flags.audio) return 'Audio'
   if (flags.document) return 'Document'
   if (flags.html) return 'HTML'
+  if (flags.json) return 'JSON'
   if (flags.image) return 'Image'
   return 'Markdown'
 }
@@ -62,6 +67,7 @@ export function hasAnyPreview(flags: FilePreviewFlags): boolean {
   return (
     flags.markdown ||
     flags.html ||
+    flags.json ||
     flags.pdf ||
     flags.image ||
     flags.video ||
@@ -70,9 +76,12 @@ export function hasAnyPreview(flags: FilePreviewFlags): boolean {
   )
 }
 
-/** Whether the preview can carry annotations. Only rendered Markdown can: it is
- *  the one preview mounted as live selectable DOM, every other kind being a
- *  sandboxed frame or a media surface with no text to anchor a note to. */
+/**
+ * Whether the preview can carry annotations. Only rendered Markdown can: it is
+ * the one preview whose content lives in the reader's own DOM with the document
+ * it annotates. JSON is rendered text too, but it is a formatted view of the
+ * file's data rather than a prose document a note is anchored to.
+ */
 export function canAnnotateDocument(flags: FilePreviewFlags): boolean {
   return flags.markdown
 }

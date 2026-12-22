@@ -31,14 +31,14 @@ import { Logger } from './logger'
  * or a quit warning. Never the stay-alive decision itself: background mode parks
  * unconditionally, so this only describes what the backend is doing.
  */
-export function hasUpcomingWork(state: BootstrapState, database: Database): boolean {
+export async function hasUpcomingWork(state: BootstrapState, database: Database): Promise<boolean> {
   const now = Date.now()
   try {
     const scheduler = state.assistantScheduler
     if (scheduler) {
       if (scheduler.listMissedRuns().length > 0) return true
       const lead = state.backgroundLifecycle?.wakeLeadMs ?? 0
-      const due = scheduler.nextDueAt(now)
+      const due = await scheduler.nextDueAt(now)
       if (due !== null && due - now <= Math.max(lead, 60_000)) return true
     }
     // A thread's own wake is work the app still owes, even though it belongs to a
@@ -48,7 +48,7 @@ export function hasUpcomingWork(state: BootstrapState, database: Database): bool
     if (state.retryScheduler?.hasPendingRetryBefore(now + SCHEDULED_RETRY_WAKE_WINDOW_MS)) {
       return true
     }
-    if (database.isOpen() && new ThreadRepo(database).hasActive()) return true
+    if (database.isOpen() && (await new ThreadRepo(database).hasActive())) return true
   } catch (error) {
     Logger.error('Upcoming-work check failed', error)
   }
@@ -103,10 +103,15 @@ export type ResidencyReason =
  * `BackgroundLifecycleService.evaluateResidency` for why it is never consulted at
  * all while a window is on screen.
  */
-export function residencyReason(state: BootstrapState, database: Database): ResidencyReason | null {
+export async function residencyReason(
+  state: BootstrapState,
+  database: Database
+): Promise<ResidencyReason | null> {
   try {
     if (state.quitForUpdate) return 'update-pending'
-    if (database.isOpen() && new ThreadRepo(database).hasActive()) return 'thread-running'
+    if (database.isOpen() && (await new ThreadRepo(database).hasActive())) {
+      return 'thread-running'
+    }
     if (instanceHandoffBus.hasPendingHandoff()) return 'handoff-pending'
     const now = Date.now()
     if (state.retryScheduler?.hasPendingRetryBefore(now + SCHEDULED_RETRY_WAKE_WINDOW_MS)) {
@@ -116,10 +121,10 @@ export function residencyReason(state: BootstrapState, database: Database): Resi
     if (scheduler) {
       if (scheduler.listMissedRuns().length > 0) return 'run-due'
       const lead = state.backgroundLifecycle?.wakeLeadMs ?? 0
-      const due = scheduler.nextDueAt(now)
+      const due = await scheduler.nextDueAt(now)
       if (due !== null && due - now <= Math.max(lead, 60_000)) return 'run-due'
       // The long-horizon case: nothing is due now, but the clock is still armed.
-      if (scheduler.hasTaskOnTheClock()) return 'schedule-armed'
+      if (await scheduler.hasTaskOnTheClock()) return 'schedule-armed'
     }
     if (state.heartbeatScheduler?.hasHeartbeatOnTheClock()) return 'heartbeat-armed'
     // A pending follow-up is a thread wake the user agreed to, so the process has

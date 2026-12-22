@@ -107,17 +107,25 @@ export class ChatEngineTurns {
     this.host.state.prototypePreviewRegistrar = registrar
   }
 
-  markEngineeringLifecycleFailure(projectId: string, threadId: string, error: unknown): void {
-    const state = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+  async markEngineeringLifecycleFailure(
+    projectId: string,
+    threadId: string,
+    error: unknown
+  ): Promise<void> {
+    const state = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
     if (!state?.activeStage || state.selection === 'none') return
-    this.host.state.engineeringLifecycleEngine.fail(projectId, threadId, rawErrorMessage(error))
+    await this.host.state.engineeringLifecycleEngine.fail(
+      projectId,
+      threadId,
+      rawErrorMessage(error)
+    )
   }
 
   /** Whether the thread's Engineering lifecycle currently has an active stage
    *  selection or Auto Pilot   the legacy `engineeringMode` settings flag was
    *  scrubbed and the lifecycle is the single source of truth. */
-  engineeringLifecycleActive(projectId: string, threadId: string): boolean {
-    const lifecycle = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+  async engineeringLifecycleActive(projectId: string, threadId: string): Promise<boolean> {
+    const lifecycle = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
     return (
       lifecycle !== null && (lifecycle.selection !== 'none' || lifecycle.startedAt !== undefined)
     )

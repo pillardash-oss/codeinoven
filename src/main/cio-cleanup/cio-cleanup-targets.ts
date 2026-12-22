@@ -41,7 +41,7 @@ export interface CioCleanupScopeResolver {
 export interface CioCleanupTargetDeps {
   database: Database
   /** Scope boards, main-owned (never renderer state). */
-  boards: { getBoard(projectId: string): ScopeBoard }
+  boards: { getBoard(projectId: string): Promise<ScopeBoard> }
   /** The single authority that turns a scope into a filesystem root. */
   scopeRoots: CioCleanupScopeResolver
   /**
@@ -102,7 +102,7 @@ async function appendProjectTargets(
   if (!project.path) return
   let board: ScopeBoard
   try {
-    board = deps.boards.getBoard(project.id)
+    board = await deps.boards.getBoard(project.id)
   } catch {
     // A board that cannot be read is not a reason to skip the project's own
     // checkout, which is the Default scope's root and needs no board to resolve.

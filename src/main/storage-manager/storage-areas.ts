@@ -33,10 +33,13 @@ const PROFILE_CACHE_DIRECTORIES = [
   'Cache',
   'Code Cache',
   'GPUCache',
+  'GPUPersistentCache',
   'GraphiteDawnCache',
   'DawnCache',
   'DawnGraphiteCache',
+  'DawnWebGPUCache',
   'ShaderCache',
+  'Shared Dictionary',
   'Service Worker/CacheStorage',
   'Service Worker/ScriptCache'
 ] as const
@@ -49,7 +52,7 @@ const PROFILE_CACHE_DIRECTORIES = [
  * so two Electron instances never share cookies. Naming all three means the
  * caches of a secondary window are reclaimable too.
  */
-async function chromiumProfileRoots(configRoot: string): Promise<string[]> {
+export async function chromiumProfileRoots(configRoot: string): Promise<string[]> {
   const roots = [join(configRoot, 'electron'), join(configRoot, 'dev-browser-profile')]
   const slots = await listDirectoryNames(join(configRoot, 'electron-instances'))
   for (const slot of slots) {
@@ -62,7 +65,7 @@ async function chromiumProfileRoots(configRoot: string): Promise<string[]> {
  * Every cache folder inside one Chromium profile, including the per-partition
  * ones a project's browser tab gets.
  */
-async function chromiumCachePaths(profileRoot: string): Promise<string[]> {
+export async function chromiumCachePaths(profileRoot: string): Promise<string[]> {
   const paths: string[] = []
   for (const directory of PROFILE_CACHE_DIRECTORIES) paths.push(join(profileRoot, directory))
   const partitions = await listDirectoryNames(join(profileRoot, 'Partitions'))

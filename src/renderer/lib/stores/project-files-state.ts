@@ -22,6 +22,21 @@ import {
 
 export type ProjectFileView = 'diff' | 'preview' | 'source'
 
+/**
+ * Bring a live tab's view onto the canonical set.
+ *
+ * The annotated Markdown view was folded into `preview`: a tab that stayed
+ * mounted across the change still carries `annotate`, and because none of the
+ * rendered branches or the find gate know that name any more it fell through
+ * to the source editor with find disabled. Older snapshots are read through
+ * here too, so the stale name repairs itself instead of sticking on screen.
+ */
+export function normalizeProjectFileView(view: string | null | undefined): ProjectFileView {
+  if (view === 'diff' || view === 'preview' || view === 'source') return view
+  if (view === 'annotate') return 'preview'
+  return 'source'
+}
+
 export interface ProjectFileSession {
   source: ProjectTextFile
   draft: string

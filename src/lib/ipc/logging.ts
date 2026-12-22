@@ -10,6 +10,8 @@ export type RendererLogLevel = 'dev' | 'info' | 'error'
  * credentials; secrets are redacted by the main-process sink before write.
  */
 export interface RendererLogEntry {
+  /** Stable id when this entry is also mirrored into the Exceptions panel. */
+  id?: string
   level: RendererLogLevel
   message: string
   stack?: string
