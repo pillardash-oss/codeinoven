@@ -102,6 +102,8 @@
   import { fly, slide } from 'svelte/transition'
   import { motionDuration } from '$lib/motion'
   import { trackBrowserOcclusion } from '$lib/stores/browser-visibility.svelte'
+  import type { Attachment } from 'svelte/attachments'
+  import { tooltipState } from '$lib/components/ui/tooltip-manager.svelte'
 
   interface Props {
     /** Ordered groups of tools. Empty groups are dropped. */
@@ -141,6 +143,10 @@
     hoverTimer = setTimeout(() => {
       hoverTimer = null
       hoveredId = id
+      // The trigger keeps its required `title` for accessibility, but once the
+      // preview is open the rail's own label tooltip only covers it. Cancel the
+      // pending tooltip so the preview stays the one thing read on hover.
+      tooltipState.end()
     }, 220)
   }
 
@@ -178,6 +184,43 @@
     if (tone === 'success') return 'text-success'
     if (tone === 'danger') return 'text-danger'
     return 'text-muted'
+  }
+
+  /**
+   * Lift the hover preview to the viewport instead of leaving it inside the
+   * rail's layout box, where the workspace's `overflow-clip` cuts it off. The
+   * card docks to the left of its trigger and clamps itself inside the viewport
+   * so a trigger near the top or bottom never pushes the card off screen.
+   */
+  const positionFlyout: Attachment<HTMLElement> = (element) => {
+    const trigger = element.parentElement?.querySelector<HTMLElement>(':scope > button')
+    if (!trigger) return
+    const gap = 6
+    const padding = 8
+    const place = (): void => {
+      const triggerRect = trigger.getBoundingClientRect()
+      const cardRect = element.getBoundingClientRect()
+      const maxLeft = Math.max(padding, window.innerWidth - cardRect.width - padding)
+      const left = Math.min(Math.max(triggerRect.left - gap - cardRect.width, padding), maxLeft)
+      const maxTop = Math.max(padding, window.innerHeight - cardRect.height - padding)
+      const centeredTop = triggerRect.top + triggerRect.height / 2 - cardRect.height / 2
+      const top = Math.min(Math.max(centeredTop, padding), maxTop)
+      element.style.left = `${Math.round(left)}px`
+      element.style.top = `${Math.round(top)}px`
+    }
+    place()
+    const cardObserver = new ResizeObserver(place)
+    cardObserver.observe(element)
+    const triggerObserver = new ResizeObserver(place)
+    triggerObserver.observe(trigger)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      cardObserver.disconnect()
+      triggerObserver.disconnect()
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
   }
 </script>
 
@@ -311,7 +354,8 @@
            that page for as long as the card is up, so the summary is readable
            instead of disappearing behind the page it describes. -->
       <div
-        class="pointer-events-none absolute top-1/2 right-full z-50 mr-1.5 -translate-y-1/2"
+        class="pointer-events-none fixed z-50"
+        {@attach positionFlyout}
         {@attach trackBrowserOcclusion}
       >
         {@render item.flyout()}
