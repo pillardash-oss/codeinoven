@@ -145,11 +145,29 @@ export class AppOnKeydown extends BoardUnit<App> {
       this.openThreadFromNotification(thread, project, temporaryChatId)
     // A thread created or found outside the shell's own navigation (a repeated
     // conversation, a spun-off passage, a process's thread) has to be shown by
-    // the view that owns its family; only the shell may move the view.
+    // the view that owns its family; only the shell may move the view. A project
+    // thread returns to whichever project-family view the user last used
+    // (Projects, Threads, Scoped or Board) instead of always resetting to
+    // Projects; the Board is entered through the scoped view because the board
+    // itself cannot show a thread or its Git panel.
     workspaceState.navigateToThreadView = (thread) => {
-      if (!viewShowsThread(this.activeView, thread)) {
+      if (viewShowsThread(this.activeView, thread)) return
+      const family = contentThreadFamily(thread)
+      if (family !== 'projects') {
         this.navigate(contentViewForThread(thread), { reconcileThread: false })
+        return
       }
+      const landing = this.root.openAssistantFromSearch.navigation.projectFamilyLanding()
+      if (landing === 'threads') {
+        this.navigate('threads', { reconcileThread: false })
+        return
+      }
+      if (landing === 'scoped' || landing === 'scope') {
+        scopeState.showSidebarForThread(thread)
+        this.navigate('projects-scope', { reconcileThread: false })
+        return
+      }
+      this.navigate('projects', { reconcileThread: false })
     }
     return () => {
       workspaceState.navigateToSettings = null
