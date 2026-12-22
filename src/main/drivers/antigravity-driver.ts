@@ -1020,15 +1020,16 @@ export class AntigravityDriver extends PersistentCliDriver {
     return this.cheapestCandidate()
   }
 
-  private resolveModelId(modelId: string, thinkingLevel: ThinkingLevel): string {
+  private resolveModelId(modelId: string, thinkingLevel: ThinkingLevel | undefined): string {
     const variants = this.modelVariants.get(modelId)
     if (!variants || variants.size === 0) return modelId
+    const level = thinkingLevel || 'low'
     const requested =
-      thinkingLevel === 'minimal'
+      level === 'minimal'
         ? 'low'
-        : thinkingLevel === 'xhigh' || thinkingLevel === 'max' || thinkingLevel === 'ultra'
+        : level === 'xhigh' || level === 'max' || level === 'ultra'
           ? 'high'
-          : thinkingLevel
+          : level
     const exact = variants.get(requested)
     if (exact) return exact
     const requestedIndex = EFFORT_ORDER.indexOf(requested)

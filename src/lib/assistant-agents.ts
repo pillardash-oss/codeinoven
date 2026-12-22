@@ -65,7 +65,7 @@ export function settingsWithAssistantModel(
     ...(selection.accountId ? { accountId: selection.accountId } : {}),
     inferenceMode: selection.inferenceMode,
     contextWindow: selection.contextWindow,
-    ...(selection.thinkingLevel ? { thinkingLevel: selection.thinkingLevel } : {})
+    thinkingLevel: selection.thinkingLevel || settings.thinkingLevel || 'low'
   }
 }
 
