@@ -57,7 +57,10 @@ const SYNC_READ_ALLOWANCES: readonly SyncReadAllowance[] = [
     // The 15th site is `inheritsHistory`: one indexed seek on
     // `thread_checkpoints` that decides whether a read pays the fork lineage
     // shape. It replaces a full scan of the messages table on the same path.
-    maxSites: 15,
+    // The 16th is `loadFilePartMessagesByThread`, the primary-connection
+    // fallback for `listAttachments` when its worker-backed page read fails;
+    // the interaction path itself reads through `pagedAgentMessages`.
+    maxSites: 16,
     reason: REPOSITORY_READ
   },
   {
