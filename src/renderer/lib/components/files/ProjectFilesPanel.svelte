@@ -37,8 +37,8 @@
     ConflictResolutionStatus
   } from './conflict-resolution'
   import { motionDuration } from '$lib/motion'
-  import { mimeFromPath, supportsFilePreview } from '$lib/mime'
-  import { hasNoTextSource, lastTurnCheckpointIdForFile } from '$lib/stores/project-files-state'
+  import { supportsFilePreview } from '$lib/mime'
+  import { lastTurnCheckpointIdForFile } from '$lib/stores/project-files-state'
   import { projectFilePreviewUrl } from '$lib/file-preview'
   import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
   import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
@@ -173,10 +173,6 @@
   )
   let activeSession = $derived(activeTab ? (projectState.sessions[activeTab.path] ?? null) : null)
   let dirty = $derived(activeSession ? activeSession.draft !== activeSession.source.content : false)
-  /** The mime of the file on screen, and whether it has any text form at all.
-   *  A rendered type with a text form (SVG, which is XML) keeps its source view. */
-  let activeMime = $derived(activeTab ? mimeFromPath(activeTab.path) : null)
-  let renderOnlyFile = $derived(activeMime !== null && hasNoTextSource(activeMime))
   let checkpointDiff = $derived(activeTab?.checkpointDiff ?? null)
   const diffComputation = new FileDiffState(() =>
     activeTab?.view === 'diff' &&
@@ -217,19 +213,18 @@
     if (!activeTab) return
     editRequest = { nonce: ++editNonce, action }
   }
-  /** What one editor surface (sidebar or fullscreen) last reported about its own
-   *  undo/redo depth. The tab id rides along so a report from the file that was
-   *  open a moment ago can never light up the current file's buttons. */
+  /** What the reader editor last reported about its own undo/redo depth. The
+   *  tab id rides along so a report from the file that was open a moment ago
+   *  can never light up the current file's buttons. */
   interface EditorHistoryReport {
     tabId: string
     canUndo: boolean
     canRedo: boolean
   }
-  let sidebarHistory = $state<EditorHistoryReport | null>(null)
-  let fullscreenHistory = $state<EditorHistoryReport | null>(null)
-  /** Handlers the two editor surfaces share. The viewport rides on the tab,
-   *  not the surface, so a caret saved in the sidebar comes back in
-   *  fullscreen and vice versa. */
+  let editorHistory = $state<EditorHistoryReport | null>(null)
+  /** Handlers for the single reader body. It moves between the sidebar and the
+   *  fullscreen modal instead of remounting, so the editor, its undo history,
+   *  preview scroll and every other piece of reading state stay on screen. */
   const editorViewportHandlers = (tabId: string) => ({
     onViewportChange: (viewport: { anchor: number; head: number; scrollTop: number }) => {
       projectFilesWorkspace.setViewport(projectId, tabId, viewport)
@@ -275,31 +270,19 @@
       activeTab?.view === 'source'
   )
   /** Undo/redo are only live when the editor behind that toolbar still holds
-   *  history in that direction. The two surfaces own separate CodeMirror
-   *  instances, so each toolbar reads its own report rather than sharing one. */
-  let sidebarCanUndo = $derived(
+   *  history in that direction. Both toolbars read the one mounted editor's
+   *  report, so switching to full screen keeps the same history. */
+  let readerCanUndo = $derived(
     canUndoRedo &&
-      sidebarHistory !== null &&
-      reportsHistory(sidebarHistory, activeTab?.id) &&
-      sidebarHistory.canUndo
+      editorHistory !== null &&
+      reportsHistory(editorHistory, activeTab?.id) &&
+      editorHistory.canUndo
   )
-  let sidebarCanRedo = $derived(
+  let readerCanRedo = $derived(
     canUndoRedo &&
-      sidebarHistory !== null &&
-      reportsHistory(sidebarHistory, activeTab?.id) &&
-      sidebarHistory.canRedo
-  )
-  let fullscreenCanUndo = $derived(
-    canUndoRedo &&
-      fullscreenHistory !== null &&
-      reportsHistory(fullscreenHistory, activeTab?.id) &&
-      fullscreenHistory.canUndo
-  )
-  let fullscreenCanRedo = $derived(
-    canUndoRedo &&
-      fullscreenHistory !== null &&
-      reportsHistory(fullscreenHistory, activeTab?.id) &&
-      fullscreenHistory.canRedo
+      editorHistory !== null &&
+      reportsHistory(editorHistory, activeTab?.id) &&
+      editorHistory.canRedo
   )
   /** Beautify is offered for the same editable source view as undo/redo, and
    *  only for a format the editor can reformat. The label doubles as the flag,
@@ -350,17 +333,13 @@
       activeTab?.view !== 'source' ||
       activeTab?.origin !== 'working'
   )
-  /** The reader mounts two editors, so the toolbar's command reaches whichever
-   *  one is on screen. */
-  let sidebarTextEditor = $state<ProjectTextEditor>()
-  let fullscreenTextEditor = $state<ProjectTextEditor>()
+  /** The reader mounts one editor, moved with the body between surfaces. */
+  let textEditor = $state<ProjectTextEditor>()
   function searchProjectText(): void {
-    const editor = fullscreenOpen ? fullscreenTextEditor : sidebarTextEditor
-    editor?.searchProjectText()
+    textEditor?.searchProjectText()
   }
   function findProjectFile(): void {
-    const editor = fullscreenOpen ? fullscreenTextEditor : sidebarTextEditor
-    editor?.findProjectFile()
+    textEditor?.findProjectFile()
   }
 
   /**
@@ -392,10 +371,13 @@
     if (activeTab.view === 'diff') return Boolean(checkpointDiff)
     return false
   })
-  /** The element the document search reads, and the one the reader marks with
-   *  the surface its find command targets. */
-  let sidebarEditorRegion = $state<HTMLElement | null>(null)
-  let fullscreenEditorRegion = $state<HTMLElement | null>(null)
+  /** The one reader body. It is rendered in the sidebar's slot and moved into
+   *  the fullscreen modal's slot while that is open, so switching to full
+   *  screen continues the same mounted editor/preview instead of starting it
+   *  over. `readerBodyHost` is also the region document search reads. */
+  let readerBodyHost = $state<HTMLElement | null>(null)
+  let sidebarBodySlot = $state<HTMLElement>()
+  let fullscreenBodySlot = $state<HTMLElement>()
   let markdown = $derived(previewFlags.markdown)
   let htmlPreview = $derived(previewFlags.html)
   let pdf = $derived(previewFlags.pdf)
@@ -502,10 +484,19 @@
       : null
   )
   let fullscreenOpen = $derived(projectState.fullscreenActive)
-  /** The editor region that is on screen, and therefore the one a document
-   *  search reads. Both regions exist while the reader is up, so the search must
-   *  never be handed the copy behind the modal. */
-  let activeEditorRegion = $derived(fullscreenOpen ? fullscreenEditorRegion : sidebarEditorRegion)
+  let activeEditorRegion = $derived(readerBodyHost)
+  /**
+   * Move the single reader body into the surface the reader is actually using.
+   * Keeping the same DOM node mounted is what carries scroll position, expanded
+   * JSON nodes, image zoom, media playback and editor history across the
+   * sidebar/fullscreen hand-over.
+   */
+  $effect(() => {
+    const host = readerBodyHost
+    const target = fullscreenOpen ? fullscreenBodySlot : sidebarBodySlot
+    if (!host || !target || host.parentElement === target) return
+    target.appendChild(host)
+  })
   // The browser's native view floats above every DOM overlay, so a full-window
   // editor must register itself as a fullscreen surface while it is up. The
   // returned cleanup matters here: this panel is unmounted whenever the sidebar
@@ -514,18 +505,8 @@
   $effect(() =>
     browserVisibility.hideWhile('files-fullscreen-editor', 'fullscreen-surface', fullscreenOpen)
   )
-  /**
-   * The conflict editor renders in two places   the sidebar body and the
-   * fullscreen modal   and each mount reports its own controller and status.
-   * The panel keeps only the surface that is on screen: the modal's content
-   * outlives its close until bits-ui's exit check runs a frame later, so the
-   * fullscreen view's teardown would otherwise land after the sidebar view has
-   * registered and leave the sidebar's save button and chord without a
-   * controller. Tagging each report with its surface lets a stale teardown be
-   * recognised and dropped.
-   */
-  type ConflictSurface = 'sidebar' | 'fullscreen'
-  let conflictSurface = $state<ConflictSurface | null>(null)
+  /** The conflict editor lives in the one reader body, so its reports do not
+   *  compete between two independent mounts. */
   let conflictController = $state<ConflictResolutionController | null>(null)
   let conflictStatus = $state<ConflictResolutionStatus>({
     canSave: false,
@@ -647,28 +628,16 @@
     projectFilesWorkspace.setFullscreenActive(projectId, false)
   }
 
-  function handleConflictController(
-    surface: ConflictSurface,
-    next: ConflictResolutionController | null
-  ): void {
+  function handleConflictController(next: ConflictResolutionController | null): void {
     if (next === null) {
-      // Only the surface holding the slot may clear it. The fullscreen editor's
-      // teardown arrives after the sidebar editor is already live, and clearing
-      // the slot then is what left the sidebar's save button doing nothing.
-      if (conflictSurface !== surface) return
-      conflictSurface = null
       conflictController = null
       conflictStatus = { canSave: false, canSaveDraft: false, dirty: false, saving: false }
       return
     }
-    conflictSurface = surface
     conflictController = next
   }
 
-  function handleConflictStatus(surface: ConflictSurface, next: ConflictResolutionStatus): void {
-    // A status from a surface that no longer owns the slot is stale: the view
-    // it describes is either closing or off screen.
-    if (conflictSurface !== surface) return
+  function handleConflictStatus(next: ConflictResolutionStatus): void {
     conflictStatus = next
   }
 
@@ -734,7 +703,7 @@
   async function formatBeforeSave(tab: ProjectFileTab, draft: string): Promise<void> {
     if (!projectState.ideModeEnabled || !appConfigState.ideFormatOnSave) return
     if (tab.origin !== 'working' || tab.view !== 'source' || tab.path !== activeTab?.path) return
-    const editor = fullscreenOpen ? fullscreenTextEditor : sidebarTextEditor
+    const editor = textEditor
     if (!editor) return
     const formatted = await editor.formatText(draft)
     // The draft is compared again after the wait: the user may have typed while
@@ -1173,14 +1142,7 @@
 <div class="flex h-full min-h-0 flex-col bg-app">
   <StalePanelNotice stale={scopeStale} />
   <div class="flex min-h-0 flex-1">
-    <section
-      class="relative flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="File editor"
-      data-region="editor"
-      data-find-active={fullscreenOpen ? undefined : 'true'}
-      data-find-surface={documentFindAvailable ? 'document' : 'editor'}
-      bind:this={sidebarEditorRegion}
-    >
+    <section class="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="File editor">
       <div class="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
         <div
           class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-[0.625rem] text-muted"
@@ -1256,8 +1218,8 @@
           readAloud={documentReadAloud}
           {deletedAtCheckpoint}
           showUndoRedo={canUndoRedo}
-          canUndo={sidebarCanUndo}
-          canRedo={sidebarCanRedo}
+          canUndo={readerCanUndo}
+          canRedo={readerCanRedo}
           {reloadDisabled}
           mutationDisabled={deletedAtCheckpoint || mutationPending}
           {showLineNumbers}
@@ -1302,217 +1264,229 @@
         <ErrorStrip title="This file could not be opened" message={activeSession.error} />
       {/if}
 
-      {#if findNavState.fileDocumentFindOpen && documentFindAvailable && !fullscreenOpen}
-        <FindInSurface
-          container={activeEditorRegion}
-          focusTrigger={findNavState.fileDocumentFindFocusTrigger}
-          label="Find in document"
-          placeholder="Find in document…"
-          onClose={() => findNavState.closeFileDocumentFind()}
-        />
-      {/if}
+      <div class="contents" bind:this={sidebarBodySlot}>
+        <div
+          class="relative flex min-h-0 min-w-0 flex-1 flex-col"
+          data-region="editor"
+          data-find-active="true"
+          data-find-surface={documentFindAvailable ? 'document' : 'editor'}
+          bind:this={readerBodyHost}
+        >
+          {#if findNavState.fileDocumentFindOpen && documentFindAvailable}
+            <FindInSurface
+              container={activeEditorRegion}
+              focusTrigger={findNavState.fileDocumentFindFocusTrigger}
+              label="Find in document"
+              placeholder="Find in document…"
+              onClose={() => findNavState.closeFileDocumentFind()}
+            />
+          {/if}
 
-      {#if findNavState.editorFindOpen && !fullscreenOpen && activeTab && editorFindAvailable}
-        <FindInBar
-          query={editorFind.value}
-          matches={editorFind.total}
-          activeIndex={editorFind.active}
-          label="Find in file"
-          floating
-          focusTrigger={findNavState.editorFindFocusTrigger}
-          onQueryChange={(query) => editorFind.setQuery(query)}
-          enableReplace={!deletedAtCheckpoint}
-          initialReplaceOpen={editorFindWithReplace}
-          replaceValue={editorFind.replaceValue}
-          onReplaceChange={(value) => (editorFind.replaceValue = value)}
-          onReplaceOne={() => editorFind.replaceOne()}
-          onReplaceAll={() => editorFind.replaceAll()}
-          onNext={() => editorFind.next()}
-          onPrev={() => editorFind.prev()}
-          onClose={() => editorFind.close()}
-        />
-      {:else if goToLineOpen && !fullscreenOpen && activeTab}
-        <GoToLine
-          maxLine={visibleLineCount}
-          focusTrigger={goToLineFocusTrigger}
-          floating
-          onSubmit={submitGoToLine}
-          onClose={() => (goToLineOpen = false)}
-        />
-      {/if}
+          {#if findNavState.editorFindOpen && activeTab && editorFindAvailable}
+            <FindInBar
+              query={editorFind.value}
+              matches={editorFind.total}
+              activeIndex={editorFind.active}
+              label="Find in file"
+              floating
+              focusTrigger={findNavState.editorFindFocusTrigger}
+              onQueryChange={(query) => editorFind.setQuery(query)}
+              enableReplace={!deletedAtCheckpoint}
+              initialReplaceOpen={editorFindWithReplace}
+              replaceValue={editorFind.replaceValue}
+              onReplaceChange={(value) => (editorFind.replaceValue = value)}
+              onReplaceOne={() => editorFind.replaceOne()}
+              onReplaceAll={() => editorFind.replaceAll()}
+              onNext={() => editorFind.next()}
+              onPrev={() => editorFind.prev()}
+              onClose={() => editorFind.close()}
+            />
+          {:else if goToLineOpen && activeTab}
+            <GoToLine
+              maxLine={visibleLineCount}
+              focusTrigger={goToLineFocusTrigger}
+              floating
+              onSubmit={submitGoToLine}
+              onClose={() => (goToLineOpen = false)}
+            />
+          {/if}
 
-      {#if readAlongSegments}
-        <ProjectFilesPanelReadAlong
-          segments={readAlongSegments}
-          activeIndex={speechController.visibleSegmentIndex}
-          spokenProgress={speechController.activeSegmentProgress}
-        />
-      {:else if !activeTab}
-        <div class="flex min-h-0 flex-1 items-center justify-center px-6">
-          <div class="text-center">
-            <CioFolderOpen size={24} class="mx-auto mb-2 text-dimmed" />
-            <p class="text-xs font-medium text-foreground">Open file</p>
-            <p class="mt-1 text-[0.625rem] text-dimmed">Select a file from the workspace tree.</p>
-            {#if !projectState.explorerVisible}
-              <button
-                type="button"
-                class="mt-3 border border-border bg-elevated px-3 py-1.5 text-[0.625rem] font-medium text-foreground hover:bg-overlay"
-                onclick={() => projectFilesWorkspace.toggleExplorer(projectId)}
-              >
-                Show explorer
-              </button>
+          {#if readAlongSegments}
+            <ProjectFilesPanelReadAlong
+              segments={readAlongSegments}
+              activeIndex={speechController.visibleSegmentIndex}
+              spokenProgress={speechController.activeSegmentProgress}
+            />
+          {:else if !activeTab}
+            <div class="flex min-h-0 flex-1 items-center justify-center px-6">
+              <div class="text-center">
+                <CioFolderOpen size={24} class="mx-auto mb-2 text-dimmed" />
+                <p class="text-xs font-medium text-foreground">Open file</p>
+                <p class="mt-1 text-[0.625rem] text-dimmed">
+                  Select a file from the workspace tree.
+                </p>
+                {#if !projectState.explorerVisible}
+                  <button
+                    type="button"
+                    class="mt-3 border border-border bg-elevated px-3 py-1.5 text-[0.625rem] font-medium text-foreground hover:bg-overlay"
+                    onclick={() => projectFilesWorkspace.toggleExplorer(projectId)}
+                  >
+                    Show explorer
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {:else if activeTab.error && activeTab.view === 'diff' && !checkpointDiff}
+            <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6">
+              <div class="max-w-sm text-center">
+                <p class="text-xs font-medium text-danger">The diff could not be loaded</p>
+                <p class="mt-1 text-[0.625rem] leading-4 text-dimmed">{activeTab.error}</p>
+              </div>
+              {#if activeTab.checkpointId}
+                <button
+                  type="button"
+                  class="border border-border bg-elevated px-3 py-1.5 text-[0.625rem] font-medium text-muted hover:bg-overlay hover:text-foreground"
+                  onclick={() =>
+                    activeTab?.checkpointId &&
+                    void projectFilesWorkspace.openCheckpointFile(
+                      projectId,
+                      activeTab.checkpointId,
+                      activeTab.path,
+                      'diff'
+                    )}
+                >
+                  Try again
+                </button>
+              {/if}
+            </div>
+          {:else if activeTab.loadingDiff && !checkpointDiff}
+            <div class="flex flex-1 items-center justify-center gap-2 text-[0.6875rem] text-dimmed">
+              <CioSpinner size={13} class="animate-spin" />
+              Loading diff
+            </div>
+          {:else if activeTab.view === 'diff' && checkpointDiff}
+            {#if diffComputation.error}
+              <p class="px-3 py-4 text-xs text-muted" role="note">{diffComputation.error}</p>
+            {:else if checkpointDiff.contentUnavailable}
+              <p class="px-3 py-4 text-xs text-muted" role="note">
+                The checkpoint no longer holds this file's content, so its diff cannot be shown.
+              </p>
+            {:else if diffStats || checkpointDiff.binary}
+              <FileDiffView diff={checkpointDiff} preparedDetails={diffStats} />
+            {:else}
+              <p class="px-3 py-4 text-xs text-muted" role="status">Computing diff…</p>
             {/if}
-          </div>
-        </div>
-      {:else if activeTab.error && activeTab.view === 'diff' && !checkpointDiff}
-        <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6">
-          <div class="max-w-sm text-center">
-            <p class="text-xs font-medium text-danger">The diff could not be loaded</p>
-            <p class="mt-1 text-[0.625rem] leading-4 text-dimmed">{activeTab.error}</p>
-          </div>
-          {#if activeTab.checkpointId}
-            <button
-              type="button"
-              class="border border-border bg-elevated px-3 py-1.5 text-[0.625rem] font-medium text-muted hover:bg-overlay hover:text-foreground"
-              onclick={() =>
-                activeTab?.checkpointId &&
-                void projectFilesWorkspace.openCheckpointFile(
-                  projectId,
-                  activeTab.checkpointId,
-                  activeTab.path,
-                  'diff'
-                )}
-            >
-              Try again
-            </button>
+          {:else if activeTab?.view === 'preview' && annotationActive && activeThreadId}
+            <ProjectFilesPanelAnnotator
+              {projectId}
+              threadId={activeThreadId}
+              path={activeTab.path}
+              content={visibleContent}
+            />
+          {:else if activeTab?.view === 'preview' && hasAnyPreview(previewFlags)}
+            <ProjectFilesPanelPreviewPane
+              path={activeTab.path}
+              flags={previewFlags}
+              {visibleContent}
+              {htmlPreviewSrcdoc}
+              {previewUrl}
+              documentLoading={docPreview.loading}
+              documentHtml={docPreview.html}
+              documentFailed={docPreview.failed}
+              documentError={docPreview.error}
+              showDocumentError
+            />
+          {:else if projectState.loadingPaths[activeTab.path] && !activeSession && !deletedAtCheckpoint}
+            <div class="flex flex-1 items-center justify-center gap-2 text-[0.6875rem] text-dimmed">
+              <CioSpinner size={13} class="animate-spin" />
+              Loading file
+            </div>
+          {:else if activeTab && !activeSession && !deletedAtCheckpoint}
+            {#if image}
+              <FileImagePreview src={previewUrl} alt={activeTab.path} />
+            {:else if video || audio}
+              <FileMediaPreview
+                src={previewUrl}
+                alt={activeTab.path}
+                kind={video ? 'video' : 'audio'}
+              />
+            {:else}
+              <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6">
+                <div class="text-center">
+                  <p class="text-xs font-medium text-dimmed">This file cannot be viewed here</p>
+                  <p class="mt-1 text-[0.625rem] text-dimmed">
+                    {ovenFile
+                      ? 'It lives on the Oven. Save a copy to open it here.'
+                      : 'You can open it with your editor.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="border border-border bg-elevated px-3 py-1.5 text-[0.625rem] font-medium text-muted hover:text-foreground"
+                  onclick={ovenFile ? saveSelectedAs : openSelectedInEditor}
+                >
+                  {ovenFile ? 'Save a copy…' : 'Open in editor'}
+                </button>
+              </div>
+            {/if}
+          {:else if activeFileInMergeEditor && activeTab}
+            <ConflictResolutionView
+              {projectId}
+              path={activeTab.path}
+              wrap={wrapLines}
+              onToggleWrap={() => wrapTextState.toggle()}
+              onControllerChange={handleConflictController}
+              onStatusChange={handleConflictStatus}
+              onOpenOriginal={() => void openRawConflictSource()}
+            />
+          {:else if activeSession || deletedAtCheckpoint}
+            {#key activeTab.id}
+              <ProjectTextEditor
+                bind:this={textEditor}
+                ideStatusPortal={fullscreenOpen
+                  ? fullscreenIdeStatusPortal
+                  : sidebarIdeStatusPortal}
+                {projectName}
+                {projectId}
+                scopeBucketId={workspaceState.activeScopeBucketIdFor(projectId)}
+                threadId={mountThreadId ?? undefined}
+                ideEnabled={projectState.ideModeEnabled &&
+                  !deletedAtCheckpoint &&
+                  activeTab.origin === 'working' &&
+                  !ovenFile}
+                value={visibleContent}
+                path={activeTab.path}
+                onSecretReference={openSecretReference}
+                readonly={deletedAtCheckpoint || Boolean(projectState.loadingPaths[activeTab.path])}
+                ariaLabel={`${deletedAtCheckpoint ? 'View' : 'Edit'} ${activeTab.path}`}
+                spellcheck={markdown}
+                {showLineNumbers}
+                wrap={wrapLines}
+                findQuery={findNavState.editorFindOpen ? editorFind.value : ''}
+                findActiveIndex={editorFind.active}
+                findNonce={editorFind.nonce}
+                findVisitNonce={editorFind.visit}
+                replaceRequest={editorFind.replaceRequest}
+                {editRequest}
+                focusCharacter={activeTab.focusCharacter}
+                focusLine={activeTab.focusLine}
+                focusLineRequest={activeTab.focusLineRequest}
+                handledFocusLineRequest={activeTab.handledFocusLineRequest}
+                initialViewport={activeTab.viewport}
+                onViewportChange={editorViewportHandlers(activeTab.id).onViewportChange}
+                onFocusLineHandled={editorViewportHandlers(activeTab.id).onFocusLineHandled}
+                onFindMatches={(matches) => editorFind.setMatches(matches)}
+                onReplaceDone={(replaced) => editorFind.handleReplaceDone(replaced)}
+                onHistoryChange={(history) => {
+                  if (!activeTab) return
+                  editorHistory = { tabId: activeTab.id, ...history }
+                }}
+                onInput={handleEditorInput}
+              />
+            {/key}
           {/if}
         </div>
-      {:else if activeTab.loadingDiff && !checkpointDiff}
-        <div class="flex flex-1 items-center justify-center gap-2 text-[0.6875rem] text-dimmed">
-          <CioSpinner size={13} class="animate-spin" />
-          Loading diff
-        </div>
-      {:else if activeTab.view === 'diff' && checkpointDiff}
-        {#if diffComputation.error}
-          <p class="px-3 py-4 text-xs text-muted" role="note">{diffComputation.error}</p>
-        {:else if checkpointDiff.contentUnavailable}
-          <p class="px-3 py-4 text-xs text-muted" role="note">
-            The checkpoint no longer holds this file's content, so its diff cannot be shown.
-          </p>
-        {:else if diffStats || checkpointDiff.binary}
-          <FileDiffView diff={checkpointDiff} preparedDetails={diffStats} />
-        {:else}
-          <p class="px-3 py-4 text-xs text-muted" role="status">Computing diff…</p>
-        {/if}
-      {:else if activeTab?.view === 'preview' && annotationActive && activeThreadId}
-        <ProjectFilesPanelAnnotator
-          {projectId}
-          threadId={activeThreadId}
-          path={activeTab.path}
-          content={visibleContent}
-        />
-      {:else if activeTab?.view === 'preview' && hasAnyPreview(previewFlags)}
-        <ProjectFilesPanelPreviewPane
-          path={activeTab.path}
-          flags={previewFlags}
-          {visibleContent}
-          {htmlPreviewSrcdoc}
-          {previewUrl}
-          documentLoading={docPreview.loading}
-          documentHtml={docPreview.html}
-          documentFailed={docPreview.failed}
-          documentError={docPreview.error}
-          showDocumentError
-        />
-      {:else if projectState.loadingPaths[activeTab.path] && !activeSession && !deletedAtCheckpoint}
-        <div class="flex flex-1 items-center justify-center gap-2 text-[0.6875rem] text-dimmed">
-          <CioSpinner size={13} class="animate-spin" />
-          Loading file
-        </div>
-      {:else if activeTab && !activeSession && !deletedAtCheckpoint}
-        {#if image}
-          <FileImagePreview src={previewUrl} alt={activeTab.path} />
-        {:else if video || audio}
-          <FileMediaPreview
-            src={previewUrl}
-            alt={activeTab.path}
-            kind={video ? 'video' : 'audio'}
-          />
-        {:else}
-          <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6">
-            <div class="text-center">
-              <p class="text-xs font-medium text-dimmed">This file cannot be viewed here</p>
-              <p class="mt-1 text-[0.625rem] text-dimmed">
-                {ovenFile
-                  ? 'It lives on the Oven. Save a copy to open it here.'
-                  : 'You can open it with your editor.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              class="border border-border bg-elevated px-3 py-1.5 text-[0.625rem] font-medium text-muted hover:text-foreground"
-              onclick={ovenFile ? saveSelectedAs : openSelectedInEditor}
-            >
-              {ovenFile ? 'Save a copy…' : 'Open in editor'}
-            </button>
-          </div>
-        {/if}
-      {:else if activeFileInMergeEditor && activeTab}
-        {#if !fullscreenOpen}
-          <ConflictResolutionView
-            {projectId}
-            path={activeTab.path}
-            wrap={wrapLines}
-            onToggleWrap={() => wrapTextState.toggle()}
-            onControllerChange={(next) => handleConflictController('sidebar', next)}
-            onStatusChange={(next) => handleConflictStatus('sidebar', next)}
-            onOpenOriginal={() => void openRawConflictSource()}
-          />
-        {/if}
-      {:else if activeSession || deletedAtCheckpoint}
-        {#key activeTab.id}
-          <ProjectTextEditor
-            bind:this={sidebarTextEditor}
-            ideStatusPortal={sidebarIdeStatusPortal}
-            {projectName}
-            {projectId}
-            scopeBucketId={workspaceState.activeScopeBucketIdFor(projectId)}
-            threadId={mountThreadId ?? undefined}
-            ideEnabled={projectState.ideModeEnabled &&
-              !deletedAtCheckpoint &&
-              activeTab.origin === 'working' &&
-              !ovenFile}
-            value={visibleContent}
-            path={activeTab.path}
-            onSecretReference={openSecretReference}
-            readonly={deletedAtCheckpoint || Boolean(projectState.loadingPaths[activeTab.path])}
-            ariaLabel={`${deletedAtCheckpoint ? 'View' : 'Edit'} ${activeTab.path}`}
-            spellcheck={markdown}
-            {showLineNumbers}
-            wrap={wrapLines}
-            findQuery={findNavState.editorFindOpen && !fullscreenOpen ? editorFind.value : ''}
-            findActiveIndex={editorFind.active}
-            findNonce={editorFind.nonce}
-            findVisitNonce={editorFind.visit}
-            replaceRequest={editorFind.replaceRequest}
-            {editRequest}
-            focusCharacter={activeTab.focusCharacter}
-            focusLine={activeTab.focusLine}
-            focusLineRequest={activeTab.focusLineRequest}
-            handledFocusLineRequest={activeTab.handledFocusLineRequest}
-            initialViewport={activeTab.viewport}
-            onViewportChange={editorViewportHandlers(activeTab.id).onViewportChange}
-            onFocusLineHandled={editorViewportHandlers(activeTab.id).onFocusLineHandled}
-            onFindMatches={fullscreenOpen ? undefined : (matches) => editorFind.setMatches(matches)}
-            onReplaceDone={(replaced) => editorFind.handleReplaceDone(replaced)}
-            onHistoryChange={(history) => {
-              if (!activeTab) return
-              sidebarHistory = { tabId: activeTab.id, ...history }
-            }}
-            onInput={handleEditorInput}
-          />
-        {/key}
-      {/if}
+      </div>
     </section>
 
     {#if projectState.explorerVisible}
@@ -1719,8 +1693,8 @@
           readAloud={documentReadAloud}
           {deletedAtCheckpoint}
           showUndoRedo={canUndoRedo}
-          canUndo={fullscreenCanUndo}
-          canRedo={fullscreenCanRedo}
+          canUndo={readerCanUndo}
+          canRedo={readerCanRedo}
           {reloadDisabled}
           mutationDisabled={deletedAtCheckpoint || mutationPending}
           {showLineNumbers}
@@ -1755,164 +1729,7 @@
         />
       {/if}
       {@render staleVersionAlert('top-2')}
-      <div
-        class="relative flex min-h-0 min-w-0 flex-1 flex-col"
-        data-region="editor"
-        data-find-active={fullscreenOpen ? 'true' : undefined}
-        data-find-surface={documentFindAvailable ? 'document' : 'editor'}
-        bind:this={fullscreenEditorRegion}
-      >
-        {#if findNavState.fileDocumentFindOpen && documentFindAvailable && fullscreenOpen}
-          <FindInSurface
-            container={activeEditorRegion}
-            focusTrigger={findNavState.fileDocumentFindFocusTrigger}
-            label="Find in document"
-            placeholder="Find in document…"
-            onClose={() => findNavState.closeFileDocumentFind()}
-          />
-        {/if}
-        {#if findNavState.editorFindOpen && fullscreenOpen && activeTab && editorFindAvailable}
-          <FindInBar
-            query={editorFind.value}
-            matches={editorFind.total}
-            activeIndex={editorFind.active}
-            label="Find in file"
-            floating
-            focusTrigger={findNavState.editorFindFocusTrigger}
-            onQueryChange={(query) => editorFind.setQuery(query)}
-            enableReplace={!deletedAtCheckpoint}
-            initialReplaceOpen={editorFindWithReplace}
-            replaceValue={editorFind.replaceValue}
-            onReplaceChange={(value) => (editorFind.replaceValue = value)}
-            onReplaceOne={() => editorFind.replaceOne()}
-            onReplaceAll={() => editorFind.replaceAll()}
-            onNext={() => editorFind.next()}
-            onPrev={() => editorFind.prev()}
-            onClose={() => editorFind.close()}
-          />
-        {:else if goToLineOpen && fullscreenOpen && activeTab}
-          <GoToLine
-            maxLine={visibleLineCount}
-            focusTrigger={goToLineFocusTrigger}
-            floating
-            onSubmit={submitGoToLine}
-            onClose={() => (goToLineOpen = false)}
-          />
-        {/if}
-        {#if readAlongSegments}
-          <ProjectFilesPanelReadAlong
-            segments={readAlongSegments}
-            activeIndex={speechController.visibleSegmentIndex}
-            spokenProgress={speechController.activeSegmentProgress}
-          />
-        {:else if activeTab?.view === 'diff' && checkpointDiff}
-          {#if diffComputation.error}
-            <p class="px-3 py-4 text-xs text-muted" role="note">{diffComputation.error}</p>
-          {:else if checkpointDiff.contentUnavailable}
-            <p class="px-3 py-4 text-xs text-muted" role="note">
-              The checkpoint no longer holds this file's content, so its diff cannot be shown.
-            </p>
-          {:else if diffStats || checkpointDiff.binary}
-            <FileDiffView diff={checkpointDiff} preparedDetails={diffStats} />
-          {:else}
-            <p class="px-3 py-4 text-xs text-muted" role="status">Computing diff…</p>
-          {/if}
-        {:else if activeTab?.view === 'preview' && annotationActive && activeThreadId}
-          <ProjectFilesPanelAnnotator
-            {projectId}
-            threadId={activeThreadId}
-            path={activeTab.path}
-            content={visibleContent}
-            fullscreen
-            onOpenTemporaryChat={() => (fullscreenChatEnabled = true)}
-            onExitFullscreen={closeFullscreen}
-          />
-        {:else if activeTab?.view === 'preview' && hasAnyPreview(previewFlags)}
-          <ProjectFilesPanelPreviewPane
-            path={activeTab.path}
-            flags={previewFlags}
-            {visibleContent}
-            {htmlPreviewSrcdoc}
-            {previewUrl}
-            documentLoading={docPreview.loading}
-            documentHtml={docPreview.html}
-            documentFailed={docPreview.failed}
-            documentError={docPreview.error}
-            showDocumentError={false}
-          />
-        {:else if activeTab && (image || video || audio || activeSession || deletedAtCheckpoint)}
-          {#if image && (renderOnlyFile || activeTab.view !== 'source')}
-            <FileImagePreview src={previewUrl} alt={activeTab.path} />
-          {:else if (video || audio) && (renderOnlyFile || activeTab.view !== 'source')}
-            <FileMediaPreview
-              src={previewUrl}
-              alt={activeTab.path}
-              kind={video ? 'video' : 'audio'}
-            />
-          {:else if activeFileInMergeEditor && activeTab}
-            <ConflictResolutionView
-              {projectId}
-              path={activeTab.path}
-              wrap={wrapLines}
-              onToggleWrap={() => wrapTextState.toggle()}
-              onControllerChange={(next) => handleConflictController('fullscreen', next)}
-              onStatusChange={(next) => handleConflictStatus('fullscreen', next)}
-              onOpenOriginal={() => void openRawConflictSource()}
-            />
-          {:else if projectState.loadingPaths[activeTab.path] && !activeSession}
-            <div
-              class="flex flex-1 items-center justify-center gap-2 text-[0.6875rem] text-dimmed"
-              role="status"
-            >
-              <CioSpinner size={13} class="animate-spin" />
-              Loading file
-            </div>
-          {:else}
-            {#key activeTab.id}
-              <ProjectTextEditor
-                bind:this={fullscreenTextEditor}
-                {projectName}
-                ideStatusPortal={fullscreenIdeStatusPortal}
-                {projectId}
-                scopeBucketId={workspaceState.activeScopeBucketIdFor(projectId)}
-                threadId={mountThreadId ?? undefined}
-                ideEnabled={projectState.ideModeEnabled &&
-                  !deletedAtCheckpoint &&
-                  activeTab.origin === 'working' &&
-                  !ovenFile}
-                value={visibleContent}
-                path={activeTab.path}
-                onSecretReference={openSecretReference}
-                readonly={deletedAtCheckpoint || Boolean(projectState.loadingPaths[activeTab.path])}
-                ariaLabel={`${deletedAtCheckpoint ? 'View' : 'Edit'} ${activeTab.path} fullscreen`}
-                spellcheck={markdown}
-                {showLineNumbers}
-                wrap={wrapLines}
-                findQuery={findNavState.editorFindOpen ? editorFind.value : ''}
-                findActiveIndex={editorFind.active}
-                findNonce={editorFind.nonce}
-                findVisitNonce={editorFind.visit}
-                replaceRequest={editorFind.replaceRequest}
-                {editRequest}
-                focusCharacter={activeTab.focusCharacter}
-                focusLine={activeTab.focusLine}
-                focusLineRequest={activeTab.focusLineRequest}
-                handledFocusLineRequest={activeTab.handledFocusLineRequest}
-                initialViewport={activeTab.viewport}
-                onViewportChange={editorViewportHandlers(activeTab.id).onViewportChange}
-                onFocusLineHandled={editorViewportHandlers(activeTab.id).onFocusLineHandled}
-                onFindMatches={(matches) => editorFind.setMatches(matches)}
-                onReplaceDone={(replaced) => editorFind.handleReplaceDone(replaced)}
-                onHistoryChange={(history) => {
-                  if (!activeTab) return
-                  fullscreenHistory = { tabId: activeTab.id, ...history }
-                }}
-                onInput={handleEditorInput}
-              />
-            {/key}
-          {/if}
-        {/if}
-      </div>
+      <div class="contents" bind:this={fullscreenBodySlot}></div>
     </div>
     {#if fullscreenChatOpen}
       <div
