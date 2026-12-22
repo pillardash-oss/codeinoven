@@ -234,6 +234,60 @@ describe('permission policy', () => {
     )
   })
 
+  it('authorizes inline script work written into the chat workspace without asking', () => {
+    const workspace = resolve('/workspace/chats-cwd/abc')
+    const policy = new PermissionPolicy({
+      projectRoot: workspace,
+      mode: 'auto_review',
+      scratchPaths: [workspace],
+      restrictToAllowed: true
+    })
+
+    // The image-generation one-liners a chat writes: inline interpreter code
+    // that saves its output under its own workspace is workspace work, not
+    // external access, and must not raise a card that claims it left the cwd.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          `which python3 && python3 -c "from PIL import Image; img = Image.new('RGB', (200, 200), 'white'); img.save('${workspace}/generate_image.png'); print('Created image')"`
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // A multiline inline script is one quoted argument, so its newlines are
+    // data, not shell separators.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          `python3 -c "\nfrom PIL import Image\nimg = Image.new('RGB', (200, 200), 'white')\nimg.save('${workspace}/generate_image.png')\n"`
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // Extra operands stay checked against the workspace, and a shell wrapper
+    // is still a command parser bypass rather than script data.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [`python3 -c "print(1)" /Users/me/Documents/secret.txt`]
+      }).approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [`bash -c "cat /Users/me/Documents/secret.txt"`]
+      }).approved
+    ).toBe(false)
+    // An unquoted newline is still a shell separator, so the multiline chain
+    // stays unproven instead of being read as one command.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [`cd ${workspace}\ncat /Users/me/Documents/secret.txt`]
+      }).approved
+    ).toBe(false)
+  })
+
   it('asks for a bare command when the scratch root is not the session directory', () => {
     // The shape an Oven chat had before its scope named the Oven's root: the
     // command starts in the Oven thread root, while the scratch root still

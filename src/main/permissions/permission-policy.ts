@@ -242,6 +242,20 @@ const SHELL_INTERPRETERS = new Set([
   'source',
   'xargs'
 ])
+/** Script runtimes whose inline code (`python3 -c`, `node -e`) can be
+ *  treated like a script file the session owns. Shell wrappers (`sh`, `bash`,
+ *  `eval`, `xargs`) are deliberately excluded: their arguments ARE commands, so
+ *  treating them as data would let any shell command bypass the parser. */
+const SCRIPT_RUNTIMES = new Set([
+  'python',
+  'python3',
+  'node',
+  'nodejs',
+  'bun',
+  'deno',
+  'ruby',
+  'perl'
+])
 const CRITICAL_TERMS = [
   'shell',
   'terminal',
@@ -633,7 +647,9 @@ export class PermissionPolicy {
         return this.createDecision(
           'ask',
           false,
-          'Work inside this chat workspace is already authorized; access outside it requires an attached input or your approval.',
+          commands.length > 0
+            ? 'This shell command could not be proven to stay inside this chat workspace. Work inside it is already authorized; commands that may reach outside require your approval.'
+            : 'Work inside this chat workspace is already authorized; access outside it requires an attached input or your approval.',
           risk,
           scope
         )
@@ -884,7 +900,7 @@ export class PermissionPolicy {
    */
   private isScratchCommand(command: string): boolean {
     if (!command.trim() || command.length > 8192) return false
-    if (/\n|\r/u.test(command)) return false
+    if (hasUnquotedNewline(command)) return false
     // Brace expansion happens before a path is resolved, so `tmp/{..,..}` names
     // a directory this module never sees. Only the literal characters inside
     // quotes are safe.
@@ -907,15 +923,33 @@ export class PermissionPolicy {
       }
       if (SHELL_INTERPRETERS.has(basename(name).toLowerCase()) || name === 'bun') {
         // A chat may run a script it created in its own cwd, just as it may
-        // create the file. Keep inline evaluation and shell wrappers gated:
-        // their arguments are code, so path checks cannot establish scope.
+        // create the file. Inline code (`python3 -c`, `node -e`) is the same
+        // script when the session's whole workspace is the scratch root, but
+        // shell wrappers (`sh -c`, `bash -c`, `eval`) stay gated because their
+        // arguments are commands that bypass this parser entirely.
         const runtime = basename(name).toLowerCase()
+        const inline = SCRIPT_RUNTIMES.has(runtime)
+          ? inlineScriptCode(runtime, operands)
+          : undefined
+        if (inline !== undefined) {
+          if (
+            !this.scratchPaths.includes(this.projectRoot) ||
+            !this.isScratchRoot(workingDirectory) ||
+            !operands.every((operand, index) => {
+              if (inline.consumed.has(index)) return true
+              return (
+                operand.startsWith('-') ||
+                this.resolveScratchTarget(workingDirectory, operand) !== undefined
+              )
+            })
+          )
+            return false
+          continue
+        }
         const script = runtime === 'bun' && operands[0] === 'run' ? operands[1] : operands[0]
         if (
           !this.scratchPaths.includes(this.projectRoot) ||
-          !['python', 'python3', 'node', 'nodejs', 'bun', 'deno', 'ruby', 'perl'].includes(
-            runtime
-          ) ||
+          !SCRIPT_RUNTIMES.has(runtime) ||
           script === undefined ||
           script.startsWith('-') ||
           !/\.(?:py|js|mjs|cjs|ts|mts|rb|pl)$/u.test(script) ||
@@ -1231,6 +1265,64 @@ function containsLiveShellCharacter(
     if (characters.includes(character)) return true
   }
   return false
+}
+
+/** Whether the command contains a newline or carriage return the shell sees as
+ *  a separator. Newlines inside a quoted argument are data (a multiline inline
+ *  script is one argument), so only unquoted ones reject the proof here. */
+function hasUnquotedNewline(command: string): boolean {
+  let quote: '"' | "'" | null = null
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index]!
+    if (quote === "'") {
+      if (character === "'") quote = null
+      continue
+    }
+    if (
+      character === '\\' &&
+      (quote === null || quote === '"') &&
+      command[index + 1] !== undefined
+    ) {
+      index += 1
+      continue
+    }
+    if (character === '"') {
+      quote = quote === '"' ? null : '"'
+      continue
+    }
+    if (quote === '"') continue
+    if (character === "'") {
+      quote = "'"
+      continue
+    }
+    if (character === '\n' || character === '\r') return true
+  }
+  return false
+}
+
+/** The inline code operand of a script runtime (`python3 -c CODE`, `node -e
+ *  CODE`), or undefined when the command runs a script file instead. */
+function inlineScriptCode(
+  runtime: string,
+  operands: readonly string[]
+): { consumed: ReadonlySet<number> } | undefined {
+  const flags = runtime === 'python' || runtime === 'python3' ? ['-c'] : ['-e', '--eval']
+  for (let index = 0; index < operands.length; index += 1) {
+    const operand = operands[index]!
+    for (const flag of flags) {
+      if (operand === flag) {
+        const code = operands[index + 1]
+        return code === undefined ? undefined : { consumed: new Set([index, index + 1]) }
+      }
+      if (flag.startsWith('--') && operand.startsWith(flag + '=')) {
+        return { consumed: new Set([index]) }
+      }
+      if (!flag.startsWith('--') && operand.startsWith(flag) && operand.length > flag.length) {
+        return { consumed: new Set([index]) }
+      }
+    }
+  }
+  return undefined
 }
 
 /** Whether anything in a command could run code that a heredoc body holds: an
