@@ -867,7 +867,17 @@ export class ChatEnginePermissions {
       return
     }
 
-    const commands = permissionCommands(request.metadata)
+    const reportedCommands = permissionCommands(request.metadata)
+    // OpenCode V2 asks for a shell command with the action `shell` and puts
+    // the command(s) in `patterns` (its permission resources), not in the
+    // metadata `command` field other harnesses use. Without reading them from
+    // there the policy would treat a command line as a file path and could not
+    // prove workspace confinement or spot a destructive delete.
+    const shellRequest = ['shell', 'bash', 'shell-exec'].includes(
+      normalizePermissionName(request.permission)
+    )
+    const commands =
+      reportedCommands.length > 0 || !shellRequest ? reportedCommands : [...request.patterns]
     // The OS temp directory is an invariant, not a permission tier: the session
     // has its own scratch folder, and a temp path is where half-finished work
     // leaks out of a turn. Every harness that asks the app before it writes or

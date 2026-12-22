@@ -4,7 +4,11 @@ import {
   type AgentPermissionValue,
   type LeanOpenCodeAgent
 } from '../../opencode/opencode-agent-definitions'
-import { OPENCODE_V2_RESTRICTABLE_TOOL_ACTIONS, type OpenCodeV2PermissionRule } from './v2-prompt'
+import {
+  OPENCODE_V2_RESTRICTABLE_TOOL_ACTIONS,
+  openCodeV2ActionAliases,
+  type OpenCodeV2PermissionRule
+} from './v2-prompt'
 
 /** One agent as V2's config schema (`Config.AgentEncoded`) expresses it. */
 export interface OpenCodeV2AgentConfig {
@@ -47,12 +51,14 @@ export function permissionMapToRuleset(
   }
   for (const [action, value] of entries) {
     if (action === '*' || action === 'read') continue
-    if (typeof value === 'string') {
-      rules.push({ action, resource: '*', effect: value })
-      continue
-    }
-    for (const [resource, effect] of Object.entries(value)) {
-      rules.push({ action, resource, effect })
+    for (const aliased of openCodeV2ActionAliases(action)) {
+      if (typeof value === 'string') {
+        rules.push({ action: aliased, resource: '*', effect: value })
+        continue
+      }
+      for (const [resource, effect] of Object.entries(value)) {
+        rules.push({ action: aliased, resource, effect })
+      }
     }
   }
   return rules
