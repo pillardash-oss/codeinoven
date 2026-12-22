@@ -63,7 +63,7 @@ export function beautifyFileContent(path: string, content: string): FileBeautify
   const tree = parseTree(document, errors, { allowTrailingComma: true })
   const firstError = errors[0]
   if (firstError) {
-    return { status: 'invalid', message: describeParseError(firstError, document) }
+    return { status: 'invalid', message: describeJsonParseError(firstError, document) }
   }
   const formatted = applyEdits(
     document,
@@ -118,8 +118,9 @@ function firstIndentedTokenOffset(node: JsonNode, content: string): number | nul
 }
 
 /** Turns the parser's error code into a sentence for the user, pointing at the
- *  exact position they need to fix. */
-function describeParseError(error: ParseError, content: string): string {
+ *  exact position they need to fix. Shared with the JSON tree preview so both
+ *  surfaces explain an invalid document the same way. */
+export function describeJsonParseError(error: ParseError, content: string): string {
   const location = offsetToLineColumn(content, error.offset)
   return `${humanizeParseErrorCode(printParseErrorCode(error.error))} at line ${location.line}, column ${location.column}.`
 }
