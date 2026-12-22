@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { lastTurnCheckpointIdForFile } from '$lib/stores/project-files-state'
+import {
+  lastTurnCheckpointIdForFile,
+  normalizeProjectFileView
+} from '$lib/stores/project-files-state'
 
 describe('lastTurnCheckpointIdForFile', () => {
   const base = {
@@ -25,5 +28,22 @@ describe('lastTurnCheckpointIdForFile', () => {
     expect(
       lastTurnCheckpointIdForFile({ ...base, path: 'src/unchanged.ts', checkpointPaths: [] })
     ).toBeNull()
+  })
+})
+
+describe('normalizeProjectFileView', () => {
+  it('maps a tab left in the folded annotate view to the rendered preview', () => {
+    expect(normalizeProjectFileView('annotate')).toBe('preview')
+  })
+
+  it('keeps the canonical views untouched', () => {
+    expect(normalizeProjectFileView('diff')).toBe('diff')
+    expect(normalizeProjectFileView('preview')).toBe('preview')
+    expect(normalizeProjectFileView('source')).toBe('source')
+  })
+
+  it('falls back to source for an unknown view', () => {
+    expect(normalizeProjectFileView('stale')).toBe('source')
+    expect(normalizeProjectFileView(null)).toBe('source')
   })
 })
