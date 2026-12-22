@@ -22,6 +22,7 @@
     isDocumentPreviewPath,
     isHtmlPreviewPath,
     isImageMime,
+    isJsonPreviewPath,
     isPdfMime,
     isSvgMime,
     isVideoMime,
@@ -33,6 +34,7 @@
   import ConfirmDialog from '../ui/ConfirmDialog.svelte'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import FileImagePreview from './FileImagePreview.svelte'
+  import FileJsonPreview from './FileJsonPreview.svelte'
   import FileMediaPreview from './FileMediaPreview.svelte'
   import ProjectTextEditor from './ProjectTextEditor.svelte'
 
@@ -61,6 +63,7 @@
   const pdf = $derived(isPdfMime(mime))
   const markdown = $derived(/\.(?:md|mdown|markdown)$/iu.test(name || path))
   const htmlPreview = $derived(isHtmlPreviewPath(path))
+  const jsonPreview = $derived(isJsonPreviewPath(path || name))
   const documentPreview = $derived(isDocumentPreviewPath(path))
   const previewable = $derived(supportsFilePreview(path))
   /** Kinds whose content can never be read as text and whose preview streams
@@ -358,6 +361,8 @@
   <div class="min-h-0 flex-1 overflow-auto px-4 py-3">
     <DeferredMarkdownView text={session.draft} class="text-sm text-foreground" />
   </div>
+{:else if activeView === 'preview' && jsonPreview && session}
+  <FileJsonPreview path={path || name} content={session.draft} />
 {:else if activeView === 'preview' && htmlPreview && htmlSrcdoc}
   <div class="min-h-0 flex-1 bg-surface">
     <iframe srcdoc={htmlSrcdoc} sandbox="" class="h-full w-full border-0" title={`Preview ${name}`}

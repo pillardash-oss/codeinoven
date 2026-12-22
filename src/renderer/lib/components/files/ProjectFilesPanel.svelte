@@ -388,7 +388,7 @@
     // An HTML, PDF or converted document preview is a sandboxed frame, so its
     // text is not reachable from this document at all. Only the Markdown
     // preview renders into the reader's own DOM.
-    if (activeTab.view === 'preview') return previewFlags.markdown
+    if (activeTab.view === 'preview') return previewFlags.markdown || previewFlags.json
     if (activeTab.view === 'diff') return Boolean(checkpointDiff)
     return false
   })
