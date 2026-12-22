@@ -1225,6 +1225,31 @@ export class AgentMessageRepo {
   }
 
   /**
+   * Every message carrying a file part, oldest-to-newest, read in bounded pages
+   * on the worker's connection for fullscreen attachment navigation.
+   */
+  async loadFilePartMessagesByThreadViaWorker(
+    threadId: string,
+    inheritsHistory: boolean
+  ): Promise<AgentMessage[]> {
+    const pageSize = 1000
+    const maxPages = 100_000
+    const messages: AgentMessage[] = []
+    let after: ThreadMessageCursor | undefined
+    for (let page = 0; page < maxPages; page++) {
+      const built = buildLoadFilePartMessagesPageSql(threadId, after, inheritsHistory)
+      const result = await this.db.queryMessagesViaWorker(built.sql, built.params, pageSize)
+      if (!result.ok) return []
+      messages.push(...result.messages)
+      if (!result.truncated || result.messages.length === 0) break
+      if (result.messages.length < pageSize) break
+      const last = result.messages[result.messages.length - 1]
+      after = { createdAt: last.createdAt, id: last.id }
+    }
+    return messages
+  }
+
+  /**
    * The ordering key of one message in one thread, read on the worker.
    *
    * `read_messages` pages backwards from a message id the agent was handed, and

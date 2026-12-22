@@ -4,7 +4,6 @@ import {
   type ProviderDeltaSyncResult,
   buildLoadAllPageSql,
   buildLoadByThreadPageSql,
-  buildLoadFilePartMessagesPageSql,
   buildLoadPageSql,
   buildLoadSessionPageSql,
   buildLoadUserMessagesPageSql,
@@ -259,14 +258,11 @@ export class ThreadTranscriptStore {
   /** Load every message file part in a thread, oldest to newest, for navigation. */
   async listAttachments(threadId: string): Promise<ThreadAttachmentSummary[]> {
     const inherits = await this.inheritsHistory(threadId)
-    const page = await this.pagedAgentMessages((after) =>
-      buildLoadFilePartMessagesPageSql(threadId, after, inherits)
+    const messages = await this.agentMessageRepo.loadFilePartMessagesByThreadViaWorker(
+      threadId,
+      inherits
     )
-    // An unavailable worker leaves the viewer on the attachments already
-    // loaded in the visible messages; it never falls back to a synchronous
-    // main-thread read.
-    if (!page.ok) return []
-    return summarizeThreadAttachments(page.messages)
+    return summarizeThreadAttachments(messages)
   }
 
   /** Load every mirrored user-authored conversation message, oldest to newest. */
