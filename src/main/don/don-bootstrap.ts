@@ -69,17 +69,17 @@ export async function ensureDonOrchestrator(deps: {
     // conversation the user last worked in, which is what the app itself treats as
     // "the model you are using" when a new thread starts.
     const primary: AgentModelSelection | undefined =
-      assistantPrimaryModel(assistantManager.getAssistant(DON_ASSISTANT_ID)?.agents) ??
+      assistantPrimaryModel((await assistantManager.getAssistant(DON_ASSISTANT_ID))?.agents) ??
       (await mostRecentThreadModel(threadManager))
     const seed = donAssistantSeed(primary ? { primary, fallbacks: [] } : undefined)
-    const { created: assistantCreated } = assistantManager.ensureBuiltinAssistant(seed)
+    const { created: assistantCreated } = await assistantManager.ensureBuiltinAssistant(seed)
     // The instructions moved from a dedicated delegate tool to the unified
     // dispatch tool, later from asking the user to settle a dispatched question to
     // settling it in Don's own turn, later still to settling an install suggestion
     // too, and then to Don writing a hire's instructions itself. Only knowledge
     // that still reads as one of those shipped versions is upgraded, so an install
     // that changed Don's own instructions keeps them.
-    const existingAssistant = assistantManager.getAssistant(DON_ASSISTANT_ID)
+    const existingAssistant = await assistantManager.getAssistant(DON_ASSISTANT_ID)
     if (
       existingAssistant?.knowledge.includes('cio_delegate') ||
       existingAssistant?.knowledge.includes('nothing travels through you') ||
@@ -88,7 +88,7 @@ export async function ensureDonOrchestrator(deps: {
       ) ||
       existingAssistant?.knowledge.includes('writes its own instructions')
     ) {
-      assistantManager.updateAssistant(DON_ASSISTANT_ID, { knowledge: DON_KNOWLEDGE })
+      await assistantManager.updateAssistant(DON_ASSISTANT_ID, { knowledge: DON_KNOWLEDGE })
     }
     const settings = primary ? donThreadSettings(primary) : null
 

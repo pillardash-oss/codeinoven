@@ -11,6 +11,7 @@ import {
   type BackgroundRunReason,
   type MissedRun,
   type Assistant,
+  type AssistantSchedule,
   type SkippedRun,
   type Thread,
   type ThreadStatus
@@ -131,11 +132,11 @@ export class AssistantSchedulerService {
     this.missed.pruneSettled()
     // Drop records that predate their schedule (or whose task is gone) before
     // anything else, so a miss written by an older build cannot keep badging.
-    this.pruneStaleMisses()
+    await this.pruneStaleMisses()
     // Both startup reads go through the worker: launch already contends with
     // the checkpoint trim and the corpus sweep, and neither read may add a
     // main-thread query to that moment.
-    this.pruneStaleSkips(
+    await this.pruneStaleSkips(
       await this.deps.assistants.listAssistantClockTargetsViaWorker(),
       this.now()
     )
@@ -143,7 +144,7 @@ export class AssistantSchedulerService {
     // Detect misses that happened while the app was closed before ticking, so a
     // slot that comes due only after startup is fired, not mis-recorded.
     await this.evaluateViaWorker(false)
-    this.refreshSchedule()
+    await this.refreshSchedule()
     this.notifyChange()
   }
 
@@ -157,9 +158,9 @@ export class AssistantSchedulerService {
    * `assistant-handlers` calls this after every mutation that can change the
    * answer, and the schedule is re-read here rather than taken from the caller.
    */
-  refreshSchedule(): void {
+  async refreshSchedule(): Promise<void> {
     if (!this.started) return
-    const shouldRun = this.hasTaskOnTheClock()
+    const shouldRun = await this.hasTaskOnTheClock()
     if (shouldRun && this.timer === null) {
       this.timer = setInterval(() => this.tick(), TICK_MS)
     } else if (!shouldRun && this.timer !== null) {
@@ -176,9 +177,12 @@ export class AssistantSchedulerService {
    * outside the scheduler, to decide whether a windowless process still has a
    * reason to exist at all (`residencyReason` in `background-work-state`).
    */
-  hasTaskOnTheClock(): boolean {
+  async hasTaskOnTheClock(): Promise<boolean> {
     try {
-      return this.deps.assistants.listAssistantClockTargets().some((task) => this.canComeDue(task))
+      for (const task of await this.deps.assistants.listAssistantClockTargets()) {
+        if (await this.canComeDue(task)) return true
+      }
+      return false
     } catch (error) {
       Logger.error('Assistant schedule could not be read', error)
       return true
@@ -208,28 +212,32 @@ export class AssistantSchedulerService {
   }
 
   /** Whether an assistant has any unclaimed scheduled slot left in the local day. */
-  hasRunsToday(assistantId: string): boolean {
-    const assistant = this.deps.assistants.getAssistant(assistantId)
+  async hasRunsToday(assistantId: string): Promise<boolean> {
+    const assistant = await this.deps.assistants.getAssistant(assistantId)
     if (!assistant || assistant.paused || !assistant.knowledge.trim()) return false
     const now = this.now()
     const endOfToday = new Date(now)
     endOfToday.setHours(23, 59, 59, 999)
-    return this.deps.assistants
-      .listAssistantClockTargetsFor(assistantId)
-      .some((task) => this.unskippedSlotsThrough(task, now, endOfToday.getTime()).length > 0)
+    const tasks = await this.deps.assistants.listAssistantClockTargetsFor(assistantId)
+    for (const task of tasks) {
+      if ((await this.unskippedSlotsThrough(task, now, endOfToday.getTime())).length > 0)
+        return true
+    }
+    return false
   }
 
   /** Skip the closest unskipped occurrence across every task in an assistant. */
   async skipNextRun(assistantId: string): Promise<SkippedRun> {
-    const assistant = this.requireSkippableAssistant(assistantId)
+    const assistant = await this.requireSkippableAssistant(assistantId)
     const now = this.now()
-    const candidate = this.deps.assistants
-      .listAssistantClockTargetsFor(assistantId)
-      .map((task) => this.nextUnskippedSlot(task, now))
-      .filter((run): run is Omit<SkippedRun, 'id'> => run !== null)
-      .sort((a, b) => a.dueAt - b.dueAt)[0]
-    if (!candidate) throw new Error(`No scheduled run is available to skip for ${assistant.name}.`)
-    const [saved] = await this.skipped.recordMany([candidate])
+    const candidates: Omit<SkippedRun, 'id'>[] = []
+    for (const task of await this.deps.assistants.listAssistantClockTargetsFor(assistantId)) {
+      const candidate = await this.nextUnskippedSlot(task, now)
+      if (candidate) candidates.push(candidate)
+    }
+    const closest = candidates.sort((a, b) => a.dueAt - b.dueAt)[0]
+    if (!closest) throw new Error(`No scheduled run is available to skip for ${assistant.name}.`)
+    const [saved] = await this.skipped.recordMany([closest])
     if (!saved) throw new Error(`The next scheduled run for ${assistant.name} was already skipped.`)
     this.notifyChange()
     return saved
@@ -237,13 +245,15 @@ export class AssistantSchedulerService {
 
   /** Skip every unclaimed scheduled occurrence remaining in the local day. */
   async skipRunsToday(assistantId: string): Promise<SkippedRun[]> {
-    const assistant = this.requireSkippableAssistant(assistantId)
+    const assistant = await this.requireSkippableAssistant(assistantId)
     const now = this.now()
     const endOfToday = new Date(now)
     endOfToday.setHours(23, 59, 59, 999)
-    const candidates = this.deps.assistants
-      .listAssistantClockTargetsFor(assistantId)
-      .flatMap((task) => this.unskippedSlotsThrough(task, now, endOfToday.getTime()))
+    const tasks = await this.deps.assistants.listAssistantClockTargetsFor(assistantId)
+    const candidates: Omit<SkippedRun, 'id'>[] = []
+    for (const task of tasks) {
+      candidates.push(...(await this.unskippedSlotsThrough(task, now, endOfToday.getTime())))
+    }
     if (candidates.length === 0) {
       throw new Error(`No scheduled runs remain today for ${assistant.name}.`)
     }
@@ -324,20 +334,22 @@ export class AssistantSchedulerService {
   ): Promise<Thread | null> {
     const missed = this.missed.listAll().find((entry) => entry.id === id)
     if (!missed) throw new Error(`Missed run not found: ${id}`)
-    const task = this.deps.assistants
-      .listAssistantClockTargets()
-      .find((entry) => entry.id === missed.threadId)
+    const task = (await this.deps.assistants.listAssistantClockTargets()).find(
+      (entry) => entry.id === missed.threadId
+    )
     if (!task) {
       // The task is gone; settle the orphan so it stops badging.
       this.missed.dismiss(id)
       this.notifyChange()
       return null
     }
-    const assistant = task.assistantId ? this.deps.assistants.getAssistant(task.assistantId) : null
+    const assistant = task.assistantId
+      ? await this.deps.assistants.getAssistant(task.assistantId)
+      : null
     try {
       const run = await this.startRun(task, assistant, backgroundReason)
-      this.recordLastRun(task.id, missed.dueAt)
-      this.recordDispatch(task.id)
+      await this.recordLastRun(task.id, missed.dueAt)
+      await this.recordDispatch(task.id)
       this.missed.markRun(id)
       return run
     } finally {
@@ -352,13 +364,15 @@ export class AssistantSchedulerService {
    * nothing useful, and the user is still in the authoring conversation.
    */
   async runTaskNow(task: Thread): Promise<Thread> {
-    const assistant = task.assistantId ? this.deps.assistants.getAssistant(task.assistantId) : null
+    const assistant = task.assistantId
+      ? await this.deps.assistants.getAssistant(task.assistantId)
+      : null
     if (!assistant?.knowledge.trim()) {
       throw new Error('This assistant has no knowledge yet. Describe it to the agent first.')
     }
     const run = await this.startRun(task, assistant)
-    this.recordLastRun(task.id, this.now())
-    this.recordDispatch(task.id)
+    await this.recordLastRun(task.id, this.now())
+    await this.recordDispatch(task.id)
     this.notifyChange()
     return run
   }
@@ -373,13 +387,13 @@ export class AssistantSchedulerService {
    * the scheduler never dispatched is ignored, so a user's own chat never counts
    * as a run.
    */
-  settleRun(runThreadId: string, status: ThreadStatus): void {
+  async settleRun(runThreadId: string, status: ThreadStatus): Promise<void> {
     const taskId = this.inFlightRuns.get(runThreadId)
     if (taskId === undefined) return
     if (status === 'completed') {
       this.inFlightRuns.delete(runThreadId)
       this.deps.backgroundLedger?.settle(runThreadId, { outcome: 'completed' })
-      const updated = this.deps.assistants.markTaskRunSuccess(taskId, this.now())
+      const updated = await this.deps.assistants.markTaskRunSuccess(taskId, this.now())
       if (updated) this.deps.onTaskChanged?.(updated)
       return
     }
@@ -399,19 +413,19 @@ export class AssistantSchedulerService {
    * user's own conversations and are never run by the clock.
    */
   async runNow(assistantId: string): Promise<Thread[]> {
-    const assistant = this.deps.assistants.getAssistant(assistantId)
+    const assistant = await this.deps.assistants.getAssistant(assistantId)
     if (!assistant) throw new Error(`Assistant not found: ${assistantId}`)
     if (!assistant.knowledge.trim()) {
       throw new Error('This assistant has no knowledge yet. Describe it to the agent first.')
     }
-    const tasks = this.deps.assistants.listAssistantClockTargetsFor(assistantId)
+    const tasks = await this.deps.assistants.listAssistantClockTargetsFor(assistantId)
     if (tasks.length === 0) throw new Error('This assistant has no task to run.')
     return Promise.all(tasks.map((task) => this.runTaskNow(task)))
   }
 
   /** Evaluate every scheduled task once (used by start and by tests). */
-  evaluate(allowDispatch = true): void {
-    this.evaluateTasks(this.readTasksForEvaluation(), allowDispatch)
+  async evaluate(allowDispatch = true): Promise<void> {
+    await this.evaluateTasks(await this.readTasksForEvaluation(), allowDispatch)
   }
 
   /**
@@ -422,17 +436,18 @@ export class AssistantSchedulerService {
    * of them; nothing about the decision needs the primary connection.
    */
   async evaluateViaWorker(allowDispatch = true): Promise<void> {
-    const tasks = await this.deps.assistants
-      .listAssistantClockTargetsViaWorker()
-      .catch((error: unknown): Thread[] => {
-        Logger.error('Assistant schedule could not be read from the worker', error)
-        return this.readTasksForEvaluation()
-      })
-    this.evaluateTasks(tasks, allowDispatch)
+    let tasks: Thread[]
+    try {
+      tasks = await this.deps.assistants.listAssistantClockTargetsViaWorker()
+    } catch (error) {
+      Logger.error('Assistant schedule could not be read from the worker', error)
+      tasks = await this.readTasksForEvaluation()
+    }
+    await this.evaluateTasks(tasks, allowDispatch)
   }
 
   /** The incumbent-only task read that opens every evaluation. */
-  private readTasksForEvaluation(): Thread[] {
+  private async readTasksForEvaluation(): Promise<Thread[]> {
     // Scheduled work happens exactly once per config root: only the elected
     // owner evaluates schedules, so two live instances can never double-fire a
     // slot. A secondary still serves "Run now", which is user-initiated and
@@ -442,11 +457,11 @@ export class AssistantSchedulerService {
   }
 
   /** One evaluation over an already-read task listing. */
-  private evaluateTasks(tasks: Thread[], allowDispatch: boolean): void {
-    if (this.pruneStaleSkips(tasks, this.now()) > 0) this.notifyChange()
+  private async evaluateTasks(tasks: Thread[], allowDispatch: boolean): Promise<void> {
+    if ((await this.pruneStaleSkips(tasks, this.now())) > 0) this.notifyChange()
     for (const task of tasks) {
       try {
-        this.evaluateTask(task, allowDispatch)
+        await this.evaluateTask(task, allowDispatch)
       } catch (error) {
         Logger.error('Assistant schedule evaluation failed', error)
       }
@@ -458,13 +473,13 @@ export class AssistantSchedulerService {
    * nothing is scheduled. Powers the background wake lead (hold the machine
    * awake near a due run) and the "next run" tooltip.
    */
-  nextDueAt(now: number): number | null {
+  async nextDueAt(now: number): Promise<number | null> {
     let soonest: number | null = null
-    for (const task of this.deps.assistants.listAssistantClockTargets()) {
+    for (const task of await this.deps.assistants.listAssistantClockTargets()) {
       try {
-        if (this.deps.assistants.isTaskPaused(task)) continue
-        if (this.deps.assistants.resolveTaskKnowledge(task).trim() === '') continue
-        const schedule = this.deps.assistants.resolveTaskSchedule(task)
+        if (await this.deps.assistants.isTaskPaused(task)) continue
+        if ((await this.deps.assistants.resolveTaskKnowledge(task)).trim() === '') continue
+        const schedule = await this.deps.assistants.resolveTaskSchedule(task)
         if (!scheduleIsActive(schedule)) continue
         // A slot already claimed must not be offered again, so the search starts
         // after the later of now and the task's last fire.
@@ -505,9 +520,9 @@ export class AssistantSchedulerService {
    * one whose task is gone. A schedule cannot have missed a fire that predates
    * it, so such a record is misinformation rather than a pending run.
    */
-  private pruneStaleMisses(): void {
+  private async pruneStaleMisses(): Promise<void> {
     const tasks = new Map(
-      this.deps.assistants.listAssistantClockTargets().map((task) => [task.id, task])
+      (await this.deps.assistants.listAssistantClockTargets()).map((task) => [task.id, task])
     )
     for (const run of this.missed.list()) {
       const task = tasks.get(run.threadId)
@@ -515,7 +530,7 @@ export class AssistantSchedulerService {
         this.missed.remove(run.id)
         continue
       }
-      if (run.dueAt < this.deps.assistants.resolveTaskScheduleAnchor(task)) {
+      if (run.dueAt < (await this.deps.assistants.resolveTaskScheduleAnchor(task))) {
         this.missed.remove(run.id)
       }
     }
@@ -559,19 +574,19 @@ export class AssistantSchedulerService {
    * and {@link evaluateTask} opens with the same three checks, so the clock can
    * never stop while there is work for it to look at.
    */
-  private canComeDue(task: Thread): boolean {
+  private async canComeDue(task: Thread): Promise<boolean> {
     // A paused assistant keeps its tasks and knowledge but never fires.
-    if (this.deps.assistants.isTaskPaused(task)) return false
+    if (await this.deps.assistants.isTaskPaused(task)) return false
     // An assistant with no knowledge cannot run: there is nothing to fire and nothing
     // to miss until it is set up. Gating here also keeps a half-configured
     // assistant from badging a "missed run" for a slot it could never have run.
-    if (this.deps.assistants.resolveTaskKnowledge(task).trim() === '') return false
-    return scheduleIsActive(this.deps.assistants.resolveTaskSchedule(task))
+    if ((await this.deps.assistants.resolveTaskKnowledge(task)).trim() === '') return false
+    return scheduleIsActive(await this.deps.assistants.resolveTaskSchedule(task))
   }
 
-  private evaluateTask(task: Thread, allowDispatch: boolean): void {
-    if (!this.canComeDue(task)) return
-    const schedule = this.deps.assistants.resolveTaskSchedule(task)
+  private async evaluateTask(task: Thread, allowDispatch: boolean): Promise<void> {
+    if (!(await this.canComeDue(task))) return
+    const schedule = await this.deps.assistants.resolveTaskSchedule(task)
     if (!schedule) return
     const now = this.now()
     const due = previousDueAt(schedule, now)
@@ -579,7 +594,7 @@ export class AssistantSchedulerService {
     // The floor is the later of the task's last fire and the moment its
     // schedule became active. A slot before the schedule existed was never
     // really due, so it is neither fired nor recorded as missed.
-    const anchor = this.deps.assistants.resolveTaskScheduleAnchor(task)
+    const anchor = await this.deps.assistants.resolveTaskScheduleAnchor(task)
     const floor = Math.max(task.lastRunAt ?? 0, anchor)
     if (due <= floor) return
 
@@ -599,13 +614,13 @@ export class AssistantSchedulerService {
         reason: appClosed ? 'app-closed' : 'delayed'
       })
       // Claim the slot so a repeated tick cannot re-detect the same fire.
-      this.recordLastRun(task.id, due)
+      await this.recordLastRun(task.id, due)
       if (this.missed.list().length !== before) this.notifyChange()
       return
     }
 
     if (!allowDispatch) return
-    this.fire(task, due)
+    await this.fire(task, due)
   }
 
   /**
@@ -614,12 +629,12 @@ export class AssistantSchedulerService {
    * work runs on a serialized chain: a slow create never blocks the ticker, and
    * a failure only logs.
    */
-  private fire(task: Thread, dueAt: number): void {
-    this.recordLastRun(task.id, dueAt)
+  private async fire(task: Thread, dueAt: number): Promise<void> {
+    await this.recordLastRun(task.id, dueAt)
     this.dispatchChain = this.dispatchChain
       .then(() => this.startRun(task, undefined, 'scheduled'))
-      .then(() => {
-        this.recordDispatch(task.id)
+      .then(async () => {
+        await this.recordDispatch(task.id)
         this.notifyChange()
       })
       .catch((error) => {
@@ -642,7 +657,7 @@ export class AssistantSchedulerService {
       knownAssistant !== undefined
         ? knownAssistant
         : task.assistantId
-          ? this.deps.assistants.getAssistant(task.assistantId)
+          ? await this.deps.assistants.getAssistant(task.assistantId)
           : null
     const run = await this.deps.createRunThread(task, assistant)
     if (backgroundReason && this.deps.backgroundLedger) {
@@ -668,19 +683,19 @@ export class AssistantSchedulerService {
   }
 
   /** Claim a schedule slot (fired or recorded as missed). */
-  private recordLastRun(threadId: string, at: number): void {
-    const updated = this.deps.assistants.setTaskLastRun(threadId, at)
+  private async recordLastRun(threadId: string, at: number): Promise<void> {
+    const updated = await this.deps.assistants.setTaskLastRun(threadId, at)
     this.deps.onTaskChanged?.(updated)
   }
 
   /** Record that a run was actually dispatched, so the panel can show it. */
-  private recordDispatch(threadId: string): void {
-    const updated = this.deps.assistants.markTaskRunDispatched(threadId, this.now())
+  private async recordDispatch(threadId: string): Promise<void> {
+    const updated = await this.deps.assistants.markTaskRunDispatched(threadId, this.now())
     if (updated) this.deps.onTaskChanged?.(updated)
   }
 
-  private requireSkippableAssistant(assistantId: string): Assistant {
-    const assistant = this.deps.assistants.getAssistant(assistantId)
+  private async requireSkippableAssistant(assistantId: string): Promise<Assistant> {
+    const assistant = await this.deps.assistants.getAssistant(assistantId)
     if (!assistant) throw new Error(`Assistant not found: ${assistantId}`)
     if (assistant.paused)
       throw new Error(`Resume ${assistant.name} before skipping a scheduled run.`)
@@ -693,12 +708,15 @@ export class AssistantSchedulerService {
   }
 
   /** Closest currently due (within grace) or future unskipped slot for a task. */
-  private nextUnskippedSlot(task: Thread, now: number): Omit<SkippedRun, 'id'> | null {
-    if (this.deps.assistants.isTaskPaused(task)) return null
-    if (this.deps.assistants.resolveTaskKnowledge(task).trim() === '') return null
-    const schedule = this.deps.assistants.resolveTaskSchedule(task)
+  private async nextUnskippedSlot(
+    task: Thread,
+    now: number
+  ): Promise<Omit<SkippedRun, 'id'> | null> {
+    if (await this.deps.assistants.isTaskPaused(task)) return null
+    if ((await this.deps.assistants.resolveTaskKnowledge(task)).trim() === '') return null
+    const schedule = await this.deps.assistants.resolveTaskSchedule(task)
     if (!scheduleIsActive(schedule) || !task.assistantId) return null
-    const anchor = this.deps.assistants.resolveTaskScheduleAnchor(task)
+    const anchor = await this.deps.assistants.resolveTaskScheduleAnchor(task)
     const floor = Math.max(task.lastRunAt ?? 0, anchor)
     const skippedAt = this.skipped.timesForTask(task.id)
     const due = previousDueAt(schedule, now)
@@ -710,16 +728,16 @@ export class AssistantSchedulerService {
   }
 
   /** Every unskipped due-in-grace or future slot through the local day's end. */
-  private unskippedSlotsThrough(
+  private async unskippedSlotsThrough(
     task: Thread,
     now: number,
     endOfToday: number
-  ): Omit<SkippedRun, 'id'>[] {
-    if (this.deps.assistants.isTaskPaused(task)) return []
-    if (this.deps.assistants.resolveTaskKnowledge(task).trim() === '') return []
-    const schedule = this.deps.assistants.resolveTaskSchedule(task)
+  ): Promise<Omit<SkippedRun, 'id'>[]> {
+    if (await this.deps.assistants.isTaskPaused(task)) return []
+    if ((await this.deps.assistants.resolveTaskKnowledge(task)).trim() === '') return []
+    const schedule = await this.deps.assistants.resolveTaskSchedule(task)
     if (!scheduleIsActive(schedule) || !task.assistantId) return []
-    const anchor = this.deps.assistants.resolveTaskScheduleAnchor(task)
+    const anchor = await this.deps.assistants.resolveTaskScheduleAnchor(task)
     const floor = Math.max(task.lastRunAt ?? 0, anchor)
     const skippedAt = this.skipped.timesForTask(task.id)
     const slots: Omit<SkippedRun, 'id'>[] = []
@@ -748,13 +766,21 @@ export class AssistantSchedulerService {
   }
 
   /** Remove skip records whose task, assistant, schedule, or slot no longer exists. */
-  private pruneStaleSkips(tasks: readonly Thread[], now: number): number {
+  private async pruneStaleSkips(tasks: readonly Thread[], now: number): Promise<number> {
     const byId = new Map(tasks.map((task) => [task.id, task]))
+    const resolution = new Map<string, { schedule: AssistantSchedule | null; anchor: number }>()
+    for (const task of tasks) {
+      resolution.set(task.id, {
+        schedule: await this.deps.assistants.resolveTaskSchedule(task),
+        anchor: await this.deps.assistants.resolveTaskScheduleAnchor(task)
+      })
+    }
     return this.skipped.prune((run) => {
       const task = byId.get(run.taskId)
       if (!task || task.assistantId !== run.assistantId) return true
-      const schedule = this.deps.assistants.resolveTaskSchedule(task)
-      const anchor = this.deps.assistants.resolveTaskScheduleAnchor(task)
+      const resolved = resolution.get(task.id)
+      if (!resolved) return true
+      const { schedule, anchor } = resolved
       if (!scheduleIsActive(schedule) || run.dueAt < anchor) return true
       if (nextRunAt(schedule, run.dueAt - 1) !== run.dueAt) return true
       if ((task.lastRunAt ?? 0) >= run.dueAt) return true

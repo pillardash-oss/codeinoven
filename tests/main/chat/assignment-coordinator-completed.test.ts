@@ -114,7 +114,7 @@ describe('coordinator turn on a completed Assignment', () => {
       provenance: { source: 'agent', actor: 'Sr. Engineer' }
     })
     await engine.state.assignmentEngine.activate(PROJECT_ID, coordinator.id)
-    const active = engine.state.assignmentEngine.getActive(PROJECT_ID, coordinator.id)
+    const active = await engine.state.assignmentEngine.getActive(PROJECT_ID, coordinator.id)
     if (!active) throw new Error('Assignment should be active')
     const completed = {
       ...active,

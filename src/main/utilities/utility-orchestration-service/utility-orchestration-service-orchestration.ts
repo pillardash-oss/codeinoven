@@ -661,10 +661,10 @@ export class UtilityOrchestrationServiceOrchestration {
   }
 
   /** Project id → name map used to label diagnostic thread results. */
-  projectNames(): Map<string, string> {
+  async projectNames(): Promise<Map<string, string>> {
     if (!this.host.database) return new Map()
     try {
-      const projects = new ProjectRepo(this.host.database).list()
+      const projects = await new ProjectRepo(this.host.database).list()
       return new Map(projects.map((project) => [project.id, project.name]))
     } catch {
       return new Map()
@@ -1252,7 +1252,7 @@ export class UtilityOrchestrationServiceOrchestration {
             currentWorkRoot('design', state.request.projectId),
             this.host.database === undefined
               ? ''
-              : designGroupBriefing(this.host.database, state.request.projectId)
+              : await designGroupBriefing(this.host.database, state.request.projectId)
           )
         : ''
     }

@@ -306,6 +306,11 @@ function threadUpsertParams(thread: Thread): unknown[] {
   ]
 }
 
+/** SQL statement and params that upsert one thread row. Shared with batch writers. */
+export function threadUpsertStatement(thread: Thread): { sql: string; params: unknown[] } {
+  return { sql: THREAD_UPSERT_SQL, params: threadUpsertParams(thread) }
+}
+
 export class ThreadRepo {
   constructor(private db: Database) {}
 
@@ -391,13 +396,13 @@ export class ThreadRepo {
     return kinds
   }
 
-  get(id: string): Thread | null {
-    const row = this.db.get<ThreadRow>('SELECT * FROM threads WHERE id = ?', id)
+  async get(id: string): Promise<Thread | null> {
+    const result = await this.db.queryViaWorker('SELECT * FROM threads WHERE id = ?', [id], 1)
+    if (!result.ok) throw new Error(result.error ?? 'Thread read failed')
+    const row = (result.rows as unknown as ThreadRow[])[0]
     if (!row) return null
-    const thread = rowToThread(row)
-    const used = this.usedHarnessesFor([thread.id])
-    thread.usedHarnessIds = used.get(thread.id)
-    return thread
+    const [thread] = await this.hydrateThreadsViaWorker([row])
+    return thread ?? null
   }
 
   /** Read a cleanup/display snapshot without blocking main or hydrating usage metadata. */
@@ -574,62 +579,7 @@ export class ThreadRepo {
     return (result.rows as unknown as ThreadRow[]).map(rowToThread)
   }
 
-  /** Map of thread id → distinct harness ids used in its session, newest first. */
-  private usedHarnessesFor(threadIds: string[]): Map<string, string[]> {
-    const result = new Map<string, string[]>()
-    if (threadIds.length === 0) return result
-    const placeholders = threadIds.map(() => '?').join(',')
-    // The PK is (project_id, thread_id, harness_id, provider_id), so one harness
-    // can legitimately own several rows across providers. Group by harness to
-    // return it once, keeping its most recent activity time.
-    const rows = this.db.all<{ thread_id: string; harness_id: string }>(
-      `SELECT thread_id, harness_id
-       FROM harness_usage
-       WHERE thread_id IN (${placeholders})
-       GROUP BY thread_id, harness_id
-       ORDER BY MAX(last_used_at) DESC`,
-      ...threadIds
-    )
-    for (const row of rows) {
-      const list = result.get(row.thread_id)
-      if (list) {
-        list.push(row.harness_id)
-      } else {
-        result.set(row.thread_id, [row.harness_id])
-      }
-    }
-    return result
-  }
-
-  private hydrateThreads(rows: ThreadRow[]): Thread[] {
-    const threads = rows.map(rowToThread)
-    const used = this.usedHarnessesFor(threads.map((t) => t.id))
-    for (const thread of threads) {
-      thread.usedHarnessIds = used.get(thread.id)
-    }
-    return threads
-  }
-
-  listByProject(projectId: string, options: ThreadListOptions = {}): Thread[] {
-    const { where, params, limit } = buildListClauses(
-      ['project_id = ?', 'project_id != ?'],
-      [projectId, GLOBAL_BROWSER_PROJECT_ID],
-      options
-    )
-    const rows = this.db.all<ThreadRow>(
-      `SELECT * FROM threads ${where}
-       ${buildOrderBy(options)}${limit}`,
-      ...params
-    )
-    return this.hydrateThreads(rows)
-  }
-
-  /** Worker-backed per-project list; the project filter precedes the limit so
-   *  paging reaches rows a global recent-slice would have evicted. */
-  async listByProjectViaWorker(
-    projectId: string,
-    options: ThreadListOptions = {}
-  ): Promise<Thread[]> {
+  async listByProject(projectId: string, options: ThreadListOptions = {}): Promise<Thread[]> {
     const { where, params, limit } = buildListClauses(
       ['project_id = ?', 'project_id != ?'],
       [projectId, GLOBAL_BROWSER_PROJECT_ID],
@@ -641,9 +591,18 @@ export class ThreadRepo {
       params,
       0
     )
-    if (!result.ok) return this.listByProject(projectId, options)
+    if (!result.ok) throw new Error(result.error ?? 'Thread list failed')
     const rows = result.rows as unknown as ThreadRow[]
     return this.hydrateThreadsViaWorker(rows)
+  }
+
+  /** Worker-backed per-project list; the project filter precedes the limit so
+   *  paging reaches rows a global recent-slice would have evicted. */
+  async listByProjectViaWorker(
+    projectId: string,
+    options: ThreadListOptions = {}
+  ): Promise<Thread[]> {
+    return this.listByProject(projectId, options)
   }
 
   /**
@@ -724,18 +683,8 @@ export class ThreadRepo {
     return (result.rows as unknown as ThreadRow[]).map(rowToThread)
   }
 
-  listAll(options: ThreadListOptions = {}): Thread[] {
-    const { where, params, limit } = buildListClauses(
-      ['project_id != ?'],
-      [GLOBAL_BROWSER_PROJECT_ID],
-      options
-    )
-    const rows = this.db.all<ThreadRow>(
-      `SELECT * FROM threads ${where}
-       ${buildOrderBy(options)}${limit}`,
-      ...params
-    )
-    return this.hydrateThreads(rows)
+  async listAll(options: ThreadListOptions = {}): Promise<Thread[]> {
+    return this.listAllViaWorker(options)
   }
 
   /** Load every thread on the database worker so unbounded hydration does not block Electron. */
@@ -751,7 +700,7 @@ export class ThreadRepo {
       params,
       0
     )
-    if (!result.ok) return this.listAll(options)
+    if (!result.ok) throw new Error(result.error ?? 'Thread list failed')
     const rows = result.rows as unknown as ThreadRow[]
     return hydrateUsage ? this.hydrateThreadsViaWorker(rows) : rows.map(rowToThread)
   }
@@ -775,11 +724,7 @@ export class ThreadRepo {
       params,
       0
     )
-    if (!result.ok) {
-      return this.listAll(options).filter(
-        (thread) => !HIDDEN_CONTAINER_PROJECT_IDS.includes(thread.projectId)
-      )
-    }
+    if (!result.ok) throw new Error(result.error ?? 'Thread list failed')
     const rows = result.rows as unknown as ThreadRow[]
     return hydrateUsage ? this.hydrateThreadsViaWorker(rows) : rows.map(rowToThread)
   }
@@ -803,9 +748,8 @@ export class ThreadRepo {
       params,
       0
     )
-    const rows = result.ok
-      ? (result.rows as unknown as ThreadRow[])
-      : this.db.all<ThreadRow>(`SELECT * FROM threads ${where} ${orderBy}`, ...params)
+    if (!result.ok) throw new Error(result.error ?? 'Thread list failed')
+    const rows = result.rows as unknown as ThreadRow[]
     return hydrateUsage ? this.hydrateThreadsViaWorker(rows) : rows.map(rowToThread)
   }
 
@@ -971,7 +915,7 @@ export class ThreadRepo {
       [GLOBAL_BROWSER_PROJECT_ID],
       0
     )
-    if (!result.ok) return this.listAll({ includeArchived: false })
+    if (!result.ok) throw new Error(result.error ?? 'Thread list failed')
     const rows = result.rows as unknown as ThreadRow[]
     return hydrateUsage ? this.hydrateThreadsViaWorker(rows) : rows.map(rowToThread)
   }
@@ -988,12 +932,16 @@ export class ThreadRepo {
   }
 
   /** Load only non-archived threads that currently hold active agent work. */
-  listActive(): Array<Thread & { status: 'planning' | 'executing' }> {
-    const rows = this.db.all<ThreadRow>(
+  async listActive(): Promise<Array<Thread & { status: 'planning' | 'executing' }>> {
+    const result = await this.db.queryViaWorker(
       `SELECT * FROM threads
        WHERE ${unarchivedThreadSql()} AND status IN ('planning', 'executing')
-       ORDER BY last_activity DESC, id ASC`
+       ORDER BY last_activity DESC, id ASC`,
+      [],
+      0
     )
+    if (!result.ok) throw new Error(result.error ?? 'Active thread read failed')
+    const rows = result.rows as unknown as ThreadRow[]
     return rows
       .map(rowToThread)
       .filter(
@@ -1003,15 +951,17 @@ export class ThreadRepo {
   }
 
   /** Check for active work without hydrating every thread row or usage metadata. */
-  hasActive(): boolean {
-    return (
-      this.db.get<{ active: number }>(
-        `SELECT 1 AS active
-         FROM threads
-         WHERE ${unarchivedThreadSql()} AND status IN ('planning', 'executing')
-         LIMIT 1`
-      ) !== undefined
+  async hasActive(): Promise<boolean> {
+    const result = await this.db.queryViaWorker(
+      `SELECT 1 AS active
+       FROM threads
+       WHERE ${unarchivedThreadSql()} AND status IN ('planning', 'executing')
+       LIMIT 1`,
+      [],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Active thread probe failed')
+    return result.rows.length > 0
   }
 
   /**
@@ -1167,14 +1117,6 @@ export class ThreadRepo {
    */
   markUnread(id: string): void {
     this.db.run('UPDATE threads SET read = 0 WHERE id = ? AND read = 1', id)
-  }
-
-  countByProject(projectId: string): number {
-    const row = this.db.get<{ cnt: number }>(
-      'SELECT count(*) as cnt FROM threads WHERE project_id = ?',
-      projectId
-    )
-    return row?.cnt ?? 0
   }
 
   batchUpdateSortOrder(ids: string[]): void {

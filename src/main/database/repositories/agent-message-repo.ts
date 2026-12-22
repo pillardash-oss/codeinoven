@@ -922,18 +922,11 @@ export function runProviderDeltaSync(
   }
 }
 
-/** One `agent_messages` row selected as a user message. */
-interface UserMessageRow {
-  id: string
-  parts: string
-  created_at: number
-}
-
 export class AgentMessageRepo {
   constructor(private db: Database) {}
 
-  upsert(message: AgentMessage, threadId: string, sessionId?: string): void {
-    const existing = this.db.get<AgentMessageRow>(
+  async upsert(message: AgentMessage, threadId: string, sessionId?: string): Promise<void> {
+    const existingResult = await this.db.queryViaWorker(
       `SELECT id, thread_id, session_id, role, origin, visibility, parts, search_text,
         content_hash,
         transport_parts, transport_origin,
@@ -943,8 +936,11 @@ export class AgentMessageRepo {
         tokens_json, normalized_usage_json, rate_limits_json, usage_credits_json,
         context_window, context_used, context_estimated, error, structured_output
        FROM agent_messages WHERE id = ?`,
-      message.id
+      [message.id],
+      1
     )
+    if (!existingResult.ok) throw new Error(existingResult.error ?? 'Message read failed')
+    const existing = existingResult.rows[0] as unknown as AgentMessageRow | undefined
     const encoded = encodeAgentMessage(message, threadId, sessionId)
     if (
       existing &&
@@ -960,24 +956,32 @@ export class AgentMessageRepo {
       return
     }
 
-    writeEncodedMessage(this.db, encoded)
+    const outcome = await this.db.transactionViaWorker([
+      encodeWriteStatement(encoded),
+      ...attachmentGrantStatements(encoded)
+    ])
+    if (!outcome.ok) throw new Error(outcome.error ?? 'Message write failed')
   }
 
   // ── Provider cursors and delta-only transcript sync ────────────────────
 
   /** Per-thread watermark of the last provider transcript sync. */
-  getProviderCursor(threadId: string, sessionId: string): ProviderSyncCursor | null {
-    const row = this.db.get<{
-      session_id: string
-      message_count: number
-      last_message_id: string
-      synced_at: number
-    }>(
+  async getProviderCursor(threadId: string, sessionId: string): Promise<ProviderSyncCursor | null> {
+    const result = await this.db.queryViaWorker(
       `SELECT session_id, message_count, last_message_id, synced_at
        FROM provider_sync_cursors WHERE thread_id = ? AND session_id = ?`,
-      threadId,
-      sessionId
+      [threadId, sessionId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Provider cursor read failed')
+    const row = result.rows[0] as
+      | {
+          session_id: string
+          message_count: number
+          last_message_id: string
+          synced_at: number
+        }
+      | undefined
     if (!row) return null
     return {
       sessionId: row.session_id,
@@ -1023,11 +1027,14 @@ export class AgentMessageRepo {
   }
 
   /** Count of mirrored parent-session (conversation) messages for a thread. */
-  countConversationByThread(threadId: string): number {
-    const row = this.db.get<{ cnt: number }>(
+  async countConversationByThread(threadId: string): Promise<number> {
+    const result = await this.db.queryViaWorker(
       'SELECT count(*) as cnt FROM agent_messages WHERE thread_id = ? AND session_id IS NULL',
-      threadId
+      [threadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Message count failed')
+    const row = result.rows[0] as { cnt: number } | undefined
     return row?.cnt ?? 0
   }
 
@@ -1042,16 +1049,6 @@ export class AgentMessageRepo {
     messages: AgentMessage[]
   ): ProviderDeltaSyncResult {
     return runProviderDeltaSync(this.db, threadId, sessionId, messages)
-  }
-
-  loadByThread(threadId: string, inheritsHistory = true): AgentMessage[] {
-    const source = this.pageSource(threadId, inheritsHistory)
-    const rows = this.db.all<AgentMessageRow>(
-      `${source.sql}
-        ORDER BY created_at ASC, id ASC`,
-      ...source.params
-    )
-    return rows.map((row) => rowToMessage(row))
   }
 
   /**
@@ -1093,22 +1090,24 @@ export class AgentMessageRepo {
    * read builders so a thread that inherits nothing never pays the lineage
    * shape, which visits every row of the messages table.
    */
-  inheritsHistory(threadId: string): boolean {
-    const row = this.db.get<{ one: number }>(
+  async inheritsHistory(threadId: string): Promise<boolean> {
+    const result = await this.db.queryViaWorker(
       `SELECT 1 AS one FROM thread_checkpoints
         WHERE thread_id = ? AND kind = 'fork' AND parent_thread_id IS NOT NULL
         LIMIT 1`,
-      threadId
+      [threadId],
+      1
     )
-    return row !== undefined
+    if (!result.ok) throw new Error(result.error ?? 'Transcript lineage read failed')
+    return result.rows.length > 0
   }
 
-  loadPageByThread(
+  async loadPageByThread(
     threadId: string,
     before: ThreadMessageCursor | undefined,
     limit: number,
     inheritsHistory = true
-  ): ThreadMessagePage {
+  ): Promise<ThreadMessagePage> {
     // Backward pages are turn-aligned: a page carries at most `limit` trace/
     // assistant rows and extends down to the next older user-role row so the
     // chunk the renderer prepends always ends on "the older user's message"
@@ -1116,25 +1115,24 @@ export class AgentMessageRepo {
     // for pathological single-turn histories (dozens of compaction windows).
     const scanCap = Math.max(limit * 4, limit + 40)
     const source = this.pageSource(threadId, inheritsHistory)
-    const rows = before
-      ? this.db.all<AgentMessageRow>(
+    const result = before
+      ? await this.db.queryMessagesViaWorker(
           `${source.sql}
              AND (created_at < ? OR (created_at = ? AND id < ?))
            ORDER BY created_at DESC, id DESC
            LIMIT ?`,
-          ...source.params,
-          before.createdAt,
-          before.createdAt,
-          before.id,
+          [...source.params, before.createdAt, before.createdAt, before.id, scanCap],
           scanCap
         )
-      : this.db.all<AgentMessageRow>(
+      : await this.db.queryMessagesViaWorker(
           `${source.sql}
            ORDER BY created_at DESC, id DESC
            LIMIT ?`,
-          ...source.params,
+          [...source.params, scanCap],
           scanCap
         )
+    if (!result.ok) throw new Error(result.error ?? 'Transcript page read failed')
+    const rows = result.messages
     // Walk newest → oldest and stop just past the first user-role row that has
     // at most `limit` non-user rows above it. Rows above the boundary are the
     // working-trace entries belonging to that user prompt.
@@ -1148,10 +1146,7 @@ export class AgentMessageRepo {
     }
     const hasOlder = end < rows.length - 1 || rows.length >= scanCap
     return {
-      messages: rows
-        .slice(0, end + 1)
-        .reverse()
-        .map((row) => rowToMessage(row)),
+      messages: rows.slice(0, end + 1).reverse(),
       hasOlder
     }
   }
@@ -1161,19 +1156,24 @@ export class AgentMessageRepo {
    * message id   half older and half newer around the anchor. Used to jump to a
    * message far outside the currently loaded window.
    */
-  loadPageAroundByThread(threadId: string, anchorId: string, limit: number): ThreadMessagePage {
-    const anchor = this.db.get<{ created_at: number }>(
+  async loadPageAroundByThread(
+    threadId: string,
+    anchorId: string,
+    limit: number
+  ): Promise<ThreadMessagePage> {
+    const anchorResult = await this.db.queryViaWorker(
       `${MESSAGE_LINEAGE_CTE}
        SELECT agent_messages.created_at ${MESSAGE_LINEAGE_FROM}
         AND agent_messages.id = ?`,
-      threadId,
-      threadId,
-      anchorId
+      [threadId, threadId, anchorId],
+      1
     )
+    if (!anchorResult.ok) throw new Error(anchorResult.error ?? 'Anchor read failed')
+    const anchor = anchorResult.rows[0] as { created_at: number } | undefined
     if (!anchor) return { messages: [], hasOlder: false, hasNewer: false }
 
     const half = Math.max(1, Math.floor(limit / 2))
-    const olderRows = this.db.all<AgentMessageRow>(
+    const olderResult = await this.db.queryMessagesViaWorker(
       `${MESSAGE_LINEAGE_CTE}
        SELECT ${MESSAGE_READ_COLUMNS_JOINED} ${MESSAGE_LINEAGE_FROM}
           AND session_id IS NULL
@@ -1181,14 +1181,11 @@ export class AgentMessageRepo {
           AND (created_at < ? OR (created_at = ? AND id < ?))
         ORDER BY created_at DESC, id DESC
         LIMIT ?`,
-      threadId,
-      threadId,
-      anchor.created_at,
-      anchor.created_at,
-      anchorId,
+      [threadId, threadId, anchor.created_at, anchor.created_at, anchorId, half + 1],
       half + 1
     )
-    const newerRows = this.db.all<AgentMessageRow>(
+    if (!olderResult.ok) throw new Error(olderResult.error ?? 'Older page read failed')
+    const newerResult = await this.db.queryMessagesViaWorker(
       `${MESSAGE_LINEAGE_CTE}
        SELECT ${MESSAGE_READ_COLUMNS_JOINED} ${MESSAGE_LINEAGE_FROM}
           AND session_id IS NULL
@@ -1196,32 +1193,29 @@ export class AgentMessageRepo {
           AND (created_at > ? OR (created_at = ? AND id > ?))
         ORDER BY created_at ASC, id ASC
         LIMIT ?`,
-      threadId,
-      threadId,
-      anchor.created_at,
-      anchor.created_at,
-      anchorId,
+      [threadId, threadId, anchor.created_at, anchor.created_at, anchorId, half + 1],
       half + 1
     )
-    const hasOlder = olderRows.length > half
-    const hasNewer = newerRows.length > half
+    if (!newerResult.ok) throw new Error(newerResult.error ?? 'Newer page read failed')
+    const olderMessages = olderResult.messages
+    const newerMessages = newerResult.messages
+    const hasOlder = olderMessages.length > half
+    const hasNewer = newerMessages.length > half
     // The anchor may be an inherited message (a fork's parent row), which is why
     // this read is by id alone: the lineage predicate above already proved the
     // caller may see it.
-    const anchorRow = this.db.get<AgentMessageRow>(
+    const anchorRowResult = await this.db.queryMessagesViaWorker(
       'SELECT * FROM agent_messages WHERE id = ?',
-      anchorId
+      [anchorId],
+      1
     )
-    const rows = [
-      ...olderRows.slice(0, half).reverse(),
-      ...(anchorRow ? [anchorRow] : []),
-      ...newerRows.slice(0, half)
+    if (!anchorRowResult.ok) throw new Error(anchorRowResult.error ?? 'Anchor message read failed')
+    const messages = [
+      ...olderMessages.slice(0, half).reverse(),
+      ...anchorRowResult.messages.slice(0, 1),
+      ...newerMessages.slice(0, half)
     ]
-    return {
-      messages: rows.map((row) => rowToMessage(row)),
-      hasOlder,
-      hasNewer
-    }
+    return { messages, hasOlder, hasNewer }
   }
 
   /**
@@ -1359,36 +1353,6 @@ export class AgentMessageRepo {
     return [...newest.values()].sort((a, b) => b.at - a.at)
   }
 
-  /** Every user-authored conversation message, oldest to newest. */
-  loadUserMessagesByThread(threadId: string): UserMessageSummary[] {
-    const rows = this.db.all<UserMessageRow>(
-      `SELECT id, parts, created_at FROM agent_messages
-       WHERE thread_id = ? AND session_id IS NULL AND role = 'user'
-         AND visibility IN ('conversation', 'working_trace')
-       ORDER BY created_at ASC, id ASC`,
-      threadId
-    )
-    return rows.map((row) => {
-      const summary = summarizeUserMessage(row.parts)
-      return {
-        id: row.id,
-        content: summary.content,
-        isAction: summary.isAction,
-        createdAt: row.created_at
-      }
-    })
-  }
-
-  loadAllByThread(threadId: string): AgentMessage[] {
-    const rows = this.db.all<AgentMessageRow>(
-      `SELECT * FROM agent_messages
-       WHERE thread_id = ? AND session_id IS NULL
-       ORDER BY created_at ASC`,
-      threadId
-    )
-    return rows.map((row) => rowToMessage(row, true))
-  }
-
   deleteConversationByThread(threadId: string): void {
     this.db.run('DELETE FROM agent_messages WHERE thread_id = ? AND session_id IS NULL', threadId)
   }
@@ -1407,15 +1371,6 @@ export class AgentMessageRepo {
     )
   }
 
-  loadBySession(threadId: string, sessionId: string): AgentMessage[] {
-    const rows = this.db.all<AgentMessageRow>(
-      'SELECT * FROM agent_messages WHERE thread_id = ? AND session_id = ? ORDER BY created_at ASC',
-      threadId,
-      sessionId
-    )
-    return rows.map((row) => rowToMessage(row))
-  }
-
   deleteByThread(threadId: string): void {
     this.db.run('DELETE FROM agent_messages WHERE thread_id = ?', threadId)
   }
@@ -1428,11 +1383,14 @@ export class AgentMessageRepo {
     )
   }
 
-  countByThread(threadId: string): number {
-    const row = this.db.get<{ cnt: number }>(
+  async countByThread(threadId: string): Promise<number> {
+    const result = await this.db.queryViaWorker(
       'SELECT count(*) as cnt FROM agent_messages WHERE thread_id = ?',
-      threadId
+      [threadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Message count failed')
+    const row = result.rows[0] as { cnt: number } | undefined
     return row?.cnt ?? 0
   }
 }

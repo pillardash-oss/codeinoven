@@ -24,7 +24,7 @@ export interface OvenRootDependencies {
   transfers: OvenTransfers
   previews: OvenPreview
   /** Scope bucket names, so a sync peer is offered under the name the board uses. */
-  scopeNames: (projectId: string) => Record<string, string>
+  scopeNames: (projectId: string) => Promise<Record<string, string>>
   /** Privileged local path authorization for files dragged onto a remote checkout. */
   authorizePath: (value: unknown) => Promise<string>
 }
@@ -251,7 +251,7 @@ export function registerOvenRootIpc(dependencies: OvenRootDependencies): void {
     threadId: string,
     ovenId: string
   ): Promise<OvenRootPeers> => {
-    const names = scopeNames(projectId)
+    const names = await scopeNames(projectId)
     const active = await threads.getThread(projectId, threadId)
     const checkouts = new Map<string, { id: string; name: string; root: string }>()
     for (const candidate of await threads.listThreads(projectId, { limit: 256 })) {

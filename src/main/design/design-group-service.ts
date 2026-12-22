@@ -153,7 +153,7 @@ export async function executeDesignGroupOperation(
   const repository = new WorkGroupRepo(database)
   const kind: AuthoredWorkKind =
     input['kind'] === 'video' ? 'video' : input['kind'] === 'design' ? 'design' : 'design'
-  const before = repository.state(context.projectId, kind)
+  const before = await repository.state(context.projectId, kind)
 
   if (operation === 'groups') return report(before)
 
@@ -173,20 +173,23 @@ export async function executeDesignGroupOperation(
   const action = requireString(input, 'action')
   if (action === 'create') {
     const name = requireString(input, 'name')
-    return done(repository.create(context.projectId, kind, name), `Created the group "${name}".`)
+    return done(
+      await repository.create(context.projectId, kind, name),
+      `Created the group "${name}".`
+    )
   }
   if (action === 'rename') {
     const group = resolveGroup(before, requireString(input, 'group'))
     const name = requireString(input, 'name')
     return done(
-      repository.rename(context.projectId, group.id, name),
+      await repository.rename(context.projectId, group.id, name),
       `Renamed "${group.name}" to "${name}".`
     )
   }
   if (action === 'delete') {
     const group = resolveGroup(before, requireString(input, 'group'))
     return done(
-      repository.remove(context.projectId, group.id),
+      await repository.remove(context.projectId, group.id),
       `Deleted the group "${group.name}". Its designs are ungrouped; no folder was touched.`
     )
   }
@@ -196,7 +199,7 @@ export async function executeDesignGroupOperation(
     // goes when the user wants it out of every group without losing it.
     const named = optionalString(input, 'group')
     const group = named === null ? null : resolveGroup(before, named)
-    const state = repository.move(
+    const state = await repository.move(
       context.projectId,
       kind,
       designs.map((directory) => ({ directory, groupId: group?.id ?? null }))
@@ -217,7 +220,7 @@ export async function executeDesignGroupOperation(
       return resolveGroup(before, entry).id
     })
     return done(
-      repository.reorder(context.projectId, kind, ids),
+      await repository.reorder(context.projectId, kind, ids),
       'Reordered the groups on the board.'
     )
   }
@@ -225,7 +228,7 @@ export async function executeDesignGroupOperation(
     const view = input['view']
     if (view !== 'cards' && view !== 'list') throw new TypeError('"view" must be "cards" or "list"')
     return done(
-      repository.setView(context.projectId, kind, view),
+      await repository.setView(context.projectId, kind, view),
       `The board now shows designs as ${view === 'cards' ? 'pictures' : 'a folded list'}.`
     )
   }
@@ -240,8 +243,8 @@ export async function executeDesignGroupOperation(
  * groups it states them, stamps when they last moved, and says the one rule that
  * keeps an agent from turning an arrangement into a rename.
  */
-export function designGroupBriefing(database: Database, projectId: string): string {
-  const state = new WorkGroupRepo(database).state(projectId, 'design')
+export async function designGroupBriefing(database: Database, projectId: string): Promise<string> {
+  const state = await new WorkGroupRepo(database).state(projectId, 'design')
   if (state.groups.length === 0) return ''
   const lines = state.groups.map((group) => {
     const held = state.members

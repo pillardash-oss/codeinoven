@@ -112,6 +112,6 @@ describe('AuditEngine', () => {
       provenance: { source: 'agent', actor: 'auditor' }
     })
     expect(report.id).toBeTruthy()
-    expect(engine.getActive('remote-1', threadId)?.content.conclusion).toBe('Complete.')
+    expect((await engine.getActive('remote-1', threadId))?.content.conclusion).toBe('Complete.')
   })
 })

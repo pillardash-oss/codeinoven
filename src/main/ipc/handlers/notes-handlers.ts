@@ -96,7 +96,7 @@ export function registerNotesHandlers(ctx: IpcHandlerContext): void {
     const validBody = validateBoundedString(body, 'Note body', 0, NOTE_BODY_MAX)
     const now = Date.now()
     if (subject.browserTab) {
-      const previous = noteRepo.getForBrowserTab(subject.subjectId)
+      const previous = await noteRepo.getForBrowserTabViaWorker(subject.subjectId)
       const note = {
         tabId: subject.subjectId,
         body: validBody,
@@ -115,7 +115,7 @@ export function registerNotesHandlers(ctx: IpcHandlerContext): void {
     }
     const thread = await threadManager.getThread(subject.projectId, subject.subjectId)
     if (!thread) throw new Error('Thread not found')
-    const previous = noteRepo.get(subject.subjectId)
+    const previous = await noteRepo.getViaWorker(subject.subjectId)
     const note = {
       threadId: subject.subjectId,
       body: validBody,
@@ -138,7 +138,13 @@ export function registerNotesHandlers(ctx: IpcHandlerContext): void {
     noteRepo.delete(subject.subjectId)
     broadcastNoteChanged(subject.projectId, subject.subjectId, false)
   })
-  ipcMain.handle('note:list', () => noteRepo.listThreadIds().concat(noteRepo.listBrowserTabIds()))
+  ipcMain.handle('note:list', async () => {
+    const [threadIds, tabIds] = await Promise.all([
+      noteRepo.listThreadIdsViaWorker(),
+      noteRepo.listBrowserTabIdsViaWorker()
+    ])
+    return threadIds.concat(tabIds)
+  })
   ipcMain.handle('sticky-note:list', () => noteRepo.listStickyNotesViaWorker())
   ipcMain.handle('sticky-note:get', (_, rawId: unknown) =>
     noteRepo.getStickyNoteViaWorker(validateEntityId(rawId, 'Sticky note ID'))

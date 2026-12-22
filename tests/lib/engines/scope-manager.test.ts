@@ -45,7 +45,7 @@ afterEach(async () => {
 describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
   it('creates a default version 2 board for missing records', async () => {
     const manager = await createManager()
-    const board = manager.getBoard('project1')
+    const board = await manager.getBoard('project1')
     expect(board.version).toBe(2)
     expect(board.buckets).toHaveLength(1)
     expect(board.buckets[0]?.id).toBe(DEFAULT_SCOPE_BUCKET_ID)
@@ -82,7 +82,7 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
       Date.now()
     )
 
-    const board = manager.getBoard('project1')
+    const board = await manager.getBoard('project1')
     expect(board.version).toBe(2)
     expect(board.buckets.map((bucket) => bucket.id)).toEqual(['default', 'feature'])
     expect(board.buckets[1]?.collapsed).toBe(true)
@@ -90,7 +90,7 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
     expect(board.buckets[1]?.root).toEqual({ kind: 'project' })
 
     // Re-loading must be stable and already persisted as version 2.
-    const reloaded = manager.getBoard('project1')
+    const reloaded = await manager.getBoard('project1')
     expect(reloaded).toEqual(board)
     const raw = JSON.parse(
       (db.get<{ data: string }>('SELECT data FROM scope_boards WHERE project_id=?', 'project1')
@@ -108,7 +108,7 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
       '{not-json',
       Date.now()
     )
-    expect(() => manager.getBoard('project1')).toThrow(ScopeManagerError)
+    await expect(manager.getBoard('project1')).rejects.toBeInstanceOf(ScopeManagerError)
   })
 
   it('rejects duplicate bucket IDs when loading persisted boards', async () => {
@@ -150,12 +150,12 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
       JSON.stringify(duplicated),
       Date.now()
     )
-    expect(() => manager.getBoard('project1')).toThrow(/Duplicate scope bucket ID/)
+    await expect(manager.getBoard('project1')).rejects.toThrow(/Duplicate scope bucket ID/)
   })
 
   it('preserves managed root metadata during layout and appearance updates', async () => {
     const manager = await createManager()
-    const created = manager.createBucket('project1', { name: 'Feature' })
+    const created = await manager.createBucket('project1', { name: 'Feature' })
     const descriptor: ManagedWorktreeDescriptor = {
       kind: 'worktree',
       directoryName: 'feature',
@@ -166,12 +166,12 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
       environmentMode: 'copy',
       setup: { state: 'succeeded', commands: [], finishedAt: 2000 }
     }
-    manager.attachManagedRoot('project1', created.bucket.id, descriptor)
+    await manager.attachManagedRoot('project1', created.bucket.id, descriptor)
 
-    manager.updateLayout('project1', [created.bucket.id, DEFAULT_SCOPE_BUCKET_ID])
-    manager.updateAppearance('project1', created.bucket.id, { name: 'Renamed' })
+    await manager.updateLayout('project1', [created.bucket.id, DEFAULT_SCOPE_BUCKET_ID])
+    await manager.updateAppearance('project1', created.bucket.id, { name: 'Renamed' })
 
-    const board = manager.getBoard('project1')
+    const board = await manager.getBoard('project1')
     const bucket = board.buckets.find((candidate) => candidate.id === created.bucket.id)
     expect(bucket?.name).toBe('Renamed')
     expect(bucket?.root).toEqual(descriptor)
@@ -179,13 +179,13 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
 
   it('refuses to archive, delete, or worktree-enable the Default scope', async () => {
     const manager = await createManager()
-    expect(() => manager.setArchive('project1', DEFAULT_SCOPE_BUCKET_ID, true)).toThrow(
+    await expect(
+      manager.setArchive('project1', DEFAULT_SCOPE_BUCKET_ID, true)
+    ).rejects.toBeInstanceOf(ScopeManagerError)
+    await expect(manager.deleteBucket('project1', DEFAULT_SCOPE_BUCKET_ID)).rejects.toBeInstanceOf(
       ScopeManagerError
     )
-    expect(() => manager.deleteBucket('project1', DEFAULT_SCOPE_BUCKET_ID)).toThrow(
-      ScopeManagerError
-    )
-    expect(() =>
+    await expect(
       manager.attachManagedRoot('project1', DEFAULT_SCOPE_BUCKET_ID, {
         kind: 'worktree',
         directoryName: 'x',
@@ -196,28 +196,30 @@ describe.skipIf(process.platform === 'win32')('ScopeManager', () => {
         environmentMode: 'copy',
         setup: { state: 'not_run', commands: [] }
       })
-    ).toThrow(ScopeManagerError)
+    ).rejects.toBeInstanceOf(ScopeManagerError)
   })
 
   it('archives and restores custom scopes without touching their root', async () => {
     const manager = await createManager()
-    const { bucket } = manager.createBucket('project1', { name: 'Feature' })
-    manager.setArchive('project1', bucket.id, true)
-    let loaded = manager.getBoard('project1').buckets.find((entry) => entry.id === bucket.id)
+    const { bucket } = await manager.createBucket('project1', { name: 'Feature' })
+    await manager.setArchive('project1', bucket.id, true)
+    let loaded = (await manager.getBoard('project1')).buckets.find(
+      (entry) => entry.id === bucket.id
+    )
     expect(loaded?.archivedAt).toBeGreaterThan(0)
-    manager.setArchive('project1', bucket.id, false)
-    loaded = manager.getBoard('project1').buckets.find((entry) => entry.id === bucket.id)
+    await manager.setArchive('project1', bucket.id, false)
+    loaded = (await manager.getBoard('project1')).buckets.find((entry) => entry.id === bucket.id)
     expect(loaded?.archivedAt).toBeUndefined()
   })
 
   it('persists project-level worktree defaults', async () => {
     const manager = await createManager()
-    manager.setWorktreeDefaults('project1', {
+    await manager.setWorktreeDefaults('project1', {
       setupCommands: [{ executable: 'bun', args: ['install'] }],
       runSetupByDefault: false,
       environmentMode: 'symlink'
     })
-    const board = manager.getBoard('project1')
+    const board = await manager.getBoard('project1')
     expect(board.worktreeDefaults.setupCommands).toEqual([{ executable: 'bun', args: ['install'] }])
     expect(board.worktreeDefaults.runSetupByDefault).toBe(false)
     expect(board.worktreeDefaults.environmentMode).toBe('symlink')

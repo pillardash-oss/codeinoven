@@ -100,7 +100,7 @@ export interface DonRuntime {
    * renderer needs the mark and colour to draw the group message as that
    * assistant, so the report asks here instead of shipping a bare name.
    */
-  resolveAuthor?: (assistantId: string) => MessageAuthor | null
+  resolveAuthor?: (assistantId: string) => Promise<MessageAuthor | null>
 }
 
 /** A teammate Don hired, as the tool answers with it. */

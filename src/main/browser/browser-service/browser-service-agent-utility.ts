@@ -230,14 +230,20 @@ export class BrowserServiceAgentUtility {
       // second copy of itself in the strip: opening it again means "work on this
       // page", which is what the page is for.
       if (!reused && input['fresh'] !== true) {
-        const adopted = this.adoptOpenPage(projectId, threadId, contextKey, url, attention)
+        const adopted = await this.adoptOpenPage(projectId, threadId, contextKey, url, attention)
         if (adopted) return adopted
         // A browser conversation is the page it is about: the user opened that tab
         // and asked this conversation about it, so reaching for an address there
         // means pointing that page at it, exactly as typing an address in the tab
         // does. Minting a page of the agent's own left the page the user was
         // looking at untouched and put a second copy in the same box.
-        const navigated = this.openConversationPage(projectId, threadId, contextKey, url, attention)
+        const navigated = await this.openConversationPage(
+          projectId,
+          threadId,
+          contextKey,
+          url,
+          attention
+        )
         if (navigated) return navigated
       }
       const tabId = reused && existing ? existing : agentTabIdFor(projectId, threadId)
@@ -246,7 +252,7 @@ export class BrowserServiceAgentUtility {
       // beside it in the strip.
       const sourceTabId = this.host.activeTabId ?? undefined
       const boxId =
-        this.host.conversationBoxFor(projectId, threadId) ??
+        (await this.host.conversationBoxFor(projectId, threadId)) ??
         this.host.boxOfExistingTab(tabId) ??
         (sourceTabId ? this.host.boxOfExistingTab(sourceTabId) : null)
       const tab = this.host.ensureTab(tabId, projectId, threadId, boxId)
@@ -290,7 +296,7 @@ export class BrowserServiceAgentUtility {
           ? 'This is the page this conversation already had: it was navigated, and no new tab was opened. Use navigate to change page from here, and this same page stays the target.'
           : 'This conversation now has one page of its own. Every later operation works on it, and navigate changes it.',
         page: this.host.stateFor(tabId, tab),
-        ...this.host.threadBrowserHint(projectId, threadId, tabId, contextKey)
+        ...(await this.host.threadBrowserHint(projectId, threadId, tabId, contextKey))
       }
     }
 
@@ -302,15 +308,15 @@ export class BrowserServiceAgentUtility {
       return {
         projectId,
         threadId,
-        tabs: this.host.agentTabList({ projectId, threadId, contextKey }),
-        ...this.host.threadBrowserHint(projectId, threadId, null, contextKey)
+        tabs: await this.host.agentTabList({ projectId, threadId, contextKey }),
+        ...(await this.host.threadBrowserHint(projectId, threadId, null, contextKey))
       }
     }
     // What this conversation's pages downloaded, with the path each file landed
     // on: an agent-driven download is saved into the scratch pad with no dialog,
     // so this is how the agent finds the file it just asked for.
     if (operation === 'downloads') {
-      const tabIds = this.host.conversationTabIds({ projectId, threadId, contextKey })
+      const tabIds = await this.host.conversationTabIds({ projectId, threadId, contextKey })
       return {
         projectId,
         threadId,
@@ -325,10 +331,10 @@ export class BrowserServiceAgentUtility {
           error: download.error,
           startedAt: download.startedAt
         })),
-        ...this.host.threadBrowserHint(projectId, threadId, null, contextKey)
+        ...(await this.host.threadBrowserHint(projectId, threadId, null, contextKey))
       }
     }
-    const target = this.host.utilityTarget({
+    const target = await this.host.utilityTarget({
       projectId,
       threadId,
       contextKey,
@@ -388,7 +394,7 @@ export class BrowserServiceAgentUtility {
       // apart from the page the user is reading.
       page: attached ? ('user' as const) : ('agent' as const),
       ...this.movedPageHint(contextKey, tabId),
-      ...this.host.threadBrowserHint(projectId, threadId, tabId, contextKey)
+      ...(await this.host.threadBrowserHint(projectId, threadId, tabId, contextKey))
     }
     if (operation === 'viewport') {
       const viewport = validateViewportRequest(
@@ -714,14 +720,19 @@ export class BrowserServiceAgentUtility {
    * says `reuse: "already-open"` so a caller knows it is working on the page the
    * conversation already had.
    */
-  private adoptOpenPage(
+  private async adoptOpenPage(
     projectId: string,
     threadId: string,
     contextKey: string,
     url: string,
     attention: 'focus' | 'background'
-  ): Record<string, unknown> | null {
-    const assigned = this.host.utilityTarget({ projectId, threadId, contextKey, page: 'user' })
+  ): Promise<Record<string, unknown> | null> {
+    const assigned = await this.host.utilityTarget({
+      projectId,
+      threadId,
+      contextKey,
+      page: 'user'
+    })
     if (!assigned || assigned.attached === false) return null
     const contents = liveContents(assigned.tab.view)
     const current = contents && !contents.isDestroyed() ? contents.getURL() : ''
@@ -759,15 +770,20 @@ export class BrowserServiceAgentUtility {
    * user is already reading. `fresh: true` still asks for a page of its own, and a
    * conversation whose tab the user closed keeps the ordinary open path.
    */
-  private openConversationPage(
+  private async openConversationPage(
     projectId: string,
     threadId: string,
     contextKey: string,
     url: string,
     attention: 'focus' | 'background'
-  ): Record<string, unknown> | null {
+  ): Promise<Record<string, unknown> | null> {
     if (projectId !== GLOBAL_BROWSER_PROJECT_ID) return null
-    const target = this.host.utilityTarget({ projectId, threadId, contextKey, page: 'user' })
+    const target = await this.host.utilityTarget({
+      projectId,
+      threadId,
+      contextKey,
+      page: 'user'
+    })
     if (!target || target.attached === false) return null
     const relaxed = attention === 'focus' && this.host.isRelaxed(threadId)
     const reveal = attention === 'focus' && !relaxed
@@ -792,7 +808,7 @@ export class BrowserServiceAgentUtility {
       reuse: 'navigated',
       detail:
         'This is the page this conversation is about: it was navigated to the address, and no second tab was opened. Every later operation works on it, and navigate changes it from here.',
-      ...this.host.threadBrowserHint(projectId, threadId, target.tabId, contextKey)
+      ...(await this.host.threadBrowserHint(projectId, threadId, target.tabId, contextKey))
     }
   }
 

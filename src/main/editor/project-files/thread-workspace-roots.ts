@@ -68,7 +68,7 @@ function createAssistantRoots(
       // assistant a task belongs to rather than the task itself. A thread row
       // that is already gone falls back to its own id: the tree then shows an
       // empty root instead of failing the whole panel.
-      const assistantId = threads.get(threadId)?.assistantId
+      const assistantId = (await threads.get(threadId))?.assistantId
       const root = storage.resolve(assistantThreadWorkspaceDirectory(threadId, assistantId))
       await ensureDir(root)
       return root

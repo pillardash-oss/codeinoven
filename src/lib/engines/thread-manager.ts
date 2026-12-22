@@ -218,13 +218,12 @@ export class ThreadManager {
   private readonly scopeManager: ScopeManager
 
   /** Distinct harness ids used across a thread's session, newest first. */
-  /** Distinct harness ids used across a thread's session, newest first. */
-  usedHarnessIds(threadId: string): string[] {
+  usedHarnessIds(threadId: string): Promise<string[]> {
     return this.harnessUsageRepo.harnessIdsFor(threadId)
   }
 
   /** Cumulative per-harness usage rows for a thread. */
-  harnessUsageFor(projectId: string, threadId: string): import('../types').HarnessUsage[] {
+  harnessUsageFor(projectId: string, threadId: string): Promise<import('../types').HarnessUsage[]> {
     return this.harnessUsageRepo.listByThread(projectId, threadId)
   }
 
@@ -257,17 +256,8 @@ export class ThreadManager {
     return this.transcripts.listSubagentUsageMessages(threadId)
   }
 
-  private getOwnedThread(projectId: string, threadId: string): Thread | null {
-    const thread = this.threadRepo.get(threadId)
-    return thread?.projectId === projectId ? thread : null
-  }
-
   /**
-   * Worker-backed ownership guard for the async read paths.
-   *
-   * The synchronous `getOwnedThread` remains for the mutators, which validate
-   * and write in the same tick. Every async reader    message pages, history,
-   * transcripts, sub-agent usage    goes through this one instead, so the two
+   * Worker-backed ownership guard for every read and mutator path: the two
    * statements a guard costs (`threads` by id plus its harness-usage
    * decoration) never run on the Electron main thread.
    */
@@ -275,8 +265,8 @@ export class ThreadManager {
     return this.getThreadViaWorker(projectId, threadId)
   }
 
-  private requireOwnedThread(projectId: string, threadId: string): Thread {
-    const thread = this.getOwnedThread(projectId, threadId)
+  private async requireOwnedThread(projectId: string, threadId: string): Promise<Thread> {
+    const thread = await this.getOwnedThreadViaWorker(projectId, threadId)
     if (!thread) {
       throw new Error(`Thread not found in project ${projectId}: ${threadId}`)
     }
@@ -435,7 +425,7 @@ export class ThreadManager {
     >,
     options: ThreadUpdateOptions = {}
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
 
     // An assistant's Getting started thread is its behavior record: the
     // conversation that wrote the instructions the assistant follows on every run.
@@ -602,7 +592,7 @@ export class ThreadManager {
     threadId: string,
     kind: AuthoredWorkKind
   ): Promise<void> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     const kinds = withAuthoredWorkKind(existing.authoredWorkKinds, kind)
     if (
       existing.authoredWorkKind === kind &&
@@ -627,7 +617,7 @@ export class ThreadManager {
     threadId: string,
     base: NonNullable<Thread['runBase']>
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     if (existing.runBase) return existing
     const updated: Thread = { ...existing, runBase: base, updatedAt: Date.now() }
     await this.threadRepo.upsertViaWorker(updated)
@@ -641,7 +631,7 @@ export class ThreadManager {
     branch: string,
     expectedWorkingDirectory?: string
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
 
     // A settle reads the branch from one checkout and writes it later. If the
     // thread moved scopes in between, that read describes a root it no longer
@@ -811,11 +801,11 @@ export class ThreadManager {
    * reporting as the task's current worker.
    */
   async unlinkAssignmentThread(projectId: string, threadId: string): Promise<void> {
-    this.requireOwnedThread(projectId, threadId)
+    await this.requireOwnedThread(projectId, threadId)
     this.threadRepo.updateField(threadId, 'assignment_id', null)
     this.threadRepo.updateField(threadId, 'assignment_role', null)
     this.threadRepo.updateField(threadId, 'assignment_task_id', null)
-    const updated = this.threadRepo.get(threadId)
+    const updated = await this.threadRepo.get(threadId)
     if (updated) this.onChange?.(updated)
   }
 
@@ -824,7 +814,7 @@ export class ThreadManager {
   /** A real user prompt re-arms automatic resumes on the thread. */
 
   async setPinned(projectId: string, threadId: string, pinned: boolean): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     // The knowledge thread is pinned for its whole life: it is never evicted and
     // the user can only hide it, so no surface may unpin it.
     if (!pinned && isAssistantSetupThread(existing)) {
@@ -842,7 +832,7 @@ export class ThreadManager {
   }
 
   async setBookmarked(projectId: string, threadId: string, bookmarked: boolean): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     if (
       bookmarked &&
       !existing.bookmarked &&
@@ -927,7 +917,7 @@ export class ThreadManager {
     threadId: string,
     settings: ThreadSettings
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     const ovenChanged =
       this.ovenIdChanged(existing, settings) || existing.settings?.ovenPath !== settings.ovenPath
     if (ovenChanged && isThreadBusyStatus(existing.status))
@@ -948,7 +938,7 @@ export class ThreadManager {
     threadId: string,
     settings: ThreadSettings
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     if (this.ovenIdChanged(existing, settings) && isThreadBusyStatus(existing.status))
       throw new Error('Stop or finish the active turn before changing Ovens.')
     return this.persistSettings(existing, settings)
@@ -1009,7 +999,7 @@ export class ThreadManager {
     threadId: string,
     loopIteration: number
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     const updated: Thread = { ...existing, loopIteration, updatedAt: Date.now() }
     await this.threadRepo.upsertViaWorker(updated)
     this.onChange?.(updated)
@@ -1032,7 +1022,7 @@ export class ThreadManager {
     threadId: string,
     enabled: boolean
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
     if (isOrchestrationChildThread(existing)) {
       throw new Error('Independent audit is not available on orchestration threads.')
     }
@@ -1040,7 +1030,7 @@ export class ThreadManager {
       throw new Error('The independent audit has started and stays enabled for this thread.')
     }
     if (enabled && existing.independentAudit !== true) {
-      const lifecycle = this.engineeringLifecycleEngine.get(projectId, threadId)
+      const lifecycle = await this.engineeringLifecycleEngine.get(projectId, threadId)
       if ((lifecycle && lifecycle.selection !== 'none') || lifecycle?.startedAt !== undefined) {
         throw new Error(
           'Independent audit excludes Engineering modes   turn them off first or fork the thread.'
@@ -1048,7 +1038,7 @@ export class ThreadManager {
       }
       const hasWork =
         existing.sessionId !== undefined ||
-        this.agentMessageRepo.countConversationByThread(threadId) > 0
+        (await this.agentMessageRepo.countConversationByThread(threadId)) > 0
       if (!hasWork) {
         throw new Error('The independent audit becomes available once the thread has work.')
       }
@@ -1071,7 +1061,7 @@ export class ThreadManager {
     harnessId?: string,
     accountId?: string
   ): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
 
     const updated: Thread = {
       ...existing,
@@ -1087,7 +1077,7 @@ export class ThreadManager {
 
   /** Unbind the harness session   the next prompt starts a fresh one. */
   async clearSessionId(projectId: string, threadId: string): Promise<Thread> {
-    const existing = this.requireOwnedThread(projectId, threadId)
+    const existing = await this.requireOwnedThread(projectId, threadId)
 
     const updated: Thread = { ...existing, updatedAt: Date.now() }
     delete updated.sessionId
@@ -1363,7 +1353,7 @@ export class ThreadManager {
     const threads = await this.threadRepo.listByProjectViaWorker(projectId)
     const logicalThreads = threads.filter((thread) => !isOrchestrationChildThread(thread))
     const active = logicalThreads.filter((thread) => !thread.archived)
-    const scopedBuckets = scopedBucketIdsFromBoard(this.scopeManager.getBoard(projectId))
+    const scopedBuckets = scopedBucketIdsFromBoard(await this.scopeManager.getBoard(projectId))
     // Threads in pinned-like scopes live in their own per-scope buckets and are
     // reported separately; the regular bucket holds every other thread.
     return buildThreadCapacity(project.threadLimit, active, scopedBuckets)
@@ -1433,7 +1423,7 @@ export class ThreadManager {
     messageId?: string,
     targetProjectId?: string
   ): Promise<Thread> {
-    const parent = this.requireOwnedThread(projectId, threadId)
+    const parent = await this.requireOwnedThread(projectId, threadId)
     return this.forks.fork({
       projectId,
       parent,

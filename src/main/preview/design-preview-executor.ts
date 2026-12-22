@@ -44,7 +44,7 @@ export interface DesignPreviewExecutorOptions {
     directory: string
     entry: string | null
     kind: AuthoredWorkKind
-  }) => void
+  }) => void | Promise<void>
   /**
    * Tell every window that the board's arrangement moved.
    *
@@ -115,7 +115,10 @@ export function createDesignPreviewExecutor(
       options.database,
       { projectId: context.projectId, threadId: context.threadId, kind: 'design' },
       typeof input['directory'] === 'string'
-        ? new DesignRepo(options.database).resolveDirectory(context.projectId, input['directory'])
+        ? await new DesignRepo(options.database).resolveDirectory(
+            context.projectId,
+            input['directory']
+          )
         : input['directory']
     )
     const attention = input['attention'] === 'focus' ? 'focus' : 'background'
@@ -137,7 +140,7 @@ export function createDesignPreviewExecutor(
         tab: 'thread'
       }
     )
-    options.record({
+    await options.record({
       projectId: context.projectId,
       threadId: context.threadId,
       directory: result.directory,

@@ -540,9 +540,9 @@ describe('ThreadManager', () => {
     // The parent keeps its transcript and the fork holds none of it: the history
     // lives in one place, and the fork points at it.
     const messages = new AgentMessageRepo(db)
-    expect(messages.countConversationByThread(parent.id)).toBe(2)
-    expect(messages.countByThread(fork.id)).toBe(0)
-    expect(messages.countConversationByThread(fork.id)).toBe(0)
+    expect(await messages.countConversationByThread(parent.id)).toBe(2)
+    expect(await messages.countByThread(fork.id)).toBe(0)
+    expect(await messages.countConversationByThread(fork.id)).toBe(0)
 
     const checkpoints = await new ThreadCheckpointRepo(db).listViaWorker(fork.id)
     expect(checkpoints).toHaveLength(1)
@@ -638,9 +638,9 @@ describe('ThreadManager', () => {
 
     // Still no copies: every row lives in the thread that wrote it.
     const messages = new AgentMessageRepo(db)
-    expect(messages.countConversationByThread(fork.id)).toBe(1)
-    expect(messages.countConversationByThread(grandchild.id)).toBe(0)
-    expect(messages.countConversationByThread(sibling.id)).toBe(0)
+    expect(await messages.countConversationByThread(fork.id)).toBe(1)
+    expect(await messages.countConversationByThread(grandchild.id)).toBe(0)
+    expect(await messages.countConversationByThread(sibling.id)).toBe(0)
   })
 
   it('uses readable suffixes when unrelated features have the same title', async () => {
@@ -684,17 +684,17 @@ describe('ThreadManager', () => {
     const first = await manager.upsertMessages('project1', thread.id, [a1, b], 'sess')
     expect(first.applied).toBe(2)
     expect(first.noop).toBe(false)
-    const cursorAfterFirst = repo.getProviderCursor(thread.id, 'sess')
+    const cursorAfterFirst = await repo.getProviderCursor(thread.id, 'sess')
     expect(cursorAfterFirst?.lastMessageId).toBe('delta-2')
 
     // True noop: identical transcript → zero writes (cursor row untouched).
-    const beforeNoop = repo.getProviderCursor(thread.id, 'sess')
+    const beforeNoop = await repo.getProviderCursor(thread.id, 'sess')
     const noop = await manager.upsertMessages('project1', thread.id, [a1, b], 'sess')
     expect(noop.applied).toBe(0)
     expect(noop.skipped).toBe(2)
     expect(noop.noop).toBe(true)
     expect(noop.cursor).toBeNull()
-    expect(repo.getProviderCursor(thread.id, 'sess')?.syncedAt).toBe(beforeNoop?.syncedAt)
+    expect((await repo.getProviderCursor(thread.id, 'sess'))?.syncedAt).toBe(beforeNoop?.syncedAt)
 
     // Same count and same final id, but the first message was edited in place.
     const a1Edited: AgentMessage = {

@@ -125,12 +125,12 @@ export interface BackgroundLifecycleDeps {
    * Whether something is running or due soon. Used for the menu bar tooltip and
    * to decide whether a real quit should warn.
    */
-  hasUpcomingWork: () => boolean
+  hasUpcomingWork: () => Promise<boolean>
   /**
    * Why the process still has to outlive its window, or null when nothing does.
    * Read at every close decision and again while parked, so it must stay cheap.
    */
-  residencyReason: () => ResidencyReason | null
+  residencyReason: () => Promise<ResidencyReason | null>
   /**
    * Something needs the user: a parked gate or an unread failure.
    * Read on the database worker, for the same reason as the working count.
@@ -305,14 +305,14 @@ export class BackgroundLifecycleService {
    * that process and leaves the owner alone. A probe launch opted out of
    * registration outright, so closing its window closes the process.
    */
-  shouldPark(): boolean {
+  async shouldPark(): Promise<boolean> {
     if (this.stopped || this.optedOut || this.mode === 'off') return false
     if (this.currentRole().role !== 'owner') return false
-    return this.deps.residencyReason() !== null
+    return (await this.deps.residencyReason()) !== null
   }
 
   /** Why the process still has to exist, for a log line or a diagnosis. */
-  residencyReason(): ResidencyReason | null {
+  async residencyReason(): Promise<ResidencyReason | null> {
     return this.deps.residencyReason()
   }
 
@@ -368,7 +368,7 @@ export class BackgroundLifecycleService {
     // reason to stay: a run settling, a retry firing, an assistant being paused.
     // Deciding here means the residency exit happens on the change rather than at
     // the next launch. It costs nothing while a window is on screen.
-    this.evaluateResidency()
+    void this.evaluateResidency()
     if (this.attentionRefreshTimer !== null) {
       clearTimeout(this.attentionRefreshTimer)
       this.attentionRefreshTimer = null
@@ -495,7 +495,7 @@ export class BackgroundLifecycleService {
     this.deps.state.parkingForBackground = true
     // Worth a line: "why is this app still sitting in the menu bar?" is otherwise
     // unanswerable from the outside, and the reason is the whole decision.
-    Logger.info('Parking in the background', { reason: this.deps.residencyReason() })
+    Logger.info('Parking in the background', { reason: await this.deps.residencyReason() })
     // Let the renderer persist what only it holds (durable browser tab lists,
     // editor drafts) before its process is torn down.
     if (!window.webContents.isDestroyed()) {
@@ -531,8 +531,8 @@ export class BackgroundLifecycleService {
     }
     try {
       this.tray = new Tray(this.trayImage())
-      this.tray.setToolTip(this.trayTooltip())
       this.tray.setContextMenu(this.buildContextMenu())
+      this.refreshTrayTooltip()
       // A left click on the icon opens the app, matching every other menu bar app.
       this.tray.on('click', () => this.deps.openWindow())
       if (process.platform === 'win32') {
@@ -565,7 +565,7 @@ export class BackgroundLifecycleService {
     if (!this.tray) return
     try {
       this.tray.setImage(this.trayImage())
-      this.tray.setToolTip(this.trayTooltip())
+      this.refreshTrayTooltip()
     } catch (error) {
       Logger.error('Could not update the menu bar icon', error)
     }
@@ -681,7 +681,22 @@ export class BackgroundLifecycleService {
     return image
   }
 
-  private trayTooltip(): string {
+  private refreshTrayTooltip(): void {
+    void this.trayTooltip()
+      .then((tooltip) => {
+        if (!this.tray) return
+        try {
+          this.tray.setToolTip(tooltip)
+        } catch (error) {
+          Logger.error('Could not update the menu bar tooltip', error)
+        }
+      })
+      .catch((error: unknown) => {
+        Logger.error('Could not read the menu bar tooltip state', error)
+      })
+  }
+
+  private async trayTooltip(): Promise<string> {
     if (this.workingCount > 0) {
       const threads = this.workingCount === 1 ? 'thread' : 'threads'
       return this.attention
@@ -689,7 +704,7 @@ export class BackgroundLifecycleService {
         : `${APP_NAME} is working ${this.workingCount} ${threads}`
     }
     if (this.attention) return `${APP_NAME} has a thread that needs your attention`
-    if (this.deps.hasUpcomingWork()) return `${APP_NAME} is running a scheduled task`
+    if (await this.deps.hasUpcomingWork()) return `${APP_NAME} is running a scheduled task`
     return `${APP_NAME} is running in the menu bar`
   }
 
@@ -936,12 +951,12 @@ export class BackgroundLifecycleService {
    * Free while a window is on screen: a visible window is the user being here, so
    * the whole check is skipped instead of being run and discarded.
    */
-  private evaluateResidency(): void {
+  private async evaluateResidency(): Promise<void> {
     if (this.stopped || !this.isWindowlessAndRegistered()) {
       this.clearResidencyQuit()
       return
     }
-    if (this.deps.residencyReason() !== null) {
+    if ((await this.deps.residencyReason()) !== null) {
       // A reason to stay is back, so a quit that was already armed is spent.
       this.clearResidencyQuit()
       return
@@ -949,15 +964,15 @@ export class BackgroundLifecycleService {
     if (this.residencyTimer !== null) return
     this.residencyTimer = setTimeout(() => {
       this.residencyTimer = null
-      this.quitWhenDrained()
+      void this.quitWhenDrained()
     }, RESIDENCY_DRAIN_GRACE_MS)
     this.residencyTimer.unref?.()
   }
 
   /** Take the exit, unless a reason to stay arrived inside the grace window. */
-  private quitWhenDrained(): void {
+  private async quitWhenDrained(): Promise<void> {
     if (this.stopped || !this.isWindowlessAndRegistered()) return
-    if (this.deps.residencyReason() !== null) return
+    if ((await this.deps.residencyReason()) !== null) return
     Logger.info('Nothing left to preserve: quitting instead of parking', {
       windowlessForMs: this.windowlessSince === null ? 0 : Date.now() - this.windowlessSince
     })
@@ -998,7 +1013,7 @@ export class BackgroundLifecycleService {
     // process is parked, so it is also where the residency decision is re-taken
     // between state changes: the last reason to stay can drain without an event
     // that says so (a retry expiring, a run settling its final write).
-    this.evaluateResidency()
+    void this.evaluateResidency()
     let files: string[]
     try {
       files = readdirSync(this.activationDir).filter((name) => name.endsWith('.json'))

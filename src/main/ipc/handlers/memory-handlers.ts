@@ -57,7 +57,7 @@ export function registerMemoryHandlers(ctx: IpcHandlerContext): void {
     }
     const workflow = await specEngine.getWorkflowState(safeProjectId, safeThreadId)
     const hasActiveSpec = Boolean(workflow?.activeSpecId && workflow.activeSpecVersion)
-    const lifecycle = engineeringLifecycleEngine.get(safeProjectId, safeThreadId)
+    const lifecycle = await engineeringLifecycleEngine.get(safeProjectId, safeThreadId)
     const engineeringActive =
       lifecycle !== null &&
       ((lifecycle.selection ?? 'none') !== 'none' || lifecycle.startedAt !== undefined)

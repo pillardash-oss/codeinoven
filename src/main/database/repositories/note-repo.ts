@@ -91,12 +91,15 @@ function rowToStickyNote(row: StickyNoteRow): StickyNote {
 export class NoteRepo {
   constructor(private db: Database) {}
 
-  get(threadId: string): ThreadNote | null {
-    const row = this.db.get<ThreadNoteRow>(
+  async getViaWorker(threadId: string): Promise<ThreadNote | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT * FROM thread_notes WHERE thread_id = ?',
-      threadId
+      [threadId],
+      1
     )
-    return row ? rowToNote(row) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read thread note')
+    const row = result.rows[0]
+    return row ? rowToNote(row as unknown as ThreadNoteRow) : null
   }
 
   /** Insert or replace the note for a thread. */
@@ -119,21 +122,27 @@ export class NoteRepo {
   }
 
   /** Thread ids that currently have a note (renderer presence sync). */
-  listThreadIds(): string[] {
-    const rows = this.db.all<{ thread_id: string }>(
-      'SELECT thread_id FROM thread_notes ORDER BY updated_at DESC'
+  async listThreadIdsViaWorker(): Promise<string[]> {
+    const result = await this.db.queryViaWorker(
+      'SELECT thread_id FROM thread_notes ORDER BY updated_at DESC',
+      [],
+      0
     )
-    return rows.map((row) => row.thread_id)
+    if (!result.ok) throw new Error(result.error ?? 'Could not list thread notes')
+    return result.rows.map((row) => String(row['thread_id']))
   }
 
   // ─── Global browser tab notes ────────────────────────────────────────────
 
-  getForBrowserTab(tabId: string): BrowserTabNote | null {
-    const row = this.db.get<BrowserTabNoteRow>(
+  async getForBrowserTabViaWorker(tabId: string): Promise<BrowserTabNote | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT * FROM browser_tab_notes WHERE tab_id = ?',
-      tabId
+      [tabId],
+      1
     )
-    return row ? rowToBrowserTabNote(row) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read browser tab note')
+    const row = result.rows[0]
+    return row ? rowToBrowserTabNote(row as unknown as BrowserTabNoteRow) : null
   }
 
   /** Insert or replace the note for a browser tab. */
@@ -156,11 +165,14 @@ export class NoteRepo {
   }
 
   /** Browser tab ids that currently have a note (renderer presence sync). */
-  listBrowserTabIds(): string[] {
-    const rows = this.db.all<{ tab_id: string }>(
-      'SELECT tab_id FROM browser_tab_notes ORDER BY updated_at DESC'
+  async listBrowserTabIdsViaWorker(): Promise<string[]> {
+    const result = await this.db.queryViaWorker(
+      'SELECT tab_id FROM browser_tab_notes ORDER BY updated_at DESC',
+      [],
+      0
     )
-    return rows.map((row) => row.tab_id)
+    if (!result.ok) throw new Error(result.error ?? 'Could not list browser tab notes')
+    return result.rows.map((row) => String(row['tab_id']))
   }
 
   /** Load the small tab strip records on the database worker. */

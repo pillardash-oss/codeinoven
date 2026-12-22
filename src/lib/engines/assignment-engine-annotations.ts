@@ -28,13 +28,13 @@ export class AssignmentAnnotations {
     private readonly idFactory: () => string
   ) {}
 
-  private requireMutableVersion(
+  private async requireMutableVersion(
     projectId: string,
     coordinatorThreadId: string,
     assignmentId: string,
     version: number
-  ): AssignmentPlan {
-    const active = requireActivePlan(this.repo, projectId, coordinatorThreadId)
+  ): Promise<AssignmentPlan> {
+    const active = await requireActivePlan(this.repo, projectId, coordinatorThreadId)
     if (active.id !== assignmentId || active.version !== version) {
       throw new AssignmentEngineError(
         'immutable',
@@ -54,7 +54,12 @@ export class AssignmentAnnotations {
     version: number,
     input: AddAssignmentAnnotationInput
   ): Promise<AssignmentPlan> {
-    const active = this.requireMutableVersion(projectId, coordinatorThreadId, assignmentId, version)
+    const active = await this.requireMutableVersion(
+      projectId,
+      coordinatorThreadId,
+      assignmentId,
+      version
+    )
     const annotation: AssignmentAnnotation = {
       id: this.idFactory(),
       ...input,
@@ -66,7 +71,7 @@ export class AssignmentAnnotations {
       annotations: [...(active.annotations ?? []), annotation],
       updatedAt: this.now()
     }
-    this.repo.save(updated)
+    await this.repo.save(updated)
     await this.artifacts.writeMarkdown(updated)
     return updated
   }
@@ -79,7 +84,12 @@ export class AssignmentAnnotations {
     annotationId: string,
     body: string
   ): Promise<AssignmentPlan> {
-    const active = this.requireMutableVersion(projectId, coordinatorThreadId, assignmentId, version)
+    const active = await this.requireMutableVersion(
+      projectId,
+      coordinatorThreadId,
+      assignmentId,
+      version
+    )
     if (!body.trim()) throw new AssignmentEngineError('validation_failed', 'Annotation is required')
     const existing = (active.annotations ?? []).find((annotation) => annotation.id === annotationId)
     if (!existing) {
@@ -95,7 +105,7 @@ export class AssignmentAnnotations {
       ),
       updatedAt: this.now()
     }
-    this.repo.save(updated)
+    await this.repo.save(updated)
     await this.artifacts.writeMarkdown(updated)
     return updated
   }
@@ -107,7 +117,12 @@ export class AssignmentAnnotations {
     version: number,
     annotationId: string
   ): Promise<AssignmentPlan> {
-    const active = this.requireMutableVersion(projectId, coordinatorThreadId, assignmentId, version)
+    const active = await this.requireMutableVersion(
+      projectId,
+      coordinatorThreadId,
+      assignmentId,
+      version
+    )
     const existing = (active.annotations ?? []).find((annotation) => annotation.id === annotationId)
     if (!existing) {
       throw new AssignmentEngineError('not_found', `Annotation not found: ${annotationId}`)
@@ -123,7 +138,7 @@ export class AssignmentAnnotations {
       ),
       updatedAt: now
     }
-    this.repo.save(updated)
+    await this.repo.save(updated)
     await this.artifacts.writeMarkdown(updated)
     return updated
   }

@@ -185,7 +185,9 @@ export interface BrowserDownloadManagerDeps {
   findTabId?: (projectId: string, contentsId: number) => string | undefined
   /** The tab behind a page, whatever project or box it belongs to. Replaced by
    *  `setOwnerResolver` on attach, for the same reason as `findTabId` above. */
-  findOwnerTab?: (contentsId: number) => BrowserDownloadOwner | null
+  findOwnerTab?: (
+    contentsId: number
+  ) => BrowserDownloadOwner | null | Promise<BrowserDownloadOwner | null>
 }
 
 export class BrowserDownloadManager {
@@ -199,7 +201,9 @@ export class BrowserDownloadManager {
    *  is in flight is never cleared by the write that missed it. */
   private readonly removedRecords = new Set<string>()
   private findTabId: ((projectId: string, contentsId: number) => string | undefined) | null
-  private findOwnerTab: ((contentsId: number) => BrowserDownloadOwner | null) | null
+  private findOwnerTab:
+    | ((contentsId: number) => BrowserDownloadOwner | null | Promise<BrowserDownloadOwner | null>)
+    | null
   /** The installed extensions that watch downloads. Wired by the browser
    *  service, because nothing below this manager knows an extension exists. */
   private extensionObserver: ((event: BrowserDownloadExtensionEvent) => void) | null = null
@@ -233,7 +237,11 @@ export class BrowserDownloadManager {
   /** Point the owner lookup at that same service, so a download is recorded
    *  against the project whose tab started it, and resumed through the jar that
    *  page ran in, rather than against whichever context opened the jar first. */
-  setOwnerResolver(resolver: ((contentsId: number) => BrowserDownloadOwner | null) | null): void {
+  setOwnerResolver(
+    resolver:
+      | ((contentsId: number) => BrowserDownloadOwner | null | Promise<BrowserDownloadOwner | null>)
+      | null
+  ): void {
     this.findOwnerTab = resolver
   }
 
@@ -374,7 +382,24 @@ export class BrowserDownloadManager {
     // the right jar.
     const jarBoxId = boxIdFromPartition(partition)
     browserSession.on('will-download', (_event, item, contents) => {
-      const owner = contents ? (this.findOwnerTab?.(contents.id) ?? null) : null
+      const resolved = contents ? (this.findOwnerTab?.(contents.id) ?? null) : null
+      if (resolved instanceof Promise) {
+        void resolved
+          .then((owner) => {
+            this.handleDownload(
+              owner?.projectId ?? projectId,
+              item,
+              contents?.id,
+              owner?.boxId ?? jarBoxId,
+              owner ?? null
+            )
+          })
+          .catch((error: unknown) => {
+            Logger.error('A browser download owner could not be resolved:', error)
+          })
+        return
+      }
+      const owner = resolved
       this.handleDownload(
         owner?.projectId ?? projectId,
         item,

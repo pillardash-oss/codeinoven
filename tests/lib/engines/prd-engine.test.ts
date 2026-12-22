@@ -81,8 +81,8 @@ afterEach(async () => {
 describe('PrdEngine', () => {
   it('versions, exports, finalizes, and preserves finalized content', async () => {
     const { root, db, engine } = await setup()
-    expect(engine.ensureWorkflow('project-1', 'thread-1').stage).toBe('choice_pending')
-    engine.chooseEntry('project-1', 'thread-1', 'start_prd')
+    expect((await engine.ensureWorkflow('project-1', 'thread-1')).stage).toBe('choice_pending')
+    await engine.chooseEntry('project-1', 'thread-1', 'start_prd')
     const draft = await engine.createDraft('project-1', 'thread-1', content(), {
       source: 'agent',
       actor: 'Product'
@@ -96,9 +96,9 @@ describe('PrdEngine', () => {
     )
     const finalized = await engine.finalize('project-1', 'thread-1', revised.id, revised.version)
     expect(finalized).toMatchObject({ status: 'finalized', version: 2 })
-    expect(engine.listVersions('project-1', 'thread-1', draft.id)).toHaveLength(2)
+    expect(await engine.listVersions('project-1', 'thread-1', draft.id)).toHaveLength(2)
     expect(
-      new PrdEngine(new StorageEngine(root), db).getActive('project-1', 'thread-1')
+      await new PrdEngine(new StorageEngine(root), db).getActive('project-1', 'thread-1')
     ).toMatchObject({
       finalizedInputHash: finalized.finalizedInputHash
     })
@@ -112,13 +112,15 @@ describe('PrdEngine', () => {
 
   it('rejects cross-project access', async () => {
     const { engine } = await setup()
-    expect(() => engine.ensureWorkflow('other-project', 'thread-1')).toThrow(PrdEngineError)
+    await expect(engine.ensureWorkflow('other-project', 'thread-1')).rejects.toBeInstanceOf(
+      PrdEngineError
+    )
   })
 
   it('reads a deleted thread as empty state and still rejects writes', async () => {
     const { engine, db } = await setup()
-    engine.ensureWorkflow('project-1', 'thread-1')
-    engine.chooseEntry('project-1', 'thread-1', 'start_prd')
+    await engine.ensureWorkflow('project-1', 'thread-1')
+    await engine.chooseEntry('project-1', 'thread-1', 'start_prd')
     const draft = await engine.createDraft('project-1', 'thread-1', content(), {
       source: 'agent',
       actor: 'Product'
@@ -128,13 +130,15 @@ describe('PrdEngine', () => {
     // instead of raising "Thread not found" at a thread it can only render
     // broken.
     db.run('DELETE FROM threads WHERE id = ?', 'thread-1')
-    expect(engine.getWorkflowState('project-1', 'thread-1')).toBeNull()
-    expect(engine.getActive('project-1', 'thread-1')).toBeNull()
-    expect(engine.getVersion('project-1', 'thread-1', draft.id, draft.version)).toBeNull()
-    expect(engine.listVersions('project-1', 'thread-1', draft.id)).toEqual([])
+    expect(await engine.getWorkflowState('project-1', 'thread-1')).toBeNull()
+    expect(await engine.getActive('project-1', 'thread-1')).toBeNull()
+    expect(await engine.getVersion('project-1', 'thread-1', draft.id, draft.version)).toBeNull()
+    expect(await engine.listVersions('project-1', 'thread-1', draft.id)).toEqual([])
     // Writes stay strict: PRD state for a thread that is not there is a bug,
     // and it names the missing thread instead of blaming the workflow stage.
-    expect(() => engine.ensureWorkflow('project-1', 'thread-1')).toThrow(PrdEngineError)
+    await expect(engine.ensureWorkflow('project-1', 'thread-1')).rejects.toBeInstanceOf(
+      PrdEngineError
+    )
     await expect(
       engine.createVersion('project-1', 'thread-1', draft.id, content(), {
         source: 'agent',

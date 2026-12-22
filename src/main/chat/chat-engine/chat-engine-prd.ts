@@ -70,7 +70,7 @@ export class ChatEnginePrd {
           }
         : {})
     }
-    const active = this.host.state.prdEngine.getActive(input.projectId, input.threadId)
+    const active = await this.host.state.prdEngine.getActive(input.projectId, input.threadId)
     const created = active
       ? await this.host.state.prdEngine.createVersion(
           input.projectId,
@@ -85,12 +85,12 @@ export class ChatEnginePrd {
           input.content,
           provenance
         )
-    const lifecycle = this.host.state.engineeringLifecycleEngine.get(
+    const lifecycle = await this.host.state.engineeringLifecycleEngine.get(
       input.projectId,
       input.threadId
     )
     if (lifecycle?.activeStage === 'prd') {
-      this.host.state.engineeringLifecycleEngine.advance(input.projectId, input.threadId, {
+      await this.host.state.engineeringLifecycleEngine.advance(input.projectId, input.threadId, {
         gate: 'prd_finalization'
       })
     }
@@ -110,14 +110,14 @@ export class ChatEnginePrd {
     settings = validateThreadSettings(settings)
     instructions = validateBoundedString(instructions, 'PRD instructions', 1, 200_000)
     userMessageId = validateEntityId(userMessageId, 'Message ID', 256)
-    const workflow = this.host.state.prdEngine.ensureWorkflow(projectId, threadId)
+    const workflow = await this.host.state.prdEngine.ensureWorkflow(projectId, threadId)
     if (workflow.stage === 'choice_pending') {
       throw new Error('Choose Brainstorm first or Start PRD before generating the PRD')
     }
     if (workflow.stage !== 'drafting') {
       throw new Error('The PRD workflow is not ready for generation')
     }
-    const active = this.host.state.prdEngine.getActive(projectId, threadId)
+    const active = await this.host.state.prdEngine.getActive(projectId, threadId)
     if (active) return active
 
     const driverId = settings.harnessId || DEFAULT_HARNESS
@@ -354,7 +354,7 @@ export class ChatEnginePrd {
           messages: [withoutTransportParts(userMessage), failedMessage]
         }
       })
-      this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
+      await this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
       await this.host.threadManager.setStatus(projectId, threadId, 'failed', {
         read: false,
         error: rawErrorMessage(error),
@@ -435,7 +435,7 @@ export class ChatEnginePrd {
     // a question-tool turn is consumed by the next finalization for this session,
     // which may belong to a later stage once the PRD was finalized or cancelled,
     // and creating a document there would be wrong.
-    const turnLifecycle = this.host.state.engineeringLifecycleEngine.get(
+    const turnLifecycle = await this.host.state.engineeringLifecycleEngine.get(
       pending.projectId,
       pending.threadId
     )
@@ -443,8 +443,8 @@ export class ChatEnginePrd {
       return null
     }
     if (
-      this.host.state.prdEngine.getWorkflowState(pending.projectId, pending.threadId)?.stage !==
-      'drafting'
+      (await this.host.state.prdEngine.getWorkflowState(pending.projectId, pending.threadId))
+        ?.stage !== 'drafting'
     ) {
       return null
     }

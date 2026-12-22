@@ -76,19 +76,20 @@ export class DesignRepo {
   constructor(private readonly db: Database) {}
 
   /** Indexed redirect lookup for navigation callbacks completing during a move. */
-  resolveDirectory(projectId: string, directory: string): string {
+  async resolveDirectory(projectId: string, directory: string): Promise<string> {
     // A conversation workspace lists what is on disk and moves folders itself, so
     // it has no record to consult. Following one here would also redirect another
     // assistant's same-named folder, because every assistant task shares one
     // project id.
     if (usesThreadWorkspaceMount(projectId)) return directory
-    return (
-      this.db.get<{ destination: string }>(
-        'SELECT destination FROM work_folder_relocations WHERE project_id = ? AND directory = ?',
-        projectId,
-        directory
-      )?.destination ?? directory
+    const result = await this.db.queryViaWorker(
+      'SELECT destination FROM work_folder_relocations WHERE project_id = ? AND directory = ?',
+      [projectId, directory],
+      1
     )
+    if (!result.ok) return directory
+    const destination = result.rows[0]?.['destination']
+    return typeof destination === 'string' ? destination : directory
   }
 
   /**
@@ -100,57 +101,62 @@ export class DesignRepo {
    * what this row is for. The kind is refreshed with the folder, so a thread that
    * moves from a design into a composition (or back) keeps saying what it is doing.
    */
-  upsert(input: {
+  async upsert(input: {
     projectId: string
     threadId: string
     directory: string
     entry: string | null
     kind: AuthoredWorkKind
-  }): void {
+  }): Promise<void> {
     // A navigation started before a move can finish after it. Never let that
     // stale callback recreate the old folder or steal the thread's current path.
-    input = { ...input, directory: this.resolveDirectory(input.projectId, input.directory) }
-    this.db.run(
-      `INSERT INTO thread_designs (thread_id, project_id, directory, entry, kind, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(thread_id) DO UPDATE SET
-         project_id = excluded.project_id,
-         directory  = excluded.directory,
-         entry      = excluded.entry,
-         kind       = excluded.kind,
-         updated_at = excluded.updated_at`,
-      input.threadId,
-      input.projectId,
-      input.directory,
-      input.entry,
-      input.kind,
-      Date.now()
-    )
+    const resolved = {
+      ...input,
+      directory: await this.resolveDirectory(input.projectId, input.directory)
+    }
+    const now = Date.now()
+    const statements: Array<{ sql: string; params: unknown[] }> = [
+      {
+        sql: `INSERT INTO thread_designs (thread_id, project_id, directory, entry, kind, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(thread_id) DO UPDATE SET
+           project_id = excluded.project_id,
+           directory  = excluded.directory,
+           entry      = excluded.entry,
+           kind       = excluded.kind,
+           updated_at = excluded.updated_at`,
+        params: [
+          resolved.threadId,
+          resolved.projectId,
+          resolved.directory,
+          resolved.entry,
+          resolved.kind,
+          now
+        ]
+      }
+    ]
     // A generic HTML preview is not a new design. Register only a folder directly
     // under an authored-work root, including the project's explicit custom roots.
     const roots = [
-      DEFAULT_WORK_ROOTS[input.kind],
-      ...projectWorkRootPaths(input.projectId, input.kind)
+      DEFAULT_WORK_ROOTS[resolved.kind],
+      ...projectWorkRootPaths(resolved.projectId, resolved.kind)
     ]
-    if (roots.includes(dirname(input.directory))) {
-      this.db.run(
-        `INSERT INTO authored_work_folders (project_id, directory, kind, created_at, updated_at, missing)
+    if (roots.includes(dirname(resolved.directory))) {
+      statements.push({
+        sql: `INSERT INTO authored_work_folders (project_id, directory, kind, created_at, updated_at, missing)
         VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT(project_id, directory) DO UPDATE SET kind = excluded.kind, missing = 0`,
-        input.projectId,
-        input.directory,
-        input.kind,
-        Date.now(),
-        Date.now()
-      )
+        params: [resolved.projectId, resolved.directory, resolved.kind, now, now]
+      })
     } else {
       // Refresh an exact relocated record without adopting its parent as a default.
-      this.db.run(
-        'UPDATE authored_work_folders SET missing = 0 WHERE project_id = ? AND directory = ?',
-        input.projectId,
-        input.directory
-      )
+      statements.push({
+        sql: 'UPDATE authored_work_folders SET missing = 0 WHERE project_id = ? AND directory = ?',
+        params: [resolved.projectId, resolved.directory]
+      })
     }
-    this.recordCreator(input.projectId, input.directory, input.threadId)
+    statements.push(
+      ...this.creatorStatements(resolved.projectId, resolved.directory, resolved.threadId, now)
+    )
     // A preview of a root that names a screen inside a subfolder is showing that
     // subfolder's design, so the subfolder is the folder this thread created and the
     // folder the board has to name. It lists the designs under a root and offers to
@@ -158,28 +164,42 @@ export class DesignRepo {
     // open on screen looking unclaimed: the creator was filed against the root, the
     // root is not a design the board shows, and the design under it had no thread to
     // send the user to.
-    const held = roots.includes(input.directory) ? entryFolder(input.entry) : null
-    if (held !== null)
-      this.recordCreator(input.projectId, `${input.directory}/${held}`, input.threadId)
+    const held = roots.includes(resolved.directory) ? entryFolder(resolved.entry) : null
+    if (held !== null) {
+      statements.push(
+        ...this.creatorStatements(
+          resolved.projectId,
+          `${resolved.directory}/${held}`,
+          resolved.threadId,
+          now
+        )
+      )
+    }
+    const saved = await this.db.transactionViaWorker(statements)
+    if (!saved.ok) throw new Error(saved.error ?? 'Could not record the design folder')
   }
 
   /**
-   * Record the thread that created a folder, once.
+   * Statement recording the thread that created a folder, once.
    *
    * The first thread to preview a folder is the one that created it, because the
    * agent writes a folder before showing it. The insert is ignored once the folder
    * has an origin, so a second thread previewing someone else's design, and the
    * same thread previewing it again, both leave the creator alone.
    */
-  private recordCreator(projectId: string, directory: string, threadId: string): void {
-    this.db.run(
-      `INSERT OR IGNORE INTO design_origins (project_id, directory, thread_id, created_at)
+  private creatorStatements(
+    projectId: string,
+    directory: string,
+    threadId: string,
+    createdAt: number
+  ): Array<{ sql: string; params: unknown[] }> {
+    return [
+      {
+        sql: `INSERT OR IGNORE INTO design_origins (project_id, directory, thread_id, created_at)
        VALUES (?, ?, ?, ?)`,
-      projectId,
-      directory,
-      threadId,
-      Date.now()
-    )
+        params: [projectId, directory, threadId, createdAt]
+      }
+    ]
   }
 
   /**

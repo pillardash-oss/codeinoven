@@ -175,7 +175,7 @@ export class ChatEngineTurnsSessions {
         projectId,
         threadId,
         thread.status,
-        this.host.units['turns'].engineeringLifecycleActive(projectId, threadId),
+        await this.host.units['turns'].engineeringLifecycleActive(projectId, threadId),
         this.host.state.planningSessions.has(sessionId)
       ))
     ) {
@@ -1334,7 +1334,10 @@ export class ChatEngineTurnsSessions {
           )
         }
       } else if (thread?.assignmentRole === 'coordinator' && thread.assignmentId) {
-        const assignment = this.host.state.assignmentEngine.getActive(info.projectId, info.threadId)
+        const assignment = await this.host.state.assignmentEngine.getActive(
+          info.projectId,
+          info.threadId
+        )
         const seniorTasks =
           assignment?.content.tasks.filter(
             (task) =>

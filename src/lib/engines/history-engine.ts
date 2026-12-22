@@ -74,12 +74,12 @@ export class HistoryEngine {
       const built = buildHistoryLoadSql(threadId, limit)
       const result = await this.db.queryViaWorker(built.sql, built.params, built.maxRows)
       if (result.ok) return mapHistoryRows(result.rows)
-      return this.repo.load(threadId, limit)
+      return []
     }
     // Full load: cursor-page through the worker in bounded chunks so the
     // response is complete while each worker query stays bounded.
     const page = await this.pagedHistoryRows(threadId)
-    if (!page.ok) return this.repo.load(threadId)
+    if (!page.ok) return []
     return mapHistoryRows(page.rows)
   }
 
@@ -90,7 +90,7 @@ export class HistoryEngine {
       1
     )
     if (result.ok && result.rows.length > 0) return Number(result.rows[0].c)
-    return this.repo.count(threadId)
+    return 0
   }
 
   async truncate(projectId: string, threadId: string, sequence: number): Promise<void> {
@@ -105,7 +105,7 @@ export class HistoryEngine {
     const built = buildHistorySearchSql(query, projectId, limit)
     const result = await this.db.queryViaWorker(built.sql, built.params, built.maxRows)
     if (result.ok) return mapHistoryRows(result.rows)
-    return this.repo.search(query, projectId, limit)
+    return []
   }
 
   /**

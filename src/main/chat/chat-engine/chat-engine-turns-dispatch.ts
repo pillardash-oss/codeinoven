@@ -555,8 +555,12 @@ export class ChatEngineTurnsDispatch {
    * worse than no delegation.
    */
   /** The speaker as the app knows it now, when the handoff carries only a name. */
-  private delegationAuthor(delegation: PendingDonDelegation): PendingDonDelegation['author'] {
-    return this.host.don?.resolveAuthor?.(delegation.author.assistantId) ?? delegation.author
+  private async delegationAuthor(
+    delegation: PendingDonDelegation
+  ): Promise<PendingDonDelegation['author']> {
+    return (
+      (await this.host.don?.resolveAuthor?.(delegation.author.assistantId)) ?? delegation.author
+    )
   }
 
   /**
@@ -567,11 +571,11 @@ export class ChatEngineTurnsDispatch {
    * one whose answer they are reading, and without the id the transcript could
    * only guess from the assistant's name.
    */
-  private delegationAuthorWithThread(
+  private async delegationAuthorWithThread(
     delegation: PendingDonDelegation
-  ): PendingDonDelegation['author'] {
+  ): Promise<PendingDonDelegation['author']> {
     return {
-      ...this.delegationAuthor(delegation),
+      ...(await this.delegationAuthor(delegation)),
       projectId: ASSISTANT_SPACE_ID,
       threadId: delegation.runThreadId
     }
@@ -610,7 +614,7 @@ export class ChatEngineTurnsDispatch {
           role: 'assistant',
           origin: 'assistant',
           visibility: 'conversation',
-          author: this.delegationAuthorWithThread(delegation),
+          author: await this.delegationAuthorWithThread(delegation),
           parts: [
             {
               type: 'text',
@@ -665,7 +669,7 @@ export class ChatEngineTurnsDispatch {
           role: 'assistant',
           origin: 'assistant',
           visibility: 'conversation',
-          author: this.delegationAuthorWithThread(delegation),
+          author: await this.delegationAuthorWithThread(delegation),
           parts: [
             {
               type: 'text',

@@ -253,7 +253,7 @@ export class ChatEngineAssignmentDraftRun {
     const projectId = validateEntityId(input.projectId, 'Project ID')
     const coordinatorThreadId = validateEntityId(input.coordinatorThreadId, 'Coordinator thread ID')
     const settings = validateThreadSettings(input.settings)
-    const active = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const active = await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
     if (active) return { state: 'draft', assignment: active }
     const spec = await this.host.units['spec'].getActiveSpec(projectId, coordinatorThreadId)
     if (spec && spec.status !== 'approved') {

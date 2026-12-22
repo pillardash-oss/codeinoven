@@ -101,7 +101,7 @@ describe('brainstorm session-report persistence', () => {
   it('lands the session report under .cio/specs/<feature-slug>/versions/ with *-brainstorm.md naming', async () => {
     const { projectRoot, storage, db } = await setup()
     const brainstorm = engine(storage, db)
-    brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
+    await brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
     const draft = await brainstorm.createDraft({
       projectId: 'project-1',
       threadId: 'thread-1',
@@ -137,7 +137,7 @@ describe('brainstorm session-report persistence', () => {
   it('keeps validation authoritative: malformed session reports never persist', async () => {
     const { projectRoot, storage, db } = await setup()
     const brainstorm = engine(storage, db)
-    brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
+    await brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
 
     // Missing a canonical core section is rejected before any write.
     const malformed: BrainstormContent = {
@@ -162,7 +162,7 @@ describe('brainstorm session-report persistence', () => {
   it('finalizes a report to an immutable, hash-pinned version (repair loop resolves)', async () => {
     const { projectRoot, storage, db } = await setup()
     const brainstorm = engine(storage, db)
-    brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
+    await brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
     const draft = await brainstorm.createDraft({
       projectId: 'project-1',
       threadId: 'thread-1',
@@ -177,7 +177,13 @@ describe('brainstorm session-report persistence', () => {
       content: content('Buy the obsolete stack.'),
       provenance: { source: 'agent', actor: 'Sr. Engineer' }
     })
-    const finalized = await brainstorm.finalize('project-1', 'thread-1', v2.id, v2.version, 'ship it')
+    const finalized = await brainstorm.finalize(
+      'project-1',
+      'thread-1',
+      v2.id,
+      v2.version,
+      'ship it'
+    )
     expect(finalized.status).toBe('finalized')
     expect(finalized.finalizedInputHash).toHaveLength(64)
 

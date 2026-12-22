@@ -389,12 +389,13 @@ export class ChatEngineUtilitiesTools {
   ): Promise<void> {
     await this.host.threadManager.updateThread(projectId, threadId, { engineering: true })
     const engine = this.host.state.engineeringLifecycleEngine
-    const current = engine.get(projectId, threadId)
+    const current = await engine.get(projectId, threadId)
     if (current?.activeStage || current?.humanGate) return
     const stages = [...(current?.selectedStages ?? [])]
     if (!stages.includes(stage)) stages.push(stage)
-    engine.select(projectId, threadId, { stages })
-    if (!engine.get(projectId, threadId)?.activeStage) engine.start(projectId, threadId, stage)
+    await engine.select(projectId, threadId, { stages })
+    if (!(await engine.get(projectId, threadId))?.activeStage)
+      await engine.start(projectId, threadId, stage)
   }
 
   async runEngineeringTool(
@@ -414,15 +415,15 @@ export class ChatEngineUtilitiesTools {
     switch (operation) {
       case 'brainstorm': {
         const hadWorkflow =
-          this.host.state.brainstormEngine.getWorkflowState(projectId, threadId) !== null
-        this.host.state.brainstormEngine.ensureWorkflow(projectId, threadId)
+          (await this.host.state.brainstormEngine.getWorkflowState(projectId, threadId)) !== null
+        await this.host.state.brainstormEngine.ensureWorkflow(projectId, threadId)
         try {
           // A draft is only creatable from the brainstorm entry choice. The UI
           // sets it before it generates; a tool call had no such step, so every
           // agent-created Brainstorm failed in `createDraft` with "A brainstorm
           // draft requires the brainstorm entry choice" after the generation had
           // already run.
-          this.host.state.brainstormEngine.chooseEntry(projectId, threadId, 'brainstorm')
+          await this.host.state.brainstormEngine.chooseEntry(projectId, threadId, 'brainstorm')
           // The stage starts only once a draft exists. Starting it before the
           // generation is what left a thread stuck on a Brainstorm entry gate
           // whenever the generator failed: the lifecycle stayed active, the
@@ -451,7 +452,7 @@ export class ChatEngineUtilitiesTools {
         }
       }
       case 'prd': {
-        const active = this.host.state.prdEngine.getActive(projectId, threadId)
+        const active = await this.host.state.prdEngine.getActive(projectId, threadId)
         if (active) {
           return {
             artifact: 'prd',
@@ -460,9 +461,9 @@ export class ChatEngineUtilitiesTools {
             message: `The active PRD v${active.version} already exists.`
           }
         }
-        let workflow = this.host.state.prdEngine.ensureWorkflow(projectId, threadId)
+        let workflow = await this.host.state.prdEngine.ensureWorkflow(projectId, threadId)
         if (workflow.stage === 'choice_pending') {
-          workflow = this.host.state.prdEngine.chooseEntry(projectId, threadId, 'start_prd')
+          workflow = await this.host.state.prdEngine.chooseEntry(projectId, threadId, 'start_prd')
         }
         if (workflow.stage === 'brainstorming') {
           throw new Error(
@@ -519,7 +520,7 @@ export class ChatEngineUtilitiesTools {
         }
       }
       case 'assignment': {
-        const active = this.host.state.assignmentEngine.getActive(projectId, threadId)
+        const active = await this.host.state.assignmentEngine.getActive(projectId, threadId)
         const rawPlan = input['plan']
         const implement = input['implement'] === true
         await this.enableEngineeringStage(projectId, threadId, 'assignment')
@@ -621,8 +622,8 @@ export class ChatEngineUtilitiesTools {
       }
       case 'achievement': {
         if (
-          this.host.state.engineeringLifecycleEngine.get(projectId, threadId)?.activeStage ===
-          'achievement'
+          (await this.host.state.engineeringLifecycleEngine.get(projectId, threadId))
+            ?.activeStage === 'achievement'
         ) {
           return {
             artifact: 'achievement',

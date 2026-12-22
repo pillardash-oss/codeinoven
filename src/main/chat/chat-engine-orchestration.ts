@@ -261,8 +261,8 @@ export interface OrchestrationDeps {
  * the assistant directory is attached on the same boot.
  */
 export interface OrchestrationAssistantDirectory {
-  list: () => readonly Assistant[]
-  get: (assistantId: string) => Assistant | null
+  list: () => Promise<readonly Assistant[]>
+  get: (assistantId: string) => Promise<Assistant | null>
   /** Remember a handoff so its answer is reported into the group chat. */
   rememberDelegation: (delegation: PendingDonDelegation) => void
 }
@@ -411,7 +411,7 @@ async function readTargets(
     // Assistants are a dispatch target of their own: research, ideas and tasks
     // go to one of them, while coding work goes to a project. The agent reads
     // both lists the same way and names exactly one id.
-    assistants: (assistants?.list() ?? [])
+    assistants: ((await assistants?.list()) ?? [])
       .filter((assistant) => !assistant.builtin)
       .map((assistant) => ({
         assistantId: assistant.id,
@@ -594,7 +594,7 @@ async function dispatchWork(
   const title = requiredString(input, 'title')
   const prompt = requiredString(input, 'prompt')
   const assistantId = optionalString(input, 'assistantId')
-  const assistant = assistantId ? (assistants?.get(assistantId) ?? null) : null
+  const assistant = assistantId ? ((await assistants?.get(assistantId)) ?? null) : null
   if (assistantId && !assistant) {
     throw new Error(`No assistant has the id "${assistantId}". Read cio_orchestrate_targets.`)
   }

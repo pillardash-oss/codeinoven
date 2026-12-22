@@ -64,7 +64,7 @@ function managedScopeRoots(database: Database, projectId: string): Promise<strin
 async function resolveManagedScopeRoots(database: Database, projectId: string): Promise<string[]> {
   const provider = scopeRoots
   if (!provider) return []
-  const board = new ScopeManager(database).getBoard(projectId)
+  const board = await new ScopeManager(database).getBoard(projectId)
   const paths: string[] = []
   for (const bucket of board.buckets) {
     if (!isManagedScopeRoot(bucket.root)) continue

@@ -181,7 +181,7 @@ export class BrowserServiceLifecycle {
     void this.host.tabHistory.flush()
   }
 
-  relocateWorkFolder(
+  async relocateWorkFolder(
     projectId: string,
     from: string,
     to: string,
@@ -194,15 +194,15 @@ export class BrowserServiceLifecycle {
      * folder of the same relative name.
      */
     assistantId?: string | null
-  ): void {
-    for (const [tabId, tab] of this.host.tabs) {
+  ): Promise<void> {
+    for (const [tabId, tab] of [...this.host.tabs]) {
       if (
         tab.projectId !== projectId ||
         (tab.design?.directory !== from && tab.composition?.directory !== from)
       )
         continue
       if (assistantId !== undefined) {
-        const owner = this.host.threads.get(tab.threadId)?.assistantId ?? null
+        const owner = (await this.host.threads.get(tab.threadId))?.assistantId ?? null
         if (owner !== assistantId) continue
       }
       if (tab.design?.directory === from) tab.design = { ...tab.design, directory: to }

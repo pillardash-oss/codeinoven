@@ -236,7 +236,7 @@ export class ChatEngineQuestionsAsk {
       isBrainstormDocumentQuestion(question.prompt)
     )
     if (approvalIndex >= 0) {
-      const workflow = this.host.state.brainstormEngine.getWorkflowState(projectId, threadId)
+      const workflow = await this.host.state.brainstormEngine.getWorkflowState(projectId, threadId)
       if (workflow?.entryChoice === 'brainstorm' && workflow.stage === 'drafting') {
         const round = await this.host.units['brainstorm-review'].brainstormAlignmentRound(
           projectId,

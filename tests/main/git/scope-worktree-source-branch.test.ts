@@ -56,8 +56,8 @@ async function setup(): Promise<{
   temporaryDatabases.push(db)
   repoPath = await createRepo()
   const scopes = new ScopeManager(db)
-  const a = scopes.createBucket('p1', { name: 'A' })
-  const b = scopes.createBucket('p1', { name: 'B' })
+  const a = await scopes.createBucket('p1', { name: 'A' })
+  const b = await scopes.createBucket('p1', { name: 'B' })
   const projectStub = {
     getProject: async (id: string) =>
       id === 'p1'

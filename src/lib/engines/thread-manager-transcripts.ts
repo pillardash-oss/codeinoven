@@ -209,8 +209,7 @@ export class ThreadTranscriptStore {
   /** Load the mirrored agent conversation, or an empty list when absent. */
   async loadMessages(threadId: string): Promise<AgentMessage[]> {
     const page = await this.pagedAgentMessages((after) => buildLoadByThreadPageSql(threadId, after))
-    if (!page.ok)
-      return this.agentMessageRepo.loadByThread(threadId, await this.inheritsHistory(threadId))
+    if (!page.ok) return []
     return page.messages
   }
 
@@ -238,12 +237,7 @@ export class ThreadTranscriptStore {
       const pageMessages = hasOlder ? result.messages.slice(0, limit) : result.messages
       return { messages: pageMessages.reverse(), hasOlder }
     }
-    return this.agentMessageRepo.loadPageByThread(
-      threadId,
-      before,
-      limit,
-      await this.inheritsHistory(threadId)
-    )
+    return { messages: [], hasOlder: false }
   }
 
   /** Load a contiguous mirrored window centered on an arbitrary message id. */
@@ -273,7 +267,7 @@ export class ThreadTranscriptStore {
     const page = await this.pagedUserMessages((after) =>
       buildLoadUserMessagesPageSql(threadId, after)
     )
-    if (!page.ok) return this.agentMessageRepo.loadUserMessagesByThread(threadId)
+    if (!page.ok) return []
     this.userMessageHistoryCache.set(cacheKey, page.messages)
     return page.messages
   }
@@ -288,7 +282,7 @@ export class ThreadTranscriptStore {
       (after) => buildLoadAllPageSql(threadId, after, inherits),
       true
     )
-    if (!page.ok) return this.agentMessageRepo.loadAllByThread(threadId)
+    if (!page.ok) return []
     return page.messages
   }
 
@@ -320,7 +314,7 @@ export class ThreadTranscriptStore {
     const page = await this.pagedAgentMessages((after) =>
       buildLoadSessionPageSql(threadId, sessionId, after)
     )
-    if (!page.ok) return this.agentMessageRepo.loadBySession(threadId, sessionId)
+    if (!page.ok) return []
     return page.messages
   }
 
@@ -395,61 +389,12 @@ export class ThreadTranscriptStore {
     return { ok: true, messages }
   }
 
-  /** Centered window around a message id, read through bounded worker queries. */
-  private async loadPageAroundViaWorker(
+  /** Centered window around a message id, read through the worker. */
+  private loadPageAroundViaWorker(
     threadId: string,
     anchorId: string,
     limit: number
   ): Promise<ThreadMessagePage> {
-    const anchor = await this.db.queryViaWorker(
-      'SELECT created_at FROM agent_messages WHERE thread_id = ? AND id = ?',
-      [threadId, anchorId],
-      1
-    )
-    if (!anchor.ok || anchor.rows.length === 0) {
-      return this.agentMessageRepo.loadPageAroundByThread(threadId, anchorId, limit)
-    }
-    const anchorCreatedAt = Number(anchor.rows[0].created_at)
-    const half = Math.max(1, Math.floor(limit / 2))
-    const cursor = (older: boolean): string =>
-      older
-        ? ` AND (created_at < ? OR (created_at = ? AND id < ?))`
-        : ` AND (created_at > ? OR (created_at = ? AND id > ?))`
-    const order = (older: boolean): string => (older ? 'DESC, id DESC' : 'ASC, id ASC')
-    const older = await this.db.queryMessagesViaWorker(
-      `SELECT * FROM agent_messages
-       WHERE thread_id = ? AND session_id IS NULL
-         AND visibility IN ('conversation','working_trace')${cursor(true)}
-       ORDER BY created_at ${order(true)}`,
-      [threadId, anchorCreatedAt, anchorCreatedAt, anchorId],
-      half + 1
-    )
-    if (!older.ok) return this.agentMessageRepo.loadPageAroundByThread(threadId, anchorId, limit)
-    const newer = await this.db.queryMessagesViaWorker(
-      `SELECT * FROM agent_messages
-       WHERE thread_id = ? AND session_id IS NULL
-         AND visibility IN ('conversation','working_trace')${cursor(false)}
-       ORDER BY created_at ${order(false)}`,
-      [threadId, anchorCreatedAt, anchorCreatedAt, anchorId],
-      half + 1
-    )
-    if (!newer.ok) return this.agentMessageRepo.loadPageAroundByThread(threadId, anchorId, limit)
-    const anchorRow = await this.db.queryMessagesViaWorker(
-      'SELECT * FROM agent_messages WHERE thread_id = ? AND id = ?',
-      [threadId, anchorId],
-      1
-    )
-    if (!anchorRow.ok)
-      return this.agentMessageRepo.loadPageAroundByThread(threadId, anchorId, limit)
-    const olderMessages = older.messages
-    const newerMessages = newer.messages
-    const hasOlder = olderMessages.length > half
-    const hasNewer = newerMessages.length > half
-    const messages = [
-      ...olderMessages.slice(0, half).reverse(),
-      ...anchorRow.messages.slice(0, 1),
-      ...newerMessages.slice(0, half)
-    ]
-    return { messages, hasOlder, hasNewer }
+    return this.agentMessageRepo.loadPageAroundByThread(threadId, anchorId, limit)
   }
 }

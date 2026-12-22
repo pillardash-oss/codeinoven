@@ -358,7 +358,8 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     return assistantScheduler
   }
 
-  const broadcastAssistants = () => broadcastAssistantsChanged(assistantManager.listAssistants())
+  const broadcastAssistants = async () =>
+    broadcastAssistantsChanged(await assistantManager.listAssistants())
 
   /**
    * A list of run ids arriving over IPC, validated entry by entry.
@@ -382,9 +383,9 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    * told what changed. Optional, because the scheduler is not up during early
    * hydration and a failed write must not fail with it.
    */
-  const assistantsChanged = () => {
-    broadcastAssistants()
-    assistantScheduler?.refreshSchedule()
+  const assistantsChanged = async () => {
+    await broadcastAssistants()
+    void assistantScheduler?.refreshSchedule()
   }
 
   // Registered on the hydration surface when the bootstrap already owns it, so
@@ -414,7 +415,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    * the automatic capacity sweep away from it all belong to this one place.
    */
   ipcMain.handle('assistant:createDonConversation', async () => {
-    const don = assistantManager.getAssistant(DON_ASSISTANT_ID)
+    const don = await assistantManager.getAssistant(DON_ASSISTANT_ID)
     const fallback = assistantPrimaryModel(don?.agents) ?? null
     const thread = await createDonConversation({ threadManager: ctx.threadManager, fallback })
     broadcastThreadUpdate(thread)
@@ -501,15 +502,15 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     }
   })
 
-  ipcMain.handle('assistant:create', (_, input: unknown) => {
-    const assistant = assistantManager.createAssistant(validateCreateInput(input))
-    assistantsChanged()
+  ipcMain.handle('assistant:create', async (_, input: unknown) => {
+    const assistant = await assistantManager.createAssistant(validateCreateInput(input))
+    await assistantsChanged()
     return assistant
   })
 
   ipcMain.handle('assistant:update', async (_, assistantId: unknown, input: unknown) => {
     const safeId = validateEntityId(assistantId, 'Assistant ID')
-    const existing = assistantManager.getAssistant(safeId)
+    const existing = await assistantManager.getAssistant(safeId)
     const { authoringThreadId, ...patch } = validateUpdateInput(input)
     // Instructions are only ever committed from the conversation that authored
     // them. A save whose thread belongs to another assistant is refused rather
@@ -518,14 +519,14 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     // entirely, and every later run of that assistant then did its neighbour's
     // job.
     if (patch.knowledge !== undefined && authoringThreadId !== undefined) {
-      if (!assistantManager.threadAuthoringBelongsTo(authoringThreadId, safeId)) {
+      if (!(await assistantManager.threadAuthoringBelongsTo(authoringThreadId, safeId))) {
         throw new Error(
           'This conversation does not belong to that assistant, so its instructions cannot be saved here'
         )
       }
     }
-    const assistant = assistantManager.updateAssistant(safeId, patch)
-    assistantsChanged()
+    const assistant = await assistantManager.updateAssistant(safeId, patch)
+    await assistantsChanged()
     // The first knowledge an assistant ever gets is the moment its owner has work they
     // expect to run, so it is the one moment the app offers to start at login.
     // It is raised once in an install's life: the offer carries its own flag.
@@ -558,7 +559,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
       )
       // The restore is an ordinary save under the hood, so every assistant surface
       // picks the new instructions up the same way it picks up an edit.
-      assistantsChanged()
+      await assistantsChanged()
       return restored
     }
   )
@@ -572,25 +573,25 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     const safeId = validateEntityId(assistantId, 'Assistant ID')
     const result = await assistantManager.deleteAssistant(safeId)
     assistantScheduler?.forgetAssistant(safeId, result.removedThreadIds)
-    assistantsChanged()
+    await assistantsChanged()
     return result
   })
 
-  ipcMain.handle('assistant:reorder', (_, orderedIds: unknown) => {
+  ipcMain.handle('assistant:reorder', async (_, orderedIds: unknown) => {
     if (!Array.isArray(orderedIds)) throw new TypeError('Assistant order must be an array')
     const ids = orderedIds.map((id) => validateEntityId(id, 'Assistant ID'))
-    const assistants = assistantManager.reorderAssistants(ids)
-    assistantsChanged()
+    const assistants = await assistantManager.reorderAssistants(ids)
+    await assistantsChanged()
     return assistants
   })
 
-  ipcMain.handle('assistant:setPinned', (_, assistantId: unknown, pinned: unknown) => {
+  ipcMain.handle('assistant:setPinned', async (_, assistantId: unknown, pinned: unknown) => {
     if (typeof pinned !== 'boolean') throw new TypeError('Assistant pin state must be a boolean')
-    const assistant = assistantManager.setPinned(
+    const assistant = await assistantManager.setPinned(
       validateEntityId(assistantId, 'Assistant ID'),
       pinned
     )
-    assistantsChanged()
+    await assistantsChanged()
     return assistant
   })
 
@@ -599,7 +600,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
       validateEntityId(assistantId, 'Assistant ID'),
       validateCustomIconImage(rawImage)
     )
-    assistantsChanged()
+    await assistantsChanged()
     return assistant
   })
 
@@ -607,7 +608,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     const assistant = await assistantManager.clearIcon(
       validateEntityId(assistantId, 'Assistant ID')
     )
-    assistantsChanged()
+    await assistantsChanged()
     return assistant
   })
 
@@ -615,17 +616,17 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     assistantManager.getIconDataUrl(validateEntityId(assistantId, 'Assistant ID'))
   )
 
-  ipcMain.handle('assistant:assignTask', (_, threadId: unknown, assistantId: unknown) => {
+  ipcMain.handle('assistant:assignTask', async (_, threadId: unknown, assistantId: unknown) => {
     const safeThreadId = validateEntityId(threadId, 'Thread ID')
     const safeAssistantId =
       assistantId === null ? null : validateEntityId(assistantId, 'Assistant ID')
-    const thread = assistantManager.assignTask(safeThreadId, safeAssistantId)
+    const thread = await assistantManager.assignTask(safeThreadId, safeAssistantId)
     // The task now belongs to another assistant's clock, so the tick is recomputed.
-    assistantScheduler?.refreshSchedule()
+    await assistantScheduler?.refreshSchedule()
     return thread
   })
 
-  ipcMain.handle('assistant:knowledgeThread', (_, assistantId: unknown) =>
+  ipcMain.handle('assistant:knowledgeThread', async (_, assistantId: unknown) =>
     assistantManager.knowledgeThread(validateEntityId(assistantId, 'Assistant ID'))
   )
 
@@ -635,7 +636,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    * shows up under the assistant in charge even when that thread was never opened
    * in this window.
    */
-  ipcMain.handle('assistant:listTasks', (_, assistantId: unknown) =>
+  ipcMain.handle('assistant:listTasks', async (_, assistantId: unknown) =>
     assistantManager.listAssistantTasksFor(validateEntityId(assistantId, 'Assistant ID'))
   )
 
@@ -644,18 +645,22 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    * Each row is broadcast so every renderer repaints, and the scheduler re-arms
    * once at the end rather than once per task.
    */
-  ipcMain.handle('assistant:setTasksScheduled', (_, assistantId: unknown, scheduled: unknown) => {
-    const safeAssistantId = validateEntityId(assistantId, 'Assistant ID')
-    if (scheduled !== null && typeof scheduled !== 'boolean') {
-      throw new TypeError('Task scheduled flag must be a boolean or null')
+  ipcMain.handle(
+    'assistant:setTasksScheduled',
+    async (_, assistantId: unknown, scheduled: unknown) => {
+      const safeAssistantId = validateEntityId(assistantId, 'Assistant ID')
+      if (scheduled !== null && typeof scheduled !== 'boolean') {
+        throw new TypeError('Task scheduled flag must be a boolean or null')
+      }
+      const tasks = await assistantManager.listAssistantTasksFor(safeAssistantId)
+      const updated = await Promise.all(
+        tasks.map((task) => assistantManager.setTaskScheduled(task.id, scheduled))
+      )
+      for (const thread of updated) broadcastThreadUpdate(thread)
+      await assistantScheduler?.refreshSchedule()
+      return updated
     }
-    const updated = assistantManager
-      .listAssistantTasksFor(safeAssistantId)
-      .map((task) => assistantManager.setTaskScheduled(task.id, scheduled))
-    for (const thread of updated) broadcastThreadUpdate(thread)
-    assistantScheduler?.refreshSchedule()
-    return updated
-  })
+  )
 
   /**
    * The getting-started checkpoint the authoring agent keeps current, for the
@@ -667,26 +672,29 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     return chatEngine.readAssistantCheckpoint(validateEntityId(assistantId, 'Assistant ID'))
   })
 
-  ipcMain.handle('assistant:setKnowledgeHidden', (_, assistantId: unknown, hidden: unknown) => {
-    if (typeof hidden !== 'boolean') throw new TypeError('How-to hidden state must be a boolean')
-    const thread = assistantManager.setKnowledgeHidden(
-      validateEntityId(assistantId, 'Assistant ID'),
-      hidden
-    )
-    // The row moved in or out of the archived set, so every renderer needs the
-    // fresh thread to drop or restore the row without a reload.
-    broadcastThreadUpdate(thread)
-    return thread
-  })
+  ipcMain.handle(
+    'assistant:setKnowledgeHidden',
+    async (_, assistantId: unknown, hidden: unknown) => {
+      if (typeof hidden !== 'boolean') throw new TypeError('How-to hidden state must be a boolean')
+      const thread = await assistantManager.setKnowledgeHidden(
+        validateEntityId(assistantId, 'Assistant ID'),
+        hidden
+      )
+      // The row moved in or out of the archived set, so every renderer needs the
+      // fresh thread to drop or restore the row without a reload.
+      broadcastThreadUpdate(thread)
+      return thread
+    }
+  )
 
-  ipcMain.handle('assistant:setTaskSchedule', (_, threadId: unknown, schedule: unknown) => {
+  ipcMain.handle('assistant:setTaskSchedule', async (_, threadId: unknown, schedule: unknown) => {
     const safeThreadId = validateEntityId(threadId, 'Thread ID')
-    const thread = assistantManager.setTaskScheduleOverride(
+    const thread = await assistantManager.setTaskScheduleOverride(
       safeThreadId,
       sanitizeSchedule(schedule)
     )
     // This is a task's own clock going on, off, or onto another schedule.
-    assistantScheduler?.refreshSchedule()
+    await assistantScheduler?.refreshSchedule()
     return thread
   })
 
@@ -697,15 +705,15 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    * default. The fresh row is broadcast so every renderer reads the new state
    * without a reload.
    */
-  ipcMain.handle('assistant:setTaskScheduled', (_, threadId: unknown, scheduled: unknown) => {
+  ipcMain.handle('assistant:setTaskScheduled', async (_, threadId: unknown, scheduled: unknown) => {
     const safeThreadId = validateEntityId(threadId, 'Thread ID')
     if (scheduled !== null && typeof scheduled !== 'boolean') {
       throw new TypeError('Task scheduled flag must be a boolean or null')
     }
-    const thread = assistantManager.setTaskScheduled(safeThreadId, scheduled)
+    const thread = await assistantManager.setTaskScheduled(safeThreadId, scheduled)
     broadcastThreadUpdate(thread)
     // The task's own clock was turned on or off.
-    assistantScheduler?.refreshSchedule()
+    await assistantScheduler?.refreshSchedule()
     return thread
   })
 
@@ -791,8 +799,8 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    */
   ipcMain.handle('assistant:postSetup', async (_, assistantId: unknown) => {
     const id = validateEntityId(assistantId, 'Assistant ID')
-    const assistant = assistantManager.getAssistant(id)
-    const thread = assistantManager.knowledgeThread(id)
+    const assistant = await assistantManager.getAssistant(id)
+    const thread = await assistantManager.knowledgeThread(id)
     const chatEngine = ctx.chatEngine
     if (!assistant || !thread || thread.archived || !thread.settings || !chatEngine) return
     const primary = assistantPrimaryModel(assistant.agents)
@@ -829,8 +837,8 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     text: string,
     action: string
   ): Promise<void> => {
-    const assistant = assistantManager.getAssistant(assistantId)
-    const thread = assistantManager.knowledgeThread(assistantId)
+    const assistant = await assistantManager.getAssistant(assistantId)
+    const thread = await assistantManager.knowledgeThread(assistantId)
     const chatEngine = ctx.chatEngine
     if (!assistant || !thread || thread.archived || !thread.settings || !chatEngine) return
     const primary = assistantPrimaryModel(assistant.agents)
@@ -873,7 +881,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    */
   ipcMain.handle('assistant:startManualSetup', async (_, assistantId: unknown) => {
     const id = validateEntityId(assistantId, 'Assistant ID')
-    const assistant = assistantManager.getAssistant(id)
+    const assistant = await assistantManager.getAssistant(id)
     if (!assistant) return
     await postAssistantOpeningTurn(
       id,
@@ -892,7 +900,7 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
    */
   ipcMain.handle('assistant:scheduleWithAgent', async (_, assistantId: unknown) => {
     const id = validateEntityId(assistantId, 'Assistant ID')
-    const assistant = assistantManager.getAssistant(id)
+    const assistant = await assistantManager.getAssistant(id)
     if (!assistant) return
     await postAssistantOpeningTurn(
       id,

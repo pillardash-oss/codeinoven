@@ -903,21 +903,26 @@ function createWindow(): BrowserWindow {
     // and never a park while an update install is driving the quit.
     if (state.quitConfirmed || state.quitCleanupStarted) return
     event.preventDefault()
-    const park = !state.quitForUpdate && (state.backgroundLifecycle?.shouldPark() ?? false)
-    // Worth a line: a close that does not park is a quit, and the reason is the
-    // whole decision. Without it, "why did it quit" and "why is it still in the
-    // menu bar" are both unanswerable from outside the process.
-    Logger.dev('Close requested', {
-      park,
-      reason: state.backgroundLifecycle?.residencyReason() ?? null
-    })
-    requestCloseConfirmation({
-      state,
-      database,
-      window: state.mainWindow,
-      park,
-      browser: state.browserService,
-      backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
+    void (async () => {
+      const park =
+        !state.quitForUpdate && ((await state.backgroundLifecycle?.shouldPark()) ?? false)
+      // Worth a line: a close that does not park is a quit, and the reason is the
+      // whole decision. Without it, "why did it quit" and "why is it still in the
+      // menu bar" are both unanswerable from outside the process.
+      Logger.dev('Close requested', {
+        park,
+        reason: (await state.backgroundLifecycle?.residencyReason()) ?? null
+      })
+      await requestCloseConfirmation({
+        state,
+        database,
+        window: state.mainWindow,
+        park,
+        browser: state.browserService,
+        backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
+      })
+    })().catch((error: unknown) => {
+      Logger.error('Close handling failed', error)
     })
   })
 
@@ -1643,15 +1648,18 @@ app.on('window-all-closed', () => {
   // menu bar's Quit item, the direct-quit shortcut, or an OS logout. Everything
   // else quits as before. An update install is a real quit too: parking on it
   // would leave the downloaded update unapplied.
-  if (state.backgroundLifecycle?.shouldPark() && !state.quitForUpdate) return
-  // Closing the last window (traffic-light close button) fully quits the app.
-  // Cmd+Q follows the same path through before-quit → shutdown pipeline →
-  // will-quit.
-  app.quit()
+  void (async () => {
+    if (!state.quitForUpdate && (await state.backgroundLifecycle?.shouldPark())) return
+    // Closing the last window (traffic-light close button) fully quits the app.
+    // Cmd+Q follows the same path through before-quit → shutdown pipeline →
+    // will-quit.
+    app.quit()
+  })()
 })
 
 app.on('before-quit', (event) => {
   if (state.quitCleanupStarted) return
+  event.preventDefault()
   // Recovery's native Quit/Restart action is explicit consent; it cannot wait
   // on a renderer confirmation or a database-backed working-thread query.
   if (state.startupRecovery) state.quitConfirmed = true
@@ -1662,69 +1670,70 @@ app.on('before-quit', (event) => {
   const quitForUpdate = state.quitForUpdate
   state.quitForUpdate = false
 
-  // Cmd+Q parks in background mode instead of quitting. Only the menu bar's
-  // Quit item (or OS logout) sets `quitConfirmed` and reaches the real shutdown.
-  // An update install is the exception: it must restart the app to apply, so it
-  // never parks.
-  if (!state.quitConfirmed && !quitForUpdate && state.backgroundLifecycle?.shouldPark()) {
-    event.preventDefault()
-    const window = state.mainWindow
-    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
-      // The renderer still owns the unsaved-file gate, so the same confirmation
-      // round-trip runs   marked as a park, and answered with `app:parkWindow`.
-      requestCloseConfirmation({
+  void (async () => {
+    // Cmd+Q parks in background mode instead of quitting. Only the menu bar's
+    // Quit item (or OS logout) sets `quitConfirmed` and reaches the real shutdown.
+    // An update install is the exception: it must restart the app to apply, so it
+    // never parks.
+    if (!state.quitConfirmed && !quitForUpdate && (await state.backgroundLifecycle?.shouldPark())) {
+      const window = state.mainWindow
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+        // The renderer still owns the unsaved-file gate, so the same confirmation
+        // round-trip runs   marked as a park, and answered with `app:parkWindow`.
+        await requestCloseConfirmation({
+          state,
+          database,
+          window,
+          park: true,
+          browser: state.browserService,
+          backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
+        })
+      }
+      return
+    }
+
+    // Hard failsafe: a wedged renderer must never hold quit hostage. Arm it on
+    // every before-quit so the process is guaranteed to converge on exit even
+    // when the confirmation round-trip never completes.
+    armQuitFailsafe(state)
+
+    // If the user hasn't explicitly approved a force close, gate the quit on the
+    // close-confirmation flow (which proceeds immediately when nothing is working).
+    if (!state.quitConfirmed) {
+      // The install this quit belongs to must stop counting down while the user is
+      // being asked: the prompt is progress, not a wedged installer.
+      state.updaterService?.pauseInstallQuitWatchdog()
+      await requestCloseConfirmation({
         state,
         database,
-        window,
-        park: true,
+        window: state.mainWindow,
+        install: quitForUpdate,
         browser: state.browserService,
         backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
       })
+      return
     }
-    return
-  }
+    state.quitCleanupStarted = true
+    usageAnalytics.stop()
 
-  event.preventDefault()
+    // Notify every window that the application is shutting down so the
+    // renderer can unsubscribe from IPC events and release resources.
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        sendToRenderer(win.webContents, 'window:beforeQuit')
+      }
+    }
 
-  // Hard failsafe: a wedged renderer must never hold quit hostage. Arm it on
-  // every before-quit so the process is guaranteed to converge on exit even
-  // when the confirmation round-trip never completes.
-  armQuitFailsafe(state)
-
-  // If the user hasn't explicitly approved a force close, gate the quit on the
-  // close-confirmation flow (which proceeds immediately when nothing is working).
-  if (!state.quitConfirmed) {
-    // The install this quit belongs to must stop counting down while the user is
-    // being asked: the prompt is progress, not a wedged installer.
-    state.updaterService?.pauseInstallQuitWatchdog()
-    requestCloseConfirmation({
-      state,
-      database,
-      window: state.mainWindow,
-      install: quitForUpdate,
-      browser: state.browserService,
-      backgroundWorkThreads: () => state.chatEngine?.threadsWithBackgroundWork() ?? []
+    // Nothing disarms the timer on this path, on purpose. A pipeline that
+    // completes re-arms it as the teardown watchdog, which only the process
+    // exiting clears; a pipeline that throws never reached that handover, so the
+    // deadline armed before it stays the one that converges on exit. Clearing it
+    // here is what used to leave a stalled exit with no deadline at all.
+    void runShutdownPipeline({ state, windowStateService, database }).catch((error: unknown) => {
+      Logger.error('Shutdown pipeline failed', error)
     })
-    return
-  }
-  state.quitCleanupStarted = true
-  usageAnalytics.stop()
-
-  // Notify every window that the application is shutting down so the
-  // renderer can unsubscribe from IPC events and release resources.
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
-      sendToRenderer(win.webContents, 'window:beforeQuit')
-    }
-  }
-
-  // Nothing disarms the timer on this path, on purpose. A pipeline that
-  // completes re-arms it as the teardown watchdog, which only the process
-  // exiting clears; a pipeline that throws never reached that handover, so the
-  // deadline armed before it stays the one that converges on exit. Clearing it
-  // here is what used to leave a stalled exit with no deadline at all.
-  void runShutdownPipeline({ state, windowStateService, database }).catch((error: unknown) => {
-    Logger.error('Shutdown pipeline failed', error)
+  })().catch((error: unknown) => {
+    Logger.error('Quit handling failed', error)
   })
 })
 

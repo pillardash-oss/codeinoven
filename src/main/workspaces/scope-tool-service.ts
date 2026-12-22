@@ -172,14 +172,14 @@ export class ScopeToolService {
           this.readDeps,
           context,
           projectPath,
-          this.resolveScope(call.scope, context)
+          await this.resolveScope(call.scope, context)
         )
       case 'conflicts':
         return await readConflicts(
           this.readDeps,
           context,
           projectPath,
-          this.resolveScope(call.scope, context)
+          await this.resolveScope(call.scope, context)
         )
       case 'source_info':
         return await this.worktrees.sourceInfo(context.projectId)
@@ -191,16 +191,24 @@ export class ScopeToolService {
         return await this.createScope(call, context, projectPath)
       case 'rename': {
         if (!call.name) throw new TypeError('name is required for rename')
-        const bucket = this.resolveCustomScope(call.scope, context, 'renamed')
-        this.scopes.updateAppearance(context.projectId, bucket.id, { name: call.name })
-        return this.afterBoardChange(context, bucket.id, `renamed the scope to “${call.name}”`)
+        const bucket = await this.resolveCustomScope(call.scope, context, 'renamed')
+        await this.scopes.updateAppearance(context.projectId, bucket.id, { name: call.name })
+        return await this.afterBoardChange(
+          context,
+          bucket.id,
+          `renamed the scope to “${call.name}”`
+        )
       }
       case 'pin':
       case 'unpin': {
         const pinning = call.action === 'pin'
-        const bucket = this.resolveCustomScope(call.scope, context, pinning ? 'pinned' : 'unpinned')
-        this.scopes.setPinned(context.projectId, bucket.id, pinning)
-        return this.afterBoardChange(
+        const bucket = await this.resolveCustomScope(
+          call.scope,
+          context,
+          pinning ? 'pinned' : 'unpinned'
+        )
+        await this.scopes.setPinned(context.projectId, bucket.id, pinning)
+        return await this.afterBoardChange(
           context,
           bucket.id,
           `${pinning ? 'pinned' : 'unpinned'} the scope ${bucket.name}`
@@ -209,13 +217,13 @@ export class ScopeToolService {
       case 'archive':
       case 'restore': {
         const archiving = call.action === 'archive'
-        const bucket = this.resolveCustomScope(
+        const bucket = await this.resolveCustomScope(
           call.scope,
           context,
           archiving ? 'archived' : 'restored'
         )
-        this.scopes.setArchive(context.projectId, bucket.id, archiving)
-        return this.afterBoardChange(
+        await this.scopes.setArchive(context.projectId, bucket.id, archiving)
+        return await this.afterBoardChange(
           context,
           bucket.id,
           `${archiving ? 'archived' : 'restored'} the scope ${bucket.name}`
@@ -224,7 +232,7 @@ export class ScopeToolService {
       case 'adopt':
         return await this.adoptWorktree(call, context, projectPath)
       case 'repair': {
-        const target = this.requireManagedTarget(call.scope, context)
+        const target = await this.requireManagedTarget(call.scope, context)
         const health = await this.worktrees.repair(target)
         return {
           repaired: health.category === 'healthy',
@@ -233,8 +241,8 @@ export class ScopeToolService {
         }
       }
       case 'retry_setup': {
-        const target = this.requireManagedTarget(call.scope, context)
-        const bucket = this.requireBucket(target.scopeBucketId, context)
+        const target = await this.requireManagedTarget(call.scope, context)
+        const bucket = await this.requireBucket(target.scopeBucketId, context)
         const runSetup = call.runSetup ?? true
         await this.worktrees.runSetupFromFailure(
           target,
@@ -273,7 +281,7 @@ export class ScopeToolService {
     context: ScopeToolContext,
     projectPath: string
   ): Promise<ScopeSummary[]> {
-    const board = this.scopes.getBoard(context.projectId)
+    const board = await this.scopes.getBoard(context.projectId)
     const summaries: ScopeSummary[] = []
     // Sequential on purpose: each health probe runs git in the same repository,
     // and the project's worktree service serialises them anyway.
@@ -292,7 +300,7 @@ export class ScopeToolService {
       this.readDeps,
       context,
       projectPath,
-      this.requireBucket(bucketId, context)
+      await this.requireBucket(bucketId, context)
     )
   }
 
@@ -317,12 +325,12 @@ export class ScopeToolService {
         call,
         context,
         projectPath,
-        this.resolveScope(call.scope, context)
+        await this.resolveScope(call.scope, context)
       )
     }
     if (!call.title) throw new TypeError('title is required for create')
-    const defaults = this.scopes.getBoard(context.projectId).worktreeDefaults
-    const bucket = this.scopes.createBucket(context.projectId, { name: call.title }).bucket
+    const defaults = (await this.scopes.getBoard(context.projectId)).worktreeDefaults
+    const bucket = (await this.scopes.createBucket(context.projectId, { name: call.title })).bucket
     const target: ScopeTarget = { projectId: context.projectId, scopeBucketId: bucket.id }
     const runSetup = call.runSetup ?? defaults.runSetupByDefault
     // Held outside the try so the rollback can take back the checkout this very
@@ -406,11 +414,11 @@ export class ScopeToolService {
       }
       // No checkout landed, so only the bucket this call created can be left
       // pretending to be a scope.
-      const current = this.scopes
-        .getBoard(target.projectId)
-        .buckets.find((candidate) => candidate.id === target.scopeBucketId)
+      const current = (await this.scopes.getBoard(target.projectId)).buckets.find(
+        (candidate) => candidate.id === target.scopeBucketId
+      )
       if (current && current.root.kind === 'project') {
-        this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+        await this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
       }
     } catch (cleanupError) {
       Logger.error('Rolling back a failed scope create left state behind', {
@@ -448,7 +456,7 @@ export class ScopeToolService {
       )
     }
 
-    const defaults = this.scopes.getBoard(context.projectId).worktreeDefaults
+    const defaults = (await this.scopes.getBoard(context.projectId)).worktreeDefaults
     const target: ScopeTarget = { projectId: context.projectId, scopeBucketId: bucket.id }
     const runSetup = call.runSetup ?? defaults.runSetupByDefault
     // A scope that already has a name needs no second one: the scope name is
@@ -506,9 +514,9 @@ export class ScopeToolService {
     if (!call.sourcePath) throw new TypeError('sourcePath is required for adopt')
     let bucket: ScopeBucket
     if (call.title) {
-      bucket = this.scopes.createBucket(context.projectId, { name: call.title }).bucket
+      bucket = (await this.scopes.createBucket(context.projectId, { name: call.title })).bucket
     } else {
-      bucket = this.resolveCustomScope(call.scope, context, 'adopted into')
+      bucket = await this.resolveCustomScope(call.scope, context, 'adopted into')
     }
     const target: ScopeTarget = { projectId: context.projectId, scopeBucketId: bucket.id }
     try {
@@ -531,11 +539,11 @@ export class ScopeToolService {
       }
     } catch (cause) {
       if (call.title) {
-        const current = this.scopes
-          .getBoard(context.projectId)
-          .buckets.find((candidate) => candidate.id === bucket.id)
+        const current = (await this.scopes.getBoard(context.projectId)).buckets.find(
+          (candidate) => candidate.id === bucket.id
+        )
         if (current && current.root.kind === 'project') {
-          this.scopes.deleteBucket(context.projectId, bucket.id)
+          await this.scopes.deleteBucket(context.projectId, bucket.id)
         }
       }
       throw cause
@@ -547,7 +555,7 @@ export class ScopeToolService {
     context: ScopeToolContext,
     projectPath: string
   ): Promise<unknown> {
-    const bucket = this.resolveScope(call.scope, context)
+    const bucket = await this.resolveScope(call.scope, context)
     if (bucket.root.kind !== 'worktree') {
       throw new Error(
         `The scope “${bucket.name}” works directly in the project directory, so it has no worktree to sync with main.`
@@ -632,7 +640,7 @@ export class ScopeToolService {
   ): Promise<unknown> {
     const branch = call.branch
     if (!branch) throw new TypeError('branch is required for publish_branch')
-    const bucket = this.resolveScope(call.scope, context)
+    const bucket = await this.resolveScope(call.scope, context)
     if (bucket.root.kind === 'worktree') {
       const health = await this.worktrees.health({
         projectId: context.projectId,
@@ -684,7 +692,7 @@ export class ScopeToolService {
     if (!call.title) throw new TypeError('title is required for open_pull_request')
     if (!call.head) throw new TypeError('head is required for open_pull_request')
     if (!call.base) throw new TypeError('base is required for open_pull_request')
-    const bucket = this.resolveScope(call.scope, context)
+    const bucket = await this.resolveScope(call.scope, context)
     const created = await createPullRequest({
       projectId: context.projectId,
       projectPath: this.scopeRootPath(projectPath, bucket, context),
@@ -721,7 +729,7 @@ export class ScopeToolService {
     if (!DESTRUCTIVE_ACTIONS.has(call.action)) {
       throw new TypeError(`Unsupported ${APP_SCOPE_UTILITY_ID} action: ${String(call.action)}`)
     }
-    const bucket = this.resolveScope(call.scope, context)
+    const bucket = await this.resolveScope(call.scope, context)
     // The Default scope is the project-rooted fallback the board cannot exist
     // without, so it is refused before the challenge is composed: an
     // `auto_review` user must never be asked to approve an action the engine
@@ -761,8 +769,8 @@ export class ScopeToolService {
       call.action !== 'merge_into_project'
         ? null
         : call.target === undefined
-          ? this.requireBucket(DEFAULT_SCOPE_BUCKET_ID, context)
-          : this.resolveScope(call.target, context)
+          ? await this.requireBucket(DEFAULT_SCOPE_BUCKET_ID, context)
+          : await this.resolveScope(call.target, context)
 
     const summary = destructiveSummary(call, bucket, mergeTarget?.name)
     const consequences = destructiveConsequences(call, bucket, snapshot, threadCount)
@@ -894,7 +902,7 @@ export class ScopeToolService {
       )
     } else {
       await this.disposeScopeThreads(call, bucket, context, threadCount)
-      this.scopes.deleteBucket(context.projectId, bucket.id)
+      await this.scopes.deleteBucket(context.projectId, bucket.id)
     }
 
     this.options.onBoardChanged?.({
@@ -982,45 +990,59 @@ export class ScopeToolService {
 
   // ─── Resolution helpers ───────────────────────────────────────────────────
 
-  private getBoard(context: ScopeToolContext): ScopeBoard {
-    return this.scopes.getBoard(context.projectId)
+  private async getBoard(context: ScopeToolContext): Promise<ScopeBoard> {
+    return await this.scopes.getBoard(context.projectId)
   }
 
-  private requireBucket(bucketId: string, context: ScopeToolContext): ScopeBucket {
-    return requireScopeBucket(this.getBoard(context), bucketId)
+  private async requireBucket(bucketId: string, context: ScopeToolContext): Promise<ScopeBucket> {
+    return requireScopeBucket(await this.getBoard(context), bucketId)
   }
 
   /** Resolve `scope` by bucket id or display name, defaulting to the caller's scope. */
-  private resolveScope(reference: string | undefined, context: ScopeToolContext): ScopeBucket {
-    return resolveScopeBucket(this.getBoard(context), reference, context.scopeBucketId)
+  private async resolveScope(
+    reference: string | undefined,
+    context: ScopeToolContext
+  ): Promise<ScopeBucket> {
+    return resolveScopeBucket(await this.getBoard(context), reference, context.scopeBucketId)
   }
 
-  private resolveCustomScope(
+  private async resolveCustomScope(
     reference: string | undefined,
     context: ScopeToolContext,
     verb: string
-  ): ScopeBucket {
-    return resolveCustomScopeBucket(this.getBoard(context), reference, context.scopeBucketId, verb)
+  ): Promise<ScopeBucket> {
+    return resolveCustomScopeBucket(
+      await this.getBoard(context),
+      reference,
+      context.scopeBucketId,
+      verb
+    )
   }
 
-  private requireManagedTarget(
+  private async requireManagedTarget(
     reference: string | undefined,
     context: ScopeToolContext
-  ): ScopeTarget {
-    const bucket = this.resolveScope(reference, context)
+  ): Promise<ScopeTarget> {
+    const bucket = await this.resolveScope(reference, context)
     if (bucket.root.kind !== 'worktree') {
       throw new Error(`The scope “${bucket.name}” has no managed worktree to act on`)
     }
     return { projectId: context.projectId, scopeBucketId: bucket.id }
   }
 
-  private afterBoardChange(context: ScopeToolContext, bucketId: string, summary: string): unknown {
+  private async afterBoardChange(
+    context: ScopeToolContext,
+    bucketId: string,
+    summary: string
+  ): Promise<unknown> {
     this.options.onBoardChanged?.({
       projectId: context.projectId,
       scopeBucketId: bucketId,
       summary
     })
-    const bucket = this.getBoard(context).buckets.find((candidate) => candidate.id === bucketId)
+    const bucket = (await this.getBoard(context)).buckets.find(
+      (candidate) => candidate.id === bucketId
+    )
     return {
       done: true,
       summary,

@@ -1189,8 +1189,8 @@ export class ChatEngineTurnsSessionIdle {
       // reviewable artifact by the time the turn settles, so it parks the thread
       // on the user exactly as a draft created inside the turn does.
       const backgroundAssignmentDraft =
-        this.host.state.assignmentEngine.getActive(info.projectId, info.threadId)?.status ===
-        'draft'
+        (await this.host.state.assignmentEngine.getActive(info.projectId, info.threadId))
+          ?.status === 'draft'
       const finalStatus = resetWaitActive
         ? 'working-paused'
         : userAborted || contractBlocked
@@ -1318,7 +1318,7 @@ export class ChatEngineTurnsSessionIdle {
         finishedThread &&
         isAssistantThread(finishedThread)
       ) {
-        this.host.state.assistantRunSettled(finishedThread.id, finalStatus)
+        await this.host.state.assistantRunSettled(finishedThread.id, finalStatus)
       }
       // A settled turn publishes one card per thing it left behind: the paths it
       // cited while it worked, plus the report the app filed for an assistant run.
@@ -1362,7 +1362,10 @@ export class ChatEngineTurnsSessionIdle {
         }
       }
       if (!failure && !contractBlocked) {
-        let assignment = this.host.state.assignmentEngine.getActive(info.projectId, info.threadId)
+        let assignment = await this.host.state.assignmentEngine.getActive(
+          info.projectId,
+          info.threadId
+        )
         const coordinatorSettings = finishedThread?.settings
         if (assignment && ['approved', 'running', 'attention'].includes(assignment.status)) {
           assignment =
@@ -1429,7 +1432,7 @@ export class ChatEngineTurnsSessionIdle {
           this.host.threadManager.getThread(info.projectId, info.threadId),
           this.host.units['spec'].getActiveSpec(info.projectId, info.threadId)
         ])
-        const loopAssignment = this.host.state.assignmentEngine.getActive(
+        const loopAssignment = await this.host.state.assignmentEngine.getActive(
           info.projectId,
           info.threadId
         )

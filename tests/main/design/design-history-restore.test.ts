@@ -65,7 +65,7 @@ beforeEach(async () => {
   })
   // A real turn previews what it writes, and that preview is what makes the
   // folder the thread's current design; the timeline then defaults to it.
-  service.recordPreview({
+  await service.recordPreview({
     projectId,
     threadId,
     directory: '.cio/designs/hero',
@@ -172,7 +172,7 @@ describe('DesignService design history capability', () => {
     const compositionPath = join(projectPath, '.cio', 'videos', 'opening', 'index.html')
     mkdirSync(join(projectPath, '.cio', 'videos', 'opening'), { recursive: true })
     writeFileSync(compositionPath, '<main>opening v1</main>', 'utf-8')
-    service.recordPreview({
+    await service.recordPreview({
       projectId,
       threadId: videoThreadId,
       directory: '.cio/videos/opening',

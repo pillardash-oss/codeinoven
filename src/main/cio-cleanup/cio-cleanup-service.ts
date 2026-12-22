@@ -93,7 +93,7 @@ interface LiveRun {
 export interface CioCleanupServiceDeps {
   database: Database
   storage: StorageEngine
-  boards: { getBoard(projectId: string): ScopeBoard }
+  boards: { getBoard(projectId: string): Promise<ScopeBoard> }
   scopeRoots: CioCleanupScopeResolver
   /** Leave a scope alone while an agent works in it. */
   hasActiveProcesses?: (projectId: string, scopeBucketId: string) => Promise<boolean>

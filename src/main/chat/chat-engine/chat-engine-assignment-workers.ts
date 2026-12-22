@@ -298,7 +298,10 @@ export class ChatEngineAssignmentWorkers {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
     workerThreadId = validateEntityId(workerThreadId, 'Worker thread ID')
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const task = assignment.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
@@ -376,7 +379,10 @@ export class ChatEngineAssignmentWorkers {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
     workerThreadId = validateEntityId(workerThreadId, 'Worker thread ID')
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const task = assignment.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
@@ -778,7 +784,9 @@ export class ChatEngineAssignmentWorkers {
     if (thread?.assignmentRole !== 'worker' || !thread.assignmentId || !thread.assignmentTaskId) {
       return ''
     }
-    const assignment = this.host.state.assignmentEngine.listVersions(thread.assignmentId).at(-1)
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(thread.assignmentId)
+    ).at(-1)
     const task = assignment?.content.tasks.find(
       (candidate) => candidate.id === thread.assignmentTaskId
     )
@@ -981,7 +989,7 @@ export class ChatEngineAssignmentWorkers {
     if (!Array.isArray(references) || references.length > 20) {
       throw new TypeError('Assignment task references must be an array of at most 20 tasks')
     }
-    const assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
+    const assignment = await this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
     if (!assignment || assignment.id !== thread.assignmentId) {
       throw new Error('The active Assignment is unavailable for task routing')
     }
@@ -1117,7 +1125,7 @@ export class ChatEngineAssignmentWorkers {
     assignmentId: string,
     workerThreadId: string
   ): Promise<AssignmentWorkerContext> {
-    const assignment = this.host.state.assignmentEngine.listVersions(assignmentId).at(-1)
+    const assignment = (await this.host.state.assignmentEngine.listVersions(assignmentId)).at(-1)
     if (!assignment) throw new AssignmentApiRequestError(404, 'Assignment not found')
     const task = assignment.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
@@ -1194,7 +1202,7 @@ export class ChatEngineAssignmentWorkers {
     // without a report, so there is nothing to hand back here. Attempting one
     // anyway would be refused by the engine and logged as an error every turn.
     if (!workerReportsToCoordinator(worker.settings)) return
-    const assignment = this.host.state.assignmentEngine.getActive(
+    const assignment = await this.host.state.assignmentEngine.getActive(
       worker.projectId,
       worker.coordinatorThreadId
     )
@@ -1231,9 +1239,11 @@ export class ChatEngineAssignmentWorkers {
     }
   }
 
-  assignmentWorkerCapabilityIsCurrent(capability: AssignmentApiCapability): boolean {
+  async assignmentWorkerCapabilityIsCurrent(capability: AssignmentApiCapability): Promise<boolean> {
     if (capability.role !== 'worker' || !capability.taskId) return false
-    const assignment = this.host.state.assignmentEngine.listVersions(capability.assignmentId).at(-1)
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(capability.assignmentId)
+    ).at(-1)
     return (
       assignment?.status !== 'stopped' &&
       assignment?.content.tasks.some(
@@ -1262,7 +1272,9 @@ export class ChatEngineAssignmentWorkers {
 
   async retireOrphanedAssignmentWorker(capability: AssignmentApiCapability): Promise<void> {
     if (capability.role !== 'worker') return
-    const assignment = this.host.state.assignmentEngine.listVersions(capability.assignmentId).at(-1)
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(capability.assignmentId)
+    ).at(-1)
     if (
       !assignment ||
       assignment.content.tasks.some((task) => task.threadId === capability.threadId)

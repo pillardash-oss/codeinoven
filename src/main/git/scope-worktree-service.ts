@@ -218,7 +218,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
     progress?.({ stage: 'naming' })
     const base = this.slugify(title)
     const existing = await distinctExistingNames(repoPath)
-    const persisted = this.persistedDirectories(projectId)
+    const persisted = await this.persistedDirectories(projectId)
 
     for (let candidate = 0; ; candidate += 1) {
       const suffix = candidate === 0 ? '' : `-${candidate + 1}`
@@ -232,8 +232,8 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
     }
   }
 
-  private persistedDirectories(projectId: string): Set<string> {
-    const board = this.scopes.getBoard(projectId)
+  private async persistedDirectories(projectId: string): Promise<Set<string>> {
+    const board = await this.scopes.getBoard(projectId)
     const names = new Set<string>()
     for (const bucket of board.buckets) {
       if (bucket.root.kind === 'worktree') names.add(bucket.root.directoryName)
@@ -305,7 +305,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
         })
 
         // Ensure the scope bucket exists before persisting the association.
-        const board = this.scopes.getBoard(target.projectId)
+        const board = await this.scopes.getBoard(target.projectId)
         let bucketId = target.scopeBucketId
         if (!board.buckets.some((candidate) => candidate.id === bucketId)) {
           // A project-root scope was created eagerly; fall back to the default.
@@ -323,10 +323,10 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           setup: { state: 'not_run', commands: [] }
         }
         progress?.({ stage: 'persisting-association' })
-        this.scopes.attachManagedRoot(target.projectId, bucketId, descriptor)
+        await this.scopes.attachManagedRoot(target.projectId, bucketId, descriptor)
 
         if (input.runSetup) {
-          const commands = input.setupCommands ?? this.setupCommands(target.projectId)
+          const commands = input.setupCommands ?? (await this.setupCommands(target.projectId))
           await this.runEnvironmentAndSetup(target.projectId, path, descriptor, commands, progress)
         } else {
           await this.propagateEnvironment(target.projectId, path, input.environmentMode, progress)
@@ -410,7 +410,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
   ): Promise<ManagedWorktreeDescriptor> {
     return this.enqueue(target.projectId, async () => {
       try {
-        const descriptor = this.requireManaged(target)
+        const descriptor = await this.requireManaged(target)
         const path = getScopeRootPath(target.projectId, descriptor.directoryName)
         if (!options.runSetup) {
           await this.propagateEnvironment(
@@ -439,7 +439,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
         const commands: ScopeSetupCommandSpec[] =
           records.length > 0
             ? records.map((record) => ({ executable: record.executable, args: record.args }))
-            : this.setupCommands(target.projectId)
+            : await this.setupCommands(target.projectId)
         await this.runEnvironmentAndSetup(
           target.projectId,
           path,
@@ -462,15 +462,15 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
    * not on the board any more, or it works in the project directory. The health
    * probe answers that state; every mutation above still refuses it.
    */
-  private managedRoot(target: ScopeTarget): ManagedWorktreeDescriptor | null {
-    const bucket = this.scopes
-      .getBoard(target.projectId)
-      .buckets.find((candidate) => candidate.id === target.scopeBucketId)
+  private async managedRoot(target: ScopeTarget): Promise<ManagedWorktreeDescriptor | null> {
+    const bucket = (await this.scopes.getBoard(target.projectId)).buckets.find(
+      (candidate) => candidate.id === target.scopeBucketId
+    )
     return bucket && bucket.root.kind === 'worktree' ? bucket.root : null
   }
 
-  private requireManaged(target: ScopeTarget): ManagedWorktreeDescriptor {
-    const root = this.managedRoot(target)
+  private async requireManaged(target: ScopeTarget): Promise<ManagedWorktreeDescriptor> {
+    const root = await this.managedRoot(target)
     if (!root) {
       throw new Error(`Scope ${target.scopeBucketId} has no managed worktree`)
     }
@@ -512,8 +512,8 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
     )
   }
 
-  private setupCommands(projectId: string): ScopeSetupCommandSpec[] {
-    return this.scopes.getBoard(projectId).worktreeDefaults.setupCommands
+  private async setupCommands(projectId: string): Promise<ScopeSetupCommandSpec[]> {
+    return (await this.scopes.getBoard(projectId)).worktreeDefaults.setupCommands
   }
 
   /** Compute health for a managed scope's worktree. */
@@ -606,7 +606,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
       try {
         progress?.({ stage: 'discovering-repository' })
         const project = await this.requireLocalProject(target.projectId)
-        const board = this.scopes.getBoard(target.projectId)
+        const board = await this.scopes.getBoard(target.projectId)
         const bucket = board.buckets.find((candidate) => candidate.id === target.scopeBucketId)
         if (!bucket || bucket.root.kind === 'worktree') {
           throw new Error('Choose a scope that does not already own a worktree')
@@ -641,7 +641,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           throw error instanceof Error ? error : new Error(String(error))
         }
 
-        const defaults = this.scopes.getBoard(target.projectId).worktreeDefaults
+        const defaults = board.worktreeDefaults
         const metadata = await adoptionMetadata(project.path, info.branch).catch(() => ({
           baseBranch: '',
           baseCommit: ''
@@ -656,7 +656,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           setup: { state: 'not_run', commands: [] }
         }
         progress?.({ stage: 'persisting-association' })
-        this.scopes.attachManagedRoot(target.projectId, target.scopeBucketId, descriptor)
+        await this.scopes.attachManagedRoot(target.projectId, target.scopeBucketId, descriptor)
 
         if (input.runSetup && defaults.setupCommands.length > 0) {
           await this.runEnvironmentAndSetup(
@@ -692,7 +692,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
   ): Promise<string> {
     const base = this.slugify(branch.replace(/^cio\//u, '')) || 'adopted'
     const existing = await distinctExistingNames(repoPath)
-    const persisted = this.persistedDirectories(projectId)
+    const persisted = await this.persistedDirectories(projectId)
     for (let candidate = 0; ; candidate += 1) {
       const suffix = candidate === 0 ? '' : `-${candidate + 1}`
       const directoryName = `${base}${suffix}`
@@ -722,7 +722,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
     target: ScopeTarget
   ): Promise<ScopeLifecyclePreflight> {
     return this.enqueue(target.projectId, async () => {
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       const worktreePath = getScopeRootPath(target.projectId, descriptor.directoryName)
       const project = await this.projects.getProject(target.projectId)
       const repoPath = project?.path
@@ -763,7 +763,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
    */
   async lifecycleSnapshot(target: ScopeTarget): Promise<ScopeLifecycleSnapshot> {
     return this.enqueue(target.projectId, async () => {
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       const worktreePath = getScopeRootPath(target.projectId, descriptor.directoryName)
       const project = await this.projects.getProject(target.projectId)
       return await this.computeLifecycleSnapshot(
@@ -827,7 +827,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
   async confirmDetach(target: ScopeTarget, token: string, force = false): Promise<void> {
     await this.enqueue(target.projectId, async () => {
       const snapshot = this.requireFreshSnapshot(token, target, 'detach')
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       const worktreePath = getScopeRootPath(target.projectId, descriptor.directoryName)
       const project = await this.projects.getProject(target.projectId)
       const repoPath = project?.path
@@ -846,14 +846,14 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
       // scope at the project directory while the checkout is still on disk would
       // orphan it exactly like an unremoved delete would.
       await removeWorktreeCheckout({ repoPath, worktreePath, force })
-      this.scopes.detachManagedRoot(target.projectId, target.scopeBucketId)
+      await this.scopes.detachManagedRoot(target.projectId, target.scopeBucketId)
     })
   }
 
   async confirmRemoveWorktree(target: ScopeTarget, token: string, force: boolean): Promise<void> {
     await this.enqueue(target.projectId, async () => {
       this.requireFreshSnapshot(token, target, 'remove-worktree')
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       const worktreePath = getScopeRootPath(target.projectId, descriptor.directoryName)
       const project = await this.projects.getProject(target.projectId)
       const repoPath = project?.path
@@ -874,7 +874,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
         )
       }
       await removeWorktreeCheckout({ repoPath, worktreePath, force })
-      this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+      await this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
     })
   }
 
@@ -893,7 +893,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
   ): Promise<void> {
     await this.enqueue(target.projectId, async () => {
       this.requireFreshSnapshot(token, target, 'delete-scope')
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       const project = await this.projects.getProject(target.projectId)
       const repoPath = project?.path
       if (!repoPath) {
@@ -914,7 +914,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           Logger.error(`Branch removal during scope deletion failed: ${detail}`)
         })
       }
-      this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+      await this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
     })
   }
 
@@ -945,14 +945,14 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
         const detail = cause instanceof Error ? cause.message : String(cause)
         Logger.error(`Branch removal during scope rollback failed: ${detail}`)
       })
-      this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+      await this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
     })
   }
 
   async confirmDeleteBranch(target: ScopeTarget, token: string): Promise<void> {
     await this.enqueue(target.projectId, async () => {
       this.requireFreshSnapshot(token, target, 'delete-branch')
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       const project = await this.projects.getProject(target.projectId)
       if (!project) throw new Error('Project not found')
 
@@ -983,7 +983,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           { cause }
         )
       }
-      this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+      await this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
     })
   }
 
@@ -994,7 +994,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
         { projectId, scopeBucketId: 'default' },
         'delete-project-worktrees'
       )
-      const board = this.scopes.getBoard(projectId)
+      const board = await this.scopes.getBoard(projectId)
       const managed = board.buckets.filter((bucket) => bucket.root.kind === 'worktree')
       const project = await this.projects.getProject(projectId)
       const repoPath = project?.path
@@ -1030,7 +1030,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
     mode: ScopeMergeMode
   ): Promise<ScopeMergePreflight> {
     return this.enqueue(target.projectId, async () => {
-      const descriptor = this.requireManaged(target)
+      const descriptor = await this.requireManaged(target)
       assertDistinctMergeTarget(target, mergeTarget)
       // Fail closed before describing a merge the app cannot verify. A source
       // checkout that is not healthy is never merged from, so the cleanup that
@@ -1166,7 +1166,7 @@ export class ScopeWorktreeService implements ManagedWorktreeInspector {
           cause
         })
       })
-      this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
+      await this.scopes.deleteBucket(target.projectId, target.scopeBucketId)
       return { merged: true, conflicted: [] }
     })
   }
