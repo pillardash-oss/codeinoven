@@ -38,7 +38,13 @@ function shellConfig(): { shell: string; args: string[] } {
   return { shell: '/bin/sh', args: ['-c'] }
 }
 
-function loadExtension(): StubPi {
+function loadExtension(
+  hooks: {
+    createAgentSessionServices?: () => Promise<unknown>
+    createAgentSessionFromServices?: (options: Record<string, unknown>) => Promise<unknown>
+    createAgentSession?: (options: Record<string, unknown>) => Promise<unknown>
+  } = {}
+): StubPi {
   mkdirSync(SCRATCH, { recursive: true })
   process.env.CIO_GATEWAY_HANDOFF_PATH = join(SCRATCH, 'session', 'gateway.json')
   process.env.CIO_SYSTEM_PROMPT_PATH = join(SCRATCH, 'session', 'system-prompt.txt')
@@ -116,9 +122,9 @@ function loadExtension(): StubPi {
   const stubRequire = (id: string): unknown => {
     if (id === '@earendil-works/pi-coding-agent') {
       return {
-        createAgentSession: definition,
-        createAgentSessionFromServices: definition,
-        createAgentSessionServices: definition,
+        createAgentSession: hooks.createAgentSession ?? definition,
+        createAgentSessionFromServices: hooks.createAgentSessionFromServices ?? definition,
+        createAgentSessionServices: hooks.createAgentSessionServices ?? definition,
         createEditToolDefinition: definition,
         createReadToolDefinition: definition,
         createWriteToolDefinition: definition,
@@ -244,6 +250,92 @@ describe('Pi background shell extension', () => {
     )
     expect(result.content?.[0]?.text).toBe('foreground bash')
     expect(stub.messages).toEqual([])
+  })
+})
+
+describe('Pi worker background shells', () => {
+  it('lets a worker run a background command and wakes the worker before reporting done', async () => {
+    const workerPrompts: string[] = []
+    let workerTools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }> = []
+    const subscribers: Array<(event: unknown) => void> = []
+    const workerSession = {
+      sessionId: 'worker-session-1',
+      sessionFile: join(SCRATCH, 'worker-session.jsonl'),
+      modelRuntime: {},
+      messages: [] as Array<Record<string, unknown>>,
+      async prompt(text: string, options?: unknown) {
+        workerPrompts.push(text)
+        if (workerPrompts.length === 1) {
+          const bash = workerTools.find((tool) => tool.name === 'bash')
+          if (!bash) throw new Error('worker bash tool missing')
+          await bash.execute(
+            'worker-bg-1',
+            { command: 'echo worker-bg-done', background: true },
+            undefined,
+            undefined,
+            { cwd: SCRATCH, ui: { setStatus: () => {} } }
+          )
+          const message = {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'started background work' }]
+          }
+          workerSession.messages.push(message)
+          for (const notify of subscribers) notify({ type: 'message_end', message })
+          return
+        }
+        await new Promise((resolveWait) => setTimeout(resolveWait, 20))
+        const message = {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'worker complete' }]
+        }
+        workerSession.messages.push(message)
+        for (const notify of subscribers) notify({ type: 'message_end', message })
+        void options
+      },
+      subscribe(handler: (event: unknown) => void) {
+        subscribers.push(handler)
+        return () => {}
+      },
+      async abort() {}
+    }
+    const stub = loadExtension({
+      createAgentSessionServices: async () => ({
+        resourceLoader: { getExtensions: () => ({ extensions: [] }) },
+        modelRuntime: {}
+      }),
+      createAgentSessionFromServices: async (options: Record<string, unknown>) => {
+        workerTools = options['customTools'] as typeof workerTools
+        return { session: workerSession }
+      }
+    })
+    const spawn = stub.tools.get('cio_spawn_agent')
+    expect(spawn).toBeDefined()
+    const parentContext = {
+      cwd: SCRATCH,
+      ui: { setStatus: () => {}, confirm: async () => true },
+      sessionManager: { getSessionFile: () => undefined },
+      model: { provider: 'test-provider', id: 'test-model' },
+      modelRegistry: undefined,
+      thinkingLevel: 'low'
+    }
+    const result = (await spawn!.execute(
+      'spawn-1',
+      {
+        purpose: 'tests',
+        instructions: 'Run a background command and report when done.'
+      },
+      undefined,
+      undefined,
+      parentContext
+    )) as { content?: { text?: string }[] }
+    const text = result.content?.[0]?.text ?? ''
+    expect(text).toContain('worker complete')
+    expect(workerPrompts).toHaveLength(2)
+    expect(workerPrompts[1]).toContain('Background command finished')
+    expect(workerPrompts[1]).toContain('worker-bg-done')
+    const bash = workerTools.find((tool) => tool.name === 'bash') as
+      { parameters?: { properties?: Record<string, unknown> } } | undefined
+    expect(bash?.parameters?.properties?.['background']).toBeDefined()
   })
 })
 

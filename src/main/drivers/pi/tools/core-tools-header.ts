@@ -42,6 +42,8 @@ import {
   createEditToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
+  getShellConfig,
+  SHELL_COMMAND_ENV_VAR,
   SessionManager
 } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'

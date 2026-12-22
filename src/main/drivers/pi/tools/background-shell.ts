@@ -33,10 +33,10 @@ const CIO_BG_STOP_POLL_MS = 400
 const CIO_BG_STOP_GRACE_MS = 2000
 
 const CIO_BG_PARAMETER_DESCRIPTION =
-  'Run the command in the background and return immediately. When it finishes you are resumed automatically with its exit status and output; use it for a long command that finishes on its own (a build, a test suite, a full check). For a dev server, probe instance or watcher that must keep running, use cio_process_start instead.'
+  'Run the command in the background and return immediately. When it finishes you are resumed automatically with its exit status and output. Use it for anything that would leave you waiting with nothing to do for a while: a long download, install, build, test suite, check or conversion. For a dev server, probe instance or watcher that must keep running, use cio_process_start instead. If you end your turn while it is still running, say what is running and that you will continue when it finishes.'
 
 const CIO_BG_DESCRIPTION_SUFFIX =
-  '\n\nPass background:true to run a command without waiting for it. The command runs to completion in the background and wakes you with its result; keep working on other things or end your turn and act when the result arrives.'
+  '\n\nPass background:true to run a command without waiting for it. The command runs to completion in the background and wakes you with its result; keep working on other things or end your turn and act when the result arrives. When you end a turn with a background command or background sub-agent still running, always tell the user what is running and that you will continue when it finishes.'
 
 const __cioBackgroundShellsByPi = new WeakMap()
 
@@ -114,6 +114,44 @@ function __cioBackgroundShells(pi, stopFlagPath) {
   let consumedStopToken = ''
   let processExitBound = false
 
+  let consumedStopChildIds = []
+  const ownerStates = new WeakMap()
+
+  function ownerState(owner) {
+    let state = ownerStates.get(owner)
+    if (!state) {
+      state = { shells: new Set(), pending: new Set(), waiters: [] }
+      ownerStates.set(owner, state)
+    }
+    return state
+  }
+
+  function ownerSettleIfIdle(owner) {
+    const state = ownerStates.get(owner)
+    if (!state) return
+    if (state.shells.size > 0 || state.pending.size > 0) return
+    const waiters = state.waiters.splice(0)
+    for (const resolve of waiters) {
+      try {
+        resolve()
+      } catch {}
+    }
+  }
+
+  function hasOwnerActivity(owner) {
+    if (!owner) return false
+    const state = ownerStates.get(owner)
+    if (!state) return false
+    return state.shells.size > 0 || state.pending.size > 0
+  }
+
+  function waitForOwnerIdle(owner) {
+    if (!hasOwnerActivity(owner)) return Promise.resolve()
+    return new Promise((resolve) => {
+      ownerState(owner).waiters.push(resolve)
+    })
+  }
+
   function publishStatus() {
     const ui = uiRef
     if (!ui || typeof ui.setStatus !== 'function') return
@@ -185,6 +223,7 @@ function __cioBackgroundShells(pi, stopFlagPath) {
       return
     }
     let token = ''
+    let childIds = []
     try {
       const info = statSync(CIO_BG_STOP_FLAG_PATH)
       if (info.mtimeMs !== stopFlagMtimeMs) {
@@ -192,15 +231,26 @@ function __cioBackgroundShells(pi, stopFlagPath) {
         const parsed = JSON.parse(readFileSync(CIO_BG_STOP_FLAG_PATH, 'utf8'))
         const source = parsed && typeof parsed === 'object' ? parsed : {}
         lastStopToken = typeof source.token === 'string' ? source.token : ''
+        consumedStopChildIds = Array.isArray(source.childSessionIds)
+          ? source.childSessionIds.filter(function (id) { return typeof id === 'string' && id.length > 0 })
+          : []
       }
       token = lastStopToken
+      childIds = consumedStopChildIds
     } catch {
       stopFlagMtimeMs = -1
       lastStopToken = ''
+      consumedStopChildIds = []
     }
     if (!token || token === consumedStopToken) return
     consumedStopToken = token
-    for (const record of Array.from(shells.values())) terminateShell(record, 'stop')
+    for (const record of Array.from(shells.values())) {
+      if (childIds.length > 0) {
+        const childId = record.owner && record.owner.childSessionId
+        if (typeof childId !== 'string' || !childIds.includes(childId)) continue
+      }
+      terminateShell(record, 'stop')
+    }
   }
 
   function ensureStopPoll() {
@@ -215,12 +265,17 @@ function __cioBackgroundShells(pi, stopFlagPath) {
     if (record.timeoutTimer) clearTimeout(record.timeoutTimer)
     if (record.killEscalation) clearTimeout(record.killEscalation)
     shells.delete(record.shellId)
+    const ownerStateForRecord = record.owner ? ownerStates.get(record.owner) : undefined
+    if (ownerStateForRecord) ownerStateForRecord.shells.delete(record.shellId)
     publishStatus()
     if (shells.size === 0 && stopPollTimer) {
       clearInterval(stopPollTimer)
       stopPollTimer = null
     }
-    if (record.stopRequested || record.shuttingDown) return
+    if (record.stopRequested || record.shuttingDown) {
+      if (record.owner) ownerSettleIfIdle(record.owner)
+      return
+    }
     const durationMs = Date.now() - record.startedAt
     const duration = (durationMs / 1000).toFixed(1) + 's'
     const output = __cioReadBoundedTail(record.logPath, CIO_BG_MAX_OUTPUT)
@@ -234,41 +289,63 @@ function __cioBackgroundShells(pi, stopFlagPath) {
       '\n\nCommand:\n' + record.command +
       '\n\n' + (output ? 'Output:\n' + output : '(no output)') +
       '\n\n' + logNote
+    const details = {
+      shellId: record.shellId,
+      pid: record.pid,
+      command: record.command,
+      cwd: record.cwd,
+      exitCode: info.exitCode === undefined ? null : info.exitCode,
+      signal: info.signal || null,
+      timedOut: record.timedOut === true,
+      spawnError: info.spawnError || null,
+      durationMs,
+      output,
+      logPath: record.logPath
+    }
+    let notification
     try {
-      if (pi && typeof pi.sendMessage === 'function') {
-        void pi.sendMessage(
-          {
-            customType: CIO_BG_DONE_TYPE,
-            content,
-            display: false,
-            details: {
-              shellId: record.shellId,
-              pid: record.pid,
-              command: record.command,
-              cwd: record.cwd,
-              exitCode: info.exitCode === undefined ? null : info.exitCode,
-              signal: info.signal || null,
-              timedOut: record.timedOut === true,
-              spawnError: info.spawnError || null,
-              durationMs,
-              output,
-              logPath: record.logPath
-            }
-          },
-          { triggerTurn: true, deliverAs: 'steer' }
+      if (typeof record.notify === 'function') {
+        notification = Promise.resolve(record.notify(record, content, details))
+      } else if (pi && typeof pi.sendMessage === 'function') {
+        notification = Promise.resolve(
+          pi.sendMessage(
+            {
+              customType: CIO_BG_DONE_TYPE,
+              content,
+              display: false,
+              details
+            },
+            { triggerTurn: true, deliverAs: 'steer' }
+          )
         )
+      } else {
+        notification = Promise.resolve()
       }
-    } catch {}
+    } catch {
+      notification = Promise.resolve()
+    }
+    if (record.owner) {
+      const owner = record.owner
+      ownerState(owner).pending.add(notification)
+      const done = function () {
+        const state = ownerStates.get(owner)
+        if (!state) return
+        state.pending.delete(notification)
+        ownerSettleIfIdle(owner)
+      }
+      notification.then(done, done)
+    }
   }
 
-  function startShell(command, cwd, ctx, launch, timeout) {
+  function startShell(command, cwd, ctx, options, timeout) {
     const shellId = 'bg_' + Date.now().toString(36) + '_' + (++counter).toString(36)
     const logDirectory = join(cwd, '.cio', 'tmp', 'background-shells')
     mkdirSync(logDirectory, { recursive: true })
     const logPath = join(logDirectory, shellId + '.log')
     const logFd = openSync(logPath, 'a')
-    if (ctx && ctx.ui) uiRef = ctx.ui
-    const resolved = launch(command, cwd, ctx)
+    if (options.ui) uiRef = options.ui
+    else if (ctx && ctx.ui) uiRef = ctx.ui
+    const resolved = options.launch(command, cwd, ctx)
     let child
     try {
       const stdio = [resolved.stdinCommand === undefined ? 'ignore' : 'pipe', logFd, logFd]
@@ -295,9 +372,12 @@ function __cioBackgroundShells(pi, stopFlagPath) {
       finished: false,
       stopRequested: false,
       timedOut: false,
-      shuttingDown: false
+      shuttingDown: false,
+      owner: options.owner,
+      notify: options.notify
     }
     shells.set(shellId, record)
+    if (options.owner) ownerState(options.owner).shells.add(shellId)
     if (resolved.stdinCommand !== undefined && child.stdin) {
       child.stdin.on('error', () => {})
       child.stdin.end(resolved.stdinCommand)
@@ -383,7 +463,7 @@ function __cioBackgroundShells(pi, stopFlagPath) {
             throw new Error('Invalid timeout: must be a finite number of seconds')
           }
           const cwd = ctx && typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : process.cwd()
-          const record = startShell(command, cwd, ctx, options.launch, timeout)
+          const record = startShell(command, cwd, ctx, options, timeout)
           return {
             content: [
               {
@@ -395,7 +475,7 @@ function __cioBackgroundShells(pi, stopFlagPath) {
                   (record.pid === undefined ? 'unknown' : String(record.pid)) +
                   '.\nOutput is being captured to ' +
                   record.logPath +
-                  '.\nYou will be resumed automatically when the command finishes; do not wait for it.'
+                  '.\nYou will be resumed automatically when the command finishes; do not wait for it. If you end your turn now, tell the user what is running and that you will continue when it finishes.'
               }
             ],
             details: {
@@ -414,7 +494,7 @@ function __cioBackgroundShells(pi, stopFlagPath) {
     }
   }
 
-  const api = { wrap }
+  const api = { wrap, hasOwnerActivity, waitForOwnerIdle }
   __cioBackgroundShellsByPi.set(pi, api)
   return api
 }
