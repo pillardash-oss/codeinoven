@@ -48,69 +48,10 @@ interface GeneratedImport {
   raw?: string
 }
 
-/** Escape a value inserted inside the single-quoted path literals above. */
-function singleQuotedStringContent(value: string): string {
-  return JSON.stringify(value).slice(1, -1).replaceAll("'", "\\'")
-}
-
 export interface CioCoreToolsExtensionOptions {
-  /** Present exclusively for the app-bundled Pi runtime. */
-  sensitiveFilePolicyPath?: string
-  sensitiveSecretRoot?: string
-  /** One-shot sessions (title generation, summaries, lessons) run pure text
-   *  prompts: the extension then registers no gateway or interactive tools
-   *  and skips the permission gate entirely, so the model request carries
-   *  only pi's own built-ins plus the status/usage/compaction plumbing. */
-  oneShot?: boolean
-  /** App-configured maximum questions one cio_ask_user call may carry
-   *  (General settings, Threads section). */
-  questionCap: number
-  /** Absolute path of the per-session utility-gateway handoff file. */
-  gatewayHandoffPath: string
-  /** Absolute path of the per-session system-prompt handoff file. */
-  systemPromptPath: string
-  /** Absolute path of the per-session restored-history handoff file. The
-   *  extension's `context` hook injects its content as its own leading user
-   *  message, so a rebuilt session's replay never rides the system prompt. */
-  historyRecapPath: string
-  /** Absolute path of the per-session allowed-tools handoff file. Empty array
-   *  (the seed) means every pi built-in tool is available. */
-  allowedToolsPath: string
-  /** Absolute path of the per-session read-only flag file. True forces every
-   *  non-read tool and shell command through the app's auditor permission gate. */
-  readOnlyPath: string
-  /** Absolute path of the per-session oversized-request recovery arm/disarm
-   *  flag file the driver rewrites during oversized-body error recovery. */
-  oversizedFlagPath: string
-  /** Absolute path of the per-session stop-flag file the driver writes when the
-   *  user stops the thread (or one worker). Pi's own abort RPC only reaches the
-   *  root run, so this file is the extension's only channel for stopping the
-   *  nested worker sessions and for disarming the wake-up paths that would
-   *  otherwise start a fresh turn right after the stop. */
-  stopFlagPath: string
-  /** Absolute path of the per-session handed-off worker roster. The adopting
-   *  instance writes the workers a thread move carried over, and the extension
-   *  resumes each one from its own session file on the resumed thread's first
-   *  agent start, then clears the roster so nothing starts twice. */
-  handoffWorkersPath: string
-  /** Absolute path of the per-session live worker roster. The extension rewrites
-   *  it whenever a nested worker starts or settles, so the roster of a thread
-   *  that is moving is on disk even though a running worker has no persisted
-   *  card yet. The adopting instance reads it while the move is in flight. */
-  liveSubagentsPath: string
-  /** Absolute path of the per-session sub-agent watch file. The driver writes
-   *  the child session ids the app is displaying right now; the extension
-   *  forwards token deltas for those children only, so a worker nobody is
-   *  looking at does not re-serialize a stream only a view would consume. */
-  subagentWatchPath: string
-  /** Absolute path of the per-session plan/progress snapshot the engine
-   *  republishes each turn. The compaction extension reads it, and re-reads the
-   *  files the snapshot points at, to rebuild a checkpoint when the transcript
-   *  cannot be summarized. */
-  compactionContextPath: string
-  /** The session's working directory. The built-in-tool override rebuilds pi's
-   *  own tool definitions, which resolve every path against it. */
-  sessionCwd: string
+  /** App-configured maximum questions one cio_ask_user call may carry. The
+   *  session environment can override it without regenerating the module. */
+  questionCap?: number
   /** Distilled project-and-app behavior contract injected into every spawned
    *  worker's prompt. A worker is a nested session with its own resource
    *  loader, so the extension's `before_agent_start` hook never runs for it and
@@ -215,11 +156,7 @@ export function piCioCoreToolsExtension(options: CioCoreToolsExtensionOptions): 
     },
     {
       factory: '__cioCoreToolsExtension',
-      source: piCoreToolsExtension({
-        questionCap: options.questionCap,
-        sensitiveFilePolicyPath: options.sensitiveFilePolicyPath,
-        sensitiveSecretRoot: options.sensitiveSecretRoot
-      })
+      source: piCoreToolsExtension({ questionCap: options.questionCap ?? 3 })
     },
     { factory: '__cioCompactionExtension', source: piCompactionExtension() }
   ]
@@ -239,6 +176,7 @@ ${shared.body}
 
 ${factories}
 export default function codeInOvenCioCoreToolsExtension(pi: ExtensionAPI): void {
+  const oneShot = process.env.CIO_ONE_SHOT === '1'
   // Each factory is zero-argument and RETURNS the extension function; invoke
   // it with the shared ExtensionAPI here. Calling the factory with pi instead
   // discards the returned function   pi then boots with no app tools and no
@@ -246,50 +184,25 @@ export default function codeInOvenCioCoreToolsExtension(pi: ExtensionAPI): void 
   // introduced and this invocation fixed).
   __cioStatusExtension()(pi)
   __cioUsageExtension()(pi)
-__CIO_INTERACTIVE_TOOLS__  __cioBaseToolsExtension()(pi)
-__CIO_INTERACTIVE_TOOLS__  __cioGatewayExtension()(pi)
-__CIO_INTERACTIVE_TOOLS__  __cioCodemodeExtension()(pi)
-__CIO_INTERACTIVE_TOOLS__  __cioCoreToolsExtension()(pi)
-__CIO_STRIP_BUILTINS__  // Strip built-in tools after load: setActiveTools is an action
-__CIO_STRIP_BUILTINS__  // method and throws during extension loading, so it is deferred
-__CIO_STRIP_BUILTINS__  // to before_agent_start where the runtime is already bound.
-__CIO_STRIP_BUILTINS__  pi.on('before_agent_start', () => {
-__CIO_STRIP_BUILTINS__    pi.setActiveTools([])
-__CIO_STRIP_BUILTINS__  })
+  if (!oneShot) {
+    __cioBaseToolsExtension()(pi)
+    __cioGatewayExtension()(pi)
+    __cioCodemodeExtension()(pi)
+    __cioCoreToolsExtension()(pi)
+  } else {
+    // One-shot sessions strip the built-in tools after load: setActiveTools is
+    // an action method and throws during extension loading, so it is deferred.
+    pi.on('before_agent_start', () => {
+      pi.setActiveTools([])
+    })
+  }
   __cioCompactionExtension()(pi)
 }
 `
-      .replace('__HANDOFF_PATH__', singleQuotedStringContent(options.gatewayHandoffPath))
-      .replace('__CIO_SYSTEM_PROMPT_PATH__', singleQuotedStringContent(options.systemPromptPath))
-      .replace('__CIO_HISTORY_RECAP_PATH__', singleQuotedStringContent(options.historyRecapPath))
-      .replace('__CIO_ALLOWED_TOOLS_PATH__', singleQuotedStringContent(options.allowedToolsPath))
-      .replace('__CIO_READ_ONLY_PATH__', singleQuotedStringContent(options.readOnlyPath))
-      .replace('__CIO_OVERSIZED_FLAG_PATH__', singleQuotedStringContent(options.oversizedFlagPath))
-      .replaceAll('__CIO_STOP_FLAG_PATH__', () => singleQuotedStringContent(options.stopFlagPath))
-      .replace(
-        '__CIO_HANDOFF_WORKERS_PATH__',
-        singleQuotedStringContent(options.handoffWorkersPath)
-      )
-      .replace('__CIO_LIVE_SUBAGENTS_PATH__', singleQuotedStringContent(options.liveSubagentsPath))
-      .replace(
-        '__CIO_COMPACTION_CONTEXT_PATH__',
-        singleQuotedStringContent(options.compactionContextPath)
-      )
-      .replace('__CIO_SUBAGENT_WATCH_PATH__', singleQuotedStringContent(options.subagentWatchPath))
-      // Inserted as a complete JSON string literal (its own quotes included),
-      // so a path with a quote in it cannot break the generated source.
-      .replaceAll('__CIO_SESSION_CWD__', () => JSON.stringify(options.sessionCwd))
       // Inserted as a complete JSON string literal (its own quotes included),
       // so no character in the contract can terminate the generated source.
       .replace('__CIO_WORKER_CONTRACT_LITERAL__', () =>
         JSON.stringify(options.workerContractPrompt)
       )
-      // One-shot sessions strip the interactive tool factories at generation
-      // time (not runtime), so the materialized module never even imports them.
-      .replaceAll('__CIO_INTERACTIVE_TOOLS__', options.oneShot === true ? '// ' : '')
-      // One-shot sessions also drop pi's own built-in tools (read, bash, ...):
-      // setActiveTools([]) is documented to cover built-in tools, so the model
-      // request carries no tool schemas at all   only the prompt.
-      .replaceAll('__CIO_STRIP_BUILTINS__', options.oneShot === true ? '' : '// ')
   )
 }

@@ -26,10 +26,7 @@ import {
   PERMANENT_BUNDLED_PI_FILE_PATTERNS
 } from '../../../../lib/bundled-pi-file-protection'
 
-export function piCoreToolsHeaderSource(
-  sensitiveFilePolicyPath?: string,
-  sensitiveSecretRoot?: string
-): string {
+export function piCoreToolsHeaderSource(): string {
   return `import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, rm, stat } from 'node:fs/promises'
@@ -51,20 +48,20 @@ import { Type } from 'typebox'
 
 const CIO_PERMISSION_MARKER = 'cio-permission:'
 const CIO_QUESTION_MARKER = 'cio-question:'
-const CIO_SYSTEM_PROMPT_PATH = '__CIO_SYSTEM_PROMPT_PATH__'
-const CIO_HISTORY_RECAP_PATH = '__CIO_HISTORY_RECAP_PATH__'
-const CIO_ALLOWED_TOOLS_PATH = '__CIO_ALLOWED_TOOLS_PATH__'
-const CIO_READ_ONLY_PATH = '__CIO_READ_ONLY_PATH__'
+const CIO_SYSTEM_PROMPT_PATH = process.env.CIO_SYSTEM_PROMPT_PATH || ''
+const CIO_HISTORY_RECAP_PATH = process.env.CIO_HISTORY_RECAP_PATH || ''
+const CIO_ALLOWED_TOOLS_PATH = process.env.CIO_ALLOWED_TOOLS_PATH || ''
+const CIO_READ_ONLY_PATH = process.env.CIO_READ_ONLY_PATH || ''
 
-// This path is injected only after the driver resolves the app-bundled runtime.
+// This path is supplied only after the driver resolves the app-bundled runtime.
 // External Pi installations retain their existing permission behavior.
-const CIO_SENSITIVE_FILE_POLICY_PATH = ${JSON.stringify(sensitiveFilePolicyPath ?? '')}
+const CIO_SENSITIVE_FILE_POLICY_PATH = process.env.CIO_SENSITIVE_FILE_POLICY_PATH || ''
 const CIO_DEFAULT_SENSITIVE_FILE_PATTERNS = ${JSON.stringify(DEFAULT_BUNDLED_PI_FILE_PATTERNS)}
-const CIO_PERMANENT_SENSITIVE_FILE_PATTERNS = ${JSON.stringify(
-    sensitiveSecretRoot
-      ? [`${sensitiveSecretRoot.replaceAll('\\', '/')}/**`, ...PERMANENT_BUNDLED_PI_FILE_PATTERNS]
-      : PERMANENT_BUNDLED_PI_FILE_PATTERNS
-  )}
+const CIO_PERMANENT_SENSITIVE_FILE_PATTERNS = (() => {
+  const base = ${JSON.stringify(PERMANENT_BUNDLED_PI_FILE_PATTERNS)}
+  const root = (process.env.CIO_SENSITIVE_SECRET_ROOT || '').split(${JSON.stringify('\\')}).join('/')
+  return root ? [root + '/**', ...base] : base
+})()
 
 const sensitiveFileTargets = ${sensitiveFileTargets.toString()}
 

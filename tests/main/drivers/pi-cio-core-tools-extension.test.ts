@@ -6,18 +6,6 @@ describe('piCioCoreToolsExtension', () => {
   it('emits valid TypeScript after production session values are substituted', () => {
     const source = piCioCoreToolsExtension({
       questionCap: 3,
-      gatewayHandoffPath: "/project/user's files/gateway.json",
-      systemPromptPath: "/project/user's files/system-prompt.txt",
-      historyRecapPath: '/project/history\nrecap.json',
-      allowedToolsPath: '/project/allowed-tools.json',
-      readOnlyPath: '/project/read-only.flag',
-      oversizedFlagPath: '/project/oversized-recovery.json',
-      stopFlagPath: '/project/stop.json',
-      handoffWorkersPath: "/project/user's files/handoff-workers.json",
-      liveSubagentsPath: '/project/live-subagents.json',
-      subagentWatchPath: '/project/subagents.json',
-      compactionContextPath: '/project/compaction-context.json',
-      sessionCwd: "/project/user's files",
       workerContractPrompt: "Worker's contract with a backslash \\ and newline\n"
     })
     const output = ts.transpileModule(source, {

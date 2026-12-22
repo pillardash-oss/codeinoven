@@ -40,21 +40,22 @@ function shellConfig(): { shell: string; args: string[] } {
 
 function loadExtension(): StubPi {
   mkdirSync(SCRATCH, { recursive: true })
+  process.env.CIO_GATEWAY_HANDOFF_PATH = join(SCRATCH, 'session', 'gateway.json')
+  process.env.CIO_SYSTEM_PROMPT_PATH = join(SCRATCH, 'session', 'system-prompt.txt')
+  process.env.CIO_HISTORY_RECAP_PATH = join(SCRATCH, 'session', 'history-recap.txt')
+  process.env.CIO_ALLOWED_TOOLS_PATH = join(SCRATCH, 'session', 'allowed-tools.json')
+  process.env.CIO_READ_ONLY_PATH = join(SCRATCH, 'session', 'read-only.flag')
+  process.env.CIO_OVERSIZED_FLAG_PATH = join(SCRATCH, 'session', 'oversized.json')
+  process.env.CIO_STOP_FLAG_PATH = join(SCRATCH, 'session', 'stop.json')
+  process.env.CIO_HANDOFF_WORKERS_PATH = join(SCRATCH, 'session', 'handoff-workers.json')
+  process.env.CIO_LIVE_SUBAGENTS_PATH = join(SCRATCH, 'session', 'live-subagents.json')
+  process.env.CIO_SUBAGENT_WATCH_PATH = join(SCRATCH, 'session', 'watched.json')
+  process.env.CIO_COMPACTION_CONTEXT_PATH = join(SCRATCH, 'session', 'compaction.json')
+  process.env.CIO_SESSION_CWD = SCRATCH
+  process.env.CIO_QUESTION_CAP = '3'
   const source = piCioCoreToolsExtension({
     questionCap: 3,
-    gatewayHandoffPath: join(SCRATCH, 'session', 'gateway.json'),
-    systemPromptPath: join(SCRATCH, 'session', 'system-prompt.txt'),
-    historyRecapPath: join(SCRATCH, 'session', 'history-recap.txt'),
-    allowedToolsPath: join(SCRATCH, 'session', 'allowed-tools.json'),
-    readOnlyPath: join(SCRATCH, 'session', 'read-only.flag'),
-    oversizedFlagPath: join(SCRATCH, 'session', 'oversized.json'),
-    stopFlagPath: join(SCRATCH, 'session', 'stop.json'),
-    handoffWorkersPath: join(SCRATCH, 'session', 'handoff-workers.json'),
-    liveSubagentsPath: join(SCRATCH, 'session', 'live-subagents.json'),
-    subagentWatchPath: join(SCRATCH, 'session', 'watched.json'),
-    compactionContextPath: join(SCRATCH, 'session', 'compaction.json'),
-    workerContractPrompt: 'worker contract',
-    sessionCwd: SCRATCH
+    workerContractPrompt: 'worker contract'
   })
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {

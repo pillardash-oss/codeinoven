@@ -49,16 +49,16 @@ export function piCoreToolsSubagentSource(): string {
   // sessions the app cannot address. The driver publishes a stop request into
   // this session's stop-flag file when the user stops the thread (or one
   // worker), and this is the only code that can act on it.
-  const CIO_STOP_FLAG_PATH = '__CIO_STOP_FLAG_PATH__'
+  const CIO_STOP_FLAG_PATH = process.env.CIO_STOP_FLAG_PATH || ''
   // The workers a thread move carried to this instance. The adopting driver
   // writes the roster before the resumed thread's first turn; this session
   // starts each worker from its own session file and empties the file again.
-  const CIO_HANDOFF_WORKERS_PATH = '__CIO_HANDOFF_WORKERS_PATH__'
+  const CIO_HANDOFF_WORKERS_PATH = process.env.CIO_HANDOFF_WORKERS_PATH || ''
   // The workers this session is running right now. A background worker has no
   // persisted card until its turn is flushed, so a thread that is moving has no
   // roster anywhere else: this file is what the adopting instance reads while
   // the departure is still settling.
-  const CIO_LIVE_SUBAGENTS_PATH = '__CIO_LIVE_SUBAGENTS_PATH__'
+  const CIO_LIVE_SUBAGENTS_PATH = process.env.CIO_LIVE_SUBAGENTS_PATH || ''
   // Poll window while workers are live: two orders of magnitude below a
   // worker's own turn latency, and armed only while a worker runs, so an idle
   // session never polls.
@@ -230,7 +230,7 @@ export function piCoreToolsSubagentSource(): string {
   // an unwatched worker still streams every structural record (messages, tool
   // calls, lifecycle, settle), which is all the card, the transcript capture
   // and the settle path need.
-  const CIO_WATCH_FLAG_PATH = '__CIO_SUBAGENT_WATCH_PATH__'
+  const CIO_WATCH_FLAG_PATH = process.env.CIO_SUBAGENT_WATCH_PATH || ''
   const CIO_WATCHED_CHILD_IDS = new Set()
   let watchFlagMtimeMs = -1
 

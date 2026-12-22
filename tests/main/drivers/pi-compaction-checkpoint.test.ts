@@ -7,6 +7,8 @@ import { piCompactionExtension } from '../../../src/main/drivers/pi-compaction-e
 const roots: string[] = []
 
 afterEach(async () => {
+  delete process.env.CIO_OVERSIZED_FLAG_PATH
+  delete process.env.CIO_COMPACTION_CONTEXT_PATH
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -99,25 +101,21 @@ async function loadExtension(): Promise<{
     if (binding === 'findCutPoint') return 'compaction/compaction.js'
     return 'messages.js'
   }
-  const source = piCompactionExtension()
-    .replace('__CIO_OVERSIZED_FLAG_PATH__', JSON.stringify(join(root, 'flag.json')).slice(1, -1))
-    .replace(
-      '__CIO_COMPACTION_CONTEXT_PATH__',
-      JSON.stringify(join(root, 'compaction-context.json')).slice(1, -1)
-    )
-    .replace(
-      /^import \{ ([^}]+) \} from '@earendil-works\/pi-coding-agent'$/mu,
-      (_line: string, bindings: string) =>
-        bindings
-          .split(',')
-          .map((binding) => binding.trim())
-          .filter((binding) => binding.length > 0)
-          .map(
-            (binding) =>
-              `import { ${binding} } from '${pathToFileURL(join(sdk, sdkFileFor(binding))).href}'`
-          )
-          .join('\n')
-    )
+  process.env.CIO_OVERSIZED_FLAG_PATH = join(root, 'flag.json')
+  process.env.CIO_COMPACTION_CONTEXT_PATH = join(root, 'compaction-context.json')
+  const source = piCompactionExtension().replace(
+    /^import \{ ([^}]+) \} from '@earendil-works\/pi-coding-agent'$/mu,
+    (_line: string, bindings: string) =>
+      bindings
+        .split(',')
+        .map((binding) => binding.trim())
+        .filter((binding) => binding.length > 0)
+        .map(
+          (binding) =>
+            `import { ${binding} } from '${pathToFileURL(join(sdk, sdkFileFor(binding))).href}'`
+        )
+        .join('\n')
+  )
   await writeFile(join(root, 'ext.ts'), source)
   const handlers = new Map<string, ExtensionEventHandler>()
   const module = (await import(pathToFileURL(join(root, 'ext.ts')).href)) as unknown as {

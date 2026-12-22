@@ -16,6 +16,7 @@ import type {
   PersistentCliSession
 } from '../../../src/main/drivers/persistent-cli-driver'
 import type { SessionAgentEvent } from '../../../src/lib/types'
+import { piCoreToolsExtensionPath } from '../../../src/main/drivers/pi/pi-extension-paths'
 
 const rpcMock = vi.hoisted(() => {
   const clients: Array<{
@@ -520,11 +521,9 @@ describe('PiDriver', () => {
     const driver = new PiDriver(source)
     const sessionId = await driver.createSession(projectPath(), 'Pi')
     await driver.sendPrompt(projectPath(), { sessionId, settings, text: 'go', attachments: [] })
-    const moduleSource = String(
-      await source.readRaw(join('runtime', 'cio-core-tools', sessionId, 'cio-core-tools.ts'))
-    )
+    const moduleSource = String(await source.readRaw(piCoreToolsExtensionPath()))
     expect(moduleSource).toContain("pi.on('context'")
-    expect(moduleSource).toContain('oversized-recovery.json')
+    expect(moduleSource).toContain('CIO_OVERSIZED_FLAG_PATH')
   })
 
   it('surfaces the failure after the oversized-recovery cap is exhausted', async () => {

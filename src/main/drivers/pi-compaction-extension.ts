@@ -17,7 +17,7 @@ interface Page {
 
 const KEY = '${PI_COMPACTION_EXTENSION_KEY}'
 const yieldBatch = () => new Promise<void>((resolve) => setImmediate(resolve))
-const FLAG_PATH = '__CIO_OVERSIZED_FLAG_PATH__'
+const FLAG_PATH = process.env.CIO_OVERSIZED_FLAG_PATH || ''
 const MAX_TEXT_BYTES = 384_000
 // Providers cap the number of images per request (Console Go rejects at 30).
 // The transcript accumulates images across every turn (each image file the
@@ -81,7 +81,7 @@ const EMERGENCY_TODO_ITEMS = 24
 const EMERGENCY_TODO_ITEM_CHARS = 240
 const EMERGENCY_TOUCHED_FILES = 40
 const EMERGENCY_TOUCHED_FILE_CHARS = 240
-const COMPACTION_CONTEXT_PATH = '__CIO_COMPACTION_CONTEXT_PATH__'
+const COMPACTION_CONTEXT_PATH = process.env.CIO_COMPACTION_CONTEXT_PATH || ''
 let cachedArmed = false
 let cachedMtimeMs = -1
 

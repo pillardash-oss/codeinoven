@@ -7,6 +7,8 @@ import type { CompactionFallbackContext, HandoffWorkerSession } from '../driver.
 import { piCioCoreToolsExtension } from '../pi-cio-core-tools-extension'
 import { Logger } from '../../system/logger'
 import { emptyStopRequest } from './pi-values'
+import { PI_EXTENSION_ENV } from './pi-extension-env'
+import { piCoreToolsExtensionPath } from './pi-extension-paths'
 
 /**
  * Storage-relative directory holding one session's app-owned extension runtime
@@ -143,7 +145,6 @@ export class PiCioRuntimeFiles {
     const existing = this.cioCoreToolsExtensionPaths.get(sessionId)
     try {
       const storage = this.host.storageFor(sessionId)
-      const questionCap = (await storage.getConfig()).agentQuestionCap
       const directory = cioCoreToolsDirectory(sessionId)
       // The materialization writes the empty seed when the module is new, so the
       // root it used says whether this session's files belong to this machine or
@@ -160,14 +161,11 @@ export class PiCioRuntimeFiles {
       const readOnlyRelative = join(directory, 'read-only.flag')
       const oversizedFlagRelative = join(directory, 'oversized-recovery.json')
       const stopFlagRelative = join(directory, 'stop-request.json')
-      const handoffWorkersRelative = join(directory, 'handoff-workers.json')
-      const liveSubagentsRelative = join(directory, 'live-subagents.json')
       // Never seeded: the adopting instance publishes the roster before this
       // module exists, and a seed written here would erase the workers the move
       // carried over. A missing file simply reads as an empty roster.
       const watchFlagRelative = join(directory, 'watched-subagents.json')
-      const compactionContextRelative = join(directory, 'compaction-context.json')
-      const extensionRelative = join(directory, 'cio-core-tools.ts')
+      const extensionRelative = piCoreToolsExtensionPath()
       // Empty endpoint values: the gateway tools surface a clear gateway-inactive
       // error until the first direct-gateway turn publishes the real { url, token }.
       if (!existing) {
@@ -188,45 +186,18 @@ export class PiCioRuntimeFiles {
           JSON.stringify({ childSessionIds: [] })
         )
       }
-      await storage.writeRaw(
-        extensionRelative,
-        piCioCoreToolsExtension({
-          // One-shot sessions (title, summary, lessons) are pure text turns:
-          // they never publish a gateway endpoint, so the gateway/interactive
-          // tools would only bloat the model request and invite spurious
-          // tool calls. Status/usage/compaction stay for every session.
-          oneShot: this.host.isTitleSession(sessionId),
-          questionCap,
-          ...(bundledRuntime
-            ? {
-                sensitiveFilePolicyPath: storage.resolve(BUNDLED_PI_FILE_POLICY),
-                sensitiveSecretRoot: storage.resolve(AGENT_SECRET_ROOT)
-              }
-            : {}),
-          gatewayHandoffPath: storage.resolve(handoffRelative),
-          systemPromptPath: storage.resolve(systemPromptRelative),
-          historyRecapPath: storage.resolve(historyRecapRelative),
-          allowedToolsPath: storage.resolve(allowedToolsRelative),
-          readOnlyPath: storage.resolve(readOnlyRelative),
-          oversizedFlagPath: storage.resolve(oversizedFlagRelative),
-          stopFlagPath: storage.resolve(stopFlagRelative),
-          handoffWorkersPath: storage.resolve(handoffWorkersRelative),
-          liveSubagentsPath: storage.resolve(liveSubagentsRelative),
-          subagentWatchPath: storage.resolve(watchFlagRelative),
-          // Never seeded by this materialization: the engine publishes the
-          // thread's plan and progress before the module exists on the first
-          // turn, and a seed written here would overwrite it.
-          compactionContextPath: storage.resolve(compactionContextRelative),
-          // The primary agent's composed instructions ride the per-turn system
-          // prompt handoff, which only the root session's hook reads. A worker
-          // gets this distilled contract instead, so it can never be left with
-          // none of the application rules.
-          workerContractPrompt: WORKER_AGENT_BEHAVIOR_PROMPT,
-          // The built-in-tool override rebuilds pi's own definitions, which
-          // resolve every path against the session's working directory.
-          sessionCwd
-        })
-      )
+      // One shared module per app version. The session-specific handoff paths
+      // travel on the session's environment instead of being embedded here, so
+      // an update replaces one file rather than copying one per session.
+      const extensionSource = piCioCoreToolsExtension({
+        workerContractPrompt: WORKER_AGENT_BEHAVIOR_PROMPT
+      })
+      const existingSource = await storage.readRaw(extensionRelative).catch(() => null)
+      if (existingSource !== extensionSource) {
+        await storage.writeRaw(extensionRelative, extensionSource)
+      }
+      void bundledRuntime
+      void sessionCwd
       this.gatewayHandoffPaths.set(sessionId, handoffRelative)
       this.cioSystemPromptPaths.set(sessionId, systemPromptRelative)
       this.cioHistoryRecapPaths.set(sessionId, historyRecapRelative)
@@ -249,6 +220,46 @@ export class PiCioRuntimeFiles {
       Logger.dev('Pi cio-core-tools extension materialization failed:', error)
       return null
     }
+  }
+
+  /**
+   * The environment variables that point one session at its handoff files.
+   *
+   * The shared extension reads these when its factory runs for the session.
+   * They are composed here, next to the path records the publish methods use,
+   * so the extension and the driver can never disagree about a file name.
+   */
+  async extensionEnvironment(
+    sessionId: string,
+    bundledRuntime: boolean,
+    sessionCwd: string
+  ): Promise<Record<string, string>> {
+    const storage = this.host.storageFor(sessionId)
+    const directory = cioCoreToolsDirectory(sessionId)
+    const absolute = (name: string): string => storage.resolve(join(directory, name))
+    const config = await storage.getConfig()
+    const environment: Record<string, string> = {
+      [PI_EXTENSION_ENV.sessionCwd]: sessionCwd,
+      [PI_EXTENSION_ENV.gatewayHandoffPath]: absolute('gateway-handoff.json'),
+      [PI_EXTENSION_ENV.systemPromptPath]: absolute('system-prompt.txt'),
+      [PI_EXTENSION_ENV.historyRecapPath]: absolute('history-recap.txt'),
+      [PI_EXTENSION_ENV.allowedToolsPath]: absolute('allowed-tools.json'),
+      [PI_EXTENSION_ENV.readOnlyPath]: absolute('read-only.flag'),
+      [PI_EXTENSION_ENV.oversizedFlagPath]: absolute('oversized-recovery.json'),
+      [PI_EXTENSION_ENV.stopFlagPath]: absolute('stop-request.json'),
+      [PI_EXTENSION_ENV.handoffWorkersPath]: absolute('handoff-workers.json'),
+      [PI_EXTENSION_ENV.liveSubagentsPath]: absolute('live-subagents.json'),
+      [PI_EXTENSION_ENV.subagentWatchPath]: absolute('watched-subagents.json'),
+      [PI_EXTENSION_ENV.compactionContextPath]: absolute('compaction-context.json'),
+      [PI_EXTENSION_ENV.oneShot]: this.host.isTitleSession(sessionId) ? '1' : '0',
+      [PI_EXTENSION_ENV.questionCap]: String(config.agentQuestionCap)
+    }
+    if (bundledRuntime) {
+      environment[PI_EXTENSION_ENV.sensitiveFilePolicyPath] =
+        storage.resolve(BUNDLED_PI_FILE_POLICY)
+      environment[PI_EXTENSION_ENV.sensitiveSecretRoot] = storage.resolve(AGENT_SECRET_ROOT)
+    }
+    return environment
   }
 
   /**
@@ -308,20 +319,18 @@ export class PiCioRuntimeFiles {
   ): Promise<void> {
     const relative = join(cioCoreToolsDirectory(sessionId), 'compaction-context.json')
     try {
-      await this.host
-        .storageFor(sessionId)
-        .writeRaw(
-          relative,
-          JSON.stringify(
-            context ?? {
-              threadId: null,
-              plan: null,
-              progress: null,
-              planPath: null,
-              progressPath: null
-            }
-          )
+      await this.host.storageFor(sessionId).writeRaw(
+        relative,
+        JSON.stringify(
+          context ?? {
+            threadId: null,
+            plan: null,
+            progress: null,
+            planPath: null,
+            progressPath: null
+          }
         )
+      )
     } catch (error) {
       // Rebuild context is a fallback, never a reason to fail a turn.
       Logger.dev('Pi compaction context publish failed:', error)

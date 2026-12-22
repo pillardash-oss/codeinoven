@@ -30,6 +30,9 @@ import { ProjectRepo } from '../database/repositories/project-repo'
 import { CioCleanupRepo } from '../database/repositories/cio-cleanup-repo'
 import { listCioCleanupTargets, type CioCleanupScopeResolver } from './cio-cleanup-targets'
 import { sweepCioScratchRoot } from './cio-cleanup-sweeper'
+import { sweepAppRetention } from './app-retention-sweep'
+import { currentAppVersion } from '../drivers/pi/pi-extension-paths'
+import { getConfigRoot, isUnpackagedElectronLaunch } from '../../lib/utils'
 
 /**
  * Shortest wait before the due check runs again.
@@ -110,6 +113,8 @@ export interface CioCleanupServiceDeps {
    * moment back rather than reaching into another service.
    */
   onSweepComplete?: () => Promise<void>
+  /** The app data root, injectable so tests can sweep a fixture root. */
+  configRoot?: () => string
 }
 
 /** One run's identity, and whether this call started it or surfaced a live one. */
@@ -372,7 +377,7 @@ export class CioCleanupService {
           ? { hasActiveProcesses: this.deps.hasActiveProcesses }
           : {})
       })
-      live.targetsTotal = targets.length
+      live.targetsTotal = targets.length + 1
       this.publishProgress(true)
 
       for (const target of targets) {
@@ -406,6 +411,25 @@ export class CioCleanupService {
           Logger.info('CIO Cleanup pass reached its entry budget; the rest waits for the next pass')
           break
         }
+      }
+      if (!live.cancelled && live.entriesRemoved < MAX_ENTRIES_PER_RUN) {
+        live.currentTarget = 'App storage'
+        this.publishProgress(true)
+        const liveThreads = await this.liveThreadSets()
+        const appResult = await sweepAppRetention({
+          configRoot: this.deps.configRoot?.() ?? getConfigRoot(),
+          currentVersion: currentAppVersion(),
+          retentionDays,
+          isPackaged: !isUnpackagedElectronLaunch(),
+          ...(liveThreads ? liveThreads : {})
+        })
+        live.entriesRemoved += appResult.entriesRemoved
+        live.bytesRemoved += appResult.bytesRemoved
+        if (appResult.removed.length > 0) {
+          live.removed = [...live.removed, ...appResult.removed].slice(-MAX_PROGRESS_RECORDS)
+        }
+        live.targetsDone += 1
+        this.publishProgress(true)
       }
       if (live.cancelled) phase = 'cancelled'
     } catch (thrown) {
@@ -450,6 +474,35 @@ export class CioCleanupService {
       removed: live.entriesRemoved,
       bytes: live.bytesRemoved
     })
+  }
+
+  /** Live thread and session ids, so orphan driver records can be told from parked ones. */
+  private async liveThreadSets(): Promise<{
+    liveThreadIds: Set<string>
+    liveSessionIds: Set<string>
+  } | null> {
+    try {
+      const result = await this.deps.database.queryViaWorker(
+        'SELECT id, session_id FROM threads',
+        [],
+        0
+      )
+      if (!result.ok) return null
+      const liveThreadIds = new Set<string>()
+      const liveSessionIds = new Set<string>()
+      for (const row of result.rows as unknown as Array<{
+        id?: unknown
+        session_id?: unknown
+      }>) {
+        if (typeof row.id === 'string') liveThreadIds.add(row.id)
+        if (typeof row.session_id === 'string' && row.session_id.length > 0) {
+          liveSessionIds.add(row.session_id)
+        }
+      }
+      return { liveThreadIds, liveSessionIds }
+    } catch {
+      return null
+    }
   }
 
   /** Drop exclusions whose project is gone, then read the survivors. */

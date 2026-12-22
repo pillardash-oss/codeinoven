@@ -60,8 +60,9 @@ import { getShellConfig, SHELL_COMMAND_ENV_VAR } from '@earendil-works/pi-coding
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
-/** The session working directory, injected when the module is materialized. */
-const CIO_SESSION_CWD = __CIO_SESSION_CWD__
+/** The session working directory, supplied on the session environment. */
+const CIO_SESSION_CWD = process.env.CIO_SESSION_CWD || ''
+const CIO_STOP_FLAG_PATH = process.env.CIO_STOP_FLAG_PATH || ''
 
 /** The field a model fills with the action the call performs. Interpolated from
  *  the renderer's resolver so the schema and the label cannot disagree. */
@@ -176,7 +177,7 @@ export default function codeInOvenBaseToolsExtension(pi: ExtensionAPI): void {
       }
       const registered =
         definition.name === 'bash'
-          ? __cioBackgroundShells(pi).wrap(actionTool, {
+          ? __cioBackgroundShells(pi, CIO_STOP_FLAG_PATH).wrap(actionTool, {
               launch(command, cwd, ctx) {
                 const config = getShellConfig(settings.shellPath)
                 const commandPrefix = settings.shellCommandPrefix

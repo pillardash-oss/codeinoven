@@ -10,6 +10,7 @@ import {
 import { PiDriver } from '../../../src/main/drivers/pi-driver'
 import type { CompactionFallbackContext } from '../../../src/main/drivers/driver.interface'
 import { StorageEngine } from '../../../src/main/storage/storage-engine'
+import { piCoreToolsExtensionPath } from '../../../src/main/drivers/pi/pi-extension-paths'
 
 /**
  * Which file surface a session's handoff files land on.
@@ -93,12 +94,8 @@ describe('PiCioRuntimeFiles session storage', () => {
     const extensionA = await files.materializeCoreToolsExtension('session-a', true, '/work')
     const extensionB = await files.materializeCoreToolsExtension('session-b', true, '/work')
 
-    expect(extensionA).toBe(
-      a.resolve(join(cioCoreToolsDirectory('session-a'), 'cio-core-tools.ts'))
-    )
-    expect(extensionB).toBe(
-      b.resolve(join(cioCoreToolsDirectory('session-b'), 'cio-core-tools.ts'))
-    )
+    expect(extensionA).toBe(a.resolve(piCoreToolsExtensionPath()))
+    expect(extensionB).toBe(b.resolve(piCoreToolsExtensionPath()))
 
     const directoryA = cioCoreToolsDirectory('session-a')
     const directoryB = cioCoreToolsDirectory('session-b')
@@ -107,9 +104,16 @@ describe('PiCioRuntimeFiles session storage', () => {
 
     expect(pathsA.length).toBeGreaterThan(0)
     expect(pathsB.length).toBeGreaterThan(0)
-    // Every file lives under its own session's directory; nothing bled across.
-    for (const path of pathsA) expect(path.startsWith(directoryA)).toBe(true)
-    for (const path of pathsB) expect(path.startsWith(directoryB)).toBe(true)
+    // Session handoff files live under their own session's directory; the
+    // extension module is shared at the app-version path.
+    for (const path of pathsA) {
+      if (path === piCoreToolsExtensionPath()) continue
+      expect(path.startsWith(directoryA)).toBe(true)
+    }
+    for (const path of pathsB) {
+      if (path === piCoreToolsExtensionPath()) continue
+      expect(path.startsWith(directoryB)).toBe(true)
+    }
     expect(pathsA.some((path) => path.includes('session-b'))).toBe(false)
     expect(pathsB.some((path) => path.includes('session-a'))).toBe(false)
 
@@ -120,7 +124,12 @@ describe('PiCioRuntimeFiles session storage', () => {
     })
     expect(a.files.get(join(directoryA, 'allowed-tools.json'))).toBe('[]')
     expect(a.files.get(join(directoryA, 'system-prompt.txt'))).toBe('')
-    expect(a.files.get(join(directoryA, 'cio-core-tools.ts'))).toContain('maxItems: 5')
+    expect(a.files.get(piCoreToolsExtensionPath())).toContain('CIO_QUESTION_CAP')
+    const environmentA = await files.extensionEnvironment('session-a', true, '/work')
+    expect(environmentA['CIO_QUESTION_CAP']).toBe('5')
+    expect(environmentA['CIO_GATEWAY_HANDOFF_PATH']).toBe(
+      a.resolve(join(directoryA, 'gateway-handoff.json'))
+    )
 
     // A later publication follows the same route.
     await files.publishCioSystemPrompt('session-a', 'Be surgical.')

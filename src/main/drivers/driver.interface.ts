@@ -528,6 +528,9 @@ export interface HarnessDriver {
   /** Permanently discard a provider session when the transport supports it. */
   deleteSession?(projectPath: string, sessionId: string): Promise<void>
 
+  /** Discard every durable session record this driver holds for one thread. */
+  deleteThreadSessions?(projectPath: string, threadId: string): Promise<void>
+
   /**
    * Generate a title in an isolated disposable session. Implementations choose
    * their cheapest available model, then fall back to the active thread model.

@@ -317,6 +317,8 @@ export class PiDriver extends PersistentCliDriver {
         this.watchHarnessRoot(undefined, pid, command, projectPath),
       materializeCoreToolsExtension: (sessionId, bundledRuntime, sessionCwd) =>
         this.cioFiles.materializeCoreToolsExtension(sessionId, bundledRuntime, sessionCwd),
+      extensionEnvironment: (sessionId, bundledRuntime, sessionCwd) =>
+        this.cioFiles.extensionEnvironment(sessionId, bundledRuntime, sessionCwd),
       materializeProvidersExtension: (sessionId) =>
         this.modelCatalog.materializeProvidersExtension(sessionId),
       providerExtensionEnv: (sessionId) => this.cioFiles.providerExtensionEnv(sessionId),

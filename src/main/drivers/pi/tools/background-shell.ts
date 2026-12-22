@@ -28,7 +28,6 @@ import { Type } from 'typebox'
 
 const CIO_BG_STATUS_KEY = ${JSON.stringify(CIO_BACKGROUND_SHELL_STATUS_KEY)}
 const CIO_BG_DONE_TYPE = ${JSON.stringify(CIO_BACKGROUND_SHELL_DONE_MESSAGE_TYPE)}
-const CIO_BG_STOP_FLAG_PATH = '__CIO_STOP_FLAG_PATH__'
 const CIO_BG_MAX_OUTPUT = 24000
 const CIO_BG_STOP_POLL_MS = 400
 const CIO_BG_STOP_GRACE_MS = 2000
@@ -39,7 +38,7 @@ const CIO_BG_PARAMETER_DESCRIPTION =
 const CIO_BG_DESCRIPTION_SUFFIX =
   '\n\nPass background:true to run a command without waiting for it. The command runs to completion in the background and wakes you with its result; keep working on other things or end your turn and act when the result arrives.'
 
-let __cioBackgroundShellsHolder = null
+const __cioBackgroundShellsByPi = new WeakMap()
 
 /**
  * The Pi session's shell environment. Mirrors the PI_* variables Pi's built-in
@@ -102,10 +101,10 @@ function __cioReadBoundedTail(path, maxBytes) {
  * still holds background work (and does not evict its Pi process or start an
  * unattended update under it).
  */
-function __cioBackgroundShells(pi) {
-  if (__cioBackgroundShellsHolder && __cioBackgroundShellsHolder.pi === pi) {
-    return __cioBackgroundShellsHolder.api
-  }
+function __cioBackgroundShells(pi, stopFlagPath) {
+  const existing = __cioBackgroundShellsByPi.get(pi)
+  if (existing) return existing
+  const CIO_BG_STOP_FLAG_PATH = stopFlagPath || ''
   const shells = new Map()
   let uiRef = null
   let counter = 0
@@ -416,7 +415,7 @@ function __cioBackgroundShells(pi) {
   }
 
   const api = { wrap }
-  __cioBackgroundShellsHolder = { pi, api }
+  __cioBackgroundShellsByPi.set(pi, api)
   return api
 }
 `

@@ -118,7 +118,7 @@ export function piCoreToolsWindowsShellSource(): string {
 
   for (const definition of windowsShellTools) {
     const launch = backgroundLaunchFor(definition)
-    pi.registerTool(__cioBackgroundShells(pi).wrap(definition, { launch }))
+    pi.registerTool(__cioBackgroundShells(pi, process.env.CIO_STOP_FLAG_PATH || '').wrap(definition, { launch }))
   }
 
   function applyCioWindowsShells() {
