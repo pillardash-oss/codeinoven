@@ -69,20 +69,38 @@ describe('heap snapshot pruning', () => {
     await utimes(path, stamp, stamp)
   }
 
-  it('removes old day folders and keeps recent ones', async () => {
+  it('removes day folders older than the default 30-day retention and keeps recent ones', async () => {
     const { root, storage } = await rootStorage()
     const oldFile = join(root, 'logs', '2026-01-01', 'heap', 'old.heapsnapshot')
-    const keptFile = join(root, 'logs', '2026-01-08', 'heap', 'kept.heapsnapshot')
+    const keptFile = join(root, 'logs', '2026-01-20', 'heap', 'kept.heapsnapshot')
     await snapshot(oldFile, 1_000)
     await snapshot(keptFile, 2_000)
 
-    const result = await pruneOldHeapSnapshots(storage, new Date(2026, 0, 10, 12))
+    const result = await pruneOldHeapSnapshots(storage, new Date(2026, 1, 15, 12))
 
     expect(result.removedDays).toBe(1)
+    expect(result.freedBytes).toBe('snapshot'.length)
     await expect(readdir(join(root, 'logs', '2026-01-01', 'heap'))).rejects.toMatchObject({
       code: 'ENOENT'
     })
-    expect(await readdir(join(root, 'logs', '2026-01-08', 'heap'))).toEqual(['kept.heapsnapshot'])
+    expect(await readdir(join(root, 'logs', '2026-01-20', 'heap'))).toEqual(['kept.heapsnapshot'])
+  })
+
+  it('uses the configured retention instead of the default', async () => {
+    const { root, storage } = await rootStorage()
+    const oldFile = join(root, 'logs', '2026-01-01', 'heap', 'old.heapsnapshot')
+    await snapshot(oldFile, 1_000)
+    const now = new Date(2026, 1, 15, 12)
+
+    const kept = await pruneOldHeapSnapshots(storage, now, 60)
+    expect(kept.removedDays).toBe(0)
+    expect(await readdir(join(root, 'logs', '2026-01-01', 'heap'))).toEqual(['old.heapsnapshot'])
+
+    const removed = await pruneOldHeapSnapshots(storage, now, 7)
+    expect(removed.removedDays).toBe(1)
+    await expect(readdir(join(root, 'logs', '2026-01-01', 'heap'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
   })
 
   it('keeps only the newest snapshots in a busy day', async () => {

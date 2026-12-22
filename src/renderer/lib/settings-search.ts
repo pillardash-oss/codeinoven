@@ -454,7 +454,8 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: 'general',
     blockId: 'general-cio-cleanup',
     title: 'CIO Cleanup retention',
-    description: 'How many days scratch content is kept before CIO Cleanup removes it.',
+    description:
+      'How many days scratch content and old heap snapshots are kept before CIO Cleanup removes them.',
     keywords: ['cleanup', 'scratch', 'retention', 'days', 'stale'],
     icon: CioTabSettings
   },

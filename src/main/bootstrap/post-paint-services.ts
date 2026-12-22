@@ -45,6 +45,7 @@ import {
   trimHistoricalCheckpointMapsOnLaunch
 } from '../storage/checkpoint/checkpoint-startup-maintenance'
 import { Logger } from '../system/logger'
+import { heapSnapshots } from '../system/perf-heap-snapshot'
 import { resolveAutoAnswerScope } from '../system/auto-answer-scope'
 import {
   broadcastThreadAuthoredWorkUpdated,
@@ -378,7 +379,15 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       Promise.resolve(false),
     onProgress: broadcastCioCleanupProgress,
     onStateChanged: broadcastCioCleanupState,
-    onSweepComplete: () => state.designService?.reconcileHistory() ?? Promise.resolve()
+    onSweepComplete: async () => {
+      await state.designService?.reconcileHistory()
+      try {
+        const config = await storage.getConfig()
+        await heapSnapshots.prune(config.cioCleanupRetentionDays)
+      } catch (error) {
+        Logger.dev('Heap snapshot cleanup skipped:', error)
+      }
+    }
   })
   state.computerUsePipService = new ComputerUsePipService(storage)
   state.harnessManifestService = new HarnessManifestService(storage)

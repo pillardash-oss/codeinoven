@@ -503,7 +503,8 @@ export interface AppConfig {
   llamaCppUnload: import('../llama-cpp').LocalAiUnloadOption
   /**
    * Age in days after which CIO Cleanup deletes content of a workspace's `.cio`
-   * scratch folder. Bounded to `MIN/MAX_CIO_CLEANUP_RETENTION_DAYS`.
+   * scratch folder and stale renderer heap snapshots under the log tree. Bounded
+   * to `MIN/MAX_CIO_CLEANUP_RETENTION_DAYS`.
    */
   cioCleanupRetentionDays: number
   /**
@@ -526,6 +527,20 @@ export interface AppConfig {
 export const MIN_CIO_CLEANUP_RETENTION_DAYS = 1
 export const MAX_CIO_CLEANUP_RETENTION_DAYS = 365
 export const DEFAULT_CIO_CLEANUP_RETENTION_DAYS = 30
+
+/**
+ * Coerce a cleanup retention value into the allowed range, falling back to the
+ * shipped default when the value is missing or not a finite number.
+ */
+export function clampCioCleanupRetentionDays(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_CIO_CLEANUP_RETENTION_DAYS
+  }
+  return Math.min(
+    MAX_CIO_CLEANUP_RETENTION_DAYS,
+    Math.max(MIN_CIO_CLEANUP_RETENTION_DAYS, Math.round(value))
+  )
+}
 
 /** A single layer of the assembled prompt/behavior display. */
 export interface BehaviorLayer {
