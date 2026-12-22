@@ -1338,14 +1338,29 @@ export class UtilityOrchestrationServiceOrchestration {
     }
   }
 
-  /** Keep every Cua operation on the app-owned visible session. */
+  /**
+   * Keep every Cua operation that accepts a session label on the app-owned
+   * visible session.
+   *
+   * Newer drivers advertise tools whose schema rejects `session` outright
+   * (`apps`, `computer`, `browser`, recording controls). Attaching the label to
+   * those is a schema error that executes nothing, so a tool discovered without
+   * the field keeps its input exactly as the caller wrote it.
+   */
   routeComputerUseInput(
     state: TurnState,
     utilityId: string,
-    input: Record<string, unknown>
+    input: Record<string, unknown>,
+    operation?: string
   ): Record<string, unknown> {
     const sessionId = state.cuaSessionIds.get(utilityId)
-    return sessionId ? { ...input, session: sessionId } : input
+    if (!sessionId) return input
+    if (operation) {
+      const client = state.clients.get(utilityId)
+      const acceptsSession = client ? this.host.sessionInputTools.get(client) : undefined
+      if (acceptsSession && !acceptsSession.has(operation)) return input
+    }
+    return { ...input, session: sessionId }
   }
 
   /**
@@ -1480,7 +1495,9 @@ export class UtilityOrchestrationServiceOrchestration {
       ...(want === 'elements' ? { timeout_ms: 5000 } : {})
     }
     const routed =
-      session === 'labelled' ? this.routeComputerUseInput(state, utilityId, request) : request
+      session === 'labelled'
+        ? this.routeComputerUseInput(state, utilityId, request, 'get_window_state')
+        : request
     const result = await client.callTool('get_window_state', routed).catch((error: unknown) => {
       Logger.dev('Cua snapshot refresh failed:', error)
       return null

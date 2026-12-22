@@ -669,6 +669,8 @@ export class UtilityOrchestrationService {
   cuaActivityListener: ((event: CuaOperationEvent) => void) | null = null
   /** Delivery-capable tools are discovered once per connection, including older drivers. */
   readonly backgroundInputTools = new WeakMap<McpClient, ReadonlySet<string>>()
+  /** Tools whose advertised input schema accepts the app's session label. */
+  readonly sessionInputTools = new WeakMap<McpClient, ReadonlySet<string>>()
   imageDescriptorExecutor: ImageDescriptorExecutor | null = null
   artifactExecutor: DesignCapabilityExecutor | null = null
   browserExecutor: BrowserUtilityExecutor | null = null

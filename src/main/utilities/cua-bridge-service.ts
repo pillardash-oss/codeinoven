@@ -101,6 +101,48 @@ const UPDATER_TERMINATION_SIGNAL_HINT =
 let permissionCache: { status: CuaPermissionStatus; at: number } | null = null
 
 /**
+ * Whether an installed driver advertises the legacy MCP flag, keyed by its
+ * binary path and version.
+ *
+ * Bare `cua-driver mcp` serves a packed `apps`/`computer` surface on newer
+ * drivers, which rejects the session label this app's gateway and PiP attach
+ * (`unknown field `session``) and does not expose the named tools the playbook
+ * drives. The legacy flag restores that surface. Older drivers predate both the
+ * packed surface and the flag, so support is probed from the `mcp --help` text
+ * instead of guessed from a version cutoff.
+ */
+const legacyMcpSupport = new Map<string, boolean>()
+
+/** The MCP launch arguments implied by one driver's `mcp --help` output. */
+export function cuaMcpArgsFromHelp(helpOutput: string | null): string[] {
+  return helpOutput !== null && /--legacy-mcp\b/u.test(helpOutput)
+    ? ['mcp', '--legacy-mcp']
+    : ['mcp']
+}
+
+async function probeLegacyMcpArgs(
+  binaryPath: string,
+  version: string | undefined
+): Promise<string[]> {
+  const key = `${binaryPath}@${version ?? ''}`
+  const cached = legacyMcpSupport.get(key)
+  if (cached !== undefined) return cached ? ['mcp', '--legacy-mcp'] : ['mcp']
+  try {
+    const { stdout, stderr } = await execFileAsync(binaryPath, ['mcp', '--help'], {
+      timeout: 8_000,
+      maxBuffer: 1_000_000
+    })
+    const args = cuaMcpArgsFromHelp(`${stdout}\n${stderr}`)
+    legacyMcpSupport.set(key, args.includes('--legacy-mcp'))
+    return args
+  } catch {
+    // A transient probe failure must not pin a driver without the flag for the
+    // rest of the process: the next resolve retries.
+    return ['mcp']
+  }
+}
+
+/**
  * The probed bridge status, and the probes in flight, shared by every instance.
  *
  * Four places construct this service (the utility surface, the computer-use
@@ -729,6 +771,7 @@ export class CuaBridgeService {
     const status = await this.statusForTurn()
     if (!status || !status.ready || !status.binaryPath) return null
     const fullAccess = isUnrestrictedLevel(permissionLevel)
+    const mcpArgs = await probeLegacyMcpArgs(status.binaryPath, status.version)
     const now = Date.now()
     const binding: HarnessUtilityBinding = {
       harnessId,
@@ -748,7 +791,7 @@ export class CuaBridgeService {
       config: {
         transport: 'stdio',
         command: status.binaryPath,
-        args: ['mcp'],
+        args: mcpArgs,
         environment: {
           CUA_DRIVER_PERMISSION_MODE: fullAccess ? 'unrestricted' : 'standard',
           CUA_DRIVER_RS_UPDATE_CHECK: 'false',

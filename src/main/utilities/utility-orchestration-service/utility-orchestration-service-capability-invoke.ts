@@ -1055,7 +1055,8 @@ export class UtilityOrchestrationServiceCapabilityInvoke {
       const routedInput = this.host.units['orchestration'].routeComputerUseInput(
         state,
         utilityId,
-        operationInput
+        operationInput,
+        operation
       )
       if (this.host.units['orchestration'].isComputerUseUtility(resolved)) {
         result = await this.invokeComputerUse(
