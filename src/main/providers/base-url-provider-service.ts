@@ -7,6 +7,7 @@ import type {
 } from '../../lib/types'
 import { CODEINOVEN_CUSTOM_PROVIDER_PREFIX } from '../../lib/custom-provider-id'
 import { isBaseUrlProviderUsageFormat } from '../../lib/provider-usage-format'
+import { PI_THINKING_PRESETS } from '../../lib/pi-thinking-presets'
 import {
   hasNativeProviderCatalog,
   NativeProviderConfigService
@@ -157,7 +158,9 @@ export class BaseUrlProviderService {
       if (hasNativeProviderCatalog(provider.harnessId)) {
         await this.nativeProviders.upsertProvider(provider, input.apiKey)
         const created = { ...provider, apiKeyConfigured: (input.apiKey ?? '').trim() !== '' }
-        return structuredClone(created)
+        return structuredClone(
+          await this.nativeProviderFromCatalog(provider.harnessId, id, created)
+        )
       }
       if (
         input.id !== undefined &&
@@ -198,7 +201,9 @@ export class BaseUrlProviderService {
         name: patch.name ?? current.name,
         baseURL: patch.baseURL ?? current.baseURL,
         headers: patch.headers === undefined ? current.headers : patch.headers,
-        models: patch.models ?? current.models,
+        models: patch.models
+          ? modelsWithPreservedThinkingPresets(patch.models, current.models)
+          : current.models,
         // An explicit empty string clears the route; undefined keeps it.
         ...(patch.usagePath === undefined
           ? { usagePath: current.usagePath ?? '' }
@@ -245,7 +250,7 @@ export class BaseUrlProviderService {
           apiKeyConfigured
         }
         await this.nativeProviders.upsertProvider(nativeUpdated, patch.apiKey, patch.removeApiKey)
-        return structuredClone(nativeUpdated)
+        return structuredClone(await this.nativeProviderFromCatalog(harnessId, id, nativeUpdated))
       }
       const store = await this.load()
       const index = store.providers.findIndex(
@@ -256,6 +261,23 @@ export class BaseUrlProviderService {
       await this.save(store)
       return structuredClone(updated)
     }) as Promise<BaseUrlProvider>
+  }
+
+  private async nativeProviderFromCatalog(
+    harnessId: string,
+    id: string,
+    fallback: BaseUrlProvider
+  ): Promise<BaseUrlProvider> {
+    const canonical = (await this.nativeProviders.listProviders().catch(() => [])).find(
+      (provider) => provider.harnessId === harnessId && provider.id === id
+    )
+    if (!canonical) return fallback
+    return {
+      ...fallback,
+      ...canonical,
+      createdAt: fallback.createdAt,
+      updatedAt: fallback.updatedAt
+    }
   }
 
   async deleteProvider(harnessId: string, id: string): Promise<boolean> {
@@ -461,7 +483,11 @@ function normalizeModels(
       `Model ${index} max output tokens`
     )
     const reasoning = typeof raw.reasoning === 'boolean' ? raw.reasoning : false
-    const thinkingPresets = normalizeThinkingPresets(raw.thinkingPresets)
+    // A reasoning model on a custom endpoint declares no per-level capability
+    // list, so it offers the standard levels unless it supplied its own. Without
+    // presets the picker has no levels to offer and hides the thinking control.
+    const thinkingPresets =
+      normalizeThinkingPresets(raw.thinkingPresets) ?? (reasoning ? PI_THINKING_PRESETS : undefined)
     // A custom endpoint never declares a preferred effort, so reasoning models
     // default to the lowest thinking level instead of inheriting the harness
     // default and burning extra tokens on the first turn.
@@ -481,6 +507,23 @@ function normalizeModels(
       ...(vision === undefined ? {} : { vision }),
       providerId
     } satisfies BaseUrlProviderModel
+  })
+}
+
+function modelsWithPreservedThinkingPresets(
+  submitted: Array<Omit<BaseUrlProviderModel, 'id' | 'providerId'> & { id?: string }>,
+  existing: BaseUrlProviderModel[]
+): Array<Omit<BaseUrlProviderModel, 'id' | 'providerId'> & { id?: string }> {
+  const prior = new Map(existing.map((model) => [model.id, model]))
+  return submitted.map((model) => {
+    const id = model.id ?? model.name
+    const previous = prior.get(id)
+    // The provider editor owns reasoning and vision but not the derived level
+    // list, so an edit that keeps reasoning on must not wipe the presets the
+    // harness already advertised for this model.
+    if (model.reasoning !== true || model.thinkingPresets !== undefined) return model
+    if (!previous?.thinkingPresets?.length) return model
+    return { ...model, thinkingPresets: previous.thinkingPresets }
   })
 }
 
