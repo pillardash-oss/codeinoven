@@ -1144,6 +1144,21 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     this.processObserver?.watchProcess(sessionId, pid, command, cwd)
   }
 
+  /** Register a command the harness itself backgrounded for one session. */
+  protected watchBackgroundCommand(
+    sessionId: string,
+    pid: number | undefined,
+    command: string,
+    cwd: string
+  ): void {
+    this.processObserver?.watchProcess(sessionId, pid, command, cwd, 'background-command')
+  }
+
+  /** Forget a background command's row once the command settled. */
+  protected unwatchBackgroundCommand(pid: number): void {
+    this.processObserver?.unwatchProcess?.(pid)
+  }
+
   protected observeHarnessProcess(
     sessionId: string | undefined,
     child: ChildProcess,

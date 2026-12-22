@@ -56,6 +56,7 @@ import { createFindToolDefinition } from '@earendil-works/pi-coding-agent'
 import { createGrepToolDefinition } from '@earendil-works/pi-coding-agent'
 import { createLsToolDefinition } from '@earendil-works/pi-coding-agent'
 import { createPowerShellToolDefinition } from '@earendil-works/pi-coding-agent'
+import { getShellConfig, SHELL_COMMAND_ENV_VAR } from '@earendil-works/pi-coding-agent'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
@@ -163,17 +164,41 @@ export default function codeInOvenBaseToolsExtension(pi: ExtensionAPI): void {
     for (const definition of definitions) {
       if (!definition || typeof definition.execute !== 'function') continue
       const declared = (definition.parameters?.properties ?? {}) as Record<string, unknown>
+      const actionTool = {
+        ...definition,
+        description:
+          typeof definition.description === 'string'
+            ? definition.description + ACTION_SUMMARY_DESCRIPTION_SUFFIX
+            : definition.description,
+        parameters: Type.Object({ ...declared, ...ACTION_SUMMARY_PARAMETERS }),
+        execute: (toolCallId, args, signal, onUpdate, ctx) =>
+          definition.execute(toolCallId, withoutActionSummary(args), signal, onUpdate, ctx)
+      }
+      const registered =
+        definition.name === 'bash'
+          ? __cioBackgroundShells(pi).wrap(actionTool, {
+              launch(command, cwd, ctx) {
+                const config = getShellConfig(settings.shellPath)
+                const commandPrefix = settings.shellCommandPrefix
+                const resolvedCommand = commandPrefix ? commandPrefix + '\\n' + command : command
+                const env = __cioShellEnvironment(ctx)
+                const args = Array.isArray(config.args) ? config.args.slice() : []
+                let stdinCommand
+                if (config.commandTransport === 'stdin') stdinCommand = resolvedCommand
+                else if (config.commandTransport === 'env')
+                  env[SHELL_COMMAND_ENV_VAR] = resolvedCommand
+                else args.push(resolvedCommand)
+                return {
+                  file: config.shell,
+                  args,
+                  env,
+                  ...(stdinCommand !== undefined ? { stdinCommand } : {})
+                }
+              }
+            })
+          : actionTool
       try {
-        pi.registerTool({
-          ...definition,
-          description:
-            typeof definition.description === 'string'
-              ? definition.description + ACTION_SUMMARY_DESCRIPTION_SUFFIX
-              : definition.description,
-          parameters: Type.Object({ ...declared, ...ACTION_SUMMARY_PARAMETERS }),
-          execute: (toolCallId, args, signal, onUpdate, ctx) =>
-            definition.execute(toolCallId, withoutActionSummary(args), signal, onUpdate, ctx)
-        })
+        pi.registerTool(registered)
       } catch {
         // A registry that refuses this name keeps its own tool, which is fine.
       }

@@ -31,6 +31,7 @@
 
 import { piCoreToolsExtension } from './pi-core-tools-extension'
 import { piBaseToolsExtension } from './pi-base-tools-extension'
+import { piBackgroundShellSharedSource } from './pi/tools/background-shell'
 import { piCompactionExtension } from './pi-compaction-extension'
 import { piCodemodeExtension } from './pi-codemode-extension'
 import { piStatusExtension } from './pi-status-extension'
@@ -222,16 +223,19 @@ export function piCioCoreToolsExtension(options: CioCoreToolsExtensionOptions): 
     },
     { factory: '__cioCompactionExtension', source: piCompactionExtension() }
   ]
+  const shared = splitGeneratedModule(piBackgroundShellSharedSource())
   const parsed = sources.map((entry) => {
     const split = splitGeneratedModule(entry.source)
     return { factory: entry.factory, imports: split.imports, body: split.body }
   })
-  const header = mergeGeneratedImports(parsed.map((entry) => entry.imports))
+  const header = mergeGeneratedImports([shared.imports, ...parsed.map((entry) => entry.imports)])
   const factories = parsed
     .map((entry) => scopedExtensionFactory(entry.factory, entry.body))
     .join('\n')
   return (
     `${header}
+
+${shared.body}
 
 ${factories}
 export default function codeInOvenCioCoreToolsExtension(pi: ExtensionAPI): void {
@@ -261,7 +265,7 @@ __CIO_STRIP_BUILTINS__  })
       .replace('__CIO_ALLOWED_TOOLS_PATH__', singleQuotedStringContent(options.allowedToolsPath))
       .replace('__CIO_READ_ONLY_PATH__', singleQuotedStringContent(options.readOnlyPath))
       .replace('__CIO_OVERSIZED_FLAG_PATH__', singleQuotedStringContent(options.oversizedFlagPath))
-      .replace('__CIO_STOP_FLAG_PATH__', singleQuotedStringContent(options.stopFlagPath))
+      .replaceAll('__CIO_STOP_FLAG_PATH__', () => singleQuotedStringContent(options.stopFlagPath))
       .replace(
         '__CIO_HANDOFF_WORKERS_PATH__',
         singleQuotedStringContent(options.handoffWorkersPath)
@@ -274,7 +278,7 @@ __CIO_STRIP_BUILTINS__  })
       .replace('__CIO_SUBAGENT_WATCH_PATH__', singleQuotedStringContent(options.subagentWatchPath))
       // Inserted as a complete JSON string literal (its own quotes included),
       // so a path with a quote in it cannot break the generated source.
-      .replace('__CIO_SESSION_CWD__', () => JSON.stringify(options.sessionCwd))
+      .replaceAll('__CIO_SESSION_CWD__', () => JSON.stringify(options.sessionCwd))
       // Inserted as a complete JSON string literal (its own quotes included),
       // so no character in the contract can terminate the generated source.
       .replace('__CIO_WORKER_CONTRACT_LITERAL__', () =>

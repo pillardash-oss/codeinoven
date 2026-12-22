@@ -41,6 +41,7 @@ import { composePiAttachments } from './pi/pi-prompt-assembly'
 import { attachmentScratchDirectory } from './attachment-data-url'
 import { PiModelCatalog } from './pi/pi-driver-models'
 import { PiSubagentStreams } from './pi/pi-driver-subagents'
+import { PiBackgroundShells } from './pi/pi-driver-background-shells'
 import { PiUiRequestBoard } from './pi/pi-driver-ui-requests'
 import { PiUsageTracker } from './pi/pi-driver-usage'
 import { PiNativeSessions } from './pi/pi-driver-native-session'
@@ -192,6 +193,7 @@ export class PiDriver extends PersistentCliDriver {
   private readonly rpcSessions: PiRpcSessions
   private readonly modelCatalog: PiModelCatalog
   private readonly subagentStreams: PiSubagentStreams
+  private readonly backgroundShells: PiBackgroundShells
   private readonly uiRequests: PiUiRequestBoard
   private readonly usage: PiUsageTracker
   private readonly nativeSessions: PiNativeSessions
@@ -254,6 +256,12 @@ export class PiDriver extends PersistentCliDriver {
     this.authConfig = this.agentDirectory
       ? new PiAuthConfigService(join(this.agentDirectory, 'auth.json'))
       : new PiAuthConfigService(undefined, piAuthFileIo)
+    this.backgroundShells = new PiBackgroundShells({
+      projectPathOf: (sessionId) => this.rpcSessions.projectOf(sessionId),
+      watchProcess: (sessionId, pid, command, cwd) =>
+        this.watchBackgroundCommand(sessionId, pid, command, cwd),
+      unwatchProcess: (pid) => this.unwatchBackgroundCommand(pid)
+    })
     this.turns = new PiTurnLifecycle({
       agentDirectory: this.agentDirectory,
       requireSession: (projectPath, sessionId) => this.requireSession(projectPath, sessionId),
@@ -281,7 +289,9 @@ export class PiDriver extends PersistentCliDriver {
       noteTurnBusy: (sessionId, busy) => piHostSupervisor().noteSessionBusy(sessionId, busy),
       handleUsageStatus: (record, sessionId) => this.usage.handleUsageStatus(record, sessionId),
       handleSubagentStreamStatus: (record, sessionId) =>
-        this.subagentStreams.handleSubagentStreamStatus(record, sessionId)
+        this.subagentStreams.handleSubagentStreamStatus(record, sessionId),
+      handleBackgroundShellStatus: (record, sessionId) =>
+        this.backgroundShells.handleStatus(sessionId, record['statusText'])
     })
     this.rpcSessions = new PiRpcSessions({
       id: this.id,
@@ -312,6 +322,7 @@ export class PiDriver extends PersistentCliDriver {
       providerExtensionEnv: (sessionId) => this.cioFiles.providerExtensionEnv(sessionId),
       forgetCioSession: (sessionId) => {
         this.cioFiles.forgetSession(sessionId)
+        this.backgroundShells.clearSession(sessionId)
         // A dropped session's machine route goes with it: forgetting it here is
         // what keeps a reused session id from publishing into a stale Oven.
         this.sessionStorages.forget(sessionId)
@@ -329,6 +340,7 @@ export class PiDriver extends PersistentCliDriver {
       publishWatchLists: () => this.subagentStreams.publishWatchLists(),
       failChildStreams: (sessionId) => this.subagentStreams.settleChildStreams(sessionId, 'error'),
       hasLiveChildSession: (sessionId) => this.subagentStreams.hasLiveChildSession(sessionId),
+      hasLiveBackgroundShell: (sessionId) => this.backgroundShells.hasSession(sessionId),
       hasPendingUiRequest: (sessionId) => this.uiRequests.hasPendingUiRequest(sessionId),
       forgetUsage: (sessionId) => this.usage.forgetSession(sessionId),
       finishTurn: (session) => this.turns.finishTurn(session),
@@ -1330,10 +1342,16 @@ export class PiDriver extends PersistentCliDriver {
     return this.turns.reconcileSession(projectPath, sessionId)
   }
 
+  /** Sessions holding a background command, for the quit and update gates. */
+  backgroundWorkSessions(): string[] {
+    return this.backgroundShells.sessionsWithWork()
+  }
+
   dispose(): void {
     this.rpcSessions.clear()
     this.turns.clearAll()
     this.subagentStreams.clear()
+    this.backgroundShells.clear()
     this.uiRequests.clear()
     this.cioFiles.clear()
     this.sessionStorages.clear()

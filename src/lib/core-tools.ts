@@ -31,6 +31,15 @@ export const CIO_SUBAGENT_DONE_MESSAGE_TYPE = 'cio-subagent-done'
  * of the transcript so the app knows which answer that nudge must not replace.
  */
 export const CIO_TODO_RECONCILE_MESSAGE_TYPE = 'cio-todo-reconcile'
+/** Custom-message type that wakes a Pi thread when a background command finishes. */
+export const CIO_BACKGROUND_SHELL_DONE_MESSAGE_TYPE = 'cio-background-shell-done'
+/**
+ * `ctx.ui.setStatus` key the core-tools extension uses to publish the background
+ * shells still running for a session. The payload is a JSON snapshot
+ * `{ shells: [{ shellId, pid, command, cwd, startedAt }] }`, replaced on every
+ * change so the driver always knows exactly which jobs are still live.
+ */
+export const CIO_BACKGROUND_SHELL_STATUS_KEY = 'codeinoven-background-shells'
 /**
  * `ctx.ui.setStatus` key the core-tools extension uses to stream a live sub-agent
  * (child pi session) event feed to the driver. The payload is a JSON envelope

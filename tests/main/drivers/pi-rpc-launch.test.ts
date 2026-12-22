@@ -220,6 +220,7 @@ class FakeHost implements PiRpcSessionsHost {
   readonly publishWatchLists = (): void => undefined
   readonly failChildStreams = (): void => undefined
   readonly hasLiveChildSession = (): boolean => false
+  readonly hasLiveBackgroundShell = (): boolean => false
   readonly hasPendingUiRequest = (): boolean => false
   readonly forgetUsage = (): void => undefined
   readonly finishTurn = async (): Promise<void> => undefined

@@ -91,7 +91,35 @@ export function piCoreToolsWindowsShellSource(): string {
   }
 
   const windowsShellTools = createCioWindowsShellTools(process.cwd())
-  for (const definition of windowsShellTools) pi.registerTool(definition)
+
+  function backgroundLaunchFor(definition) {
+    const isPowerShell = definition.name === 'powershell'
+    const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+    const powershell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const cmd = process.env.ComSpec || process.env.COMSPEC || join(system32, 'cmd.exe')
+    const executable = isPowerShell ? powershell : cmd
+    return function backgroundLaunch(command) {
+      if (isPowerShell) {
+        const script = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; $ErrorActionPreference = 'Stop'; $global:LASTEXITCODE = 0\n" + command + '\nexit $LASTEXITCODE'
+        return {
+          file: executable,
+          args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+          env: process.env
+        }
+      }
+      return {
+        file: executable,
+        args: ['/d', '/s', '/c', '"' + command + '"'],
+        env: process.env,
+        windowsVerbatimArguments: true
+      }
+    }
+  }
+
+  for (const definition of windowsShellTools) {
+    const launch = backgroundLaunchFor(definition)
+    pi.registerTool(__cioBackgroundShells(pi).wrap(definition, { launch }))
+  }
 
   function applyCioWindowsShells() {
     if (windowsShellTools.length === 0) return

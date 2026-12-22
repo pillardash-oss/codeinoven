@@ -143,6 +143,7 @@ export interface PiRpcSessionsHost {
   /** Settle every child transcript of a session whose process died. */
   failChildStreams(sessionId: string): void
   hasLiveChildSession(sessionId: string): boolean
+  hasLiveBackgroundShell(sessionId: string): boolean
   hasPendingUiRequest(sessionId: string): boolean
   forgetUsage(sessionId: string): void
   finishTurn(session: PersistentCliSession): Promise<void>
@@ -700,6 +701,7 @@ export class PiRpcSessions {
     if (!this.rpcClients.has(sessionId)) return false
     if (this.host.hasActiveTurn(sessionId)) return false
     if (this.host.hasLiveChildSession(sessionId)) return false
+    if (this.host.hasLiveBackgroundShell(sessionId)) return false
     if (this.host.hasPendingUiRequest(sessionId)) return false
     this.disposeClient(sessionId)
     return true
@@ -710,6 +712,7 @@ export class PiRpcSessions {
     for (const [sessionId, clientProject] of this.sessionProjects) {
       if (clientProject !== projectPath) continue
       if (this.host.hasActiveTurn(sessionId)) continue
+      if (this.host.hasLiveBackgroundShell(sessionId)) continue
       this.disposeClient(sessionId)
     }
   }
@@ -796,6 +799,7 @@ export class PiRpcSessions {
     for (const [sessionId] of this.rpcClients) {
       if (this.host.hasActiveTurn(sessionId)) continue
       if (this.host.hasLiveChildSession(sessionId)) continue
+      if (this.host.hasLiveBackgroundShell(sessionId)) continue
       if (this.host.hasPendingUiRequest(sessionId)) continue
       const idleSince = this.sessionActivityAt.get(sessionId) ?? now
       if (now - idleSince < PI_SESSION_IDLE_DISPOSE_MS) continue
