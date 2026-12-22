@@ -395,6 +395,7 @@ export class ThreadViewEditVideoNote extends BoardUnit<ThreadView> {
       ...(playing !== undefined ? { playing } : {})
     }
     this.root.studioTemporaryChatContext.loadViewerItem(items[index])
+    void this.root.studioTemporaryChatContext.refreshMessageViewerAttachments()
   }
 
   applyBrainstormDocument(updated: BrainstormDocument): BrainstormDocument {

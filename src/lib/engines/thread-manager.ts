@@ -33,6 +33,7 @@ import {
   type AssistantPreview,
   type ThreadMessageCursor,
   type ThreadMessagePage,
+  type ThreadAttachmentSummary,
   type UsageBearingMessage,
   type UserMessageSummary,
   isOrchestrationChildThread,
@@ -1223,6 +1224,12 @@ export class ThreadManager {
   async loadUserMessages(projectId: string, threadId: string): Promise<UserMessageSummary[]> {
     if (!(await this.getOwnedThreadViaWorker(projectId, threadId))) return []
     return this.transcripts.loadUserMessages(projectId, threadId)
+  }
+
+  /** Every file part across the whole thread, oldest to newest. */
+  async listAttachments(projectId: string, threadId: string): Promise<ThreadAttachmentSummary[]> {
+    if (!(await this.getOwnedThreadViaWorker(projectId, threadId))) return []
+    return this.transcripts.listAttachments(threadId)
   }
 
   /**

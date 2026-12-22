@@ -179,6 +179,81 @@ describe('ThreadManager', () => {
     expect(await restartedManager.loadMessages('project1', thread.id)).toEqual(messages)
   })
 
+  it('lists attachment file parts across the whole thread, excluding raw text artifacts', async () => {
+    const { manager } = await createManager()
+    const thread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Attachment history'
+    })
+    const base = 1_700_000_000_000
+    const messages: AgentMessage[] = [
+      {
+        id: 'u-1',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            id: 'u-1-file',
+            messageID: 'u-1',
+            mime: 'image/png',
+            filename: 'first.png',
+            url: 'appfile://thread/project1/attachments/first.png'
+          }
+        ],
+        createdAt: base
+      },
+      {
+        id: 'cio-artifact-html',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'text',
+            id: 'artifact-text',
+            messageID: 'cio-artifact-html',
+            phase: 'final_answer',
+            text: '```artifact-html\n<p>raw</p>\n```'
+          }
+        ],
+        createdAt: base + 1
+      },
+      {
+        id: 'cio-artifact-video',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'file',
+            id: 'artifact-video',
+            messageID: 'cio-artifact-video',
+            mime: 'video/mp4',
+            filename: 'clip.mp4',
+            url: 'appfile://thread/project1/attachments/clip.mp4'
+          }
+        ],
+        createdAt: base + 2
+      }
+    ]
+    await manager.saveMessages('project1', thread.id, messages)
+
+    const attachments = await manager.listAttachments('project1', thread.id)
+    expect(attachments).toEqual([
+      {
+        messageId: 'u-1',
+        url: 'appfile://thread/project1/attachments/first.png',
+        filename: 'first.png',
+        mime: 'image/png',
+        annotatable: false
+      },
+      {
+        messageId: 'cio-artifact-video',
+        url: 'appfile://thread/project1/attachments/clip.mp4',
+        filename: 'clip.mp4',
+        mime: 'video/mp4',
+        annotatable: true
+      }
+    ])
+  })
+
   it('permanently deletes the oldest unpinned thread at the limit while preserving pinned threads', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-26T11:00:00.000Z'))

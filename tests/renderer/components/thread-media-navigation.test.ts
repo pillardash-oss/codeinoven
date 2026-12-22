@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  mergePreviewableFileParts,
+  previewableFilePartsFromSummaries,
   previewableFilePartsOfMessage,
   previewableThreadFileParts
 } from '$lib/components/threads/ThreadView/thread-previewable-files'
-import type { AgentMessage } from '$shared/types'
+import type { AgentMessage, ThreadAttachmentSummary } from '$shared/types'
 
 function message(
   id: string,
@@ -74,6 +76,60 @@ describe('fullscreen attachment navigation across a thread', () => {
 
     expect(previewableFilePartsOfMessage(artifactMessage)).toEqual([])
     expect(previewableThreadFileParts([artifactMessage])).toEqual([])
+  })
+
+  it('maps persisted summaries and keeps only files with a preview', () => {
+    const summaries: ThreadAttachmentSummary[] = [
+      {
+        messageId: 'm1',
+        url: 'appfile://thread/p/t/photo.png',
+        filename: 'photo.png',
+        mime: 'image/png',
+        annotatable: true
+      },
+      {
+        messageId: 'm2',
+        url: 'appfile://thread/p/t/opaque.bin',
+        filename: 'opaque.bin',
+        mime: 'application/octet-stream',
+        annotatable: false
+      }
+    ]
+
+    expect(previewableFilePartsFromSummaries(summaries)).toMatchObject([
+      { filename: 'photo.png', messageId: 'm1', annotatable: true, media: true }
+    ])
+  })
+
+  it('merges persisted attachments first and appends live-only items', () => {
+    const persisted = previewableFilePartsFromSummaries([
+      {
+        messageId: 'm1',
+        url: 'appfile://thread/p/t/old.png',
+        filename: 'old.png',
+        mime: 'image/png',
+        annotatable: false
+      }
+    ])
+    const live = [
+      ...previewableFilePartsOfMessage(
+        message('m1', {
+          role: 'user',
+          parts: [filePart('m1', 'p1', 'image/png', 'old.png')]
+        })
+      ),
+      ...previewableFilePartsOfMessage(
+        message('m3', {
+          role: 'user',
+          parts: [filePart('m3', 'p3', 'video/mp4', 'new.mp4')]
+        })
+      )
+    ]
+
+    expect(mergePreviewableFileParts(persisted, live).map((item) => item.filename)).toEqual([
+      'old.png',
+      'new.mp4'
+    ])
   })
 
   it('keeps the message identity and annotatability on each item', () => {

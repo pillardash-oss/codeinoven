@@ -4,6 +4,7 @@ import {
   type ProviderDeltaSyncResult,
   buildLoadAllPageSql,
   buildLoadByThreadPageSql,
+  buildLoadFilePartMessagesPageSql,
   buildLoadPageSql,
   buildLoadSessionPageSql,
   buildLoadUserMessagesPageSql,
@@ -16,9 +17,11 @@ import type {
   AgentMessage,
   ThreadMessageCursor,
   ThreadMessagePage,
+  ThreadAttachmentSummary,
   UsageBearingMessage,
   UserMessageSummary
 } from '../types'
+import { summarizeThreadAttachments } from '../thread-attachments'
 
 /**
  * Told when a durable transcript write changed a thread's mirrored conversation.
@@ -251,6 +254,20 @@ export class ThreadTranscriptStore {
     limit: number
   ): Promise<ThreadMessagePage> {
     return this.loadPageAroundViaWorker(threadId, anchorId, limit)
+  }
+
+  /** Load every message file part in a thread, oldest to newest, for navigation. */
+  async listAttachments(threadId: string): Promise<ThreadAttachmentSummary[]> {
+    const inherits = await this.inheritsHistory(threadId)
+    const page = await this.pagedAgentMessages((after) =>
+      buildLoadFilePartMessagesPageSql(threadId, after, inherits)
+    )
+    if (!page.ok) {
+      return summarizeThreadAttachments(
+        this.agentMessageRepo.loadFilePartMessagesByThread(threadId, inherits)
+      )
+    }
+    return summarizeThreadAttachments(page.messages)
   }
 
   /** Load every mirrored user-authored conversation message, oldest to newest. */

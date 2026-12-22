@@ -265,4 +265,10 @@ export function registerHydrationIpcHandlers(
       validateEntityId(threadId, 'Thread ID')
     )
   )
+  handle('thread:listAttachments', async (_, projectId: unknown, threadId: unknown) =>
+    threadManager.listAttachments(
+      validateEntityId(projectId, 'Project ID'),
+      validateEntityId(threadId, 'Thread ID')
+    )
+  )
 }

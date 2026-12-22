@@ -317,6 +317,12 @@ export function registerThreadHandlers(ctx: IpcHandlerContext): void {
       const safeThreadId = validateEntityId(threadId, 'Thread ID')
       return threadManager.loadUserMessages(safeProjectId, safeThreadId)
     })
+    // Every attachment across the whole thread, for fullscreen next/prev.
+    ipcMain.handle('thread:listAttachments', async (_, projectId: unknown, threadId: unknown) => {
+      const safeProjectId = validateEntityId(projectId, 'Project ID')
+      const safeThreadId = validateEntityId(threadId, 'Thread ID')
+      return threadManager.listAttachments(safeProjectId, safeThreadId)
+    })
   }
   // Export the conversation transcript as Markdown, off the main thread.
   ipcMain.handle(

@@ -1354,6 +1354,12 @@ export class AgentMessageRepo {
     })
   }
 
+  /** Every message carrying a file part, for fullscreen attachment navigation. */
+  loadFilePartMessagesByThread(threadId: string, inheritsHistory: boolean): AgentMessage[] {
+    const built = buildLoadFilePartMessagesPageSql(threadId, undefined, inheritsHistory)
+    return mapMessageRows(this.db.all<AgentMessageRow>(built.sql, ...built.params))
+  }
+
   loadAllByThread(threadId: string): AgentMessage[] {
     const rows = this.db.all<AgentMessageRow>(
       `SELECT * FROM agent_messages
@@ -1586,6 +1592,35 @@ export function buildLoadAllPageSql(
     sql: `${MESSAGE_LINEAGE_CTE}
       SELECT ${MESSAGE_READ_COLUMNS_JOINED} ${MESSAGE_LINEAGE_FROM}
         AND session_id IS NULL${cursor}
+       ORDER BY created_at ASC, id ASC`,
+    params: [threadId, threadId, ...cursorParams]
+  }
+}
+
+/** SQL for one bounded page of conversation messages that carry file parts. */
+export function buildLoadFilePartMessagesPageSql(
+  threadId: string,
+  after: ThreadMessageCursor | undefined,
+  inheritsHistory: boolean
+): { sql: string; params: unknown[] } {
+  const cursor = afterCursor(after)
+  const cursorParams: unknown[] = after ? [after.createdAt, after.createdAt, after.id] : []
+  if (!inheritsHistory) {
+    return {
+      sql: `SELECT ${MESSAGE_READ_COLUMNS} FROM agent_messages
+       WHERE thread_id = ? AND session_id IS NULL
+         AND visibility IN ('conversation', 'working_trace')
+         AND parts LIKE '%"type":"file"%'${cursor}
+       ORDER BY created_at ASC, id ASC`,
+      params: [threadId, ...cursorParams]
+    }
+  }
+  return {
+    sql: `${MESSAGE_LINEAGE_CTE}
+      SELECT ${MESSAGE_READ_COLUMNS_JOINED} ${MESSAGE_LINEAGE_FROM}
+        AND session_id IS NULL
+        AND agent_messages.visibility IN ('conversation', 'working_trace')
+        AND agent_messages.parts LIKE '%"type":"file"%'${cursor}
        ORDER BY created_at ASC, id ASC`,
     params: [threadId, threadId, ...cursorParams]
   }

@@ -3,6 +3,8 @@ import { createComposerAttachmentPreview } from '../../chats/chat-composer-previ
 import type { PreviewPagerState } from '../../ui/PreviewPager.svelte'
 import { attachmentPreviewKind, isImageMime, isVideoMime } from '$lib/mime'
 import {
+  mergePreviewableFileParts,
+  previewableFilePartsFromSummaries,
   previewableFilePartsOfMessage,
   previewableThreadFileParts
 } from './thread-previewable-files'
@@ -518,9 +520,9 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
   }
 
   /**
-   * Every previewable file part in the thread, across all turns, in transcript
-   * order. This is the walk the fullscreen viewer steps through: the message the
-   * user opened is one stop in the conversation, not the whole list.
+   * Every previewable file part currently loaded in the transcript cache, across
+   * all loaded turns and in transcript order. The viewer opens on this walk, then
+   * widens to the persisted thread list from `refreshMessageViewerAttachments`.
    */
   previewableThreadFileParts(): PreviewableFilePart[] {
     return previewableThreadFileParts(this.root.loadOlderMessages.messages)
@@ -544,7 +546,39 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
     this.loadViewerItem(viewer.items[index])
   }
 
+  /**
+   * Replace the viewer's loaded-message walk with the whole thread's persisted
+   * attachment list. Opens immediately on the local items and widens later, so
+   * old turns the reader never scrolled to are still one Previous away.
+   */
+  private messageViewerLoadToken = 0
+
+  async refreshMessageViewerAttachments(): Promise<void> {
+    if (!this.messageViewer) return
+    const token = ++this.messageViewerLoadToken
+    const { projectId, id } = this.root.handleAgentEvent.thread
+    try {
+      const summaries = await invoke('thread:listAttachments', projectId, id)
+      if (token !== this.messageViewerLoadToken) return
+      const viewer = this.messageViewer
+      if (!viewer) return
+      const current = viewer.items[viewer.index]
+      if (!current) return
+      const persisted = previewableFilePartsFromSummaries(summaries)
+      const live = previewableThreadFileParts(this.root.loadOlderMessages.messages)
+      const items = mergePreviewableFileParts(persisted, live)
+      const index = items.findIndex(
+        (item) => item.messageId === current.messageId && item.url === current.url
+      )
+      if (index === -1) return
+      this.messageViewer = { ...viewer, items, index }
+    } catch {
+      // Keep the loaded-message walk; the viewer still works locally.
+    }
+  }
+
   closeMessageViewer(): void {
+    this.messageViewerLoadToken += 1
     this.messageViewer = null
     this.attachmentPreview.close()
   }
