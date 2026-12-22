@@ -143,6 +143,11 @@ export interface PreviewableFilePart {
   filename: string
   mime: string
   media: boolean
+  /** The message that carries this part, so a mark names the right surface. */
+  messageId: string
+  /** Whether the part was published as an inline artifact, which is what makes
+   *  its pictures and videos annotatable. */
+  annotatable: boolean
 }
 
 export interface GuardedSendPayload {
