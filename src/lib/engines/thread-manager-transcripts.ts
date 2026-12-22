@@ -262,11 +262,10 @@ export class ThreadTranscriptStore {
     const page = await this.pagedAgentMessages((after) =>
       buildLoadFilePartMessagesPageSql(threadId, after, inherits)
     )
-    if (!page.ok) {
-      return summarizeThreadAttachments(
-        this.agentMessageRepo.loadFilePartMessagesByThread(threadId, inherits)
-      )
-    }
+    // An unavailable worker leaves the viewer on the attachments already
+    // loaded in the visible messages; it never falls back to a synchronous
+    // main-thread read.
+    if (!page.ok) return []
     return summarizeThreadAttachments(page.messages)
   }
 

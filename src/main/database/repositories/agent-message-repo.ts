@@ -1354,12 +1354,6 @@ export class AgentMessageRepo {
     })
   }
 
-  /** Every message carrying a file part, for fullscreen attachment navigation. */
-  loadFilePartMessagesByThread(threadId: string, inheritsHistory: boolean): AgentMessage[] {
-    const built = buildLoadFilePartMessagesPageSql(threadId, undefined, inheritsHistory)
-    return mapMessageRows(this.db.all<AgentMessageRow>(built.sql, ...built.params))
-  }
-
   loadAllByThread(threadId: string): AgentMessage[] {
     const rows = this.db.all<AgentMessageRow>(
       `SELECT * FROM agent_messages
