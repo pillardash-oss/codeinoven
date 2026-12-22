@@ -48,7 +48,7 @@ import { sanitizeCustomSvg } from '../../../lib/custom-svg'
 import { validateCustomIconImage } from '../../../lib/custom-icon'
 import { ASSISTANT_SPACE_ID } from '../../../lib/types'
 import { DON_THREAD_ID } from '../../don/don-bootstrap'
-import { createDonConversation, newestDonConversation } from '../../don/don-conversations'
+import { createDonConversation } from '../../don/don-conversations'
 import { DON_ASSISTANT_ID } from '../../../lib/types/assistant'
 import { DON_FIRST_RUN_ACTION, DON_FIRST_RUN_PROMPT } from '../../../lib/don-assistant'
 
@@ -404,22 +404,6 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
   ipcMain.handle('assistant:previews', async () =>
     ctx.threadManager.listAssistantPreviews(ASSISTANT_SPACE_ID)
   )
-
-  /**
-   * The Don conversation a surface with only a "Don" door should open.
-   *
-   * Don holds one conversation per topic, so there is no single thread to name
-   * any more: this answers with the one that last moved, which is the place a
-   * voice request, a dispatch report resolver or a wake would carry on from. It
-   * falls back to the reserved first conversation while the assistant space has
-   * not been read back yet.
-   */
-  ipcMain.handle('assistant:donThread', async () => {
-    const newest = await newestDonConversation(ctx.threadManager).catch(() => null)
-    if (newest) return { threadId: newest.id }
-    const thread = await ctx.threadManager.getThread(ASSISTANT_SPACE_ID, DON_THREAD_ID)
-    return { threadId: thread?.id ?? null }
-  })
 
   /**
    * Open one more Don conversation.
