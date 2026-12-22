@@ -17,7 +17,7 @@ import { isUnrestrictedLevel } from '../../lib/permission-level'
 import { normalizeAgentQuestions } from '../../lib/agent-interactions'
 import { toolActionLabel } from '../../lib/tool-action-label'
 import { attachmentReferences } from './attachment-reference'
-import { antigravityModelSlugs } from './antigravity-model-output'
+import { antigravityModelSlugs, canonicalAntigravityModelId } from './antigravity-model-output'
 import type {
   CliLineParseContext,
   CliLineParseResult,
@@ -87,15 +87,40 @@ async function runAgy(
 
 const AGY_PROBE_TIMEOUT_MS = 15_000
 
+type AntigravityEffort = 'low' | 'medium' | 'high' | 'xhigh'
+
 /** Selectable reasoning effort baked into an Antigravity model slug. */
-const EFFORT_SUFFIX = /-(low|medium|high)$/iu
+const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/iu
 
-const EFFORT_ORDER: ThinkingLevel[] = ['low', 'medium', 'high']
+const EFFORT_ORDER: AntigravityEffort[] = ['low', 'medium', 'high', 'xhigh']
 
-const EFFORT_PRESETS: Record<'low' | 'medium' | 'high', ThinkingPreset> = {
+const EFFORT_PRESETS: Record<AntigravityEffort, ThinkingPreset> = {
   low: { id: 'low', label: 'Low', description: 'Low reasoning effort' },
   medium: { id: 'medium', label: 'Medium', description: 'Moderate reasoning effort' },
-  high: { id: 'high', label: 'High', description: 'High reasoning effort' }
+  high: { id: 'high', label: 'High', description: 'High reasoning effort' },
+  xhigh: {
+    id: 'xhigh',
+    label: 'Extra high',
+    description: 'Extra-high reasoning effort'
+  }
+}
+
+/** Collapse a requested thinking level onto one of Antigravity's effort suffixes. */
+function antigravityEffort(level: ThinkingLevel | undefined): AntigravityEffort {
+  switch (level) {
+    case 'medium':
+      return 'medium'
+    case 'high':
+      return 'high'
+    case 'xhigh':
+    case 'max':
+    case 'ultra':
+      return 'xhigh'
+    case 'minimal':
+    case 'low':
+    default:
+      return 'low'
+  }
 }
 
 /** Provider id under which every Antigravity-cloud model is catalogued. */
@@ -254,13 +279,13 @@ function prettyModelName(id: string): string {
 
 interface ParsedAntigravityCatalog {
   catalogs: ProviderCatalog[]
-  variants: Map<string, Map<ThinkingLevel, string>>
+  variants: Map<string, Map<AntigravityEffort, string>>
 }
 
 /** Collapse effort-suffixed slugs into one model with dedicated thinking presets. */
 function parseAntigravityModels(output: string): ParsedAntigravityCatalog {
   const slugs = antigravityModelSlugs(output)
-  const variants = new Map<string, Map<ThinkingLevel, string>>()
+  const variants = new Map<string, Map<AntigravityEffort, string>>()
   const standalone = new Set<string>()
   for (const slug of slugs) {
     if (!/^[a-z0-9][a-z0-9.-]*$/iu.test(slug)) continue
@@ -270,8 +295,8 @@ function parseAntigravityModels(output: string): ParsedAntigravityCatalog {
       continue
     }
     const modelId = slug.slice(0, -suffix[0].length)
-    const effort = suffix[1].toLowerCase() as 'low' | 'medium' | 'high'
-    const modelVariants = variants.get(modelId) ?? new Map<ThinkingLevel, string>()
+    const effort = suffix[1].toLowerCase() as AntigravityEffort
+    const modelVariants = variants.get(modelId) ?? new Map<AntigravityEffort, string>()
     modelVariants.set(effort, slug)
     variants.set(modelId, modelVariants)
   }
@@ -284,7 +309,7 @@ function parseAntigravityModels(output: string): ParsedAntigravityCatalog {
       name: prettyModelName(modelId),
       reasoning: true,
       thinkingPresets: EFFORT_ORDER.filter((effort) => modelVariants.has(effort)).map(
-        (effort) => EFFORT_PRESETS[effort as 'low' | 'medium' | 'high']
+        (effort) => EFFORT_PRESETS[effort]
       ),
       attachment: true,
       toolcall: true
@@ -871,7 +896,7 @@ export class AntigravityDriver extends PersistentCliDriver {
    */
   private conversationErrors = new Map<string, string>()
   private brainTraceWatchers = new Map<string, AntigravityBrainTraceWatcher>()
-  private modelVariants = new Map<string, Map<ThinkingLevel, string>>()
+  private modelVariants = new Map<string, Map<AntigravityEffort, string>>()
   private modelVariantsAttempted = false
 
   constructor(
@@ -967,9 +992,10 @@ export class AntigravityDriver extends PersistentCliDriver {
   private async cheapestCandidate(): Promise<TitleModelCandidate[]> {
     const catalogs = await this.listProviders()
     const models = catalogs.flatMap((catalog) => catalog.models)
-    const cheapest = ['gemini-3.5-flash', 'gemini-3.6-flash']
+    const preferred = ['gemini-helium', 'gemini-3.8-flash', 'gemini-4-hydrogen']
       .map((modelId) => models.find((model) => model.id === modelId))
       .find((model) => model !== undefined)
+    const cheapest = preferred ?? models[0]
     return cheapest ? [{ providerId: cheapest.providerId, modelId: cheapest.id }] : []
   }
 
@@ -1020,15 +1046,16 @@ export class AntigravityDriver extends PersistentCliDriver {
     return this.cheapestCandidate()
   }
 
-  private resolveModelId(modelId: string, thinkingLevel: ThinkingLevel): string {
-    const variants = this.modelVariants.get(modelId)
+  private resolveModelId(modelId: string, thinkingLevel: ThinkingLevel | undefined): string {
+    // Prefer the exact id the catalog exposed, and only fall back to a renamed
+    // alias when the harness no longer lists the old slug but does list its
+    // replacement. That keeps an old catalog fixture working while repairing a
+    // persisted selection after a server-side rename.
+    const alias = canonicalAntigravityModelId(modelId)
+    const canonicalId = this.modelVariants.has(modelId) ? modelId : alias
+    const variants = this.modelVariants.get(canonicalId)
     if (!variants || variants.size === 0) return modelId
-    const requested =
-      thinkingLevel === 'minimal'
-        ? 'low'
-        : thinkingLevel === 'xhigh' || thinkingLevel === 'max' || thinkingLevel === 'ultra'
-          ? 'high'
-          : thinkingLevel
+    const requested = antigravityEffort(thinkingLevel)
     const exact = variants.get(requested)
     if (exact) return exact
     const requestedIndex = EFFORT_ORDER.indexOf(requested)
