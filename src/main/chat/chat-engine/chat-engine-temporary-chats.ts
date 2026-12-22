@@ -44,6 +44,8 @@ import {
 import { assertHarnessRequestCapabilities, traceLeanAgent } from './chat-engine-constants'
 import { TEMPORARY_CHAT_ALLOWED_TOOLS, TEMPORARY_CHAT_SYSTEM_PROMPT } from './chat-engine-prompts'
 import { validatePromptReferences } from './chat-engine-pure'
+import { estimateTextTokens } from '../../../lib/prompt-budget'
+import type { UtilityTurnBudgetContext } from '../../utilities/utility-orchestration-service'
 import { ChatEngine } from '../chat-engine'
 
 /** ChatEngine temporary-chats: one concern, moved verbatim from the composition root. */
@@ -284,9 +286,14 @@ export class ChatEngineTemporaryChats {
         threadId,
         accountId
       )
-      const isolated = supportsIsolatedSessions(driver)
-        ? await driver.createIsolatedSession(projectPath, 'Temporary read-only chat')
-        : undefined
+      // A harness with a prepared utility runtime gets its own per-session
+      // turn transport from that pipeline (OpenCode's turn server carries the
+      // gateway overlay), so a side chat started on a separate isolated server
+      // would run without the gateway the turn is otherwise given.
+      const isolated =
+        typeof driver.prepareUtilityRuntime !== 'function' && supportsIsolatedSessions(driver)
+          ? await driver.createIsolatedSession(projectPath, 'Temporary read-only chat')
+          : undefined
       const sessionId =
         isolated?.sessionId ?? (await driver.createSession(projectPath, 'Temporary read-only chat'))
       const expiresAt = Date.now() + ChatEngine.TEMPORARY_CHAT_INACTIVITY_MS
@@ -345,11 +352,16 @@ export class ChatEngineTemporaryChats {
         ? `${referenceBlock}\n\nUser request:\n${text}`
         : referenceBlock
       : text
+    const temporarySettings: ThreadSettings = {
+      ...settings,
+      permissionLevel: 'auto_review'
+    }
     const completion = this.host.units['turns-sessions'].waitForSessionCompletion(
       temporary.sessionId,
       null,
       'Temporary chat'
     )
+    let preparedGatewayId: string | undefined
     try {
       const ownerThread = await this.host.threadManager.getThread(projectId, threadId)
       const memoryContext = {
@@ -373,7 +385,7 @@ export class ChatEngineTemporaryChats {
         memoryContext.assistantId,
         memoryContext.scopeBucketId
       )
-      const systemPrompt = [
+      const baseSystemPrompt = [
         memoryPrompt,
         TEMPORARY_CHAT_SYSTEM_PROMPT,
         temporary.contextApplied && context
@@ -386,6 +398,32 @@ export class ChatEngineTemporaryChats {
         .filter(Boolean)
         .join('\n\n')
       const userMessageId = outboundUserMessageId
+      const utilityBudgetContext: UtilityTurnBudgetContext = {
+        selectedModelInputTokens: this.host.units['runtime-agents'].selectedModelInputBudget(
+          temporarySettings.providerId,
+          temporarySettings.modelId,
+          projectId
+        ),
+        composedTurnTokens: estimateTextTokens(baseSystemPrompt) + estimateTextTokens(promptText),
+        parentTurnId: userMessageId
+      }
+      // A temporary chat is a real turn of the app, so it runs the same turn
+      // utility pipeline as every other turn. Skipping it left the gateway
+      // tools the harness advertises for this session unarmed and every
+      // cio_* call answered "not armed for this turn".
+      const utilityInstructions = await this.host.units['utilities'].prepareTurnUtilities(
+        driver,
+        projectId,
+        threadId,
+        temporary.sessionId,
+        temporary.projectPath,
+        temporarySettings,
+        utilityBudgetContext,
+        ownerThread?.title ?? 'Temporary chat',
+        ownerThread?.scopeBucketId
+      )
+      preparedGatewayId = this.host.state.utilityTurns.get(temporary.sessionId)?.gateway.id
+      const systemPrompt = [baseSystemPrompt, utilityInstructions].filter(Boolean).join('\n\n')
       // Presentation-safe record BEFORE the prompt leaves the process   the
       // same ordering guarantee `persistOutboundMessage` gives threads, so the
       // harness echo can never be the display source of truth.
@@ -400,10 +438,7 @@ export class ChatEngineTemporaryChats {
       )
       const request: SendPromptOptions = {
         sessionId: temporary.sessionId,
-        settings: {
-          ...settings,
-          permissionLevel: 'auto_review'
-        },
+        settings: temporarySettings,
         text: promptText,
         attachments: validatedAttachments,
         systemPrompt,
@@ -496,6 +531,16 @@ export class ChatEngineTemporaryChats {
         rawErrorDetail(error)
       )
       throw error
+    } finally {
+      // A temporary session is ephemeral, so onSessionIdle never cleans its
+      // turn utility runtime. Match the exact turn this send prepared so a turn
+      // that started meanwhile can never be torn down by this cleanup.
+      if (preparedGatewayId !== undefined) {
+        await this.host.units['utilities'].cleanupTurnUtilities(
+          temporary.sessionId,
+          preparedGatewayId
+        )
+      }
     }
   }
 

@@ -678,10 +678,19 @@ export class ChatEngineUtilities {
       } catch (error) {
         Logger.error('Harness utility runtime cleanup failed:', error)
       } finally {
+        // A temporary side chat shares its parent thread's id for the turn, so
+        // its cleanup must not purge secret files a live turn of that thread
+        // is still using; the last turn sharing the thread does the purge.
+        const sharesThread = [...this.host.state.utilityTurns.entries()].some(
+          ([otherSessionId, other]) =>
+            otherSessionId !== sessionId && other.threadId === turn.threadId
+        )
         await Promise.allSettled([
           turn.runtime?.cleanup(),
           turn.gateway.cleanup(),
-          this.host.state.agentSecrets.purgeSecretFiles(turn.threadId)
+          sharesThread
+            ? Promise.resolve()
+            : this.host.state.agentSecrets.purgeSecretFiles(turn.threadId)
         ])
         if (this.host.state.utilityTurns.get(sessionId) === turn)
           this.host.state.utilityTurns.delete(sessionId)
