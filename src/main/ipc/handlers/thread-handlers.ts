@@ -47,6 +47,7 @@ export function registerThreadHandlers(ctx: IpcHandlerContext): void {
     // harness   thread creation never waits on the database, and neither does
     // typing, reading, or switching threads.
     const { thread, finalize } = threadManager.prepareCreateThread(validated, {
+      deferEviction: true,
       onEviction: (outcome) => {
         // Room was made, but a thread that could not be deleted is always worth
         // auditing: it is the difference between the bucket sitting at its bound

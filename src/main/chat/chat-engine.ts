@@ -1257,8 +1257,12 @@ export class ChatEngine {
   ): Promise<{ rootThreadId: string; ownerPid: number | null }> {
     return this.units['threads-title'].resolveTransferTarget(projectId, threadId)
   }
-  async deleteThreadSession(projectId: string, threadId: string): Promise<void> {
-    return this.units['threads-delete'].deleteThreadSession(projectId, threadId)
+  async deleteThreadSession(
+    projectId: string,
+    threadId: string,
+    threadSnapshot?: Thread
+  ): Promise<void> {
+    return this.units['threads-delete'].deleteThreadSession(projectId, threadId, threadSnapshot)
   }
   async replyPermission(
     projectId: string,

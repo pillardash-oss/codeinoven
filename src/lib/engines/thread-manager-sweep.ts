@@ -115,8 +115,10 @@ export class ThreadSweepService {
     for (const candidate of deletionOrder) {
       this.transcripts.forgetUserMessages(projectId, candidate.id)
     }
-    await this.removeThreadDiskArtifacts(deletionOrder, project)
+    // Tell every window the rows are gone before the slower on-disk cleanup:
+    // a deleted thread must leave the UI the moment its rows are removed.
     await this.onDeleted(deletionOrder)
+    await this.removeThreadDiskArtifacts(deletionOrder, project)
   }
 
   /**

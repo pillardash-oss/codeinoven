@@ -1,4 +1,5 @@
 import { generateId } from '../utils'
+import { Logger } from '../../main/system/logger'
 import type { CreateThreadInput, Thread } from '../types'
 import type { ProjectRepo } from '../../main/database/repositories/project-repo'
 import type { ThreadRepo } from '../../main/database/repositories/thread-repo'
@@ -70,6 +71,8 @@ export const AllThreadsPinnedError = AllThreadsProtectedError
  * exposes the synchronous and split forms to its callers.
  */
 export class ThreadCreationService {
+  private evictionTail: Promise<void> = Promise.resolve()
+
   /**
    * @param deleteThread The manager's own deletion path. Eviction must tear a
    * thread down exactly as a user delete does, so it goes through the manager
@@ -101,7 +104,15 @@ export class ThreadCreationService {
    */
   prepare(
     input: CreateThreadInput,
-    options: { onEviction?: (outcome: ThreadEvictionOutcome) => void } = {}
+    options: {
+      onEviction?: (outcome: ThreadEvictionOutcome) => void
+      /**
+       * Schedule capacity eviction after the row is persisted and announced, so
+       * the thread is usable immediately instead of waiting for an old thread's
+       * session teardown. Internal callers keep the synchronous guarantee.
+       */
+      deferEviction?: boolean
+    } = {}
   ): { thread: Thread; finalize: () => Promise<void> } {
     const creatingOrchestrationChild =
       input.assignmentRole === 'worker' ||
@@ -217,14 +228,34 @@ export class ThreadCreationService {
       await this.scopeBinding.resolveCompatibilityRoot(input.projectId, input.scopeBucketId, thread)
       await this.threadRepo.upsertViaWorker(thread)
       if (evictionCandidateIds.length > 0) {
-        // The outcome is evaluated before the optional call. An absent callback
-        // skips only the report, never the eviction itself.
-        const outcome = await this.evictOldestDeletable(input.projectId, evictionCandidateIds)
-        options.onEviction?.(outcome)
+        if (options.deferEviction) {
+          this.scheduleEviction(input.projectId, evictionCandidateIds, options.onEviction)
+        } else {
+          // The outcome is evaluated before the optional call. An absent callback
+          // skips only the report, never the eviction itself.
+          const outcome = await this.evictOldestDeletable(input.projectId, evictionCandidateIds)
+          options.onEviction?.(outcome)
+        }
       }
     }
 
     return { thread, finalize }
+  }
+
+  /** Queue one create's capacity eviction without blocking the create itself. */
+  private scheduleEviction(
+    projectId: string,
+    candidateIds: readonly string[],
+    onEviction?: (outcome: ThreadEvictionOutcome) => void
+  ): void {
+    this.evictionTail = this.evictionTail
+      .then(async () => {
+        const outcome = await this.evictOldestDeletable(projectId, candidateIds)
+        onEviction?.(outcome)
+      })
+      .catch((error: unknown) => {
+        Logger.dev('Background capacity eviction failed:', error)
+      })
   }
 
   /**
