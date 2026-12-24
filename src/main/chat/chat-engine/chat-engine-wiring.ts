@@ -232,7 +232,7 @@ export function wireChatEngine(
     // Pi keeps one process across turns, so its launch environment cannot carry
     // project ENV edited later: the extension asks for it at every agent run.
     engine.state.utilityOrchestration.setSessionEnvironmentExecutor((context) =>
-      engine.state.agentSecrets.turnEnvironment(context)
+      engine.units['assignment-run'].turnEnvironment(context)
     )
     // The app owns process lifecycle, so an agent that starts a long-running
     // process ends it through the app rather than a shell kill it cannot prove.

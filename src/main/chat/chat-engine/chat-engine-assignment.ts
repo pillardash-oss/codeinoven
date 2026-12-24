@@ -848,13 +848,7 @@ export class ChatEngineAssignment {
       'Senior-owned tasks are already approved work. Complete them in this coordinator thread without asking the user for assistant implementation permission. Submit baseline and check evidence with this coordinator thread ID, report the task, and review it before continuing.',
       'A task whose worker crashed or whose deliverable was rejected is marked failed   that is not terminal. A stopped worker leaves an attention task without a report. Re-dispatch either state by calling assign-task again: the API reuses the original worker thread and its full context whenever that thread still exists, even after weeks, and creates a fresh worker only if it was evicted. Attention tasks that contain a report must be reviewed instead.',
       'Task rework remains inside the signed Assignment. Let review-task dispatch it directly. Only propose a new Assignment when the user has requested genuinely new product scope that is not a correction of the approved task.',
-      this.host.units['assignment-run'].assignmentApiInstructions(
-        this.host.units['assignment-run'].assignmentApiCapability({
-          role: 'coordinator',
-          assignmentId: assignment.id,
-          threadId: assignment.coordinatorThreadId
-        })
-      ),
+      this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
       'Approved Assignment:',
       JSON.stringify(
         {
@@ -911,13 +905,7 @@ export class ChatEngineAssignment {
       'Continue coordinating the approved Assignment. Your coordinator brief, the Assignment API contract and the full task list are already in this thread, so do not reopen the work from them.',
       `Waiting is the application's job: end this turn instead of polling when every remaining task is a running worker. ${this.coordinatorSteeringInstruction()}`,
       'Act on the current state below. Assign ready tasks, review reported or attention tasks, and perform any Sr. Engineer task that is yours.',
-      this.host.units['assignment-run'].assignmentApiReconnectInstructions(
-        this.host.units['assignment-run'].assignmentApiCapability({
-          role: 'coordinator',
-          assignmentId: assignment.id,
-          threadId: assignment.coordinatorThreadId
-        })
-      ),
+      this.host.units['assignment-run'].assignmentApiReconnectInstructions(),
       'Actionable Assignment state:',
       JSON.stringify(
         {
@@ -964,11 +952,6 @@ export class ChatEngineAssignment {
       return ''
     }
     await this.host.units['assignment-run'].ensureAssignmentApi()
-    const token = this.host.units['assignment-run'].assignmentApiCapability({
-      role: 'coordinator',
-      assignmentId: assignment.id,
-      threadId: thread.id
-    })
     return [
       'Assignment coordinator delegation policy:',
       'Resolve which Assignment task the user is addressing from tagged task state first, then from an unambiguous task title or worker name in the message.',
@@ -984,7 +967,7 @@ export class ChatEngineAssignment {
             'This Assignment is completed, and its finished work can still be sent back to its existing workers from this thread: steer-worker reactivates the linked worker task for its original worker thread, reopen-task returns a completed task as rework for assign-task, and add-followup-task appends a new task. Never ask the user to create a new Assignment to correct or reassign existing work.'
           ]
         : []),
-      this.host.units['assignment-run'].assignmentApiInstructions(token),
+      this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
       'Current Assignment routing state:',
       JSON.stringify(
         {

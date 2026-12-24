@@ -831,14 +831,14 @@ export class ChatEngineAssignmentWorkers {
     if (!workerReportsToCoordinator(input.settings)) {
       return ASSIGNMENT_WORKER_REPORT_DISABLED_INSTRUCTION
     }
-    const workerToken = this.host.units['assignment-run'].assignmentApiCapability({
+    this.host.units['assignment-run'].assignmentApiCapability({
       role: 'worker',
       assignmentId: input.assignmentId,
       threadId: input.threadId,
       taskId: input.taskId
     })
     return [
-      this.host.units['assignment-run'].assignmentApiInstructions(workerToken, 'worker'),
+      this.host.units['assignment-run'].assignmentApiInstructions('worker'),
       `Submit baseline evidence before changing files and check evidence after verification, using a unique operationId for each submission. ${input.completion}, POST report-task with assignmentId ${input.assignmentId}, taskId ${input.taskId}, and workerThreadId ${input.threadId}.`
     ].join('\n\n')
   }
@@ -1069,16 +1069,15 @@ export class ChatEngineAssignmentWorkers {
       // stale, so the current pair travels with the reminder that tells it to
       // report.
       await this.host.units['assignment-run'].ensureAssignmentApi()
+      this.host.units['assignment-run'].assignmentApiCapability({
+        role: 'worker',
+        assignmentId: result.assignment.id,
+        threadId: result.thread.id,
+        taskId: result.task.id
+      })
       reportingPrompt = [
         reportingPrompt,
-        this.host.units['assignment-run'].assignmentApiReconnectInstructions(
-          this.host.units['assignment-run'].assignmentApiCapability({
-            role: 'worker',
-            assignmentId: result.assignment.id,
-            threadId: result.thread.id,
-            taskId: result.task.id
-          })
-        )
+        this.host.units['assignment-run'].assignmentApiReconnectInstructions()
       ].join('\n\n')
     }
     const taskPrompt = resumingWorker
