@@ -1302,31 +1302,17 @@ export class ChatEngineAssignment {
     const active = await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
     if (active) return active
 
-    const key = `${projectId}:${coordinatorThreadId}`
-    const running = this.host.state.activeAssignmentDraftRuns.get(key)
-    if (running) return running
-
-    const task = this.createAssignmentDraftFromSource(
+    // The draft run owns `activeAssignmentDraftRuns`: it registers the promise
+    // returned by this call. Reading or writing that map here would find this
+    // very promise as the running run and return it from inside itself, which
+    // rejects with "Chaining cycle detected for promise".
+    return this.createAssignmentDraftFromSource(
       projectId,
       coordinatorThreadId,
       settings,
       request,
       rejected
     )
-    this.host.state.activeAssignmentDraftRuns.set(key, task)
-    void task.then(
-      () => {
-        if (this.host.state.activeAssignmentDraftRuns.get(key) === task) {
-          this.host.state.activeAssignmentDraftRuns.delete(key)
-        }
-      },
-      () => {
-        if (this.host.state.activeAssignmentDraftRuns.get(key) === task) {
-          this.host.state.activeAssignmentDraftRuns.delete(key)
-        }
-      }
-    )
-    return task
   }
 
   /**
