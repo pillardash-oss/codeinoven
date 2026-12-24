@@ -371,6 +371,10 @@ export interface CustomProviderUsage {
 export interface ThreadContextUsage extends AgentContextUsage {
   harnessId: string
   providerId: string
+  /** Session the snapshot belongs to, when known. A snapshot from a previous
+   *  session must never drive an auto-checkpoint decision for its successor:
+   *  reusing it closed the fresh session again in a runaway checkpoint loop. */
+  sessionId?: string
   /** Model the usage was reported under. A snapshot from a different model
    *  carries that model's context window, so it must never seed a meter (or
    *  drive an auto-compaction decision) for the newly selected model. */
