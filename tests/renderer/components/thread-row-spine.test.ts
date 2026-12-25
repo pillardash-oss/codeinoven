@@ -28,6 +28,8 @@ vi.mock('$lib/stores/agent-runs.svelte', () => ({
   agentRuns: {
     hasSettled: () => runs.settled,
     isBusy: (projectId: string, threadId: string) => runs.busy.has(`${projectId}:${threadId}`),
+    isVisiblyBusy: (projectId: string, threadId: string) =>
+      runs.busy.has(`${projectId}:${threadId}`),
     settledAt: () => null
   }
 }))

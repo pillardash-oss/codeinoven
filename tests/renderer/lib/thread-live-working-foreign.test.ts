@@ -39,12 +39,11 @@ vi.mock('$lib/ipc.svelte', async (importOriginal) => {
 // exercise, so the toast is stubbed and the chain stays small.
 vi.mock('$lib/stores/app-errors.svelte', () => ({ showToastError: () => undefined }))
 
-const { agentRuns } = await import('$lib/stores/agent-runs.svelte')
+const { agentRuns, RUN_PRESENTATION_DEBOUNCE_MS } = await import('$lib/stores/agent-runs.svelte')
 const { foreignRuns } = await import('$lib/stores/foreign-runs.svelte')
 const { isThreadLiveWorking } = await import('$lib/thread-status-badge')
-const { threadWorkingForIndicator } = await import(
-  '$lib/components/layout/app-header-thread-status'
-)
+const { threadWorkingForIndicator } =
+  await import('$lib/components/layout/app-header-thread-status')
 
 function pushForeign(notices: Array<Pick<ForeignRunNotice, 'projectId' | 'threadId'>>): void {
   const payload: ForeignRunNotice[] = notices.map((notice) => ({ ...notice, workflow: false }))
@@ -129,9 +128,17 @@ describe('a thread this instance owns', () => {
   })
 
   it('keeps a live run in front of a row that already reads settled', () => {
-    agentRuns.setBusy('p1', 't1', true)
+    vi.useFakeTimers()
+    try {
+      agentRuns.setBusy('p1', 't1', true)
+      // The working presentation waits out the debounce before the row follows.
+      expect(isThreadLiveWorking(thread({ status: 'completed' }))).toBe(false)
 
-    expect(isThreadLiveWorking(thread({ status: 'completed' }))).toBe(true)
+      vi.advanceTimersByTime(RUN_PRESENTATION_DEBOUNCE_MS)
+      expect(isThreadLiveWorking(thread({ status: 'completed' }))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reads the persisted status before anything settles here', () => {
