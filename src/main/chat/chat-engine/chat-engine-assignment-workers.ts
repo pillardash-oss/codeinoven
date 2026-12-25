@@ -956,6 +956,10 @@ export class ChatEngineAssignmentWorkers {
       // here threw a valid report away, flipped the task to `attention` and
       // re-dispatched work that had already passed review.
       if (task.report && (!task.startedAt || task.report.reportedAt >= task.startedAt)) continue
+      // A worker the user switched reporting off for is a private iteration
+      // loop: its finished task is intentionally frozen rather than missing,
+      // so recovering it would flip a completed private run to attention.
+      if (worker && !workerReportsToCoordinator(worker.settings)) continue
       // A retry-paused worker is waiting for its own scheduled resume, which is
       // the app's clock and not a missing worker: recovering it discarded the
       // backoff and restarted the turn the retry was about to continue.
