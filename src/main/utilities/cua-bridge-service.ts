@@ -43,6 +43,39 @@ const CUA_UPDATE_URL = 'https://cua.ai/docs/how-to-guides/driver/update'
 const CUA_PERMISSIONS_URL = 'https://cua.ai/docs/reference/cua-driver/macos-permissions'
 const CUA_REPOSITORY_URL = 'https://github.com/trycua/cua'
 const CUA_UTILITY_ID = 'cio:cua-driver'
+/**
+ * Environment every driver process this app starts is given.
+ *
+ * Cua Driver turns on telemetry and an hourly GitHub update check by default in
+ * its daemon and CLI alike. CodeInOven owns both: the update check is an
+ * explicit settings action (`readUpdateCheck` / `runCuaUpdater`), telemetry is
+ * off. The MCP client already received these flags, but the daemon was launched
+ * with `open`, which drops the caller's environment, so the standing daemon kept
+ * reaching GitHub on its own. Passing them explicitly with `--env` and on every
+ * driver subprocess closes that path.
+ */
+const CUA_DRIVER_OFFLINE_ENV = {
+  CUA_DRIVER_RS_UPDATE_CHECK: 'false',
+  CUA_DRIVER_RS_TELEMETRY_ENABLED: 'false'
+} as const
+/**
+ * The `open` invocation that starts a Cua Driver daemon in the background.
+ *
+ * `--env` is the only way those flags survive LaunchServices: `open` does not
+ * pass the caller's environment, so a bare `open` left the daemon checking
+ * GitHub and sending telemetry on its own.
+ */
+export function cuaDriverOpenArgs(appRoot: string | null, serveArgs: readonly string[]): string[] {
+  const envArgs = Object.entries(CUA_DRIVER_OFFLINE_ENV).flatMap(([key, value]) => [
+    '--env',
+    `${key}=${value}`
+  ])
+  return appRoot
+    ? ['-g', ...envArgs, appRoot, '--args', ...serveArgs]
+    : ['-g', ...envArgs, '-a', 'CuaDriver', '--args', ...serveArgs]
+}
+/** Environment for every driver subprocess spawned outside `open`. */
+const DRIVER_CLI_ENV = { ...process.env, ...CUA_DRIVER_OFFLINE_ENV }
 const PERMISSION_CACHE_TTL_MS = 20_000
 /**
  * How long a recorded permission verdict is trusted before a settings read may
@@ -130,7 +163,8 @@ async function probeLegacyMcpArgs(
   try {
     const { stdout, stderr } = await execFileAsync(binaryPath, ['mcp', '--help'], {
       timeout: 8_000,
-      maxBuffer: 1_000_000
+      maxBuffer: 1_000_000,
+      env: DRIVER_CLI_ENV
     })
     const args = cuaMcpArgsFromHelp(`${stdout}\n${stderr}`)
     legacyMcpSupport.set(key, args.includes('--legacy-mcp'))
@@ -794,8 +828,7 @@ export class CuaBridgeService {
         args: mcpArgs,
         environment: {
           CUA_DRIVER_PERMISSION_MODE: fullAccess ? 'unrestricted' : 'standard',
-          CUA_DRIVER_RS_UPDATE_CHECK: 'false',
-          CUA_DRIVER_RS_TELEMETRY_ENABLED: 'false',
+          ...CUA_DRIVER_OFFLINE_ENV,
           ...(fullAccess
             ? { CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS: 'true' }
             : { CUA_DRIVER_DISABLE_UNRESTRICTED: 'true' })
@@ -833,7 +866,11 @@ export class CuaBridgeService {
 
   private async hasMcpSurface(binaryPath: string): Promise<boolean> {
     try {
-      await execFileAsync(binaryPath, ['list-tools'], { timeout: 8_000, maxBuffer: 1_000_000 })
+      await execFileAsync(binaryPath, ['list-tools'], {
+        timeout: 8_000,
+        maxBuffer: 1_000_000,
+        env: DRIVER_CLI_ENV
+      })
       return true
     } catch {
       return false
@@ -943,7 +980,8 @@ export class CuaBridgeService {
         ['permissions', 'status', '--json'],
         {
           timeout: 8_000,
-          maxBuffer: 256_000
+          maxBuffer: 256_000,
+          env: DRIVER_CLI_ENV
         }
       )
       const payload = parsePermissionJson(`${stdout}\n${stderr}`)
@@ -969,10 +1007,7 @@ export class CuaBridgeService {
    * the process table for days with nothing owning them.
    */
   private async startDaemonTransiently(binaryPath: string): Promise<CuaDaemonReport | null> {
-    const appRoot = appBundleRoot(binaryPath)
-    const args = appRoot
-      ? ['-g', appRoot, '--args', 'serve']
-      : ['-g', '-a', 'CuaDriver', '--args', 'serve']
+    const args = cuaDriverOpenArgs(appBundleRoot(binaryPath), ['serve'])
     try {
       await execFileAsync('open', args, { timeout: 8_000, maxBuffer: 128_000 })
     } catch {
@@ -999,7 +1034,11 @@ export class CuaBridgeService {
   private async stopDaemon(binaryPath: string): Promise<void> {
     const before = await this.readDaemonReport(binaryPath)
     try {
-      await execFileAsync(binaryPath, ['stop'], { timeout: 8_000, maxBuffer: 128_000 })
+      await execFileAsync(binaryPath, ['stop'], {
+        timeout: 8_000,
+        maxBuffer: 128_000,
+        env: DRIVER_CLI_ENV
+      })
     } catch {
       // A daemon that is already gone makes this a no-op.
     }
@@ -1062,7 +1101,8 @@ export class CuaBridgeService {
     try {
       const { stdout, stderr } = await execFileAsync(binaryPath, ['status'], {
         timeout: 8_000,
-        maxBuffer: 256_000
+        maxBuffer: 256_000,
+        env: DRIVER_CLI_ENV
       })
       return parseDaemonReport(`${stdout}\n${stderr}`)
     } catch {
@@ -1293,7 +1333,8 @@ export class CuaBridgeService {
     try {
       const { stdout } = await execFileAsync(binaryPath, ['sessions', '--json'], {
         timeout: 8_000,
-        maxBuffer: 256_000
+        maxBuffer: 256_000,
+        env: DRIVER_CLI_ENV
       })
       return parseDaemonSessions(stdout)
     } catch {
@@ -1323,10 +1364,7 @@ export class CuaBridgeService {
    */
   private async startDaemon(binaryPath: string, mode: CuaDaemonPermissionMode): Promise<void> {
     const serveArgs = ['serve', '--permission-mode', mode, ...modeArgs(mode)]
-    const appRoot = appBundleRoot(binaryPath)
-    const args = appRoot
-      ? ['-g', appRoot, '--args', ...serveArgs]
-      : ['-g', '-a', 'CuaDriver', '--args', ...serveArgs]
+    const args = cuaDriverOpenArgs(appBundleRoot(binaryPath), serveArgs)
     try {
       await execFileAsync('open', args, { timeout: 8_000, maxBuffer: 128_000 })
     } catch (error) {
