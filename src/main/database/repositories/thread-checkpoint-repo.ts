@@ -228,6 +228,19 @@ export class ThreadCheckpointRepo {
     return latest
   }
 
+  /** The checkpoint whose successor is this session, when one opened it. */
+  async openedByViaWorker(sessionId: string): Promise<ThreadCheckpoint | undefined> {
+    const result = await this.db.queryViaWorker(
+      `SELECT ${CHECKPOINT_COLUMNS} FROM thread_checkpoints
+        WHERE next_session_id = ? ORDER BY sequence DESC LIMIT 1`,
+      [sessionId],
+      1
+    )
+    if (!result.ok) return undefined
+    const [row] = result.rows
+    return row ? rowToCheckpoint(row) : undefined
+  }
+
   /** The checkpoint a session ended at, if that session is already closed. */
   async bySessionViaWorker(sessionId: string): Promise<ThreadCheckpoint | undefined> {
     const result = await this.db.queryViaWorker(

@@ -116,6 +116,9 @@ describe('Engineering stage tools probe', () => {
     expect(DEFAULT_AGENT_BEHAVIOR_PROMPT).toContain(
       "current thread's model, thinking level, scope and Oven"
     )
+    expect(schema.properties?.implement?.description).toContain('explicit false cancels')
+    expect(tool?.description).toContain('implement: false')
+    expect(DEFAULT_AGENT_BEHAVIOR_PROMPT).toContain('pass implement: false explicitly')
   })
 
   it('keeps Behavior to work ethics and the PR review brief only', () => {

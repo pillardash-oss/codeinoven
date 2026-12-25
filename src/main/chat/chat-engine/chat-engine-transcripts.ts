@@ -400,18 +400,26 @@ export class ChatEngineTranscripts {
   }
 
   /** Last-known native context usage (tokens) for the thread's session.
-   *  Prefers the renderer-committed thread snapshot for the same harness and
-   *  provider, then falls back to the latest mirrored assistant message. */
+   *  Prefers the renderer-committed thread snapshot when it belongs to the
+   *  requested session and the same harness/provider, then falls back to the
+   *  latest mirrored assistant message from that session. A snapshot or message
+   *  from an earlier session must never count for its successor, otherwise the
+   *  fresh session immediately crosses the line again and checkpoints forever. */
   async lastSessionContextUsed(
     projectId: string,
     threadId: string,
     harnessId: string,
-    providerId: string
+    providerId: string,
+    sessionId?: string
   ): Promise<number | undefined> {
     try {
       const thread = await this.host.threadManager.getThread(projectId, threadId)
       const stored = thread?.contextUsage
-      if (stored?.harnessId === harnessId && stored.providerId === providerId) {
+      if (
+        stored?.harnessId === harnessId &&
+        stored.providerId === providerId &&
+        (sessionId === undefined || stored.sessionId === sessionId)
+      ) {
         if (typeof stored.contextUsed === 'number' && stored.contextUsed > 0) {
           return stored.contextUsed
         }
@@ -420,9 +428,19 @@ export class ChatEngineTranscripts {
       // Fall through to the mirrored transcript.
     }
     try {
+      // A session that opened after a checkpoint starts empty; only messages
+      // created after the swap belong to it.
+      let since: number | undefined
+      if (sessionId !== undefined) {
+        const opening = await this.host.checkpoints
+          .openedByViaWorker(sessionId)
+          .catch(() => undefined)
+        since = opening?.closedAt ?? opening?.createdAt
+      }
       const records = await this.host.threadManager.loadMessageRecords(projectId, threadId)
       for (const message of [...records].reverse()) {
         if (message.role !== 'assistant') continue
+        if (since !== undefined && message.createdAt <= since) continue
         if (message.providerId && message.providerId !== providerId) continue
         if (typeof message.contextUsed === 'number' && message.contextUsed > 0) {
           return message.contextUsed

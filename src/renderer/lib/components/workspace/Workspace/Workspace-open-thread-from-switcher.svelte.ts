@@ -294,7 +294,7 @@ export class WorkspaceOpenThreadFromSwitcher extends BoardUnit<Workspace> {
       auditor &&
       (isThreadBusy(auditor) ||
         (agentRuns.hasSettled(auditor.projectId, auditor.id) &&
-          agentRuns.isBusy(auditor.projectId, auditor.id)))
+          agentRuns.isVisiblyBusy(auditor.projectId, auditor.id)))
     ) {
       return 'working'
     }

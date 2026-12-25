@@ -485,7 +485,8 @@ export class ChatEngineTurnsSessionIdle {
             info.projectId,
             info.threadId,
             driver.id,
-            liveThread.settings.providerId
+            liveThread.settings.providerId,
+            sessionId
           ))
         const successor = await this.host.units['checkpoints'].checkpoint({
           projectId: info.projectId,

@@ -639,7 +639,7 @@
             favoriteModels={rendererRecovery.favoriteModels}
             recentModels={rendererRecovery.recentModels}
             onRemoveRecent={(key) => rendererRecovery.removeRecentModel(key)}
-            busy={board.submitSpecDecision.auditBusy || board.switchProject.busy}
+            busy={board.submitSpecDecision.auditBusy || board.switchProject.visibleBusy}
             onRetry={board.buildSpecActionPrompt.startFreshIndependentAudit}
             onStop={() => board.contextUsage.stopIndependentAudit()}
             onModelChange={board.contextUsage.changeAuditModel}
@@ -666,7 +666,7 @@
             favoriteModels={rendererRecovery.favoriteModels}
             recentModels={rendererRecovery.recentModels}
             onRemoveRecent={(key) => rendererRecovery.removeRecentModel(key)}
-            busy={board.submitSpecDecision.auditBusy || board.switchProject.busy}
+            busy={board.submitSpecDecision.auditBusy || board.switchProject.visibleBusy}
             onRetry={board.buildSpecActionPrompt.retryAssignmentAuditFromAuditor}
             onModelChange={board.contextUsage.changeAuditModel}
             onToggleFavorite={(providerId, modelId, harnessId) =>
@@ -675,7 +675,7 @@
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
             onViewReport={board.currentWorkingTraceAttribution.openCoordinatorAuditReport}
           />
-        {:else if (board.editVideoNote.pendingEngineeringEntry === 'prd' || board.editVideoNote.pendingEngineeringEntry === 'spec') && !board.switchProject.busy && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if (board.editVideoNote.pendingEngineeringEntry === 'prd' || board.editVideoNote.pendingEngineeringEntry === 'spec') && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.failureRetryVisible}
           <EngineeringEntryCard
             target={board.editVideoNote.pendingEngineeringEntry}
             busy={board.harnessUsage.prdBusy || board.harnessUsage.brainstormBusy}
@@ -693,7 +693,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if board.submitBrainstormDecision.brainstormWorkflow?.entryChoice && !board.editVideoNote.brainstorm && !board.submitBrainstormDecision.spec && board.submitBrainstormDecision.brainstormGenerationFailed && !board.switchProject.busy && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.submitBrainstormDecision.brainstormWorkflow?.entryChoice && !board.editVideoNote.brainstorm && !board.submitBrainstormDecision.spec && board.submitBrainstormDecision.brainstormGenerationFailed && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.failureRetryVisible}
           <BrainstormEntryChoiceCard
             busy={board.harnessUsage.brainstormBusy}
             retryChoice={board.submitBrainstormDecision.brainstormWorkflow.entryChoice}
@@ -713,7 +713,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if board.submitBrainstormDecision.brainstormWorkflow?.stage === 'choice_pending' && !board.switchProject.busy && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.submitBrainstormDecision.brainstormWorkflow?.stage === 'choice_pending' && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.failureRetryVisible}
           <BrainstormEntryChoiceCard
             busy={board.harnessUsage.brainstormBusy}
             onStartBrainstorm={() =>
@@ -826,7 +826,7 @@
             onViewTrace={() => void board.currentWorkingTraceAttribution.openDurableAuditWork()}
             onViewReport={board.contextUsage.openAuditStudio}
           />
-        {:else if board.submitSpecDecision.auditFailed && board.currentWorkingTraceAttribution.independentAuditPanelActive && !board.currentWorkingTraceAttribution.orchestrationChild && !board.switchProject.busy && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.submitSpecDecision.auditFailed && board.currentWorkingTraceAttribution.independentAuditPanelActive && !board.currentWorkingTraceAttribution.orchestrationChild && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.failureRetryVisible}
           <AuditGeneratedCard
             state="failed"
             error={board.buildSpecActionPrompt.auditError}
@@ -846,7 +846,7 @@
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
             onViewReport={board.contextUsage.openAuditStudio}
           />
-        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'failed' && board.unmirroredTraceStartTime.assignmentAuditOwner && !board.switchProject.busy && !board.submitBrainstormDecision.achievementAutonomous && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'failed' && board.unmirroredTraceStartTime.assignmentAuditOwner && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.achievementAutonomous && !board.submitBrainstormDecision.failureRetryVisible}
           <AuditGeneratedCard
             state="failed"
             error={board.unmirroredTraceStartTime.assignmentAuditFailure}
@@ -869,7 +869,7 @@
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
             onViewReport={board.contextUsage.openAuditStudio}
           />
-        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'partial' && board.contextUsage.auditReport && !board.currentWorkingTraceAttribution.orchestrationChild && !board.switchProject.busy && !board.submitBrainstormDecision.achievementAutonomous && !board.unmirroredTraceStartTime.studioOnlyAuditWorkflow && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'partial' && board.contextUsage.auditReport && !board.currentWorkingTraceAttribution.orchestrationChild && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.achievementAutonomous && !board.unmirroredTraceStartTime.studioOnlyAuditWorkflow && !board.submitBrainstormDecision.failureRetryVisible}
           <AuditGeneratedCard
             state="partial"
             version={board.contextUsage.auditReport.version}
@@ -892,7 +892,7 @@
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
             onViewReport={board.contextUsage.openAuditStudio}
           />
-        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'offered' && board.unmirroredTraceStartTime.assignmentAuditOwner && !board.buildSpecActionPrompt.assignmentAuditOfferDismissed && !board.switchProject.busy && !board.submitBrainstormDecision.achievementAutonomous && !board.unmirroredTraceStartTime.studioOnlyAuditWorkflow && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'offered' && board.unmirroredTraceStartTime.assignmentAuditOwner && !board.buildSpecActionPrompt.assignmentAuditOfferDismissed && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.achievementAutonomous && !board.unmirroredTraceStartTime.studioOnlyAuditWorkflow && !board.submitBrainstormDecision.failureRetryVisible}
           <AuditOfferCard
             threadTitle={board.handleAgentEvent.thread.title}
             reworkCycle={board.unmirroredTraceStartTime.assignmentReworkCycle}
@@ -911,7 +911,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'report_ready' && board.contextUsage.auditReport && board.unmirroredTraceStartTime.assignmentAuditOwner && !board.switchProject.busy && !board.submitBrainstormDecision.achievementAutonomous && !board.unmirroredTraceStartTime.studioOnlyAuditWorkflow && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.buildSpecActionPrompt.assignmentAuditState === 'report_ready' && board.contextUsage.auditReport && board.unmirroredTraceStartTime.assignmentAuditOwner && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.achievementAutonomous && !board.unmirroredTraceStartTime.studioOnlyAuditWorkflow && !board.submitBrainstormDecision.failureRetryVisible}
           <AuditReadyCard
             report={board.contextUsage.auditReport}
             providers={board.currentWorkingTraceAttribution.providers}
@@ -931,7 +931,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if board.harnessUsage.prd?.status === 'draft' && !board.switchProject.busy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.harnessUsage.prd?.status === 'draft' && !board.switchProject.visibleBusy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
           <PrdReadyCard
             busy={board.harnessUsage.prdBusy}
             onReview={board.unmirroredTraceStartTime.openPrdStudio}
@@ -948,7 +948,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if board.submitBrainstormDecision.brainstormWorkflow?.stage === 'drafting' && board.editVideoNote.brainstorm && !board.switchProject.busy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.submitBrainstormDecision.brainstormWorkflow?.stage === 'drafting' && board.editVideoNote.brainstorm && !board.switchProject.visibleBusy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
           {@const readyBrainstorm = board.editVideoNote.brainstorm}
           <BrainstormReadyCard
             version={readyBrainstorm.version}
@@ -969,7 +969,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if board.submitSpecDecision.assignment?.status === 'draft' && !board.switchProject.busy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.submitSpecDecision.assignment?.status === 'draft' && !board.switchProject.visibleBusy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
           {#key board.submitSpecDecision.assignment.version}
             <AssignmentReadyCard
               assignment={board.submitSpecDecision.assignment}
@@ -999,7 +999,7 @@
                 rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
             />
           {/key}
-        {:else if board.composerScope.conversationAssignmentVisible && !board.switchProject.busy && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if board.composerScope.conversationAssignmentVisible && !board.switchProject.visibleBusy && !board.submitBrainstormDecision.failureRetryVisible}
           <SpecReadyCard
             providers={board.currentWorkingTraceAttribution.providers}
             projectId={board.handleAgentEvent.thread.projectId}
@@ -1022,7 +1022,7 @@
             onReorderFavorite={(draggedKey, targetKey, position) =>
               rendererRecovery.reorderFavorite(draggedKey, targetKey, position)}
           />
-        {:else if (board.studioTemporaryChatContext.specReadyToolVisible || (board.loadOlderMessages.settings.assignmentMode && board.submitBrainstormDecision.spec && !board.submitSpecDecision.assignment)) && board.submitBrainstormDecision.spec && !board.switchProject.busy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
+        {:else if (board.studioTemporaryChatContext.specReadyToolVisible || (board.loadOlderMessages.settings.assignmentMode && board.submitBrainstormDecision.spec && !board.submitSpecDecision.assignment)) && board.submitBrainstormDecision.spec && !board.switchProject.visibleBusy && !board.harnessUsage.specFormulating && !board.submitBrainstormDecision.failureRetryVisible}
           <SpecReadyCard
             providers={board.currentWorkingTraceAttribution.providers}
             projectId={board.handleAgentEvent.thread.projectId}
@@ -1030,7 +1030,7 @@
             favoriteModels={rendererRecovery.favoriteModels}
             recentModels={rendererRecovery.recentModels}
             onRemoveRecent={(key) => rendererRecovery.removeRecentModel(key)}
-            busy={board.switchProject.busy || board.abortRun.specBusy}
+            busy={board.switchProject.visibleBusy || board.abortRun.specBusy}
             assignmentMode={board.loadOlderMessages.settings.assignmentMode === true}
             assignmentAvailable={board.submitSpecDecision.assignment !== null}
             onCancel={board.studioTemporaryChatContext.cancelSpecReadyTool}
@@ -1050,7 +1050,7 @@
               <AgentTodoCard
                 items={board.composerScope.visibleTodo.items}
                 signature={board.composerScope.visibleTodo.signature}
-                busy={board.switchProject.busy}
+                busy={board.switchProject.visibleBusy}
                 stopped={board.composerScope.todoRunStopped}
                 foreign={board.composerScope.foreignRunActive}
                 stackedAbove={board.unmirroredTraceStartTime.stackedAboveSlot('todo')}
@@ -1154,7 +1154,7 @@
                               ? 'Formulating specification…'
                               : board.buildSpecActionPrompt.delegatedWorkBusy
                                 ? `${board.switchProject.delegatedActivityLabel} · message the Sr. Engineer`
-                                : board.switchProject.busy
+                                : board.switchProject.visibleBusy
                                   ? `${APP_NAME} is working · type to queue a message`
                                   : (board.props.composerPlaceholder ?? 'Send a message...')}
                   disabled={board.harnessUsage.specFormulating}
@@ -1166,7 +1166,7 @@
                     const target = board.directReply.target
                     if (target) void board.directReply.reveal(target.messageId)
                   }}
-                  working={board.switchProject.busy}
+                  working={board.switchProject.visibleBusy}
                   onStop={board.abortRun.abortRun}
                   autofocus
                   showEngineeringMode={!board.props.chatMode &&
@@ -1196,7 +1196,7 @@
                   usageRefreshing={board.contextUsage.accountUsageCache.refreshing}
                   harnessUsage={board.harnessUsage.harnessUsage}
                   accountLimit={board.contextUsage.shoeLimit}
-                  canCompact={!board.switchProject.busy}
+                  canCompact={!board.switchProject.visibleBusy}
                   compacting={board.switchProject.compacting}
                   onCompact={() => void board.switchProject.checkpointWork()}
                   onActivateBankedReset={() => {

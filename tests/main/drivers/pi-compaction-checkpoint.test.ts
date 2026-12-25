@@ -79,6 +79,7 @@ interface CompactionResultEnvelope {
 /** Load the generated extension with a stub ExtensionAPI and flag/context files. */
 async function loadExtension(): Promise<{
   compact: (event: unknown, ctx: CompactionContext) => Promise<CompactionResultEnvelope | undefined>
+  handlers: ReadonlyMap<string, ExtensionEventHandler>
 }> {
   const scratch = join(process.cwd(), '.cio', 'tmp')
   await mkdir(scratch, { recursive: true })
@@ -130,7 +131,8 @@ async function loadExtension(): Promise<{
   if (!handler) throw new Error('Generated extension registered no session_before_compact hook')
   return {
     compact: async (event, ctx) =>
-      (await handler(event, ctx)) as CompactionResultEnvelope | undefined
+      (await handler(event, ctx)) as CompactionResultEnvelope | undefined,
+    handlers
   }
 }
 
@@ -226,6 +228,26 @@ function compactionEvent(branchEntries: TestEntry[]): Record<string, unknown> {
 }
 
 describe('pi compaction checkpoints', () => {
+  it('does not checkpoint every turn when the model output reserve is implausibly large', async () => {
+    const { handlers } = await loadExtension()
+    const contextHandler = handlers.get('context')
+    if (!contextHandler) throw new Error('Generated extension registered no context hook')
+    const setStatus = vi.fn()
+    const ctx = {
+      model: { contextWindow: 4_194_304, maxTokens: 4_194_304 },
+      getContextUsage: () => ({ tokens: 17_218, contextWindow: 4_194_304 }),
+      sessionManager: { buildContextEntries: () => [] },
+      ui: { setStatus, notify: vi.fn() }
+    }
+    const messages = Array.from({ length: 300 }, (_, index) => ({
+      role: 'user',
+      content: [{ type: 'text', text: `message ${index}` }],
+      timestamp: index
+    }))
+    await contextHandler({ messages }, ctx)
+    expect(setStatus).not.toHaveBeenCalled()
+  })
+
   it('keeps a deterministic checkpoint without calling a summary model', async () => {
     const { compact } = await loadExtension()
     const branch: TestEntry[] = [

@@ -697,13 +697,13 @@
                       kind: 'project',
                       projectId: board.handleAgentEvent.thread.projectId
                     }}
-                    disabled={board.switchProject.busy}
+                    disabled={board.switchProject.visibleBusy}
                     triggerPriority={8}
                   />
                   <button
                     class="bg-primary px-2.5 py-1 text-xs font-semibold text-on-primary transition-opacity hover:opacity-90 disabled:opacity-50"
                     title="Send the edited message   replaces the conversation from here down"
-                    disabled={board.switchProject.busy ||
+                    disabled={board.switchProject.visibleBusy ||
                       !board.currentWorkingTraceAttribution.editingText.trim()}
                     onclick={() => board.currentWorkingTraceAttribution.submitEditedMessage(msg)}
                   >
@@ -1043,7 +1043,7 @@
                         class="p-1 text-dimmed transition-colors hover:bg-elevated hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                         aria-label="Edit message"
                         title="Edit   resend replaces the conversation from here down"
-                        disabled={board.switchProject.busy}
+                        disabled={board.switchProject.visibleBusy}
                         onclick={() => board.currentWorkingTraceAttribution.editMessage(msg)}
                       >
                         <CioPencil size={12} />
@@ -1052,7 +1052,7 @@
                         class="p-1 text-dimmed transition-colors hover:bg-elevated hover:text-danger disabled:cursor-not-allowed disabled:opacity-50"
                         aria-label="Delete message"
                         title="Delete   removes the conversation up to this message"
-                        disabled={board.switchProject.busy}
+                        disabled={board.switchProject.visibleBusy}
                         onclick={() => board.editVideoNote.requestDeleteMessage(msg)}
                       >
                         <CioTrash size={12} />
@@ -1430,7 +1430,7 @@
                     {/if}
                   {/if}
 
-                  {#if hasDeliveredClosingText && (!board.switchProject.busy || !isLatest)}
+                  {#if hasDeliveredClosingText && (!board.switchProject.visibleBusy || !isLatest)}
                     <!-- Footer shown once per turn on the last assistant message -->
                     <div class="mt-4 flex flex-col" data-message-actions>
                       <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -1745,7 +1745,7 @@
         <WorkingTrace
           parts={board.sources.specGenerationTraceParts}
           open
-          busy={board.switchProject.busy}
+          busy={board.switchProject.visibleBusy}
           startTime={board.sources.specGenerationTraceStartedAt}
           headerLabel="Spec draft"
           projectId={board.handleAgentEvent.thread.projectId}
@@ -1784,7 +1784,7 @@
         />
       {/if}
 
-      {#if board.unmirroredTraceStartTime.brainstormReportRefreshing || (board.buildSpecActionPrompt.delegatedWorkBusy && !board.pollStreamParts.conversationBusy) || board.composerScope.assignmentFormulating || (board.buildSpecActionPrompt.heldSteerAbsIndex === -1 && !board.buildSpecActionPrompt.pendingLiveTurn && !board.submitBrainstormDecision.activePlanningEntry && !board.harnessUsage.specFormulating && board.switchProject.busy && board.pollStreamParts.latestTurnRenderableParts.length === 0)}
+      {#if board.unmirroredTraceStartTime.brainstormReportRefreshing || (board.buildSpecActionPrompt.delegatedWorkBusy && !board.pollStreamParts.conversationBusy) || board.composerScope.assignmentFormulating || (board.buildSpecActionPrompt.heldSteerAbsIndex === -1 && !board.buildSpecActionPrompt.pendingLiveTurn && !board.submitBrainstormDecision.activePlanningEntry && !board.harnessUsage.specFormulating && board.switchProject.visibleBusy && board.pollStreamParts.latestTurnRenderableParts.length === 0)}
         <div class="flex items-center gap-2 text-sm text-dimmed">
           <ThinkingOrb size={20} label={board.submitBrainstormDecision.activityLabel} />
           <span>

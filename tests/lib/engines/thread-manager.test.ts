@@ -390,6 +390,31 @@ describe('ThreadManager', () => {
     expect(await manager.getThread('project1', created.id)).not.toBeNull()
   })
 
+  it('finalizes a deferred create before capacity eviction finishes', async () => {
+    const { manager } = await createManager(1)
+    const first = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'First'
+    })
+    const { thread, finalize } = manager.prepareCreateThread(
+      {
+        projectId: 'project1',
+        providerId: 'openai',
+        title: 'Second'
+      },
+      { deferEviction: true }
+    )
+    await finalize()
+    // The new thread is ready before the old one's teardown completes.
+    expect(await manager.getThread('project1', thread.id)).not.toBeNull()
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if ((await manager.getThread('project1', first.id)) === null) break
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(await manager.getThread('project1', first.id)).toBeNull()
+  })
+
   it('never evicts a thread parked on the user for an answer', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-07-26T13:30:00.000Z'))
@@ -737,6 +762,67 @@ describe('ThreadManager', () => {
     await expect(manager.deleteThread('missing-project', other[0].id)).rejects.toThrow(
       'Thread not found in project missing-project'
     )
+  })
+
+  it('keeps the last settings update when two model changes race', async () => {
+    const { manager } = await createManager()
+    const thread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Model race'
+    })
+    const older: ThreadSettings = {
+      harnessId: 'pi',
+      providerId: 'anthropic',
+      modelId: 'older-model',
+      thinkingLevel: 'medium',
+      permissionLevel: 'auto_review'
+    }
+    const newer: ThreadSettings = { ...older, modelId: 'newer-model' }
+    const first = manager.updateSettings('project1', thread.id, older)
+    const second = manager.updateSettings('project1', thread.id, newer)
+    await Promise.all([first, second])
+    expect((await manager.getThread('project1', thread.id))?.settings?.modelId).toBe('newer-model')
+  })
+
+  it('rejects mutations while a deletion is in flight instead of resurrecting the thread', async () => {
+    const db = await createTestDb()
+    temporaryDatabases.push(db)
+    new ProjectRepo(db).upsert({
+      id: 'project1',
+      name: 'Test project',
+      path: '/tmp/project1',
+      source: 'local',
+      providerId: 'openai',
+      workflowId: 'default',
+      threadLimit: 70,
+      changeTrackingMode: 'manual',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    })
+    let releaseDelete!: () => void
+    const deleteHold = new Promise<void>((resolve) => {
+      releaseDelete = resolve
+    })
+    const manager = new ThreadManager(db, undefined, () => deleteHold)
+    const thread = await manager.createThread({
+      projectId: 'project1',
+      providerId: 'openai',
+      title: 'Being deleted'
+    })
+    const deleting = manager.deleteThread('project1', thread.id)
+    await expect(
+      manager.updateSettings('project1', thread.id, {
+        harnessId: 'pi',
+        providerId: 'anthropic',
+        modelId: 'late-model',
+        thinkingLevel: 'medium',
+        permissionLevel: 'auto_review'
+      })
+    ).rejects.toThrow('Thread is being deleted')
+    releaseDelete()
+    await deleting
+    expect(await manager.getThread('project1', thread.id)).toBeNull()
   })
 })
 

@@ -1124,7 +1124,7 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     promptSnippet: "Create this thread's Assignment and split work across promptable workers",
     parameters: Type.Object({
       instructions: Type.Optional(Type.String({ description: 'What the split should cover, as the user described it.' })),
-      implement: Type.Optional(Type.Boolean({ description: 'True only when the user chose to sign off and implement immediately; false or omitted previews the draft first.' }))
+      implement: Type.Optional(Type.Boolean({ description: 'True only when the user chose to sign off and implement immediately; false or omitted previews the draft first. Explicit false cancels an earlier true on the unsigned draft; omitting it only reads status.' }))
     }),
     async execute(_toolCallId, params) {
       const result = await callGateway(

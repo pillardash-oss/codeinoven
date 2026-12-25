@@ -108,7 +108,7 @@
     if (!claim) return null
     const chat = browserAssistant.chatForThread(claim.threadId)
     if (!chat) return null
-    return agentRuns.isBusy(chat.thread.projectId, chat.thread.id) ? chat : null
+    return agentRuns.isVisiblyBusy(chat.thread.projectId, chat.thread.id) ? chat : null
   })
   const agentModel = $derived.by(() => {
     const thread = agentChat?.thread

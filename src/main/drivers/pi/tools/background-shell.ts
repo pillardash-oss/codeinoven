@@ -33,10 +33,10 @@ const CIO_BG_STOP_POLL_MS = 400
 const CIO_BG_STOP_GRACE_MS = 2000
 
 const CIO_BG_PARAMETER_DESCRIPTION =
-  'Run the command in the background and return immediately. When it finishes you are resumed automatically with its exit status and output. Use it for anything that would leave you waiting with nothing to do for a while: a long download, install, build, test suite, check or conversion. For a dev server, probe instance or watcher that must keep running, use cio_process_start instead. If you end your turn while it is still running, say what is running and that you will continue when it finishes.'
+  'Run the command in the background and return immediately. When it finishes you are resumed automatically with its exit status and output. Use it for anything that would leave you waiting with nothing to do for a while: a long download, install, build, test suite, check or conversion. For a dev server, probe instance or watcher that must keep running, use cio_process_start instead. Never poll a background command (no sleep or wait loops, no tailing its log, no repeated ps or status checks); continue independent work or end your turn and wait for the automatic wake. If you end your turn while it is still running, say what is running and that you will continue when it finishes.'
 
 const CIO_BG_DESCRIPTION_SUFFIX =
-  '\n\nPass background:true to run a command without waiting for it. The command runs to completion in the background and wakes you with its result; keep working on other things or end your turn and act when the result arrives. When you end a turn with a background command or background sub-agent still running, always tell the user what is running and that you will continue when it finishes.'
+  '\n\nPass background:true to run a command without waiting for it. The command runs to completion in the background and wakes you with its result; keep working on other things or end your turn and act when the result arrives. Never poll a background command with sleep or wait loops, tailing its log, or repeated ps or status checks; wait for the automatic wake. When you end a turn with a background command or background sub-agent still running, always tell the user what is running and that you will continue when it finishes.'
 
 const __cioBackgroundShellsByPi = new WeakMap()
 
@@ -475,7 +475,7 @@ function __cioBackgroundShells(pi, stopFlagPath) {
                   (record.pid === undefined ? 'unknown' : String(record.pid)) +
                   '.\nOutput is being captured to ' +
                   record.logPath +
-                  '.\nYou will be resumed automatically when the command finishes; do not wait for it. If you end your turn now, tell the user what is running and that you will continue when it finishes.'
+                  '.\nYou will be resumed automatically when the command finishes; do not wait for it or poll it (no sleep or wait loops, no tailing this log, no repeated ps or status checks). Continue independent work or end your turn; if you end your turn now, tell the user what is running and that you will continue when it finishes.'
               }
             ],
             details: {

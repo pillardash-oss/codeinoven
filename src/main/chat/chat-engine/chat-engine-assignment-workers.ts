@@ -831,14 +831,14 @@ export class ChatEngineAssignmentWorkers {
     if (!workerReportsToCoordinator(input.settings)) {
       return ASSIGNMENT_WORKER_REPORT_DISABLED_INSTRUCTION
     }
-    const workerToken = this.host.units['assignment-run'].assignmentApiCapability({
+    this.host.units['assignment-run'].assignmentApiCapability({
       role: 'worker',
       assignmentId: input.assignmentId,
       threadId: input.threadId,
       taskId: input.taskId
     })
     return [
-      this.host.units['assignment-run'].assignmentApiInstructions(workerToken, 'worker'),
+      this.host.units['assignment-run'].assignmentApiInstructions('worker'),
       `Submit baseline evidence before changing files and check evidence after verification, using a unique operationId for each submission. ${input.completion}, POST report-task with assignmentId ${input.assignmentId}, taskId ${input.taskId}, and workerThreadId ${input.threadId}.`
     ].join('\n\n')
   }
@@ -956,6 +956,10 @@ export class ChatEngineAssignmentWorkers {
       // here threw a valid report away, flipped the task to `attention` and
       // re-dispatched work that had already passed review.
       if (task.report && (!task.startedAt || task.report.reportedAt >= task.startedAt)) continue
+      // A worker the user switched reporting off for is a private iteration
+      // loop: its finished task is intentionally frozen rather than missing,
+      // so recovering it would flip a completed private run to attention.
+      if (worker && !workerReportsToCoordinator(worker.settings)) continue
       // A retry-paused worker is waiting for its own scheduled resume, which is
       // the app's clock and not a missing worker: recovering it discarded the
       // backoff and restarted the turn the retry was about to continue.
@@ -1069,16 +1073,15 @@ export class ChatEngineAssignmentWorkers {
       // stale, so the current pair travels with the reminder that tells it to
       // report.
       await this.host.units['assignment-run'].ensureAssignmentApi()
+      this.host.units['assignment-run'].assignmentApiCapability({
+        role: 'worker',
+        assignmentId: result.assignment.id,
+        threadId: result.thread.id,
+        taskId: result.task.id
+      })
       reportingPrompt = [
         reportingPrompt,
-        this.host.units['assignment-run'].assignmentApiReconnectInstructions(
-          this.host.units['assignment-run'].assignmentApiCapability({
-            role: 'worker',
-            assignmentId: result.assignment.id,
-            threadId: result.thread.id,
-            taskId: result.task.id
-          })
-        )
+        this.host.units['assignment-run'].assignmentApiReconnectInstructions()
       ].join('\n\n')
     }
     const taskPrompt = resumingWorker
