@@ -96,6 +96,16 @@ export class ThreadViewSwitchProject extends BoardUnit<ThreadView> {
       )
   )
 
+  /** The busy state UI draws: logic keeps reading raw `busy` above, while the
+   *  composer and conversation wait out the presentation debounce. */
+  visibleBusy = $derived(
+    this.root.props.controller?.busy ??
+      agentRuns.isVisiblyBusy(
+        this.root.handleAgentEvent.thread.projectId,
+        this.root.handleAgentEvent.thread.id
+      )
+  )
+
   finalizedGenerationObservation = $state<{
     messageId: string
     observation: GenerationObservation

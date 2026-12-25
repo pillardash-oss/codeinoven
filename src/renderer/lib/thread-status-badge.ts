@@ -52,7 +52,7 @@ export function isThreadLiveWorking(thread: Thread): boolean {
   const rowWorking = Boolean(thread.sessionId) && isThreadWorking(thread)
   if (foreignRuns.isForeign(thread.projectId, thread.id)) return rowWorking
   return agentRuns.hasSettled(thread.projectId, thread.id)
-    ? agentRuns.isBusy(thread.projectId, thread.id)
+    ? agentRuns.isVisiblyBusy(thread.projectId, thread.id)
     : rowWorking
 }
 

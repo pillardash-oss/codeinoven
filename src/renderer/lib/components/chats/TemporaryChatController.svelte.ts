@@ -82,7 +82,7 @@ export class TemporaryChatController implements ConversationController {
   }
 
   get busy(): boolean {
-    return agentRuns.isBusy(this.projectId, this.conversationId)
+    return agentRuns.isVisiblyBusy(this.projectId, this.conversationId)
   }
 
   get error(): string {

@@ -216,7 +216,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
 
   conversationBusy = $derived(
     (this.root.props.controller?.busy ?? false) ||
-      agentRuns.isConversationBusy(
+      agentRuns.isConversationVisiblyBusy(
         this.root.handleAgentEvent.thread.projectId,
         this.root.handleAgentEvent.thread.id
       )

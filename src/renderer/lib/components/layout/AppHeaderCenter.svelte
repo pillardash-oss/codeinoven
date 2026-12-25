@@ -149,8 +149,8 @@
       delegatesWorking(thread, scopeState.allScopeThreads)}
     {@const isRetryPaused = isThreadRetryPaused(thread)}
     {@const isForeignRun = foreignRuns.isForeign(thread.projectId, thread.id)}
-    {@const activeRunActivity = agentRuns.activity(thread.projectId, thread.id)}
-    {@const activeRunActivityDetail = agentRuns.activityDetail(thread.projectId, thread.id)}
+    {@const activeRunActivity = agentRuns.visibleActivity(thread.projectId, thread.id)}
+    {@const activeRunActivityDetail = agentRuns.visibleActivityDetail(thread.projectId, thread.id)}
     <!-- The block is as wide as the room the bar leaves it, never wider than the
          page it names: a long thread name uses the whole column and then truncates
          at the column's right edge instead of running on over whatever sits beside
