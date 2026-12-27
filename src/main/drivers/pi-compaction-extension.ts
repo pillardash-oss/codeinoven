@@ -718,6 +718,19 @@ function requestTokens(ctx: ExtensionContext, messages?: ContextMessage[]): numb
   return Math.max(reported, estimated)
 }
 
+/** Completion tokens reserved against the same window as the request.
+ *
+ *  Matches the app's one budget rule (see computePromptBudget in
+ *  prompt-budget.ts): a model record whose completion budget is at least half
+ *  the window (or no budget at all) is not a plausible reserve and falls back
+ *  to the app's small default. Subtracting such a number collapsed the usable
+ *  input to a few tokens and fired the checkpoint on every single turn. */
+function reservedOutputTokens(contextWindow: number, maxTokens: number | undefined): number {
+  if (maxTokens === undefined || maxTokens <= 0) return 4096
+  if (maxTokens >= contextWindow / 2) return 4096
+  return maxTokens
+}
+
 /** Input tokens the provider actually accepts for messages: the model window
  *  minus the completion budget the harness reserves against the same window.
  *  A trigger measured against the raw window fires as soon as the reserved
@@ -727,7 +740,7 @@ function requestTokens(ctx: ExtensionContext, messages?: ContextMessage[]): numb
 function usableInputTokens(contextWindow: number | undefined, maxTokens: number | undefined): number {
   const window = contextWindow ?? 0
   if (window <= 0) return 0
-  return Math.max(1, window - Math.max(0, maxTokens ?? 0))
+  return Math.max(1, window - reservedOutputTokens(window, maxTokens))
 }
 
 /** Whether the request (the messages alone, since the completion budget is what

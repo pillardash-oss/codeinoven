@@ -190,6 +190,7 @@ export class ChatEngineSecrets {
     context: SecretRequestContext
   ): Promise<AgentSecretResolution> {
     const requests = normalizeAgentSecretRequests(input)
+    await this.rejectInternalAssignmentSecretRequest(requests, context)
     const entries: AgentSecretPlanEntry[] = requests.map((request) => {
       const id = randomUUID().replace(/-/gu, '').slice(0, 8).toUpperCase()
       return {
@@ -244,6 +245,46 @@ export class ChatEngineSecrets {
       await this.resumeAfterInactiveSecretRequest(pending, resolution)
     }
     return resolution
+  }
+
+  /**
+   * The Assignment API is the app's internal worker-to-Sr.-Engineer channel.
+   * Its URL and bearer token are already injected into every Assignment thread's
+   * shell environment. Never draw a user card for them: the user does not own
+   * or know this key, and a card here only stalls a worker that should have
+   * used `$CIO_ASSIGNMENT_API_URL` and `$CIO_ASSIGNMENT_API_TOKEN`.
+   */
+  private async rejectInternalAssignmentSecretRequest(
+    requests: Array<{
+      title: string
+      description?: string
+      environmentVariable?: string
+    }>,
+    context: SecretRequestContext
+  ): Promise<void> {
+    const thread = await this.host.threadManager.getThread(context.projectId, context.threadId)
+    if (!thread?.assignmentId) return
+    const asksForAssignmentToken = requests.some((request) => {
+      const name = (request.environmentVariable ?? '').toUpperCase()
+      if (
+        name === 'CIO_ASSIGNMENT_API_TOKEN' ||
+        name === 'CIO_ASSIGNMENT_API_URL' ||
+        name === 'ASSIGNMENT_API_TOKEN'
+      ) {
+        return true
+      }
+      const text = `${request.title} ${request.description ?? ''}`.toLowerCase()
+      if (!/\bassignment\b/u.test(text)) return false
+      if (/\bassignment\s+api\b/u.test(text)) return true
+      return (
+        /(?:127\.0\.0\.1|localhost)/u.test(text) &&
+        /(?:token|bearer|access\s+key|credential)/u.test(text)
+      )
+    })
+    if (!asksForAssignmentToken) return
+    throw new TypeError(
+      'The Assignment API is an internal app channel. Its live URL and bearer token are already injected into this thread as CIO_ASSIGNMENT_API_URL and CIO_ASSIGNMENT_API_TOKEN; use those environment variables directly and never ask the user for this token.'
+    )
   }
 
   /** Resume the thread when a secret card settles after its Codex turn ended. */

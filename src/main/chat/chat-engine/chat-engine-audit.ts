@@ -165,13 +165,7 @@ export class ChatEngineAudit {
         'Inspect the worker thread, project changes, audit-checklist.md, baseline.txt, and check.txt. Correctly audit every checklist item.',
         'Call the review-task API with pass, rework, or fail. If it passes, assign every newly ready task returned by the API. If you mark it fail, re-dispatch it immediately with assign-task: the original worker thread and context are reused while that thread still exists, and a fresh worker is created only if it was evicted. A failed task is not terminal.',
         this.host.units['assignment'].coordinatorWaitingInstruction(),
-        this.host.units['assignment-run'].assignmentApiInstructions(
-          this.host.units['assignment-run'].assignmentApiCapability({
-            role: 'coordinator',
-            assignmentId: assignment.id,
-            threadId: assignment.coordinatorThreadId
-          })
-        ),
+        this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
         JSON.stringify(
           {
             assignmentId: assignment.id,
@@ -1149,11 +1143,6 @@ export class ChatEngineAudit {
     )
     if (!alreadyNotified) {
       await this.host.units['assignment-run'].ensureAssignmentApi()
-      const coordinatorToken = this.host.units['assignment-run'].assignmentApiCapability({
-        role: 'coordinator',
-        assignmentId: updated.id,
-        threadId: coordinatorThreadId
-      })
       const auditPath = await this.host.units['media-artifacts'].artifactRef(
         report.projectId,
         report.threadId,
@@ -1168,7 +1157,7 @@ export class ChatEngineAudit {
           `Audit report v${report.version} and the user's rework request are ready for your decision. No new Assignment version has been created.`,
           'You are the Sr. Engineer. First digest the audit findings, open annotations, and user feedback below, then explain your proposed response in this coordinator conversation.',
           'Apply the corrections without another user approval gate. Use reopen-task for completed tasks that require correction and add-followup-task only when an audit finding genuinely needs an additional task; assign every ready worker task immediately. Perform senior-owned corrections here. Call request-reaudit only after every correction and focused check is complete. Never call propose-rework-assignment for audit findings or corrective rework.',
-          this.host.units['assignment-run'].assignmentApiInstructions(coordinatorToken),
+          this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
           `Assignment ${updated.id} v${updated.version}`,
           `Audit report: ${auditPath}`,
           `User feedback:\n${feedback.trim()}`,
@@ -1393,11 +1382,6 @@ export class ChatEngineAudit {
       .trim()
     if (!responseText) return
     await this.host.units['assignment-run'].ensureAssignmentApi()
-    const coordinatorToken = this.host.units['assignment-run'].assignmentApiCapability({
-      role: 'coordinator',
-      assignmentId: assignment.id,
-      threadId: coordinator.id
-    })
     await this.host.sendPrompt(
       auditor.projectId,
       coordinator.id,
@@ -1406,7 +1390,7 @@ export class ChatEngineAudit {
         marker,
         'The dedicated Assignment auditor reviewed the user’s audit feedback and returned the rework directive below.',
         'Decide surgically whether each correction belongs to you, an existing worker, or a new worker. Use reopen-task for completed tasks that need more work, add-followup-task only for genuinely new scope, then assign every ready worker task. You may implement senior-owned tasks yourself. Keep the user informed through this coordinator conversation. When every rework task passes review, the Assignment will offer another audit automatically.',
-        this.host.units['assignment-run'].assignmentApiInstructions(coordinatorToken),
+        this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
         JSON.stringify(
           {
             assignmentId: assignment.id,

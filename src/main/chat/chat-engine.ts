@@ -1029,32 +1029,50 @@ export class ChatEngine {
      */
     deliverAsNewTurn = false
   ): Promise<AgentMessage> {
-    // A user turn may not start on a machine that has no room for it. The window
-    // parks the message before it gets here, so this is the guard for every other
-    // caller that reaches a thread without a composer.
-    if (origin === 'user') {
-      const held = await deviceHoldForNewTurn()
-      if (held !== null) throw held
-      const ovenHeld = await ovenHoldForNewTurn(this.state.ovenChat, settings.ovenId)
-      if (ovenHeld !== null) throw ovenHeld
+    // Publish this start before any awaited check or session work so a steer
+    // arriving in the same tick waits for the session binding instead of
+    // reading a thread that does not have its harness session yet.
+    const startKey = `${projectId}:${threadId}`
+    let releaseStart!: () => void
+    const startPending = new Promise<void>((resolve) => {
+      releaseStart = resolve
+    })
+    const pendingStarts =
+      this.state.pendingThreadSendStarts.get(startKey) ?? new Set<Promise<void>>()
+    pendingStarts.add(startPending)
+    this.state.pendingThreadSendStarts.set(startKey, pendingStarts)
+    try {
+      // A user turn may not start on a machine that has no room for it. The window
+      // parks the message before it gets here, so this is the guard for every other
+      // caller that reaches a thread without a composer.
+      if (origin === 'user') {
+        const held = await deviceHoldForNewTurn()
+        if (held !== null) throw held
+        const ovenHeld = await ovenHoldForNewTurn(this.state.ovenChat, settings.ovenId)
+        if (ovenHeld !== null) throw ovenHeld
+      }
+      return await this.units['turns-send-prompt'].sendPrompt(
+        projectId,
+        threadId,
+        settings,
+        text,
+        attachments,
+        specAction,
+        userMessageId,
+        promptContext,
+        promptReferences,
+        projectReferences,
+        origin,
+        presentation,
+        taskReferences,
+        visiblePrompt,
+        deliverAsNewTurn
+      )
+    } finally {
+      pendingStarts.delete(startPending)
+      if (pendingStarts.size === 0) this.state.pendingThreadSendStarts.delete(startKey)
+      releaseStart()
     }
-    return this.units['turns-send-prompt'].sendPrompt(
-      projectId,
-      threadId,
-      settings,
-      text,
-      attachments,
-      specAction,
-      userMessageId,
-      promptContext,
-      promptReferences,
-      projectReferences,
-      origin,
-      presentation,
-      taskReferences,
-      visiblePrompt,
-      deliverAsNewTurn
-    )
   }
   async sendTemporaryPrompt(
     projectId: string,
@@ -1239,8 +1257,12 @@ export class ChatEngine {
   ): Promise<{ rootThreadId: string; ownerPid: number | null }> {
     return this.units['threads-title'].resolveTransferTarget(projectId, threadId)
   }
-  async deleteThreadSession(projectId: string, threadId: string): Promise<void> {
-    return this.units['threads-delete'].deleteThreadSession(projectId, threadId)
+  async deleteThreadSession(
+    projectId: string,
+    threadId: string,
+    threadSnapshot?: Thread
+  ): Promise<void> {
+    return this.units['threads-delete'].deleteThreadSession(projectId, threadId, threadSnapshot)
   }
   async replyPermission(
     projectId: string,

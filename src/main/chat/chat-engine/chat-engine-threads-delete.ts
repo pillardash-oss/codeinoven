@@ -3,7 +3,7 @@ import { join } from 'path'
 import { Logger } from '../../system/logger'
 import { DEFAULT_HARNESS } from '../../../lib/harness-default'
 import { validateEntityId } from '../../ipc/ipc-validation'
-import type { AgentMessage } from '../../../lib/types'
+import type { AgentMessage, Thread } from '../../../lib/types'
 import type { HarnessDriver } from '../../drivers/driver.interface'
 import {
   LEGACY_CHAT_ARTIFACTS_DIRECTORY,
@@ -116,7 +116,8 @@ export class ChatEngineThreadsDelete {
       // edited mirror (see ensureSession's prefill).
       try {
         if (projectPath) await driver?.deleteSession?.(projectPath, thread.sessionId)
-        if (projectPath) await driver?.deleteThreadSessions?.(projectPath, threadId)
+        if (projectPath)
+          await driver?.deleteThreadSessions?.(projectPath, threadId, [thread.sessionId])
       } catch (error) {
         Logger.dev('Stale session cleanup after message deletion failed:', error)
       }
@@ -149,7 +150,11 @@ export class ChatEngineThreadsDelete {
    *   pooled HTTP servers and one-process-per-turn CLIs alike. Best-effort: it
    * never throws and must not block DB deletion.
    */
-  async deleteThreadSession(projectId: string, threadId: string): Promise<void> {
+  async deleteThreadSession(
+    projectId: string,
+    threadId: string,
+    threadSnapshot?: Thread
+  ): Promise<void> {
     projectId = validateEntityId(projectId, 'Project ID')
     threadId = validateEntityId(threadId, 'Thread ID')
     await this.bestEffort('release the thread processes', () =>
@@ -257,7 +262,7 @@ export class ChatEngineThreadsDelete {
         )
       }
     }
-    const thread = await this.host.threadManager.getThread(projectId, threadId)
+    const thread = threadSnapshot ?? (await this.host.threadManager.getThread(projectId, threadId))
     if (thread?.sessionId) {
       sessionIds.add(thread.sessionId)
       childSessionInfo.set(thread.sessionId, {
@@ -280,6 +285,19 @@ export class ChatEngineThreadsDelete {
         .resolveTeardownPath(thread)
         .catch(() => null)
       if (projectPath) {
+        const knownSessionIds = new Set(sessionIds)
+        try {
+          const recorded = await this.host.database.queryViaWorker(
+            'SELECT DISTINCT session_id FROM agent_messages WHERE thread_id = ? AND session_id IS NOT NULL',
+            [threadId],
+            5000
+          )
+          for (const row of recorded.rows) {
+            if (typeof row.session_id === 'string') knownSessionIds.add(row.session_id)
+          }
+        } catch (error) {
+          Logger.dev('Thread deletion session lookup was incomplete:', error)
+        }
         const drivers = new Set<HarnessDriver>([
           ...this.host.drivers.values(),
           ...this.host.state.accountDrivers.values()
@@ -287,7 +305,7 @@ export class ChatEngineThreadsDelete {
         await Promise.allSettled(
           [...drivers].map(async (driver) => {
             try {
-              await driver.deleteThreadSessions?.(projectPath, threadId)
+              await driver.deleteThreadSessions?.(projectPath, threadId, [...knownSessionIds])
             } catch (error) {
               Logger.dev('Thread deletion session sweep was incomplete:', error)
             }

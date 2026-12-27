@@ -23,7 +23,6 @@
   import { memoryProposalState } from '$lib/stores/memory-proposals.svelte'
   import { navigationHistoryState } from '$lib/stores/navigation-history.svelte'
   import { notificationPanelState } from '$lib/stores/notification-panel.svelte'
-  import { appErrorState } from '$lib/stores/app-errors.svelte'
   import { isSettingsView, type MainView } from '$lib/stores/renderer-recovery.svelte'
   import { scopeState } from '$lib/stores/scope.svelte'
   import { settingsUiState } from '$lib/stores/settings-ui.svelte'
@@ -244,7 +243,6 @@
     )
   })
 
-  let hasErrorBadge = $derived(notificationPanelState.hasError || appErrorState.count > 0)
   let notificationsPanelActive = $derived(
     contextSidebarState.visible && contextSidebarState.sidebarActiveTab?.kind === 'notifications'
   )
@@ -598,7 +596,7 @@
       class="relative flex h-8 w-8 items-center justify-center transition-colors duration-150 {notificationsPanelActive
         ? 'bg-elevated text-primary'
         : 'text-dimmed hover:bg-elevated hover:text-muted'}"
-      aria-label={`Open notifications (${notificationPanelState.totalCount + appErrorState.count})`}
+      aria-label={`Open notifications (${notificationPanelState.totalCount})`}
       aria-pressed={notificationsPanelActive}
       title="Open notifications"
       data-onboarding="notifications"
@@ -606,7 +604,7 @@
       onclick={() => contextSidebarState.toggleNotifications()}
     >
       <CioNotifications size={ICON_SIZE.control} />
-      {#if notificationPanelState.totalCount + appErrorState.count > 0 || notificationPanelState.hasAssistant}
+      {#if notificationPanelState.totalCount > 0 || notificationPanelState.hasAssistant}
         <!-- One dot per waiting kind, each in the app's own status colour, so a
              glance at the bell says what is waiting: a project message, a chat
              message, an assistant message, a spec, a request for attention, or
@@ -624,8 +622,8 @@
           {#if notificationPanelState.hasSpec}
             <StatusBadge color="var(--color-thread-spec)" title="Specifications ready for review" />
           {/if}
-          {#if hasErrorBadge}
-            <StatusBadge color="var(--color-danger)" title="App exceptions" />
+          {#if notificationPanelState.hasError}
+            <StatusBadge color="var(--color-danger)" title="Error notifications" />
           {/if}
           {#if notificationPanelState.hasAssistant}
             <StatusBadge color={assistantBadgeColor} title="Assistant notifications" />

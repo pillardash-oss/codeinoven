@@ -522,8 +522,16 @@ export class ChatEngineUtilitiesTools {
       case 'assignment': {
         const active = await this.host.state.assignmentEngine.getActive(projectId, threadId)
         const rawPlan = input['plan']
-        const implement = input['implement'] === true
+        const rawImplement = input['implement']
+        const implement = rawImplement === true
+        const cancelImplement = rawImplement === false
         await this.enableEngineeringStage(projectId, threadId, 'assignment')
+        // An explicit false reverses an earlier implement: true while the draft is
+        // still unsigned. Omitting implement only reads the current status, so a
+        // status check after implement: true never cancels automatic start.
+        if (cancelImplement) {
+          this.host.units['assignment'].clearAssignmentImplementation(projectId, threadId)
+        }
         // The agent authored the graph itself, so the app never generates one. A
         // progressive call adds by id to the unsigned draft, which is how a task
         // graph can be written in parts while the user watches it grow.
@@ -566,6 +574,15 @@ export class ChatEngineUtilitiesTools {
               id: active.id,
               version: active.version,
               message: `The Assignment draft v${active.version} will be signed off and implemented automatically as soon as this turn ends.`
+            }
+          }
+          if (cancelImplement && active.status === 'draft') {
+            return {
+              artifact: 'assignment',
+              status: active.status,
+              id: active.id,
+              version: active.version,
+              message: `The Assignment draft v${active.version} stays a draft for review; it will not be signed off or implemented automatically.`
             }
           }
           return {
@@ -617,7 +634,9 @@ export class ChatEngineUtilitiesTools {
           status: 'formulating',
           message: implement
             ? 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. When it is ready the app signs it off and starts implementing it automatically. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
-            : 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
+            : cancelImplement
+              ? 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Automatic implementation is cancelled, so when it is ready it will wait as a draft for review.'
+              : 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
         }
       }
       case 'achievement': {

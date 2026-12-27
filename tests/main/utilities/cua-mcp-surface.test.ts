@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { cuaMcpArgsFromHelp } from '../../../src/main/utilities/cua-bridge-service'
+import {
+  cuaDriverOpenArgs,
+  cuaMcpArgsFromHelp
+} from '../../../src/main/utilities/cua-bridge-service'
 import { UtilityOrchestrationServiceOrchestration } from '../../../src/main/utilities/utility-orchestration-service/utility-orchestration-service-orchestration'
 import type {
   TurnState,
@@ -28,6 +31,42 @@ describe('Cua Driver MCP launch args', () => {
   it('keeps the plain mcp command for drivers that predate the flag', () => {
     expect(cuaMcpArgsFromHelp('Usage: cua-driver mcp [OPTIONS]')).toEqual(['mcp'])
     expect(cuaMcpArgsFromHelp(null)).toEqual(['mcp'])
+  })
+})
+
+describe('Cua Driver daemon launch args', () => {
+  // The daemon is started with `open`, which drops the caller's environment.
+  // Without `--env` it checks GitHub and sends telemetry on its own, outside
+  // any update the app requested.
+  it('passes the offline environment through open for an app bundle', () => {
+    expect(
+      cuaDriverOpenArgs('/Applications/CuaDriver.app', ['serve', '--permission-mode', 'standard'])
+    ).toEqual([
+      '-g',
+      '--env',
+      'CUA_DRIVER_RS_UPDATE_CHECK=false',
+      '--env',
+      'CUA_DRIVER_RS_TELEMETRY_ENABLED=false',
+      '/Applications/CuaDriver.app',
+      '--args',
+      'serve',
+      '--permission-mode',
+      'standard'
+    ])
+  })
+
+  it('falls back to the app name but keeps the same environment', () => {
+    expect(cuaDriverOpenArgs(null, ['serve'])).toEqual([
+      '-g',
+      '--env',
+      'CUA_DRIVER_RS_UPDATE_CHECK=false',
+      '--env',
+      'CUA_DRIVER_RS_TELEMETRY_ENABLED=false',
+      '-a',
+      'CuaDriver',
+      '--args',
+      'serve'
+    ])
   })
 })
 

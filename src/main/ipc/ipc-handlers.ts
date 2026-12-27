@@ -156,7 +156,7 @@ export function registerIpcHandlers(
     broadcastThreadUpdate,
     async (thread) => {
       if (chatEngine?.deleteThreadSession) {
-        await chatEngine.deleteThreadSession(thread.projectId, thread.id)
+        await chatEngine.deleteThreadSession(thread.projectId, thread.id, thread)
       }
       await memoryService.deleteThreadMemory(thread.projectId, thread.id)
       dismissThreadNotifications(thread.projectId, thread.id)

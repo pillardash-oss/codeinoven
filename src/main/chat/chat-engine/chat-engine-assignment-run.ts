@@ -3,10 +3,12 @@ import { createServer } from 'http'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { Logger } from '../../system/logger'
 import { AssignmentEngineError } from '../../../lib/engines/assignment-engine'
+import { workerReportsToCoordinator } from '../../../lib/types'
 import { validateBoundedString, validateEntityId } from '../../ipc/ipc-validation'
 import type { AgentMessage, AssignmentPlan, AuditReport, ThreadSettings } from '../../../lib/types'
 import { parseGeneratedAssignmentContent } from '../../../lib/assignment/assignment-validation'
 import type { AssignmentApiCapability } from './chat-engine-types'
+import type { ProjectEnvironmentContext } from '../../utilities/agent-secret-service'
 import { AssignmentApiRequestError, rawErrorMessage } from './chat-engine-errors'
 import {
   apiFollowUpTask,
@@ -121,10 +123,11 @@ export class ChatEngineAssignmentRun {
     return assignment
   }
 
-  assignmentApiInstructions(token: string, role: 'coordinator' | 'worker' = 'coordinator'): string {
+  assignmentApiInstructions(role: 'coordinator' | 'worker' = 'coordinator'): string {
     const shared = [
       `API base URL: ${this.host.state.assignmentApiBaseUrl}`,
-      `Authorization header: Bearer ${token}`,
+      'Authorization header: Bearer $CIO_ASSIGNMENT_API_TOKEN',
+      "The app injects CIO_ASSIGNMENT_API_URL and CIO_ASSIGNMENT_API_TOKEN into this thread's shell environment on every turn. Use those variables directly in commands, never print or paste their values, and never ask the user for this internal token.",
       'Allowed POST JSON endpoints:'
     ]
     const workerEndpoints = [
@@ -160,12 +163,66 @@ export class ChatEngineAssignmentRun {
    * later turn therefore states the pair that is live right now, and says it
    * replaces any earlier one.
    */
-  assignmentApiReconnectInstructions(token: string): string {
+  assignmentApiReconnectInstructions(): string {
     return [
       'Assignment API reconnect for this app run (the address and access key change when the app restarts; this pair replaces any earlier one, and the endpoints and the rest of the contract are already in this thread):',
       `API base URL: ${this.host.state.assignmentApiBaseUrl}`,
-      `Authorization header: Bearer ${token}`
+      'Authorization header: Bearer $CIO_ASSIGNMENT_API_TOKEN',
+      "The app injects the live URL and token into this thread's shell environment as CIO_ASSIGNMENT_API_URL and CIO_ASSIGNMENT_API_TOKEN. Use those variables directly, never print or paste their values, and never ask the user for this internal token."
     ].join('\n')
+  }
+
+  /**
+   * The environment every agent turn runs with: project and collected secrets
+   * plus the internal Assignment API channel for this thread. The capability is
+   * delivered through the shell environment rather than prompt text, so a
+   * harness that compacts or re-reads its thread can still authenticate without
+   * ever asking the user for an app-internal key.
+   */
+  async turnEnvironment(context: ProjectEnvironmentContext): Promise<Record<string, string>> {
+    const environment = await this.host.state.agentSecrets.turnEnvironment(context)
+    try {
+      return { ...environment, ...(await this.assignmentEnvironment(context)) }
+    } catch (error) {
+      Logger.dev('Assignment API environment could not be resolved:', error)
+      return environment
+    }
+  }
+
+  private async assignmentEnvironment(
+    context: ProjectEnvironmentContext
+  ): Promise<Record<string, string>> {
+    const thread = await this.host.threadManager.getThread(context.projectId, context.threadId)
+    if (!thread?.assignmentId || !thread.assignmentRole) return {}
+    if (thread.assignmentRole === 'worker' && !workerReportsToCoordinator(thread.settings)) {
+      return {}
+    }
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(thread.assignmentId)
+    ).at(-1)
+    if (!assignment || assignment.status === 'stopped') return {}
+    let capability: AssignmentApiCapability
+    if (thread.assignmentRole === 'worker') {
+      if (!thread.assignmentTaskId) return {}
+      const task = assignment.content.tasks.find(
+        (candidate) => candidate.id === thread.assignmentTaskId && candidate.threadId === thread.id
+      )
+      if (!task) return {}
+      capability = {
+        role: 'worker',
+        assignmentId: assignment.id,
+        threadId: thread.id,
+        taskId: task.id
+      }
+    } else {
+      if (assignment.coordinatorThreadId !== thread.id) return {}
+      capability = { role: 'coordinator', assignmentId: assignment.id, threadId: thread.id }
+    }
+    await this.ensureAssignmentApi()
+    const baseUrl = this.host.state.assignmentApiBaseUrl
+    if (!baseUrl) return {}
+    const token = this.assignmentApiCapability(capability)
+    return { CIO_ASSIGNMENT_API_URL: baseUrl, CIO_ASSIGNMENT_API_TOKEN: token }
   }
 
   async ensureAssignmentApi(): Promise<void> {

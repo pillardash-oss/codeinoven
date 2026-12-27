@@ -171,7 +171,16 @@ describe('coordinator turn on a completed Assignment', () => {
     expect(prompt).toContain('This Assignment is completed')
     expect(prompt).toContain(`"assignmentId": "${draft.id}"`)
     expect(prompt).toContain('API base URL: http://127.0.0.1:')
-    expect(prompt).toContain('Authorization header: Bearer ')
+    expect(prompt).toContain('Authorization header: Bearer $CIO_ASSIGNMENT_API_TOKEN')
+    expect(prompt).toContain('CIO_ASSIGNMENT_API_URL')
     expect(engine.state.assignmentApiServer).not.toBeNull()
+    const environment = await engine.units['assignment-run'].turnEnvironment({
+      projectId: PROJECT_ID,
+      threadId: coordinator.id,
+      projectPath
+    })
+    expect(environment['CIO_ASSIGNMENT_API_URL']).toBe(engine.state.assignmentApiBaseUrl)
+    expect(environment['CIO_ASSIGNMENT_API_TOKEN']).toMatch(/^[a-f0-9]{64}$/u)
+    expect(prompt).not.toContain(environment['CIO_ASSIGNMENT_API_TOKEN'] as string)
   })
 })

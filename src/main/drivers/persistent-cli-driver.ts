@@ -53,7 +53,10 @@ import {
   cliProjectPathHash,
   cliSessionPath,
   findLatestThreadCliSession,
+  listCliThreadSessionIds,
   persistCliSession,
+  removeCliSessionFromThreadIndex,
+  removeCliThreadSessionIndex,
   requireCliSession
 } from './persistent-cli/persistent-cli-session'
 import {
@@ -282,29 +285,56 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     this.releaseSessionRuntime(session.id)
     await this.deleteNativeTranscript(projectPath, session)
     await this.storage.remove(this.sessionPath(session.id))
+    if (session.threadId) {
+      await removeCliSessionFromThreadIndex(this.storage, this.id, session.threadId, session.id)
+    }
   }
 
-  /** Remove every durable session record this driver holds for a deleted thread. */
-  async deleteThreadSessions(projectPath: string, threadId: string): Promise<void> {
-    let names: string[]
-    try {
-      names = await this.storage.list(`drivers/${this.id}/sessions`)
-    } catch {
-      return
+  /**
+   * Remove every durable session record this driver holds for a deleted thread.
+   *
+   * Uses the thread's session index and any session ids the caller already knows
+   * from the live thread. A legacy store with neither still gets the full scan,
+   * but normal deletion never reads every session file in the driver.
+   */
+  async deleteThreadSessions(
+    projectPath: string,
+    threadId: string,
+    knownSessionIds: readonly string[] = []
+  ): Promise<void> {
+    const candidates = new Set(knownSessionIds)
+    const indexed = await listCliThreadSessionIds(this.storage, this.id, threadId)
+    if (indexed) {
+      for (const sessionId of indexed) candidates.add(sessionId)
+    } else if (candidates.size === 0) {
+      let names: string[]
+      try {
+        names = await this.storage.list(`drivers/${this.id}/sessions`)
+      } catch {
+        return
+      }
+      for (const name of names) {
+        if (!name.endsWith('.json')) continue
+        const sessionId = name.slice(0, -'.json'.length)
+        const record = await this.storage
+          .read<PersistentCliSession>(this.sessionPath(sessionId))
+          .catch(() => null)
+        if (record?.threadId === threadId) candidates.add(sessionId)
+      }
     }
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue
-      const sessionId = name.slice(0, -'.json'.length)
+    for (const sessionId of candidates) {
       const record = await this.storage
         .read<PersistentCliSession>(this.sessionPath(sessionId))
         .catch(() => null)
-      if (!record || record.threadId !== threadId) continue
+      if (!record && !knownSessionIds.includes(sessionId)) continue
+      if (record?.threadId && record.threadId !== threadId) continue
       try {
         await this.deleteSession(projectPath, sessionId)
       } catch {
         // Best-effort: one unreadable record never blocks the thread teardown.
       }
     }
+    await removeCliThreadSessionIndex(this.storage, this.id, threadId)
   }
 
   /**
@@ -1430,11 +1460,16 @@ export abstract class PersistentCliDriver implements HarnessDriver {
     // session, and guessing deletes a session that is still in use.
     if (!parked) return
     const hash = cliProjectPathHash(projectPath)
+    const indexed = await listCliThreadSessionIds(this.storage, this.id, threadId)
     let names: string[]
-    try {
-      names = await this.storage.list(`drivers/${this.id}/sessions`)
-    } catch {
-      return
+    if (indexed) {
+      names = indexed.map((id) => `${id}.json`)
+    } else {
+      try {
+        names = await this.storage.list(`drivers/${this.id}/sessions`)
+      } catch {
+        return
+      }
     }
     for (const name of names) {
       if (!name.endsWith('.json')) continue

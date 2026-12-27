@@ -23,6 +23,12 @@
     type Thread
   } from '$shared/types'
   import { DEFAULT_ENGINEERING_AUDIT_PROMPT } from '$shared/audit/independent-audit-prompt'
+  import {
+    assignmentHasUnresolvedLifecycleWork,
+    assignmentTaskIsWorkingNow,
+    assignmentTaskMatchesFilter,
+    type AssignmentTaskFilter
+  } from '$shared/assignment/assignment-panel-activity'
 
   let {
     assignment,
@@ -65,7 +71,7 @@
   )
   const running = $derived(
     assignment.content.tasks.filter((task) =>
-      ['running', 'reported', 'auditing', 'rework'].includes(task.status)
+      assignmentTaskIsWorkingNow(task, linkedThread(task.threadId), isThreadLiveWorking)
     ).length
   )
   const blocked = $derived(
@@ -80,34 +86,25 @@
     ).length
   )
 
-  /** Which group of tasks the list below the meters shows. */
-  type TaskStatusFilter = 'all' | 'done' | 'active' | 'blocked' | 'pending' | 'attention'
-
   /** The status meter the user last picked; `all` shows every task. */
-  let taskFilter = $state<TaskStatusFilter>('all')
-
-  const FILTER_STATUSES: Readonly<Record<Exclude<TaskStatusFilter, 'all'>, readonly string[]>> = {
-    done: ['completed'],
-    active: ['running', 'reported', 'auditing', 'rework'],
-    blocked: ['blocked'],
-    pending: ['planned', 'ready'],
-    attention: ['attention', 'failed', 'stopped']
-  }
-
-  function matchesFilter(status: AssignmentTaskStatus, filter: TaskStatusFilter): boolean {
-    if (filter === 'all') return true
-    return FILTER_STATUSES[filter].includes(status)
-  }
+  let taskFilter = $state<AssignmentTaskFilter>('all')
 
   /** Tasks in the order the graph declares them, numbered by that order. */
   const visibleTasks = $derived(
     assignment.content.tasks
       .map((task, index) => ({ task, index }))
-      .filter((entry) => matchesFilter(entry.task.status, taskFilter))
+      .filter((entry) =>
+        assignmentTaskMatchesFilter(
+          entry.task,
+          taskFilter,
+          linkedThread(entry.task.threadId),
+          isThreadLiveWorking
+        )
+      )
   )
 
   /** Toggle one meter as the list filter; picking it again restores every task. */
-  function toggleFilter(filter: Exclude<TaskStatusFilter, 'all'>): void {
+  function toggleFilter(filter: Exclude<AssignmentTaskFilter, 'all'>): void {
     taskFilter = taskFilter === filter ? 'all' : filter
   }
   const progress = $derived(
@@ -122,13 +119,17 @@
   /** A task whose worker is actually busy, read from the task row rather than
    *  the worker thread's own status, so a working run never reads as paused. */
   const tasksRunning = $derived(
-    assignment.content.tasks.some((task) =>
-      ['running', 'reported', 'auditing'].includes(task.status)
+    assignment.content.tasks.some(
+      (task) =>
+        ['running', 'reported', 'auditing'].includes(task.status) &&
+        assignmentTaskIsWorkingNow(task, linkedThread(task.threadId), isThreadLiveWorking)
     )
   )
   const stalled = $derived(
     assignment.status !== 'stopped' &&
-      completed < assignment.content.tasks.length &&
+      assignmentHasUnresolvedLifecycleWork(assignment.content.tasks, (task) =>
+        linkedThread(task.threadId)
+      ) &&
       !coordinatorWorking &&
       !workersWorking &&
       !tasksRunning &&

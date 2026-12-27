@@ -569,6 +569,14 @@ export class ChatEngineState {
   /** Identifies the one queued handoff currently being delivered through sendPrompt. */
   readonly dispatchingCoordinatorHandoffIds = new Set<string>()
 
+  /**
+   * In-flight turn starts per thread, settled once the dispatch has bound its
+   * session and handed the prompt to the driver. A steer that arrives while a
+   * thread is still starting its first turn (or rotating its session) waits
+   * for this start instead of racing session creation with no session id yet.
+   */
+  readonly pendingThreadSendStarts = new Map<string, Set<Promise<void>>>()
+
   memoryService!: MemoryService
 
   providerCache = new Map<string, ProviderCatalog[]>()

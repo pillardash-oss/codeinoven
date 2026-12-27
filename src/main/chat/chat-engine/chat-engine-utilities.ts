@@ -583,7 +583,7 @@ export class ChatEngineUtilities {
         ...(await this.host.units['misc'].timedStep(
           dispatchTimer,
           'secretEnvironment',
-          this.host.state.agentSecrets
+          this.host.units['assignment-run']
             .turnEnvironment({ projectId, threadId, projectPath })
             .catch(() => ({}) as Record<string, string>)
         ))
@@ -866,7 +866,12 @@ export class ChatEngineUtilities {
         }
         const overlay = (await driver.prepareUtilityRuntime?.(request)) ?? {}
         if (overlay.gatewayAvailable !== false) {
-          const environment: Record<string, string> = { ...(overlay.env ?? {}) }
+          const environment: Record<string, string> = {
+            ...(overlay.env ?? {}),
+            ...(await this.host.units['assignment-run']
+              .turnEnvironment({ projectId, threadId, projectPath })
+              .catch(() => ({}) as Record<string, string>))
+          }
           for (const { utility } of gateway.resolvedUtilities) {
             for (const credential of utility.credentials) {
               if (!credential.environmentVariable) continue

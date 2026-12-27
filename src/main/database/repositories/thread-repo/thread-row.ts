@@ -160,6 +160,9 @@ export function parseThreadContextUsage(value: unknown): ThreadContextUsage | nu
   return {
     harnessId: record.harnessId,
     providerId: record.providerId,
+    ...(typeof record.sessionId === 'string' && record.sessionId.length > 0
+      ? { sessionId: record.sessionId.slice(0, 128) }
+      : {}),
     ...(contextUsed === undefined ? {} : { contextUsed }),
     ...(contextEstimated ? { contextEstimated: true } : {}),
     contextPercent: typeof record.contextPercent === 'number' ? record.contextPercent : undefined,

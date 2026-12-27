@@ -59,7 +59,8 @@ export class ChatEngineCheckpoints {
       projectId,
       threadId,
       driver.id,
-      settings.providerId
+      settings.providerId,
+      sessionId
     )
     if (used === undefined || used < line) return undefined
     return this.checkpoint({
@@ -233,7 +234,8 @@ export class ChatEngineCheckpoints {
       projectId,
       threadId,
       driver.id,
-      thread.settings.providerId
+      thread.settings.providerId,
+      thread.sessionId
     )
     return this.checkpoint({
       projectId,

@@ -99,7 +99,7 @@
         thread.projectId === actions.projectId &&
         !thread.archived &&
         scopeState.bucketForThread(thread) === bucket.id &&
-        agentRuns.isConversationBusy(thread.projectId, thread.id)
+        agentRuns.isConversationVisiblyBusy(thread.projectId, thread.id)
     )
   )
 

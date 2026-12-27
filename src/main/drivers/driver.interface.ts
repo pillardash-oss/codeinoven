@@ -529,7 +529,11 @@ export interface HarnessDriver {
   deleteSession?(projectPath: string, sessionId: string): Promise<void>
 
   /** Discard every durable session record this driver holds for one thread. */
-  deleteThreadSessions?(projectPath: string, threadId: string): Promise<void>
+  deleteThreadSessions?(
+    projectPath: string,
+    threadId: string,
+    knownSessionIds?: readonly string[]
+  ): Promise<void>
 
   /**
    * Generate a title in an isolated disposable session. Implementations choose

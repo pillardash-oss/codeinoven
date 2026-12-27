@@ -261,7 +261,7 @@ export class ThreadViewBuildSpecActionPrompt extends BoardUnit<ThreadView> {
   delegatedThreadWorking(candidate: Thread | undefined): boolean {
     if (!candidate) return false
     if (agentRuns.hasSettled(candidate.projectId, candidate.id)) {
-      return agentRuns.isBusy(candidate.projectId, candidate.id)
+      return agentRuns.isVisiblyBusy(candidate.projectId, candidate.id)
     }
     return (
       Boolean(candidate.sessionId) &&

@@ -290,7 +290,10 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
       ...committed,
       harnessId: this.root.loadOlderMessages.settings.harnessId,
       providerId: this.root.loadOlderMessages.settings.providerId,
-      modelId: this.root.loadOlderMessages.settings.modelId
+      modelId: this.root.loadOlderMessages.settings.modelId,
+      ...(this.root.handleAgentEvent.thread.sessionId
+        ? { sessionId: this.root.handleAgentEvent.thread.sessionId }
+        : {})
     }
     // Persist with the thread so the next mount restores instantly. Fire and
     // forget   the live value is already displayed; a failed write only delays

@@ -84,7 +84,7 @@ export class ThreadViewUnmirroredTraceStartTime extends BoardUnit<ThreadView> {
 
   brainstormReportRefreshing = $derived(
     !this.root.loadOlderMessages.hasController &&
-      agentRuns.activity(
+      agentRuns.visibleActivity(
         this.root.handleAgentEvent.thread.projectId,
         this.root.handleAgentEvent.thread.id
       ) === 'brainstorm_report'
@@ -93,7 +93,7 @@ export class ThreadViewUnmirroredTraceStartTime extends BoardUnit<ThreadView> {
   /** Which Brainstorm document operation is running, for the precise label. */
   brainstormActivityDetail = $derived(
     this.brainstormReportRefreshing
-      ? agentRuns.activityDetail(
+      ? agentRuns.visibleActivityDetail(
           this.root.handleAgentEvent.thread.projectId,
           this.root.handleAgentEvent.thread.id
         )

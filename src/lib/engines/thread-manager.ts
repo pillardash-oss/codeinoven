@@ -61,6 +61,7 @@ import {
 import { ThreadTranscriptStore } from './thread-manager-transcripts'
 import { ThreadSweepService, type ThreadSweepSummary } from './thread-manager-sweep'
 import { ThreadScopeThreadsService } from './thread-manager-scope-threads'
+import { ThreadMutationGate } from './thread-mutation-gate'
 import { recoverBrowserTranscript } from '../../main/chat/browser-transcript-recovery'
 import { StorageEngine } from '../../main/storage/storage-engine'
 import { turnStreamPath } from '../../main/chat/turn-stream'
@@ -123,6 +124,7 @@ export class ThreadManager {
   private readonly creation: ThreadCreationService
   private readonly sweep: ThreadSweepService
   private readonly scopeThreads: ThreadScopeThreadsService
+  private readonly mutations = new ThreadMutationGate()
 
   /**
    * @param onChange Invoked after a thread's status/read state is persisted so
@@ -266,6 +268,9 @@ export class ThreadManager {
   }
 
   private async requireOwnedThread(projectId: string, threadId: string): Promise<Thread> {
+    if (this.mutations.isDeleting(projectId, threadId)) {
+      throw new Error(`Thread is being deleted: ${threadId}`)
+    }
     const thread = await this.getOwnedThreadViaWorker(projectId, threadId)
     if (!thread) {
       throw new Error(`Thread not found in project ${projectId}: ${threadId}`)
@@ -286,7 +291,10 @@ export class ThreadManager {
    */
   prepareCreateThread(
     input: CreateThreadInput,
-    options: { onEviction?: (outcome: ThreadEvictionOutcome) => void } = {}
+    options: {
+      onEviction?: (outcome: ThreadEvictionOutcome) => void
+      deferEviction?: boolean
+    } = {}
   ): { thread: Thread; finalize: () => Promise<void> } {
     return this.creation.prepare(input, options)
   }
@@ -383,6 +391,17 @@ export class ThreadManager {
   }
 
   async updateThread(
+    projectId: string,
+    threadId: string,
+    input: Parameters<ThreadManager['updateThreadNow']>[2],
+    options: ThreadUpdateOptions = {}
+  ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.updateThreadNow(projectId, threadId, input, options)
+    )
+  }
+
+  private async updateThreadNow(
     projectId: string,
     threadId: string,
     input: Partial<
@@ -617,6 +636,16 @@ export class ThreadManager {
     threadId: string,
     base: NonNullable<Thread['runBase']>
   ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setRunBaseNow(projectId, threadId, base)
+    )
+  }
+
+  private async setRunBaseNow(
+    projectId: string,
+    threadId: string,
+    base: NonNullable<Thread['runBase']>
+  ): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
     if (existing.runBase) return existing
     const updated: Thread = { ...existing, runBase: base, updatedAt: Date.now() }
@@ -626,6 +655,17 @@ export class ThreadManager {
 
   /** Set the git branch associated with this thread. */
   async setBranch(
+    projectId: string,
+    threadId: string,
+    branch: string,
+    expectedWorkingDirectory?: string
+  ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setBranchNow(projectId, threadId, branch, expectedWorkingDirectory)
+    )
+  }
+
+  private async setBranchNow(
     projectId: string,
     threadId: string,
     branch: string,
@@ -659,7 +699,9 @@ export class ThreadManager {
     threadId: string,
     options: { allowAssistantSetupThread?: boolean } = {}
   ): Promise<void> {
-    return this.sweep.deleteThread(projectId, threadId, options)
+    return this.mutations.delete(projectId, threadId, () =>
+      this.sweep.deleteThread(projectId, threadId, options)
+    )
   }
 
   /**
@@ -726,7 +768,9 @@ export class ThreadManager {
     threadId: string,
     reason: NonNullable<Thread['parkReason']>
   ): Promise<Thread> {
-    return this.status.parkThread(projectId, threadId, reason)
+    return this.mutations.run(projectId, threadId, () =>
+      this.status.parkThread(projectId, threadId, reason)
+    )
   }
 
   async setStatus(
@@ -752,7 +796,9 @@ export class ThreadManager {
       touchActivity?: boolean
     }
   ): Promise<Thread> {
-    return this.status.setStatus(projectId, threadId, status, opts)
+    return this.mutations.run(projectId, threadId, () =>
+      this.status.setStatus(projectId, threadId, status, opts)
+    )
   }
 
   async setSettledOutcome(
@@ -760,7 +806,9 @@ export class ThreadManager {
     threadId: string,
     outcome: ThreadSettledOutcome
   ): Promise<Thread> {
-    return this.status.setSettledOutcome(projectId, threadId, outcome)
+    return this.mutations.run(projectId, threadId, () =>
+      this.status.setSettledOutcome(projectId, threadId, outcome)
+    )
   }
 
   async dismissSpecReview(
@@ -769,7 +817,9 @@ export class ThreadManager {
     specId: string,
     specVersion: number
   ): Promise<Thread> {
-    return this.status.dismissSpecReview(projectId, threadId, specId, specVersion)
+    return this.mutations.run(projectId, threadId, () =>
+      this.status.dismissSpecReview(projectId, threadId, specId, specVersion)
+    )
   }
 
   async setAuditState(
@@ -778,7 +828,9 @@ export class ThreadManager {
     auditState: Thread['auditState'],
     report?: { id: string; version: number }
   ): Promise<Thread> {
-    return this.status.setAuditState(projectId, threadId, auditState, report)
+    return this.mutations.run(projectId, threadId, () =>
+      this.status.setAuditState(projectId, threadId, auditState, report)
+    )
   }
 
   async markStoppedByUser(projectId: string, threadId: string): Promise<void> {
@@ -814,6 +866,16 @@ export class ThreadManager {
   /** A real user prompt re-arms automatic resumes on the thread. */
 
   async setPinned(projectId: string, threadId: string, pinned: boolean): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setPinnedNow(projectId, threadId, pinned)
+    )
+  }
+
+  private async setPinnedNow(
+    projectId: string,
+    threadId: string,
+    pinned: boolean
+  ): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
     // The knowledge thread is pinned for its whole life: it is never evicted and
     // the user can only hide it, so no surface may unpin it.
@@ -832,6 +894,16 @@ export class ThreadManager {
   }
 
   async setBookmarked(projectId: string, threadId: string, bookmarked: boolean): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setBookmarkedNow(projectId, threadId, bookmarked)
+    )
+  }
+
+  private async setBookmarkedNow(
+    projectId: string,
+    threadId: string,
+    bookmarked: boolean
+  ): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
     if (
       bookmarked &&
@@ -917,6 +989,16 @@ export class ThreadManager {
     threadId: string,
     settings: ThreadSettings
   ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.updateSettingsNow(projectId, threadId, settings)
+    )
+  }
+
+  private async updateSettingsNow(
+    projectId: string,
+    threadId: string,
+    settings: ThreadSettings
+  ): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
     const ovenChanged =
       this.ovenIdChanged(existing, settings) || existing.settings?.ovenPath !== settings.ovenPath
@@ -934,6 +1016,16 @@ export class ThreadManager {
    * Oven identity change is still refused.
    */
   async bindOvenCheckout(
+    projectId: string,
+    threadId: string,
+    settings: ThreadSettings
+  ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.bindOvenCheckoutNow(projectId, threadId, settings)
+    )
+  }
+
+  private async bindOvenCheckoutNow(
     projectId: string,
     threadId: string,
     settings: ThreadSettings
@@ -999,6 +1091,16 @@ export class ThreadManager {
     threadId: string,
     loopIteration: number
   ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setLoopIterationNow(projectId, threadId, loopIteration)
+    )
+  }
+
+  private async setLoopIterationNow(
+    projectId: string,
+    threadId: string,
+    loopIteration: number
+  ): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
     const updated: Thread = { ...existing, loopIteration, updatedAt: Date.now() }
     await this.threadRepo.upsertViaWorker(updated)
@@ -1018,6 +1120,16 @@ export class ThreadManager {
    * never inherit it.
    */
   async setIndependentAudit(
+    projectId: string,
+    threadId: string,
+    enabled: boolean
+  ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setIndependentAuditNow(projectId, threadId, enabled)
+    )
+  }
+
+  private async setIndependentAuditNow(
     projectId: string,
     threadId: string,
     enabled: boolean
@@ -1061,6 +1173,18 @@ export class ThreadManager {
     harnessId?: string,
     accountId?: string
   ): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.setSessionIdNow(projectId, threadId, sessionId, harnessId, accountId)
+    )
+  }
+
+  private async setSessionIdNow(
+    projectId: string,
+    threadId: string,
+    sessionId: string,
+    harnessId?: string,
+    accountId?: string
+  ): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
 
     const updated: Thread = {
@@ -1077,6 +1201,12 @@ export class ThreadManager {
 
   /** Unbind the harness session   the next prompt starts a fresh one. */
   async clearSessionId(projectId: string, threadId: string): Promise<Thread> {
+    return this.mutations.run(projectId, threadId, () =>
+      this.clearSessionIdNow(projectId, threadId)
+    )
+  }
+
+  private async clearSessionIdNow(projectId: string, threadId: string): Promise<Thread> {
     const existing = await this.requireOwnedThread(projectId, threadId)
 
     const updated: Thread = { ...existing, updatedAt: Date.now() }
