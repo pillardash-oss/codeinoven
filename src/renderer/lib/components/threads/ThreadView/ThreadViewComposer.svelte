@@ -743,6 +743,11 @@
             {#if pendingRequest.questions.some((question) => question.mcpSignIn !== undefined)}
               <AgentMcpSignInCard
                 request={pendingRequest}
+                scope={{
+                  kind: 'project',
+                  projectId: board.handleAgentEvent.thread.projectId,
+                  threadId: board.handleAgentEvent.thread.id
+                }}
                 onSubmit={board.composerScope.handleMcpSignInSubmit}
                 onDismiss={board.unmirroredTraceStartTime.handleQuestionDismiss}
                 onPause={board.composerScope.handleSecretPause}
