@@ -37,6 +37,7 @@ import {
 } from '$shared/types'
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+import { assistantPrimaryModel } from '$shared/assistant-agents'
 import { WorkspaceProjectDialogs } from '../WorkspaceProjectDialogs.svelte'
 import type { Workspace } from './Workspace-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
@@ -610,7 +611,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
     /** Assistant-space grouping: the assistant the new task belongs to, and whether
      *  this is an assistant's seed "Getting started" thread. */
     assistant: { assistantId?: string; gettingStarted?: boolean } = {}
-  ): Promise<void> {
+  ): Promise<Thread> {
     const assistantId = assistant.assistantId
     const gettingStarted = assistant.gettingStarted === true
     // A task created inside an assistant starts on demand: it runs only when the
@@ -643,12 +644,17 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       assistantId === undefined
         ? null
         : (assistants.assistants.find((candidate) => candidate.id === assistantId) ?? null)
+    const assistantPrimary =
+      project.id === ASSISTANT_SPACE_ID && assistantRecord
+        ? assistantPrimaryModel(assistantRecord.agents)
+        : undefined
     const inheritedSettings =
       project.id === ASSISTANT_SPACE_ID
         ? settingsForNewAssistantTask(
             assistantFocus,
             threadSettings.lastUsed,
-            assistantRecord?.execution
+            assistantRecord?.execution,
+            assistantPrimary
           )
         : withProjectOven(
             settingsForNewThread(activeThread, threadSettings.lastUsed),
@@ -664,22 +670,28 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       // above), so a reused blank row is put back on demand here too.
       const regroup = assistantId !== undefined && existing.assistantId !== assistantId
       const needsSetupPatch = gettingStarted && existing.assistantGettingStarted !== true
-      if (regroup || needsSetupPatch || needsOnDemand) {
-        const optimistic: Thread = {
-          ...existing,
-          // An assistant's knowledge ("Getting started") thread is pinned for life, and
-          // a reused blank row must join the Pinned section too.
-          ...(gettingStarted ? { pinned: true } : {}),
-          ...(regroup ? { assistantId } : {}),
-          ...(needsOnDemand ? { scheduled: false } : {}),
-          ...(gettingStarted
-            ? {
-                title: ASSISTANT_SETUP_TITLE,
-                titleSource: 'manual' as const,
-                assistantGettingStarted: true
-              }
-            : {})
-        }
+      // A task created inside an assistant always adopts the assistant's own
+      // settings on reuse, including its primary model, so a blank row left from
+      // earlier can never open on a model different from the one it will run.
+      const needsSettingsUpdate =
+        assistantId !== undefined || Boolean(activeThread?.settings) || Boolean(project.ovenId)
+      const optimistic: Thread = {
+        ...existing,
+        ...(needsSettingsUpdate ? { settings: inheritedSettings } : {}),
+        // An assistant's knowledge ("Getting started") thread is pinned for life, and
+        // a reused blank row must join the Pinned section too.
+        ...(gettingStarted ? { pinned: true } : {}),
+        ...(regroup ? { assistantId } : {}),
+        ...(needsOnDemand ? { scheduled: false } : {}),
+        ...(gettingStarted
+          ? {
+              title: ASSISTANT_SETUP_TITLE,
+              titleSource: 'manual' as const,
+              assistantGettingStarted: true
+            }
+          : {})
+      }
+      if (regroup || needsSetupPatch || needsOnDemand || needsSettingsUpdate) {
         this.upsertThreadInList(optimistic)
         if (workspaceState.selectedThread?.id === existing.id) {
           workspaceState.updateThread(optimistic)
@@ -705,6 +717,16 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
               await invoke('thread:setPinned', existing.projectId, existing.id, true)
             )
           }
+          if (needsSettingsUpdate) {
+            this.upsertThreadInList(
+              await invoke(
+                'thread:updateSettings',
+                existing.projectId,
+                existing.id,
+                inheritedSettings
+              )
+            )
+          }
           const current = this.allThreads.find((candidate) => candidate.id === existing.id)
           if (current && workspaceState.selectedThread?.id === existing.id) {
             workspaceState.updateThread(current)
@@ -718,8 +740,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
         // Open instantly   settings/lifecycle sync is best-effort off the critical path
         // A project bound to an Oven always refreshes the reused blank thread, so
         // it starts on the project's Oven even when nothing was open to inherit.
-        const needsSettingsUpdate = Boolean(activeThread?.settings) || Boolean(project.ovenId)
-        const thread = existing
+        const thread = optimistic
         this.upsertThreadInList(thread)
         threadMessages.seedEmpty(thread.projectId, thread.id)
         // Empty-state creation (no existing thread open): the reused blank
@@ -732,13 +753,8 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
         if (requestedBucketId) {
           scopeState.showSidebarForThread(thread, requestedBucketId)
         }
-        if (needsSettingsUpdate) {
-          void invoke('thread:updateSettings', existing.projectId, existing.id, inheritedSettings)
-            .then((updated) => this.upsertThreadInList(updated))
-            .catch(() => {})
-        }
       }
-      return
+      return optimistic
     }
     // Instant mount: create optimistic thread locally so the composer
     // paints on the same tick as the click   no IPC on the critical path.
@@ -868,6 +884,7 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
         }
         reportError(error, 'The new thread could not be created.')
       })
+    return thread as unknown as Thread
   }
 
   async openProjectFileFromCommand(

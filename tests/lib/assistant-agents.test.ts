@@ -43,4 +43,33 @@ describe('settingsWithAssistantModel', () => {
     )
     expect(next.thinkingLevel).toBe('medium')
   })
+
+  it('drops the previous account when the selection names none', () => {
+    const next = settingsWithAssistantModel(
+      {
+        ...baseSettings,
+        accountId: 'pending-stale-opencode-account'
+      },
+      {
+        harnessId: 'antigravity',
+        providerId: 'google',
+        modelId: 'gemini-helium'
+      }
+    )
+    expect(next.accountId).toBeUndefined()
+    expect('accountId' in next).toBe(false)
+  })
+
+  it('uses the account the selection names', () => {
+    const next = settingsWithAssistantModel(
+      { ...baseSettings, accountId: 'pending-stale-opencode-account' },
+      {
+        harnessId: 'antigravity',
+        providerId: 'google',
+        modelId: 'gemini-helium',
+        accountId: 'antigravity.default'
+      }
+    )
+    expect(next.accountId).toBe('antigravity.default')
+  })
 })

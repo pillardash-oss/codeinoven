@@ -807,6 +807,12 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     const settings = primary
       ? settingsWithAssistantModel(thread.settings, primary)
       : thread.settings
+    // Persist the model the turn will actually run on before dispatching it, so
+    // the thread row (and the composer reading it) never keeps showing a
+    // different model from the one the turn executes against.
+    if (primary) {
+      await ctx.threadManager.updateSettings(thread.projectId, thread.id, settings)
+    }
     await chatEngine.sendPrompt(
       thread.projectId,
       thread.id,
@@ -845,6 +851,12 @@ export function registerAssistantHandlers(ctx: IpcHandlerContext): void {
     const settings = primary
       ? settingsWithAssistantModel(thread.settings, primary)
       : thread.settings
+    // Keep the thread's stored model equal to the turn's execution model before
+    // the turn starts, so a failed run is attributed to the same model the
+    // composer showed rather than a previously inherited one.
+    if (primary) {
+      await ctx.threadManager.updateSettings(thread.projectId, thread.id, settings)
+    }
     await chatEngine.sendPrompt(
       thread.projectId,
       thread.id,
