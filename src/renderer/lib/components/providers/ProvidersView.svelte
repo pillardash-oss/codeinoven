@@ -25,6 +25,7 @@
   import { keymapState } from '$lib/keymap/keymap-state.svelte'
   import { baseUrlProviderStore } from '$lib/stores/base-url-providers.svelte'
   import { acpAgentsStore } from '$lib/stores/acp-agents.svelte'
+  import { harnessAccountCache } from '$lib/stores/harness-accounts'
   import { harnessLifecycleStore } from '$lib/stores/harness-lifecycle.svelte'
   import { providerStore } from '$lib/stores/providers.svelte'
   import { providerConnectFlow } from '$lib/stores/provider-connect-flow.svelte'
@@ -1105,7 +1106,13 @@
                         : `Add a provider to ${provider.name}`
                       : 'Install the harness first, then re-check to add providers'}
                     disabled={!canAddProvider(provider)}
-                    onclick={() => providerConnectFlow.open(provider.id)}
+                    onclick={() =>
+                      providerConnectFlow.open(provider.id, {
+                        onConnected: () => {
+                          void checkAuth(provider.id)
+                          void harnessAccountCache.list(provider.id, true).catch(() => [])
+                        }
+                      })}
                   >
                     <CioPlug size={13} /> Manage providers
                   </button>
