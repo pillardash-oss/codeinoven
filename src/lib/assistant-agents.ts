@@ -57,16 +57,21 @@ export function settingsWithAssistantModel(
   settings: ThreadSettings,
   selection: AgentModelSelection
 ): ThreadSettings {
-  return {
+  const next: ThreadSettings = {
     ...settings,
     harnessId: selection.harnessId,
     providerId: selection.providerId,
     modelId: selection.modelId,
-    ...(selection.accountId ? { accountId: selection.accountId } : {}),
     inferenceMode: selection.inferenceMode,
     contextWindow: selection.contextWindow,
     thinkingLevel: selection.thinkingLevel || settings.thinkingLevel || 'low'
   }
+  // An account belongs to the harness and provider it was selected for. Keeping
+  // the previous one when the new model names no account would let the row show
+  // one harness/provider while dispatching on another account altogether.
+  if (selection.accountId) next.accountId = selection.accountId
+  else delete next.accountId
+  return next
 }
 
 /**

@@ -82,6 +82,7 @@ export class PiRpcClient {
   private nextId = 1
   private exited = false
   private disposed = false
+  private closing: Promise<void> | null = null
 
   constructor(options: PiRpcOptions) {
     this.onEvent = options.onEvent ?? (() => undefined)
@@ -294,14 +295,27 @@ export class PiRpcClient {
   }
 
   dispose(): void {
-    if (this.disposed) return
+    void this.close()
+  }
+
+  /**
+   * Dispose the client and wait for the peer to finish its orderly shutdown.
+   *
+   * The transport closes stdin first and gives Pi time to persist an OAuth
+   * refresh that already spent its single-use refresh token before falling back
+   * to a kill. On Windows an immediate `child.kill()` is `TerminateProcess` and
+   * leaves auth.json holding the spent token.
+   */
+  disposeAndWait(): Promise<void> {
+    return this.close()
+  }
+
+  private close(): Promise<void> {
+    if (this.closing !== null) return this.closing
     this.disposed = true
     this.failAll(new Error('Pi process disposed'))
-    if (this.child) {
-      if (!this.child.killed) this.child.kill()
-      return
-    }
-    void this.transport.close().catch(() => undefined)
+    this.closing = this.transport.close().catch(() => undefined)
+    return this.closing
   }
 
   /** Whether a command can still be written to the peer. */

@@ -136,3 +136,53 @@ describe('resolveForProvider honours a managed account by its reserve id', () =>
     expect(await registry.isResolvableAccountId('pi.default')).toBe(true)
   })
 })
+
+describe('account labels are unique per harness and provider', () => {
+  it('allows the same label for different providers of the same harness', async () => {
+    const codex = await registry.prepare('muse', 'openai-codex')
+    await registry.finalizePending(codex.id, 'openai-codex', 'OpenAI Codex', 'lb')
+
+    const zen = await registry.prepare('muse', 'opencode-zen')
+    const created = await registry.finalizePending(zen.id, 'opencode-zen', 'OpenCode Zen', 'lb')
+
+    expect(created.label).toBe('lb')
+    expect(created.providerId).toBe('opencode-zen')
+  })
+
+  it('rejects a duplicate label within the same harness and provider, ignoring case', async () => {
+    const second = await registry.prepare('muse', 'openai-codex')
+    await expect(
+      registry.finalizePending(second.id, 'openai-codex', 'OpenAI Codex', 'LB')
+    ).rejects.toThrow('An account named "LB" already exists for this provider.')
+    await registry.cancelPending(second.id)
+  })
+
+  it('allows renaming to a label another provider of the same harness already uses', async () => {
+    const other = await registry.prepare('muse', 'opencode-go')
+    await registry.finalizePending(other.id, 'opencode-go', 'OpenCode Go', 'go-account')
+
+    const renamed = await registry.rename(other.id, 'lb')
+
+    expect(renamed.label).toBe('lb')
+    expect(renamed.providerId).toBe('opencode-go')
+  })
+
+  it('rejects renaming to a label the same provider already uses', async () => {
+    const other = await registry.prepare('muse', 'opencode-go')
+    await registry.finalizePending(other.id, 'opencode-go', 'OpenCode Go', 'go-account-2')
+
+    await expect(registry.rename(other.id, 'lb')).rejects.toThrow(
+      'An account named "lb" already exists for this provider.'
+    )
+  })
+
+  it('generates labels independently per provider', async () => {
+    const first = await registry.prepare('codex', 'provider-a')
+    const createdA = await registry.finalizePending(first.id, 'provider-a', 'Shared Name')
+    const second = await registry.prepare('codex', 'provider-b')
+    const createdB = await registry.finalizePending(second.id, 'provider-b', 'Shared Name')
+
+    expect(createdA.label).toBe('Shared Name-1')
+    expect(createdB.label).toBe('Shared Name-1')
+  })
+})

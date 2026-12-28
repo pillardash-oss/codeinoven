@@ -221,8 +221,9 @@ export class BackgroundLifecycleService {
     this.mode = this.config.backgroundMode
     this.applyLoginItem(this.config)
     // The menu bar icon exists whenever background mode is on, so Cmd+Q always
-    // has a place to park to. A secondary instance never shows one, and a probe
-    // launch never registers at all.
+    // has a place to park to. On Windows and Linux it is also the only native
+    // menu surface, so `syncTray` keeps it while a window is open even when
+    // background mode is off. A probe launch never registers at all.
     this.syncTray()
     this.unsubscribers.push(instanceRegistry.onLiveInstanceSetChanged(() => this.evaluateRole()))
     this.unsubscribers.push(instanceRegistry.onOwnershipChanged(() => this.evaluateRole()))
@@ -518,9 +519,26 @@ export class BackgroundLifecycleService {
 
   // ---------------------------------------------------------------- tray ----
 
+  /**
+   * Whether the icon has to exist right now.
+   *
+   * Windows and Linux ship without an application menu, so the tray icon is the
+   * only native surface that carries Restart workspace, Force restart and Quit.
+   * Keep it alive for as long as a window exists there even when background mode
+   * is off or this is a secondary instance, so a hung workspace is never left
+   * without a way to rebuild it.
+   */
+  private shouldShowTray(): boolean {
+    if (this.optedOut) return false
+    if (this.mode !== 'off' && this.currentRole().role === 'owner') return true
+    if (process.platform === 'darwin') return false
+    const window = this.deps.state.mainWindow
+    return window !== null && !window.isDestroyed()
+  }
+
   /** Create, destroy, or refresh the menu bar icon for the current role/mode. */
   private syncTray(): void {
-    const shouldExist = !this.optedOut && this.mode !== 'off' && this.currentRole().role === 'owner'
+    const shouldExist = this.shouldShowTray()
     if (!shouldExist) {
       this.destroyTray()
       return

@@ -222,7 +222,7 @@ describe('Pi session host core', () => {
   let runtime: SessionHostRuntime | null = null
 
   afterAll(async () => {
-    runtime?.host.dispose()
+    await runtime?.host.dispose()
     runtime?.stop()
     if (server !== null) {
       await new Promise<void>((resolve, reject) => {
@@ -367,7 +367,7 @@ describe('Pi session host core', () => {
       client.send('messages', 'session-steer', { type: 'get_messages' })
       expect(assistantText(responseData(await client.response('messages')))).toContain('MA-20')
     } finally {
-      own.host.dispose()
+      await own.host.dispose()
       own.stop()
       await new Promise<void>((resolve) => fake.server.close(() => resolve()))
     }

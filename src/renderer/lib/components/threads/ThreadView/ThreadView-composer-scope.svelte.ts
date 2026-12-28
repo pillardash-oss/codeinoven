@@ -832,8 +832,9 @@ export class ThreadViewComposerScope extends BoardUnit<ThreadView> {
    *
    * The sign-in itself already ran through the shared OAuth flow, which wrote the
    * grant into the encrypted vault; this only settles the gateway connection that
-   * hit the server's refusal, which then retries with that grant. Nothing about
-   * the grant travels through here.
+   * hit the server's refusal, which then retries with that grant. An alternative
+   * instruction arrives here too and is carried to the agent without a retry.
+   * Nothing about the grant travels through here.
    */
   async handleMcpSignInSubmit(requestId: string, answer: string): Promise<void> {
     await invoke(

@@ -301,6 +301,25 @@ export function mcpSignInDeclinedFailure(request: McpConnectionRequest, error: u
 }
 
 /**
+ * Report a refusal the user redirected with their own words.
+ *
+ * The user skipped the sign-in and wrote what the agent should do instead. That
+ * instruction is the answer to the card, so it reaches the agent verbatim with
+ * the same warning that this server is unavailable for the rest of the turn.
+ */
+export function mcpSignInAlternativeFailure(
+  request: McpConnectionRequest,
+  error: unknown,
+  instruction: string
+): Error {
+  const name = request.owner?.name ?? 'MCP server'
+  return new Error(
+    `Utility \`${name}\` needs authorization and the user declined the sign-in, so it is unavailable for the rest of this turn. Do not call it again here. Continue without its tools and follow the user's alternative instruction instead:\n\n${instruction}`,
+    { cause: error }
+  )
+}
+
+/**
  * Where a connection actually goes, for display. Headers, credentials, and every
  * other secret stay out: this is the same string the row already shows.
  */

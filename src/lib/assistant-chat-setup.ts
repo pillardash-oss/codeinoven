@@ -50,8 +50,8 @@ export function assistantScheduleSetupPrompt(assistant: { name: string }): strin
     `The user asked for this assistant to run on a schedule, from the assistant panel of "${name}". Nothing is scheduled yet: the clock is agreed here, with you.`,
     'Settle it now, in this order and with one question per card through the question tool:',
     '- What they want to call this clock, because that name is what the panel and every later run use. Offer a short example.',
-    '- The cadence: once, hourly, daily, weekdays or weekly.',
-    '- The exact times of day. Never propose or record a time they did not agree to, and ask for the times in their own clock.',
+    '- The cadence: once, hourly, daily, weekdays, weekly or monthly.',
+    '- The exact times of day, and for monthly the day of the month (1-31). Never propose or record a time they did not agree to, and ask for the times in their own clock.',
     'Ask nothing else about the assistant: its instructions, its connections and its reporting stay exactly as they are unless the user raises them.',
     'When they have answered, present the change the way the app commits it: one short rundown in plain language of when the assistant will now run, then exactly two fenced code blocks and nothing else in them. The knowledge block is the current instructions unchanged (the saved state in your instructions is the document to keep, word for word). The assistant block carries `scheduled: true`, the `scheduleName` they chose, and the `schedule` itself. Presenting a schedule without those fields changes nothing.',
     'Do not ask a confirmation question: the app puts the rundown and the blocks in its own recap card with a Save button, and that card is the go-ahead. Do not claim the assistant is scheduled until the application confirms a successful save.'

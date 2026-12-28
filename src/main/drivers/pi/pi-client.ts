@@ -36,4 +36,10 @@ export interface PiSessionClient {
   ): void
   /** Stop this session's client. The host itself stays up for other sessions. */
   dispose(): void
+  /**
+   * Stop this session's client and resolve once the peer has exited and any
+   * in-flight credential write has been persisted. Optional because not every
+   * peer exposes an orderly shutdown; callers use it before a hard kill.
+   */
+  disposeAndWait?(): Promise<void>
 }

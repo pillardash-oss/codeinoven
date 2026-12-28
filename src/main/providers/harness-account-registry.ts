@@ -116,7 +116,11 @@ export class HarnessAccountRegistry {
         (account) => account.harnessId === harnessId && account.containerKind === 'legacy-default'
       )
       const occupiedIds = new Set(managed.map((account) => account.id))
-      const labels = new Set(managed.map((account) => account.label.toLocaleLowerCase('en-US')))
+      const labels = new Set(
+        managed.map(
+          (account) => `${account.providerId}\0${account.label.toLocaleLowerCase('en-US')}`
+        )
+      )
       const now = Date.now()
       const legacy: HarnessAccount[] = []
       // Each prior row may be claimed by one discovered credential. Consuming it
@@ -167,10 +171,15 @@ export class HarnessAccountRegistry {
             : ''
         if (!label) {
           let sequence = 1
-          while (labels.has(`${providerName}-${sequence}`.toLocaleLowerCase('en-US'))) sequence += 1
+          while (
+            labels.has(
+              `${discovered.providerId}\0${`${providerName}-${sequence}`.toLocaleLowerCase('en-US')}`
+            )
+          )
+            sequence += 1
           label = `${providerName}-${sequence}`
         }
-        labels.add(label.toLocaleLowerCase('en-US'))
+        labels.add(`${discovered.providerId}\0${label.toLocaleLowerCase('en-US')}`)
         // Container-based harnesses keep the user's default in this registry;
         // refreshing their shared-home credential must preserve that choice.
         legacy.push({
@@ -363,9 +372,10 @@ export class HarnessAccountRegistry {
         this.nextGeneratedLabel(
           registry.accounts,
           input.harnessId,
+          input.providerId,
           input.providerName || input.providerId
         )
-      this.assertUniqueLabel(registry.accounts, input.harnessId, label)
+      this.assertUniqueLabel(registry.accounts, input.harnessId, input.providerId, label)
       const now = Date.now()
       const account: HarnessAccount = {
         id: input.id ?? randomUUID(),
@@ -424,7 +434,13 @@ export class HarnessAccountRegistry {
     return this.mutate(async (registry) => {
       const account = registry.accounts.find((candidate) => candidate.id === accountId)
       if (!account) throw new Error('Account not found.')
-      this.assertUniqueLabel(registry.accounts, account.harnessId, label, accountId)
+      this.assertUniqueLabel(
+        registry.accounts,
+        account.harnessId,
+        account.providerId,
+        label,
+        accountId
+      )
       account.label = label
       account.updatedAt = Date.now()
       return { ...account }
@@ -466,6 +482,7 @@ export class HarnessAccountRegistry {
         account.label = this.nextGeneratedLabel(
           registry.accounts.filter((candidate) => candidate.id !== accountId),
           account.harnessId,
+          providerId,
           providerName
         )
       }
@@ -520,6 +537,7 @@ export class HarnessAccountRegistry {
   private assertUniqueLabel(
     accounts: HarnessAccount[],
     harnessId: string,
+    providerId: string,
     label: string,
     exceptId?: string
   ): void {
@@ -528,23 +546,25 @@ export class HarnessAccountRegistry {
       accounts.some(
         (account) =>
           account.harnessId === harnessId &&
+          account.providerId === providerId &&
           account.id !== exceptId &&
           account.label.toLocaleLowerCase('en-US') === key
       )
     ) {
-      throw new Error(`An account named "${label}" already exists for this harness.`)
+      throw new Error(`An account named "${label}" already exists for this provider.`)
     }
   }
 
   private nextGeneratedLabel(
     accounts: HarnessAccount[],
     harnessId: string,
+    providerId: string,
     providerName: string
   ): string {
     const base = providerName.trim() || 'Account'
     const used = new Set(
       accounts
-        .filter((account) => account.harnessId === harnessId)
+        .filter((account) => account.harnessId === harnessId && account.providerId === providerId)
         .map((account) => account.label.toLocaleLowerCase('en-US'))
     )
     let sequence = 1

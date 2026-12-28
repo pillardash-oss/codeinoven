@@ -53,17 +53,37 @@ export function piHostSupervisor(): PiHostSupervisor {
   return created
 }
 
-/** Release the supervisor and its service rows. Sessions end; transcripts stay. */
-export function stopPiHost(): void {
+/** Release the supervisor handle and stop its bookkeeping. */
+function releaseSupervisor(): PiHostSupervisor | null {
   unsubscribeHosts?.()
   unsubscribeHosts = null
   if (pidRetry !== null) clearTimeout(pidRetry)
   pidRetry = null
   hostCpu.stop()
-  supervisor?.stop()
+  const current = supervisor
   supervisor = null
+  return current
+}
+
+/** Release the supervisor and its service rows, stopping hosts immediately. */
+export function stopPiHost(): void {
+  releaseSupervisor()?.stop()
   for (const id of hostServiceIds.values()) appServiceRegistry.unregister(id)
   hostServiceIds.clear()
+}
+
+/**
+ * Stop every Pi host gracefully, waiting for sessions to settle credential
+ * writes before any process is terminated.
+ */
+export async function stopPiHostGracefully(): Promise<void> {
+  const current = releaseSupervisor()
+  try {
+    await current?.stopGracefully()
+  } finally {
+    for (const id of hostServiceIds.values()) appServiceRegistry.unregister(id)
+    hostServiceIds.clear()
+  }
 }
 
 /**

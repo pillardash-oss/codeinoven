@@ -44,6 +44,9 @@ describe('scheduleIsActive', () => {
     expect(scheduleIsActive(daily([]))).toBe(false)
     expect(scheduleIsActive(daily(['09:00']))).toBe(true)
     expect(scheduleIsActive({ cadence: 'hourly', times: [] })).toBe(true)
+    expect(scheduleIsActive({ cadence: 'monthly', times: ['09:00'], dayOfMonth: 15 })).toBe(true)
+    expect(scheduleIsActive({ cadence: 'monthly', times: ['09:00'] })).toBe(false)
+    expect(scheduleIsActive({ cadence: 'monthly', times: [], dayOfMonth: 15 })).toBe(false)
     expect(scheduleIsActive({ cadence: 'once', times: [] })).toBe(false)
     expect(scheduleIsActive({ cadence: 'once', times: [], onceAt: 123 })).toBe(true)
   })
@@ -82,6 +85,27 @@ describe('nextRunAt', () => {
     expect(nextRunAt({ cadence: 'hourly', times: [] }, from)).toBe(at(2026, 3, 10, 9, 0))
   })
 
+  it('returns the next month for a monthly day that already passed', () => {
+    const monthly = (dayOfMonth: number): AssistantSchedule => ({
+      cadence: 'monthly',
+      times: ['09:00'],
+      dayOfMonth
+    })
+    expect(nextRunAt(monthly(15), at(2026, 3, 10, 8, 0))).toBe(at(2026, 3, 15, 9, 0))
+    expect(nextRunAt(monthly(15), at(2026, 3, 15, 10, 0))).toBe(at(2026, 4, 15, 9, 0))
+    expect(nextRunAt(monthly(15), at(2026, 12, 20, 8, 0))).toBe(at(2027, 1, 15, 9, 0))
+  })
+
+  it('clamps a monthly day past the end of a shorter month to its last day', () => {
+    const monthly = (dayOfMonth: number): AssistantSchedule => ({
+      cadence: 'monthly',
+      times: ['09:00'],
+      dayOfMonth
+    })
+    expect(nextRunAt(monthly(31), at(2026, 1, 31, 10, 0))).toBe(at(2026, 2, 28, 9, 0))
+    expect(nextRunAt(monthly(31), at(2026, 3, 31, 10, 0))).toBe(at(2026, 4, 30, 9, 0))
+  })
+
   it('returns the once time only when still in the future', () => {
     const onceAt = at(2026, 3, 10, 9, 0)
     expect(nextRunAt({ cadence: 'once', times: [], onceAt }, at(2026, 3, 10, 8, 0))).toBe(onceAt)
@@ -112,6 +136,14 @@ describe('previousDueAt', () => {
       onceAt
     )
   })
+
+  it('finds the most recent monthly fire, including the previous month', () => {
+    const monthly: AssistantSchedule = { cadence: 'monthly', times: ['09:00'], dayOfMonth: 15 }
+    expect(previousDueAt(monthly, at(2026, 3, 20, 8, 0))).toBe(at(2026, 3, 15, 9, 0))
+    expect(previousDueAt(monthly, at(2026, 3, 10, 8, 0))).toBe(at(2026, 2, 15, 9, 0))
+    const endOfMonth: AssistantSchedule = { cadence: 'monthly', times: ['09:00'], dayOfMonth: 31 }
+    expect(previousDueAt(endOfMonth, at(2026, 3, 10, 8, 0))).toBe(at(2026, 2, 28, 9, 0))
+  })
 })
 
 describe('describeSchedule', () => {
@@ -121,6 +153,15 @@ describe('describeSchedule', () => {
     expect(describeSchedule(daily(['09:00', '17:00']))).toBe('Daily at 9:00 AM, 5:00 PM')
     expect(describeSchedule({ cadence: 'weekdays', times: ['09:00'] })).toBe('Weekdays at 9:00 AM')
     expect(describeSchedule(weekly([1, 3], ['09:00']))).toBe('Weekly on Mon, Wed at 9:00 AM')
+    expect(describeSchedule({ cadence: 'monthly', times: ['09:00'], dayOfMonth: 15 })).toBe(
+      'Monthly on the 15th at 9:00 AM'
+    )
+    expect(describeSchedule({ cadence: 'monthly', times: ['09:00'], dayOfMonth: 1 })).toBe(
+      'Monthly on the 1st at 9:00 AM'
+    )
+    expect(describeSchedule({ cadence: 'monthly', times: ['09:00'], dayOfMonth: 22 })).toBe(
+      'Monthly on the 22nd at 9:00 AM'
+    )
   })
 
   it('reads a stored HH:mm time as the app clock, never as 24-hour', () => {

@@ -1,6 +1,7 @@
 import {
   ASSISTANT_NAME_LIMIT,
   ASSISTANT_SCHEDULE_NAME_LIMIT,
+  parseDayOfMonth,
   parseTimeOfDay,
   type AssistantSchedule,
   type ScheduleCadence
@@ -74,7 +75,8 @@ const SCHEDULE_CADENCES: readonly ScheduleCadence[] = [
   'hourly',
   'daily',
   'weekdays',
-  'weekly'
+  'weekly',
+  'monthly'
 ]
 
 const CADENCE_SET = new Set<string>(SCHEDULE_CADENCES)
@@ -96,19 +98,26 @@ export const ASSISTANT_SCHEDULE_JSON_SCHEMA: Record<string, unknown> = {
       type: 'string',
       enum: [...SCHEDULE_CADENCES],
       description:
-        'once = one fire at onceAt; hourly = every hour on the hour; daily = every day; weekdays = Monday to Friday; weekly = the listed weekdays.'
+        'once = one fire at onceAt; hourly = every hour on the hour; daily = every day; weekdays = Monday to Friday; weekly = the listed weekdays; monthly = the chosen day of the month.'
     },
     times: {
       type: 'array',
       minItems: 1,
       items: { type: 'string', pattern: TIME_PATTERN },
       description:
-        'Times of day as 24-hour HH:mm, e.g. "08:30". Required for daily, weekdays, and weekly; omit for hourly.'
+        'Times of day as 24-hour HH:mm, e.g. "08:30". Required for daily, weekdays, weekly, and monthly; omit for hourly.'
     },
     weekdays: {
       type: 'array',
       items: { type: 'integer', minimum: 0, maximum: 6 },
       description: 'Weekly only: 0 (Sunday) through 6 (Saturday). Omit to mean every day.'
+    },
+    dayOfMonth: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 31,
+      description:
+        'Monthly only: day of the month, 1 through 31. In a shorter month it fires on that month\u2019s last day.'
     },
     onceAt: {
       type: 'integer',
@@ -123,10 +132,14 @@ export const ASSISTANT_SCHEDULE_JSON_SCHEMA: Record<string, unknown> = {
     },
     {
       if: {
-        properties: { cadence: { enum: ['daily', 'weekdays', 'weekly'] } },
+        properties: { cadence: { enum: ['daily', 'weekdays', 'weekly', 'monthly'] } },
         required: ['cadence']
       },
       then: { required: ['times'] }
+    },
+    {
+      if: { properties: { cadence: { const: 'monthly' } }, required: ['cadence'] },
+      then: { required: ['dayOfMonth'] }
     }
   ]
 }
@@ -270,6 +283,12 @@ export function normalizePlanSchedule(value: unknown): AssistantSchedule | null 
     }
     weekdays.sort((a, b) => a - b)
     return { cadence: 'weekly', times, ...(weekdays.length > 0 ? { weekdays } : {}) }
+  }
+
+  if (typed === 'monthly') {
+    const dayOfMonth = parseDayOfMonth(value.dayOfMonth)
+    if (dayOfMonth === null) return null
+    return { cadence: 'monthly', times, dayOfMonth }
   }
 
   return { cadence: typed, times }

@@ -2,9 +2,11 @@ import type { ResolvedUtility, UtilityDefinitionFor } from '../../../lib/types'
 import { type McpClient } from '../../agents/mcp-stdio-client'
 import { Logger } from '../../system/logger'
 import { RemoteMcpClient } from '../utility-orchestration/remote-mcp-client'
+import type { AgentMcpSignInResolution } from '../../../lib/mcp-sign-in'
 import {
   connectMcpServer,
   mcpOAuthChallengeHeader,
+  mcpSignInAlternativeFailure,
   mcpSignInDeclinedFailure,
   mcpTargetLabel
 } from '../mcp-connection'
@@ -199,7 +201,10 @@ export class UtilityOrchestrationServiceMcpLifecycle {
         if (attempt > 0) throw error
         const signIn = await this.signInAfterChallenge(state, target)
         if (signIn === 'unavailable') throw error
-        if (signIn === 'declined') throw mcpSignInDeclinedFailure(connection, error)
+        if (signIn.status === 'declined') throw mcpSignInDeclinedFailure(connection, error)
+        if (signIn.status === 'alternative') {
+          throw mcpSignInAlternativeFailure(connection, error, signIn.instruction)
+        }
         // Persisting a grant rewrote the utility's OAuth block, so the retry reads
         // the saved definition instead of the copy resolved before the sign-in.
         const saved = await this.host.registry.get(target.id)
@@ -221,7 +226,7 @@ export class UtilityOrchestrationServiceMcpLifecycle {
   private async signInAfterChallenge(
     state: TurnState,
     utility: UtilityDefinitionFor<'mcp'>
-  ): Promise<'unavailable' | 'declined' | 'signed_in'> {
+  ): Promise<AgentMcpSignInResolution | 'unavailable'> {
     const executor = this.host.mcpSignInExecutor
     const url = utility.config.url
     if (!executor || !this.host.mcpOAuth || !url || utility.config.transport === 'stdio') {
@@ -244,7 +249,7 @@ export class UtilityOrchestrationServiceMcpLifecycle {
         harnessId: state.request.harnessId
       }
     )
-    return resolution.status === 'signed_in' ? 'signed_in' : 'declined'
+    return resolution
   }
 
   /**

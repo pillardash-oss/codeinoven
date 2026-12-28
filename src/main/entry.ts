@@ -3,6 +3,11 @@ import { Logger } from './system/logger'
 import { setMainBundleDirectory } from './bootstrap/bundle-directory'
 import { installWindowsRenderingDefaults } from './system/windows-rendering'
 import { dropInheritedOwnership } from './system/process-ownership'
+import { registerPiAiOAuthFlows } from './providers/pi-ai-oauth-flows'
+
+// Before any Pi model request: the bundled pi-ai copy reaches its OAuth flows
+// through the literal imports registered here. See pi-ai-oauth-flows.ts.
+registerPiAiOAuthFlows()
 
 setMainBundleDirectory(import.meta.url)
 
