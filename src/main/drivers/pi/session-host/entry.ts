@@ -15,7 +15,12 @@
  * The host disposes every session when its input closes or it is signalled.
  */
 import { PassThrough } from 'node:stream'
+import { registerPiAiOAuthFlows } from '../../../providers/pi-ai-oauth-flows'
 import { runSessionHost } from './run'
+
+// This process owns its own bundled pi-ai copy, so it registers the OAuth flows
+// itself. See providers/pi-ai-oauth-flows.ts.
+registerPiAiOAuthFlows()
 
 /** The slice of Electron's `ParentPort` this entry uses, without its types. */
 interface HostParentPort {
