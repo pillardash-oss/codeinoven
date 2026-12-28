@@ -17,6 +17,7 @@
  */
 
 import { UTILITY_INVOKE_TOOL_NAME } from '$shared/gateway-tools'
+import type { AgentMessage } from '../../lib/types'
 
 /** A requested asset a conversation can hold as a rendered artifact. */
 const VISUAL_DELIVERABLE =
@@ -42,6 +43,32 @@ const MAX_REQUEST_SPAN = 140
 export interface VisualDeliverableRequest {
   /** The deliverable noun the request named, used to build the steering prompt. */
   noun: string
+}
+
+/**
+ * The user-authored part of a message for this guard: their typed text and the
+ * comments they wrote on quoted references.
+ *
+ * A reference message's transport text also carries the app's reference prompt
+ * boilerplate and the quoted excerpts themselves. That boilerplate mentions
+ * "a design open in the app browser" and "an HTML or SVG artifact" in one
+ * fixed paragraph, so reading it as the user's request made every commented
+ * reference look like a request to draw an SVG. A quoted excerpt is likewise
+ * earlier assistant prose, not the user's instruction. Only the typed message
+ * and the user's own comments say what this turn asked for.
+ */
+export function userRequestTextForVisualGuard(message: AgentMessage): string {
+  const typed = message.parts
+    .filter(
+      (part): part is Extract<(typeof message.parts)[number], { type: 'text' }> =>
+        part.type === 'text'
+    )
+    .map((part) => part.text)
+    .join('\n')
+  const comments = (message.references ?? [])
+    .map((reference) => reference.comment?.trim() ?? '')
+    .filter(Boolean)
+  return [typed, ...comments].filter(Boolean).join('\n')
 }
 
 /**

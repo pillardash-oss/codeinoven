@@ -28,6 +28,7 @@ import {
   stripCapacityContinueErrors
 } from '../../../lib/capacity-continue'
 import {
+  userRequestTextForVisualGuard,
   visualDeliverableRepairPrompt,
   visualDeliverableRequest
 } from '../visual-deliverable-guard'
@@ -50,8 +51,7 @@ import {
   mermaidValidationNotice,
   rejectedAnswerMessage,
   rejectedMermaidMessage,
-  terminalAssistantMessage,
-  textForMessage
+  terminalAssistantMessage
 } from './chat-engine-message-text'
 import {
   demoteTaskReconcileAnswer,
@@ -732,7 +732,13 @@ export class ChatEngineTurnsSessionIdle {
         (this.host.state.visualDeliverableNudges.get(sessionId) ?? 0) < 1 &&
         latestUserIndex >= 0
       ) {
-        const requestedAsset = visualDeliverableRequest(textForMessage(messages[latestUserIndex]))
+        const latestUserMessage = messages[latestUserIndex]
+        const mirrorLatestUserMessage = mirror.find(
+          (message) => message.id === latestUserMessage.id
+        )
+        const requestedAsset = visualDeliverableRequest(
+          userRequestTextForVisualGuard(mirrorLatestUserMessage ?? latestUserMessage)
+        )
         if (requestedAsset) {
           const reason = `The reply described a ${requestedAsset.noun} without rendering one: no artifact was delivered.`
           this.host.state.visualDeliverableNudges.set(sessionId, 1)
