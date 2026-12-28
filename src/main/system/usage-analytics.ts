@@ -220,8 +220,6 @@ export class UsageAnalytics {
             distinct_id: state.installationId,
             properties: {
               $process_person_profile: false,
-              $geoip_disable: true,
-              $ip: null,
               app_version: event.version,
               platform: event.platform,
               architecture: event.architecture

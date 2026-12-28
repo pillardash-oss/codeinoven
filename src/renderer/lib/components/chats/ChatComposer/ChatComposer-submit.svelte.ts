@@ -26,6 +26,7 @@ import { speechController } from '../../../speech/speech-controller.svelte'
 import { filterActions, permissionLevelForAction } from '$lib/actions'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
 import { cioSearchVisibility } from '$lib/stores/cio-search-visibility.svelte'
+import { githubStarNudge } from '$lib/stores/github-star-nudge.svelte'
 import type { SpeechEditorApplyResult, SpeechEditorTarget } from '../../../speech/editor-target'
 import { notifyVoiceDraftLanded } from '../../../speech/voice-send'
 import type { ActionDefinition, ActionSelection } from '$lib/actions'
@@ -506,6 +507,7 @@ export class ChatComposerSubmit extends BoardUnit<ChatComposer> {
     this.root.captureComposerRoot.clearStartAfterThreads()
     const attachedThreads = [...this.root.handleDropData.threadReferences]
     this.root.handleDropData.clearThreadContexts()
+    githubStarNudge.recordPrompt()
     this.root.props.onSend(
       msg,
       files,

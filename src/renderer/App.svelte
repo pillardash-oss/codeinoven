@@ -40,6 +40,7 @@
   import { gitPullJobs } from '$lib/stores/git-pull-jobs.svelte'
   import { githubSignIn } from '$lib/stores/github-sign-in.svelte'
   import { questionWalkthrough } from '$lib/stores/question-walkthrough.svelte'
+  import { githubStarNudge } from '$lib/stores/github-star-nudge.svelte'
   import { voicePanel } from '$lib/voice-panel.svelte'
   import { guideState } from '$lib/guide/guide-state.svelte'
   import { projectEnvDock } from '$lib/stores/project-env-dock.svelte'
@@ -237,6 +238,11 @@
          thread the assistant belongs to. -->
     {#await loadCachedPanelModule('module:lib/components/layout/StartAtLoginPrompt.svelte', () => import('$lib/components/layout/StartAtLoginPrompt.svelte')) then { default: StartAtLoginPrompt }}
       <StartAtLoginPrompt open onChoose={board.updateConfig.answerStartAtLoginOffer} />
+    {/await}
+  {/if}
+  {#if githubStarNudge.open}
+    {#await loadCachedPanelModule('module:lib/components/layout/GitHubStarNudgeModal.svelte', () => import('$lib/components/layout/GitHubStarNudgeModal.svelte')) then { default: GitHubStarNudgeModal }}
+      <GitHubStarNudgeModal />
     {/await}
   {/if}
   <Toaster />
