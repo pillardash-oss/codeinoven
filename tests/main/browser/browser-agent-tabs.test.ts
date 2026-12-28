@@ -207,6 +207,126 @@ describe('the tabs whose downloads belong to one conversation', async () => {
   })
 })
 
+describe('the page a conversation resolved stays its page when the strip moves', async () => {
+  /**
+   * The user opening the browser and switching to another tab in the shared
+   * project strip must not redirect a conversation's next operation onto that
+   * tab: `page "user"` stays on the tab it resolved while that tab lives, and
+   * `page "strip"` is the explicit way to follow the strip's current tab.
+   */
+  it('keeps the resolved page while the strip switches, until page "strip" is asked for', async () => {
+    const { pages, host } = makePages({
+      tabs: {
+        'tab-resolved': fakeTab({ url: 'https://example.com/a', title: 'A' }),
+        'tab-other': fakeTab({ url: 'https://example.com/b', title: 'B' })
+      }
+    })
+    host.threadBrowserPages.set(CONTEXT_KEY, {
+      tabId: 'tab-resolved',
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      url: 'https://example.com/a',
+      boxId: 'box-default'
+    })
+
+    const first = await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: null
+    })
+    expect(first?.tabId).toBe('tab-resolved')
+
+    // The user opens the browser and switches to another tab in the same strip.
+    host.threadBrowserPages.set(CONTEXT_KEY, {
+      tabId: 'tab-other',
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      url: 'https://example.com/b',
+      boxId: 'box-default'
+    })
+
+    const defaultNext = await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: null
+    })
+    expect(defaultNext?.tabId).toBe('tab-resolved')
+
+    const explicitUser = await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: 'user'
+    })
+    expect(explicitUser?.tabId).toBe('tab-resolved')
+
+    const listed = await pages.agentTabList({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY
+    })
+    expect(listed.find((row) => row.isTarget)?.tabId).toBe('tab-resolved')
+
+    const strip = await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: 'strip'
+    })
+    expect(strip?.tabId).toBe('tab-other')
+
+    // Asking for the strip is how the agent deliberately moves its own page.
+    const afterStrip = await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: null
+    })
+    expect(afterStrip?.tabId).toBe('tab-other')
+  })
+
+  it('re-resolves to the strip page once the pinned tab is closed', async () => {
+    const { pages, host } = makePages({
+      tabs: {
+        'tab-resolved': fakeTab({ url: 'https://example.com/a' }),
+        'tab-other': fakeTab({ url: 'https://example.com/b' })
+      }
+    })
+    host.threadBrowserPages.set(CONTEXT_KEY, {
+      tabId: 'tab-resolved',
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      url: 'https://example.com/a',
+      boxId: 'box-default'
+    })
+    await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: 'user'
+    })
+
+    host.tabs.delete('tab-resolved')
+    host.threadBrowserPages.set(CONTEXT_KEY, {
+      tabId: 'tab-other',
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      url: 'https://example.com/b',
+      boxId: 'box-default'
+    })
+
+    const target = await pages.utilityTarget({
+      projectId: PROJECT_ID,
+      threadId: THREAD_ID,
+      contextKey: CONTEXT_KEY,
+      page: 'user'
+    })
+    expect(target?.tabId).toBe('tab-other')
+  })
+})
+
 /** A "browser tab" project thread keeps its downloads to itself. */
 describe('the page an agent owns after it was put to sleep', async () => {
   it('is mounted again on the address the conversation last used', async () => {
