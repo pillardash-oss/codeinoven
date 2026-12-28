@@ -24,7 +24,25 @@ export interface WorkspaceRestartTarget {
  * crash that belongs to the recovery dialog.
  */
 const requestedRestarts = new WeakSet<WebContents>()
-let restartPending = false
+/**
+ * Renderers whose page stopped answering. A restart requested for one of these
+ * must not wait on a question drawn over the frozen window: on Windows that
+ * dialog can sit behind or never paint, which made the tray item look dead.
+ */
+const unresponsiveRenderers = new WeakSet<WebContents>()
+/** An explicit menu/tray restart question is on screen. */
+let questionPending = false
+
+/** Record that a renderer stopped answering, so an explicit restart is immediate. */
+export function markWorkspaceUnresponsive(contents: WebContents): void {
+  unresponsiveRenderers.add(contents)
+}
+
+/** Record that a renderer answered again, or is gone, and clear the hanging state. */
+export function markWorkspaceResponsive(contents: WebContents): void {
+  unresponsiveRenderers.delete(contents)
+  withdrawWorkspaceRestartOffer()
+}
 
 /**
  * Put a restart question where the user is looking.
@@ -92,19 +110,28 @@ function replaceRenderer(target: WorkspaceRestartTarget): void {
 }
 
 export async function requestWorkspaceRestart(target: WorkspaceRestartTarget): Promise<void> {
-  Logger.info('Restart workspace requested from the menu', { pending: restartPending })
-  if (restartPending) {
-    // The question is already open: show it again rather than ignore the click.
-    bringForward(target)
-    return
-  }
   // A parked app has no renderer to replace: opening the window builds a fresh one.
   const window = liveWindow(target)
   if (!window) {
     target.openWindow()
     return
   }
-  restartPending = true
+  // An explicit restart supersedes the automatic "not responding" offer. The
+  // offer must never make the tray/menu item a no-op while the page is hung.
+  withdrawWorkspaceRestartOffer()
+  const hung = unresponsiveRenderers.has(window.webContents) || window.webContents.isCrashed()
+  Logger.info('Restart workspace requested from the menu', { questionPending, hung })
+  if (questionPending) {
+    // The question is already open: show it again rather than ignore the click.
+    bringForward(target)
+    return
+  }
+  if (hung) {
+    // A frozen renderer has nothing to read a confirmation sheet: rebuild it now.
+    replaceRenderer(target)
+    return
+  }
+  questionPending = true
   try {
     bringForward(target)
     const { response } = await showRestartQuestion(window, {
@@ -122,7 +149,7 @@ export async function requestWorkspaceRestart(target: WorkspaceRestartTarget): P
   } catch (error) {
     Logger.error('Could not restart the workspace renderer', error)
   } finally {
-    restartPending = false
+    questionPending = false
   }
 }
 
@@ -135,8 +162,9 @@ let openOffer: AbortController | null = null
  */
 export async function offerWorkspaceRestart(target: WorkspaceRestartTarget): Promise<void> {
   const window = liveWindow(target)
-  if (restartPending || !window) return
-  restartPending = true
+  // Never stack the automatic offer under an explicit restart question, and keep
+  // one offer at a time while the renderer stays unresponsive.
+  if (questionPending || openOffer || !window) return
   const offer = new AbortController()
   openOffer = offer
   const icon = process.platform === 'darwin' ? 'menu bar icon' : 'tray icon'
@@ -157,7 +185,6 @@ export async function offerWorkspaceRestart(target: WorkspaceRestartTarget): Pro
     Logger.error('Could not offer a workspace restart', error)
   } finally {
     if (openOffer === offer) openOffer = null
-    restartPending = false
   }
 }
 
