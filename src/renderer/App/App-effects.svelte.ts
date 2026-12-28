@@ -31,6 +31,7 @@ import { initVoiceShortcutListener } from '$lib/speech/voice-shortcut'
 import { handleOpenedPaths } from '../app-os-handoff'
 import { installAppIpcSubscriptions } from '../app-ipc-subscriptions'
 import { guideState } from '$lib/guide/guide-state.svelte'
+import { githubStarNudge } from '$lib/stores/github-star-nudge.svelte'
 import type { View } from './App-types'
 import type { App } from './App-board.svelte'
 import { BoardUnit } from '$lib/components/board-unit'
@@ -166,6 +167,7 @@ export class AppEffects extends BoardUnit<App> {
       window.addEventListener('mousedown', this.root.openAssistantFromSearch.onMouseHistoryButton)
       window.addEventListener('auxclick', this.root.openAssistantFromSearch.onMouseHistoryButton)
       const uninstallVoiceShortcut = initVoiceShortcutListener()
+      const uninstallGitHubStarNudge = githubStarNudge.init()
       const uninstallComposerFocusShortcut = initComposerFocusShortcut()
       const uninstallScreenshotCapture = installScreenshotCapture(() =>
         keymapState.keysFor('screenshot-region')
@@ -280,6 +282,7 @@ export class AppEffects extends BoardUnit<App> {
           this.root.openAssistantFromSearch.onMouseHistoryButton
         )
         uninstallVoiceShortcut()
+        uninstallGitHubStarNudge()
         uninstallComposerFocusShortcut()
         uninstallScreenshotCapture()
         restoreWorkspaceCallbacks()
