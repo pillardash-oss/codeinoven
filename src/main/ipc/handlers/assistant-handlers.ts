@@ -19,7 +19,11 @@ import {
   ASSISTANT_IMPACT_IDS,
   ASSISTANT_TIMELINESS_IDS
 } from '../../../lib/assistant-reporting'
-import { assistantFirstKnowledgeSave, assistantIsScheduled } from '../../../lib/types'
+import {
+  assistantFirstKnowledgeSave,
+  assistantIsScheduled,
+  parseDayOfMonth
+} from '../../../lib/types'
 import {
   broadcastAutoAnswersChanged,
   broadcastBackgroundRunsChanged,
@@ -52,7 +56,7 @@ import { createDonConversation } from '../../don/don-conversations'
 import { DON_ASSISTANT_ID } from '../../../lib/types/assistant'
 import { DON_FIRST_RUN_ACTION, DON_FIRST_RUN_PROMPT } from '../../../lib/don-assistant'
 
-const CADENCES = new Set(['once', 'hourly', 'daily', 'weekdays', 'weekly'])
+const CADENCES = new Set(['once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly'])
 const DELIVERY_CHANNELS = new Set<string>(ASSISTANT_DELIVERY_CHANNEL_IDS)
 const TIMELINESS_BRACKETS = new Set<string>(ASSISTANT_TIMELINESS_IDS)
 const IMPACT_BRACKETS = new Set<string>(ASSISTANT_IMPACT_IDS)
@@ -99,10 +103,13 @@ function sanitizeSchedule(value: unknown): AssistantSchedule | null {
     : undefined
   const onceAt =
     typeof record.onceAt === 'number' && Number.isFinite(record.onceAt) ? record.onceAt : undefined
+  const dayOfMonth =
+    cadence === 'monthly' ? (parseDayOfMonth(record.dayOfMonth) ?? undefined) : undefined
   return {
     cadence: cadence as AssistantSchedule['cadence'],
     times: times.sort(),
     ...(weekdays ? { weekdays } : {}),
+    ...(dayOfMonth !== undefined ? { dayOfMonth } : {}),
     ...(onceAt !== undefined ? { onceAt } : {})
   }
 }
