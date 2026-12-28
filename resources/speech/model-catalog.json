@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": 1787747720588,
+  "generatedAt": 1797248369926,
   "families": [
     {
       "id": "parakeet",
@@ -52,6 +52,15 @@
       "description": "superwhisper S1 mini   a 0.6B ASR-output text normalizer (punctuation, truecasing, filler removal, inverse text normalization) with a fixed control-line protocol. Cleanup only; it cannot perform lesson learning.",
       "artifactIds": [
         "s1-mini-cleanup-gguf-q4"
+      ]
+    },
+    {
+      "id": "cohere-transcribe",
+      "capability": "asr",
+      "label": "Cohere Transcribe",
+      "description": "Cohere Labs encoder-decoder transcription models, converted to Core ML for Apple Silicon: 14 languages with language detection, and word timestamps from the checkpoint alignment heads.",
+      "artifactIds": [
+        "cohere-transcribe-2-0-nano-coreml"
       ]
     }
   ],
@@ -1151,6 +1160,157 @@
         "benchmark": {
           "status": "pending",
           "notes": "Requires packaged llama-server latency, memory, cleanup-quality, and lesson-extraction measurements per target platform."
+        }
+      }
+    },
+    {
+      "id": "cohere-transcribe-2-0-nano-coreml",
+      "familyId": "cohere-transcribe",
+      "capability": "asr",
+      "runtime": "coreml",
+      "label": "Cohere Transcribe 2.0 Nano · Core ML",
+      "description": "Multilingual encoder-decoder transcription on Apple Silicon: 14 languages with automatic language detection and word timestamps. The fastest resident option here, and the only one that covers these languages at this size. Parakeet TDT stays ahead of it on English dictation accuracy, so pick this for languages Parakeet does not cover.",
+      "tier": "balanced",
+      "version": "2.0-nano",
+      "repositoryRevision": "79acae34e5ca9a7f6c21615788db8fd67305423e",
+      "platforms": [
+        "darwin"
+      ],
+      "architectures": [
+        "arm64"
+      ],
+      "languages": [
+        "multilingual",
+        "auto"
+      ],
+      "voices": [],
+      "files": [
+        {
+          "path": "alignment_tokenizer.json",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/alignment_tokenizer.json",
+          "byteSize": 1639617,
+          "sha256": "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"
+        },
+        {
+          "path": "cohere_alignment_head.mlmodelc/analytics/coremldata.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_alignment_head.mlmodelc/analytics/coremldata.bin",
+          "byteSize": 243,
+          "sha256": "80194757ad5bf93ade57a102ee9c1dd9af4537eb0d7090d47fcd88b0c2100f4f"
+        },
+        {
+          "path": "cohere_alignment_head.mlmodelc/coremldata.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_alignment_head.mlmodelc/coremldata.bin",
+          "byteSize": 738,
+          "sha256": "3477c0b78200a83872070a506e9dd0ab75118866750d23a3dccd5e35e4960abe"
+        },
+        {
+          "path": "cohere_alignment_head.mlmodelc/metadata.json",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_alignment_head.mlmodelc/metadata.json",
+          "byteSize": 3485,
+          "sha256": "55194e468d8359eb432a81b07a4cabe459aeaac8b75d777457e10eb862c206b3"
+        },
+        {
+          "path": "cohere_alignment_head.mlmodelc/model.mil",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_alignment_head.mlmodelc/model.mil",
+          "byteSize": 55308,
+          "sha256": "7574ddbac4741b9bcd635998a5f2f1111e0d191db3e5e971de5c6fc900e54561"
+        },
+        {
+          "path": "cohere_alignment_head.mlmodelc/weights/weight.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_alignment_head.mlmodelc/weights/weight.bin",
+          "byteSize": 53796416,
+          "sha256": "f7d7d7f7b0554a406c1955d85b8a018df8e9460b08c18aae1d60f19a93540f2e"
+        },
+        {
+          "path": "cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin",
+          "byteSize": 243,
+          "sha256": "a41164899ccfa5303fe62d87796f4bf5df43bb415d72abc46f7b88c8b9d0cb08"
+        },
+        {
+          "path": "cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin",
+          "byteSize": 1127,
+          "sha256": "00c43be36ed504cc3a3b32c1e7b16e8ed41c9d8e55fdcf4a16f7def5a191cbba"
+        },
+        {
+          "path": "cohere_decoder_cache_external_v4.mlmodelc/metadata.json",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_decoder_cache_external_v4.mlmodelc/metadata.json",
+          "byteSize": 8703,
+          "sha256": "75d4b5b4eaa8b5f590ec34092cb14fbf9b48de09f726930c09ddceb14c357008"
+        },
+        {
+          "path": "cohere_decoder_cache_external_v4.mlmodelc/model.mil",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_decoder_cache_external_v4.mlmodelc/model.mil",
+          "byteSize": 193766,
+          "sha256": "e01bc229146924fb5a8f5aa72f104dfd263ebe360189cc4a99815296ce29d386"
+        },
+        {
+          "path": "cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin",
+          "byteSize": 167981120,
+          "sha256": "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"
+        },
+        {
+          "path": "cohere_encoder_v3.mlmodelc/analytics/coremldata.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_encoder_v3.mlmodelc/analytics/coremldata.bin",
+          "byteSize": 243,
+          "sha256": "c467108ec9242bedfdc18019cd433fd7af1aeaeee579b1ca7282f7cb78cc0287"
+        },
+        {
+          "path": "cohere_encoder_v3.mlmodelc/coremldata.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_encoder_v3.mlmodelc/coremldata.bin",
+          "byteSize": 758,
+          "sha256": "a8a91233101c67e7cf5b20651960075b78cb84ddfefe5ddcbf2ff364c1505192"
+        },
+        {
+          "path": "cohere_encoder_v3.mlmodelc/metadata.json",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_encoder_v3.mlmodelc/metadata.json",
+          "byteSize": 3600,
+          "sha256": "35483b73da322692e7900ed793e8aa8430a89da6bc436f021fee4d32a2e4a5ab"
+        },
+        {
+          "path": "cohere_encoder_v3.mlmodelc/model.mil",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_encoder_v3.mlmodelc/model.mil",
+          "byteSize": 1276775,
+          "sha256": "f3e39a468d1056b3aaab655dc1d4a56fc51052c50f5ca75c647e4e72e7b1461a"
+        },
+        {
+          "path": "cohere_encoder_v3.mlmodelc/weights/weight.bin",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/cohere_encoder_v3.mlmodelc/weights/weight.bin",
+          "byteSize": 359977728,
+          "sha256": "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"
+        },
+        {
+          "path": "vocab.json",
+          "sourceUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/79acae34e5ca9a7f6c21615788db8fd67305423e/q8/vocab.json",
+          "byteSize": 322131,
+          "sha256": "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"
+        }
+      ],
+      "byteSize": 585262001,
+      "license": "Apache-2.0",
+      "attribution": "Cohere Transcribe 2.0 Nano by Cohere Labs. Core ML conversion and runtime by FluidInference (FluidAudio).",
+      "sourcePageUrl": "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml",
+      "minimumMemoryBytes": 536870912,
+      "qualification": {
+        "status": "qualified",
+        "reviewedAt": 1797248369926,
+        "reviewer": "CodeInOven engineering qualification",
+        "licenseReviewed": true,
+        "compatibilityReviewed": true,
+        "checksumReviewed": true,
+        "benchmark": {
+          "status": "passed",
+          "measuredAt": 1797248369926,
+          "hardware": "Apple M1 Pro, 16 GB",
+          "operatingSystem": "macOS 27.2.1 arm64",
+          "peakMemoryBytes": 270532608,
+          "latencyMs": 3281,
+          "realTimeFactor": 0.016,
+          "qualityMetric": "Word error rate against the recording's own Parakeet TDT v2 transcript as reference (lower is better; 1 - WER is the score)",
+          "qualityScore": 0.876,
+          "notes": "The packaged Core ML worker loaded the installed bundle and transcribed six real CodeInOven recordings: 2.9 s, 5.2 s, 115 s, 147 s and 200 s of dictation, plus the same 147 s clip with the language named instead of detected. The 200.2 s recording finished in 3.28 s wall clock (61x real time) with a 258 MB peak resident set and word timings running to 195.9 s. Aggregate normalized word error rate against the Parakeet TDT v2 transcripts of the same audio was 12.4% over 371 reference words, so Parakeet remains the English default and this model is ranked after it."
         }
       }
     }

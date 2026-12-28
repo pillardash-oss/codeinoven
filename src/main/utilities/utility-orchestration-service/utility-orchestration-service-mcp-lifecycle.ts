@@ -106,6 +106,19 @@ export class UtilityOrchestrationServiceMcpLifecycle {
     const client = await this.mcpClient(state, utility)
     if (this.host.units['orchestration'].isComputerUseUtility(resolved)) {
       const tools = await client.listTools()
+      this.host.sessionInputTools.set(
+        client,
+        new Set(
+          tools
+            .filter((tool) => {
+              const properties = tool.inputSchema?.['properties']
+              if (!properties || typeof properties !== 'object' || Array.isArray(properties))
+                return false
+              return 'session' in (properties as Record<string, unknown>)
+            })
+            .map((tool) => tool.name)
+        )
+      )
       this.host.backgroundInputTools.set(
         client,
         new Set(

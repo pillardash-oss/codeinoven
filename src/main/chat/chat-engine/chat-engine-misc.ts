@@ -302,11 +302,12 @@ export class ChatEngineMisc {
    * best-effort: the work is already verified, so a lifecycle write must never
    * turn a finished achievement into a failure.
    */
-  private completeAchievementStage(projectId: string, threadId: string): void {
+  private async completeAchievementStage(projectId: string, threadId: string): Promise<void> {
     const engine = this.host.state.engineeringLifecycleEngine
-    if (engine.get(projectId, threadId)?.activeStage !== 'achievement') return
+    const state = await engine.get(projectId, threadId)
+    if (state?.activeStage !== 'achievement') return
     try {
-      engine.completeStage(projectId, threadId, 'achievement')
+      await engine.completeStage(projectId, threadId, 'achievement')
     } catch (error) {
       Logger.dev('Achievement stage completion failed:', error)
     }
@@ -321,14 +322,18 @@ export class ChatEngineMisc {
       const thread = await this.host.threadManager.getThread(projectId, threadId)
       const settings = thread?.settings
       if (!thread || settings?.loopMode !== true) return
-      const assignment = this.host.state.assignmentEngine.getActive(projectId, threadId)
+      const assignment = await this.host.state.assignmentEngine.getActive(projectId, threadId)
       if (assignment && assignment.status !== 'completed') return
 
       const persistedReport =
         thread.auditState === 'report_ready' && thread.activeAuditId && thread.activeAuditVersion
-          ? this.host.state.auditEngine
-              .listVersions(projectId, threadId, thread.activeAuditId)
-              .find((candidate) => candidate.version === thread.activeAuditVersion)
+          ? (
+              await this.host.state.auditEngine.listVersions(
+                projectId,
+                threadId,
+                thread.activeAuditId
+              )
+            ).find((candidate) => candidate.version === thread.activeAuditVersion)
           : undefined
       const iteration = persistedReport
         ? Math.max(1, thread.loopIteration ?? 1)
@@ -361,7 +366,7 @@ export class ChatEngineMisc {
         // its stage. Leaving it active kept the thread in Engineering forever:
         // every later message took the planning path and parked on a Brainstorm
         // entry the loop never asked for.
-        this.completeAchievementStage(projectId, threadId)
+        await this.completeAchievementStage(projectId, threadId)
         if (current.sessionId) {
           this.host.state.engineeringImplementationSessions.delete(current.sessionId)
         }
@@ -379,7 +384,7 @@ export class ChatEngineMisc {
           ...current.settings,
           loopMode: false
         })
-        this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, failure)
+        await this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, failure)
         if (current.sessionId) {
           this.host.state.engineeringImplementationSessions.delete(current.sessionId)
         }
@@ -417,7 +422,7 @@ export class ChatEngineMisc {
       if (current?.auditState === 'running' || current?.auditState === 'reworking') {
         await this.host.threadManager.setAuditState(projectId, threadId, undefined)
       }
-      this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
+      await this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
       if (current?.sessionId) {
         this.host.state.engineeringImplementationSessions.delete(current.sessionId)
       }

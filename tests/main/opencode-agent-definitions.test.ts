@@ -17,25 +17,12 @@ import {
 
 /** Shorthand-allowed keys per mode (object-shaped bash/edit are scoped separately). */
 const DOCUMENTED_ALLOW: Record<LeanAgentMode, string[]> = {
-  'inbox-chat': [
-    'read',
-    'edit',
-    'glob',
-    'grep',
-    'list',
-    'bash',
-    'skill',
-    'webfetch',
-    'websearch',
-    'question'
-  ],
+  'inbox-chat': ['read', 'glob', 'grep', 'list', 'skill', 'webfetch', 'websearch', 'question'],
   'file-system-chat': [
     'read',
-    'edit',
     'glob',
     'grep',
     'list',
-    'bash',
     'skill',
     'webfetch',
     'websearch',
@@ -43,11 +30,9 @@ const DOCUMENTED_ALLOW: Record<LeanAgentMode, string[]> = {
   ],
   assistant: [
     'read',
-    'edit',
     'glob',
     'grep',
     'list',
-    'bash',
     'todowrite',
     'webfetch',
     'websearch',
@@ -59,6 +44,13 @@ const DOCUMENTED_ALLOW: Record<LeanAgentMode, string[]> = {
   'pr-compose': [],
   'utility-setup': ['read', 'glob', 'grep', 'list', 'webfetch', 'websearch', 'question'],
   brainstorm: ['read', 'glob', 'grep', 'list', 'webfetch', 'websearch', 'question']
+}
+
+/** Keys that ask the app's permission policy instead of running un-gated. */
+const DOCUMENTED_ASK: Partial<Record<LeanAgentMode, string[]>> = {
+  'inbox-chat': ['edit', 'bash'],
+  'file-system-chat': ['edit', 'bash'],
+  assistant: ['edit', 'bash']
 }
 
 /** Scoped `edit` patterns per write-capable mode. */
@@ -120,11 +112,13 @@ describe('lean agent definitions', () => {
         expect(agent.permission[key], `${name}.${key}`).toBeDefined()
       }
       // Allowed keys resolve to 'allow' (shorthand) for exactly the documented
-      // set; everything else must be denied.
+      // set; app-gated file tools resolve to 'ask'; everything else is denied.
+      const askedKeys = DOCUMENTED_ASK[mode] ?? []
       for (const key of HEAVY_KEYS) {
         const value = agent.permission[key]
         if (typeof value === 'string') {
           if (documentedAllowed.includes(key)) expect(value).toBe('allow')
+          else if (askedKeys.includes(key)) expect(value).toBe('ask')
           else expect(value).toBe('deny')
         }
       }
@@ -142,9 +136,11 @@ describe('lean agent definitions', () => {
         expect(mapping['*']).toBe('deny')
         expect(mapping['curl *']).toBe('allow')
       } else if (mode === 'assistant' || mode === 'inbox-chat' || mode === 'file-system-chat') {
-        // An assistant run owns its whole job, so it keeps a shell inside its own
-        // workspace; the app's permission policy governs the risk of any call.
-        expect(agent.permission['bash']).toBe('allow')
+        // Shell and edit ask the app instead of running pre-approved, so the
+        // permission policy proves workspace confinement and cards destructive
+        // or outside commands.
+        expect(agent.permission['bash']).toBe('ask')
+        expect(agent.permission['edit']).toBe('ask')
       } else {
         expect(agent.permission['bash']).toBe('deny')
       }

@@ -275,14 +275,15 @@ export class ThreadViewHarnessUsage extends BoardUnit<ThreadView> {
     projectReferences: PromptProjectReference[] = [],
     taskReferences: PromptAssignmentTaskReference[] = [],
     startAfterThreads: StartAfterThreadReference[] = [],
-    threadReferences: ThreadContextReference[] = []
+    threadReferences: ThreadContextReference[] = [],
+    planMode = false
   ): void {
     // A conversation attached to the composer is where this message goes. The
     // words leave the open conversation and are delivered to that thread, so the
     // group chat collects the reply instead of handing the message to its own
     // assistant. Nothing else in the send path applies: there is no turn here to
     // steer, no lifecycle choice to confirm and no queue to join.
-    if (this.root.directReply.target) {
+    if (!planMode && this.root.directReply.target) {
       void (async () => {
         const delivered = await this.root.directReply.send({
           text,
@@ -309,7 +310,7 @@ export class ThreadViewHarnessUsage extends BoardUnit<ThreadView> {
     // owns the commit: save the pending draft, then have the agent post its
     // next-steps list. The yes is consumed as the confirmation and never sent,
     // so it cannot become a user bubble or re-open the recap.
-    if (this.root.switchProject.assistantDraft && isAssistantConfirmation(text)) {
+    if (!planMode && this.root.switchProject.assistantDraft && isAssistantConfirmation(text)) {
       void this.root.switchProject.confirmAssistantSave()
       return
     }
@@ -368,7 +369,7 @@ export class ThreadViewHarnessUsage extends BoardUnit<ThreadView> {
     if (!this.root.props.chatMode)
       workspaceState.markThreadHeadStartUsed(this.root.handleAgentEvent.thread.id)
     void (async () => {
-      const staged = this.pendingLifecycleSelection
+      const staged = planMode ? null : this.pendingLifecycleSelection
       if (staged) {
         if (
           this.root.handleAgentEvent.engineeringLifecycle &&
@@ -418,7 +419,9 @@ export class ThreadViewHarnessUsage extends BoardUnit<ThreadView> {
         undefined,
         currentTaskReferences,
         true,
-        startAfterThreads
+        startAfterThreads,
+        undefined,
+        planMode
       )
     })()
   }

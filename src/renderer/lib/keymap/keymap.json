@@ -274,10 +274,10 @@
           "context": "composer"
         },
         {
-          "id": "don-listening",
+          "id": "voice-transcription",
           "keys": ["alt", "alt", "alt"],
-          "label": "Open Don Listening",
-          "description": "Presses the dictation modifier three times in a row to open the Don Listening panel, where dictation lands in a markdown editor that sends into Don's thread. The first two presses still start and stop dictation, so the third press asks Don to listen instead of recording. Follows the dictation binding set in Sound > Preferences.",
+          "label": "Open voice transcription",
+          "description": "Presses the dictation modifier three times in a row to open a free voice panel that records and transcribes your voice anywhere in the app. The first two presses still start and stop dictation, so the third press opens free transcription instead of recording. Follows the dictation binding set in Sound > Preferences.",
           "scenario": "Anywhere in the app window.",
           "context": "global"
         },

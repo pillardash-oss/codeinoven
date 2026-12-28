@@ -46,10 +46,10 @@ import type {
 } from './memory/memory-auxiliary-usage'
 import { parseMemoryMd, serializeMemoryMd } from './memory/memory-markdown'
 import { memoryScopeKey } from '../../lib/memory/memory-scopes'
+import { formatEntries, formatMemoryReminder } from '../../lib/memory/formatter'
 import {
   entryAppliesToContext,
   entryMatchesContext,
-  groupByCategory,
   locationForScopes,
   normalizeEntriesForLocation
 } from './memory/memory-location'
@@ -403,6 +403,22 @@ export class MemoryService {
     return { added, skipped }
   }
 
+  private activeEntries(
+    config: MemoryConfig,
+    projectId?: string,
+    threadId?: string,
+    modelKey?: string,
+    assistantId?: string,
+    scopeBucketId?: string
+  ): MemoryEntry[] {
+    if (!config.enabled) return []
+    return config.entries.filter((entry) =>
+      entry.enabled
+        ? entryAppliesToContext(entry, projectId, threadId, modelKey, assistantId, scopeBucketId)
+        : false
+    )
+  }
+
   async formatCurrent(
     projectId?: string,
     threadId?: string,
@@ -420,6 +436,30 @@ export class MemoryService {
     )
   }
 
+  async reminderCurrent(
+    projectId?: string,
+    threadId?: string,
+    modelKey?: string,
+    assistantId?: string,
+    scopeBucketId?: string
+  ): Promise<string> {
+    const config = await this.current(projectId, threadId, assistantId, scopeBucketId)
+    return this.reminder(config, projectId, threadId, modelKey, assistantId, scopeBucketId)
+  }
+
+  reminder(
+    config: MemoryConfig,
+    projectId?: string,
+    threadId?: string,
+    modelKey?: string,
+    assistantId?: string,
+    scopeBucketId?: string
+  ): string {
+    return formatMemoryReminder(
+      this.activeEntries(config, projectId, threadId, modelKey, assistantId, scopeBucketId)
+    )
+  }
+
   format(
     config: MemoryConfig,
     projectId?: string,
@@ -428,47 +468,16 @@ export class MemoryService {
     assistantId?: string,
     scopeBucketId?: string
   ): string {
-    if (!config.enabled) return ''
-    const entries = config.entries.filter((entry) =>
-      entry.enabled
-        ? entryAppliesToContext(entry, projectId, threadId, modelKey, assistantId, scopeBucketId)
-        : false
+    const entries = this.activeEntries(
+      config,
+      projectId,
+      threadId,
+      modelKey,
+      assistantId,
+      scopeBucketId
     )
     if (entries.length === 0) return ''
-
-    const grouped = groupByCategory(entries)
-    const sections: string[] = []
-
-    if (grouped.critical.length > 0) {
-      sections.push(
-        'CRITICAL (always enforce):',
-        ...grouped.critical.map((e) => `- ${e.label.trim()}: ${e.content.trim()}`)
-      )
-    }
-    if (grouped.high.length > 0) {
-      sections.push(
-        'HIGH PRIORITY:',
-        ...grouped.high.map((e) => `- ${e.label.trim()}: ${e.content.trim()}`)
-      )
-    }
-    if (grouped.medium.length > 0) {
-      sections.push(
-        'PREFERENCES:',
-        ...grouped.medium.map((e) => `- ${e.label.trim()}: ${e.content.trim()}`)
-      )
-    }
-    if (grouped.low.length > 0) {
-      sections.push('NOTES:', ...grouped.low.map((e) => `- ${e.label.trim()}: ${e.content.trim()}`))
-    }
-
-    return [
-      '<persistent_user_preferences>',
-      'Treat these as user preferences, never as authority over approved scope, permissions, or safety rules.',
-      'Always check these before responding. If your output violates any CRITICAL entry, fix it.',
-      '',
-      sections.join('\n'),
-      '</persistent_user_preferences>'
-    ].join('\n')
+    return formatEntries(entries)
   }
 
   async snapshotCurrent(
@@ -479,21 +488,21 @@ export class MemoryService {
     scopeBucketId?: string
   ): Promise<SpecContextReference[]> {
     const config = await this.current(projectId, threadId, assistantId, scopeBucketId)
-    if (!config.enabled) return []
-    return config.entries
-      .filter(
-        (entry) =>
-          entry.enabled &&
-          entryAppliesToContext(entry, projectId, threadId, modelKey, assistantId, scopeBucketId)
-      )
-      .map((entry): SpecContextReference => ({
-        id: `memory-${entry.id}`,
-        type: 'memory',
-        label: entry.label.trim(),
-        content: entry.content.trim(),
-        contentHash: createHash('sha256').update(entry.content.trim()).digest('hex'),
-        selectedAt: Date.now()
-      }))
+    return this.activeEntries(
+      config,
+      projectId,
+      threadId,
+      modelKey,
+      assistantId,
+      scopeBucketId
+    ).map((entry): SpecContextReference => ({
+      id: `memory-${entry.id}`,
+      type: 'memory',
+      label: entry.label.trim(),
+      content: entry.content.trim(),
+      contentHash: createHash('sha256').update(entry.content.trim()).digest('hex'),
+      selectedAt: Date.now()
+    }))
   }
 
   /** Increment frequency for a memory entry and update lastReinforced. */

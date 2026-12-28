@@ -4,6 +4,7 @@ import { prototypeCdnPolicyFromConfig } from '../../../lib/prototypes/prototype-
 import { type CuaSnapshotView } from '../../../lib/cua-driver'
 import { cuaViewKey } from '../utility-orchestration-service'
 import type {
+  AgentQuestionRequestExecutor,
   AppControlExecutor,
   BrowserUtilityExecutor,
   CuaOperationEvent,
@@ -90,6 +91,11 @@ export class UtilityOrchestrationServiceExecutors {
    */
   setSecretRequestExecutor(executor: SecretRequestExecutor | null): void {
     this.host.secretRequestExecutor = executor
+  }
+
+  /** Register the executor behind the app-owned `cio_ask_user` gateway tool. */
+  setAgentQuestionExecutor(executor: AgentQuestionRequestExecutor | null): void {
+    this.host.agentQuestionExecutor = executor
   }
 
   /**

@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { sendToRenderer } from './renderer-delivery'
+import { recordAppError } from '../system/app-error-bridge'
 
 /**
  * One transient in-app toast, as the renderer's toast layer reads it (see
@@ -20,6 +21,17 @@ export interface AppToastPayload {
 
 /** Deliver one transient in-app toast to every open window. */
 export function broadcastAppToast(payload: AppToastPayload): void {
+  if (payload.type === 'error') {
+    // Main's error toasts are also failures the user may need to report after
+    // the toast is gone (or if no window was open to show it), so they enter
+    // the Exceptions panel through the same main-process bridge as logged errors.
+    recordAppError({
+      message: payload.message,
+      ...(payload.details ? { details: payload.details } : {}),
+      ...(payload.projectId ? { projectId: payload.projectId } : {}),
+      ...(payload.threadId ? { threadId: payload.threadId } : {})
+    })
+  }
   for (const win of BrowserWindow.getAllWindows()) {
     sendToRenderer(win.webContents, 'app:toast', payload)
   }

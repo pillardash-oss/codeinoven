@@ -53,6 +53,7 @@ const HYDRATION_CHANNELS = new Set<InvokeChannel>([
   'app:setWindowControls',
   'app:waitForFeatures',
   // Independently registered before navigation, even if optional engines fail.
+  'app:errors',
   'updater:check',
   'updater:getStatus',
   'updater:getChangelog',

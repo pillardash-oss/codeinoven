@@ -47,6 +47,8 @@ export interface AgentDefaultsConfig {
 
 /** Per-thread agent configuration. Active-thread settings seed siblings; last-used is the fallback. */
 export interface ThreadSettings {
+  /** Per-send restriction, removed before persisting thread defaults. */
+  planMode?: boolean
   /**
    * When the app posted its one app-owned opening turn on an orchestrator
    * thread. It is durable on purpose: the orchestrator introduces itself once
@@ -96,6 +98,12 @@ export interface ThreadSettings {
   fileSystemMode?: boolean
   /** Independent model selected for Achievement audits. */
   loopAuditor?: AgentModelSelection
+  /**
+   * Custom instructions for the independent (spec-less) auditor. Absent or
+   * blank keeps the default auditor prompt; the thread transcript and rework
+   * context are always appended by the platform.
+   */
+  auditorPrompt?: string
   /** Vision model used to describe images for this thread's text-only model. */
   imageDescriptor?: AgentModelSelection
   /** Fallback vision model tried automatically when the primary image descriptor fails. */
@@ -211,6 +219,12 @@ export interface PermissionRequest {
   patterns: string[]
   /** Arbitrary tool metadata (command, file path, ...). */
   metadata: Record<string, unknown>
+  /**
+   * Deadline of the card's own countdown, in epoch milliseconds. Absent while
+   * the countdown is held (the main process pauses it while the user is active
+   * anywhere in the app) and on a card that runs no timer at all.
+   */
+  expiresAt?: number
   policy?: {
     risk: 'low' | 'medium' | 'high' | 'critical'
     reason: string

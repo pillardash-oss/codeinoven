@@ -178,7 +178,7 @@ jobs:
 
       # The command is the `audit` script, not a bare `bun audit`, so the accepted
       # advisory list has exactly one home (package.json) instead of one copy per
-      # caller. It currently accepts six:
+      # caller. It currently accepts the advisories below:
       #
       #   GHSA-ch52-4w7c-c8xp (high, CVE-2026-93748), http-cache-semantics <=4.2.0
       #   reachable only through electron-builder > dmg-builder >
@@ -264,6 +264,22 @@ jobs:
       #   own config, and the whole chain is devDependency/build tooling that ships
       #   no runtime code in the app bundle. Remove the flag once upstream ships a
       #   release above 4.0.7 and its parents widen to it.
+      #
+      #   GHSA-rwwr-mcmf-whxp (high), plist <5.0.1
+      #   reachable only through build-time macOS packaging: @electron/osx-sign
+      #   and @electron/universal (also nested under electron-builder >
+      #   dmg-builder > app-builder-lib). The advisory is uncontrolled recursion in
+      #   the binary property-list parser; every caller here selects the XML
+      #   `parse`/`build` functions over Info.plist and entitlements files that
+      #   this repository's own build produced, and never calls `parseBinary` or
+      #   parses untrusted input. The fix (5.0.1/6.0.1) is ESM-only with named
+      #   exports and no default export, while both @electron/osx-sign 2.7.2 and
+      #   the CJS @electron/osx-sign 1.3.3 pinned by app-builder-lib import the
+      #   default export (`plist.parse`), so forcing the override breaks signing
+      #   and packaging. The package is pinned at 3.1.1 in `overrides` because
+      #   that release fixed its @xmldom/xmldom call and dedupes the nested copy.
+      #   Remove the flag once @electron/osx-sign and @electron/universal accept
+      #   plist >=5.
       #
       # Remove the flag from the `audit` script as soon as upstream ships a fix.
       - name: Audit dependencies

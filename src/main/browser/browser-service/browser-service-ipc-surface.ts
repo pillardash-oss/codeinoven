@@ -1005,12 +1005,12 @@ export class BrowserServiceIpcSurface {
     })
     replaceHandler(
       'browser:bindThreadBrowserPage',
-      (_event, rawProjectId, rawThreadId, rawPage) => {
+      async (_event, rawProjectId, rawThreadId, rawPage) => {
         // Binding is tolerant about the page: a tab restored from a previous launch
         // has no view in this process until something shows it, and the binding is
         // only read when an operation actually needs that page (see
         // `conversationPageTab`).
-        this.host.bindConversationPage(
+        await this.host.bindConversationPage(
           validateProjectId(rawProjectId),
           validateThreadId(rawThreadId),
           validateThreadBrowserPage(rawPage)
@@ -1018,8 +1018,8 @@ export class BrowserServiceIpcSurface {
       }
     )
     replaceHandler('browser:agentTabClaims', () => this.host.agentTabClaims())
-    replaceHandler('browser:unbindThreadBrowserPage', (_event, rawProjectId, rawThreadId) => {
-      this.host.unbindConversationPage(
+    replaceHandler('browser:unbindThreadBrowserPage', async (_event, rawProjectId, rawThreadId) => {
+      await this.host.unbindConversationPage(
         validateProjectId(rawProjectId),
         validateThreadId(rawThreadId)
       )

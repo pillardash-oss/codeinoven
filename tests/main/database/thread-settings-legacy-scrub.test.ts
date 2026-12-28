@@ -86,7 +86,7 @@ describe('legacy engineeringMode flag scrub', () => {
 
       // The repo read path also guards stale rows defensively.
       const repo = new ThreadRepo(db)
-      const thread = repo.get('t-legacy')
+      const thread = await repo.get('t-legacy')
       expect(thread?.settings).toBeDefined()
       expect('engineeringMode' in (thread?.settings ?? {})).toBe(false)
       expect(thread?.settings?.modelId).toBe('claude-sonnet')

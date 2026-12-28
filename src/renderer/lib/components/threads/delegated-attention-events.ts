@@ -16,6 +16,7 @@ export function isThreadRequestEvent(event: AgentEvent): boolean {
     event.type === 'question.updated' ||
     event.type === 'question.resolved' ||
     event.type === 'permission.asked' ||
+    event.type === 'permission.updated' ||
     event.type === 'permission.replied'
   )
 }

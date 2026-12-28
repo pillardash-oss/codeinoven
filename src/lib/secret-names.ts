@@ -163,6 +163,21 @@ export function validateAppEnvironmentVariable(name: string): string {
 }
 
 /**
+ * Validate a name a collected secret is stored under.
+ *
+ * The agent may have named the variable its target expects, or the card may
+ * have derived an app-owned name for it. Both are checked against the namespace
+ * they claim: an OS or runtime name is always refused, and a `CIO_` name must
+ * satisfy the app-owned rules. An explicit agent-requested name still refuses
+ * `CIO_` before a card is drawn; this accepts the derived name once answered.
+ */
+export function validateCollectedSecretEnvironmentVariable(name: string): string {
+  const validated = assertEnvironmentVariableShape(name)
+  if (isAppOwnedEnvironmentVariable(validated)) return validateAppEnvironmentVariable(validated)
+  return validateTargetEnvironmentVariable(validated)
+}
+
+/**
  * Reserved names a project's own ENV file may still set.
  *
  * A `.env` is where a project declares `NODE_ENV` and a locale; refusing those

@@ -69,8 +69,8 @@ async function setup(options?: { inspector?: ManagedWorktreeInspector }): Promis
       listWorktrees: () => Promise.resolve([])
     }
   )
-  const created = scopes.createBucket('p1', { name: 'Feature' })
-  scopes.attachManagedRoot('p1', created.bucket.id, {
+  const created = await scopes.createBucket('p1', { name: 'Feature' })
+  await scopes.attachManagedRoot('p1', created.bucket.id, {
     kind: 'worktree',
     directoryName: 'feature',
     branch: 'cio/feature',

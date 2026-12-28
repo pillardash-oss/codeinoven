@@ -8,7 +8,7 @@ import type {
   ThreadSettings
 } from '../../lib/types'
 import { fastSelectionModelId, resolveFastModelId } from '../../lib/fast-inference'
-import { isUnrestrictedLevel } from '../../lib/permission-level'
+import { isReadOnlyLevel, isUnrestrictedLevel } from '../../lib/permission-level'
 import type { StorageEngine } from '../storage/storage-engine'
 import { BaseUrlProviderService } from '../providers/base-url-provider-service'
 import { CLAUDE_CREDENTIAL_LOCK_NAME, CrossProcessMutex } from '../system/cross-process-mutex'
@@ -748,10 +748,18 @@ export class ClaudeCodeDriver extends PersistentCliDriver {
       '--settings',
       JSON.stringify({ showThinkingSummaries: true, fastMode: fastInference, ...(envHook ?? {}) })
     )
+    if (
+      options.readOnly &&
+      options.allowedTools?.every((tool) => ['read', 'glob', 'grep'].includes(tool)) &&
+      options.allowedTools.includes('read')
+    ) {
+      args.push('--strict-mcp-config', '--disable-slash-commands', '--setting-sources', 'user')
+    }
     if (options.systemPrompt) args.push('--append-system-prompt', options.systemPrompt)
     if (options.allowedTools !== undefined)
       args.push('--tools', options.allowedTools.map(claudeToolName).join(','))
-    else if (options.readOnly) args.push('--tools', 'Read,Glob,Grep,WebFetch,WebSearch')
+    else if (options.readOnly && !isReadOnlyLevel(options.settings.permissionLevel))
+      args.push('--tools', 'Read,Glob,Grep,WebFetch,WebSearch')
     if (options.structuredOutput)
       args.push('--json-schema', JSON.stringify(options.structuredOutput.schema))
     if (isUnrestrictedLevel(options.settings.permissionLevel))

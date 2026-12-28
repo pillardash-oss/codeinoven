@@ -65,6 +65,8 @@
     getAll?(callback?: (snapshot: PermissionsSnapshot) => void): Promise<PermissionsSnapshot>
     onAdded?: PermissionsEvent
     onRemoved?: PermissionsEvent
+    /** Set by this shim, so a second run recognizes its own object. */
+    __cioShim?: true
   }
 
   interface ChromeRoot {
@@ -81,7 +83,13 @@
   if (!chromeApi || typeof chromeApi !== 'object') return
   if (!chromeApi.runtime) return
   const existing = chromeApi.permissions
-  if (existing && typeof existing.request === 'function') return
+  // This runtime's extension pages do carry `chrome.permissions` (measured on
+  // Electron 45.7.0), and its own answers are why an extension cannot save an
+  // optional capability: `request` needs a user gesture and a prompt that never
+  // appears, and `contains` answers `false` for a permission the page declared as
+  // optional. The page is replaced rather than skipped, and the marker below is
+  // what keeps a second run from replacing it again.
+  if (existing && existing.__cioShim === true) return
 
   const names = new Set<string>()
   const hosts: string[] = []
@@ -142,6 +150,7 @@
   try {
     Object.defineProperty(chromeApi, 'permissions', {
       value: {
+        __cioShim: true as const,
         contains: (details: PermissionRequestDetails, callback?: (granted: boolean) => void) =>
           answer(callback, evaluate(details)),
         request: (details: PermissionRequestDetails, callback?: (granted: boolean) => void) =>

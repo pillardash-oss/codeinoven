@@ -731,6 +731,28 @@ export function isTurnEndIndex(messages: readonly AgentMessage[], index: number)
 }
 
 /**
+ * Creation time of the user prompt that opened the turn beginning at
+ * `startIndex`.
+ *
+ * A rendered turn starts at its first assistant row, which the harness writes
+ * after the prompt. The durable stream fold is scoped to the prompt's timestamp,
+ * so comparing a fold boundary against the assistant row reads a live or
+ * restored turn as belonging to an earlier run.
+ */
+export function turnPromptCreatedAt(
+  messages: readonly AgentMessage[],
+  startIndex: number,
+  isTransparent: TurnTransparency = persistedTurnTransparency
+): number | undefined {
+  for (let index = startIndex; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!message || message.inlineArtifact) continue
+    if (message.role === 'user' && !isTransparent(message)) return message.createdAt
+  }
+  return messages[startIndex]?.createdAt
+}
+
+/**
  * Return the index of the first assistant message of the last turn in the
  * list. A trailing steer (a user message the agent has not responded to yet)
  * does not end the turn it intervenes in, so the last turn is the one that

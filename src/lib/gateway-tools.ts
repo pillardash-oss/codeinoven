@@ -1,3 +1,4 @@
+import { AGENT_QUESTION_GATEWAY_INPUT_SCHEMA } from './agent-question-request'
 import { UTILITY_KIND_VALUES } from './types'
 import { ORCHESTRATION_TOOLS } from './orchestration-tools'
 import { DON_TOOLS } from './don-tools'
@@ -16,6 +17,7 @@ import {
   UTILITY_DIAGNOSTICS_TOOL_NAME,
   UTILITY_SUGGEST_TOOL_NAME,
   UTILITY_DOCS_TOOL_NAME,
+  ASK_USER_TOOL_NAME,
   ASK_SECRET_TOOL_NAME,
   ENV_RUN_TOOL_NAME,
   PROCESS_LIST_TOOL_NAME,
@@ -155,7 +157,7 @@ const MODEL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   cio_create_spec:
     'Create an engineering specification draft for review, only when the user explicitly asks for a spec or a specification. A plan is not a spec. Does not approve or implement it.',
   cio_create_assignment:
-    'Draft independently promptable worker tasks, only when the user explicitly asks to split work across workers, tasks or agents. Answers at once: an existing draft is returned, otherwise the graph is formulated in the background and the thread shows it in progress, so never wait or re-request. Pass plan to author the graph yourself (mode "append" adds more across calls) and the app then generates none. Nothing runs until sign-off. If preference is unknown, ask whether the user wants promptable Assignment workers or inline sub-agents.',
+    'Draft independently promptable worker tasks, only when the user explicitly asks to split work across workers, tasks or agents or to use a swarm. A request to use a swarm means create the Assignment, sign it off and continue implementing it: call with implement: true directly, without asking the worker-preference or draft-preview question. For other requests, before calling, always ask with cio_ask_user whether to preview the draft first (Recommended, implement false) or sign off and implement immediately (implement true), unless the user clearly asked for immediate implementation; timeout picks the recommended false and creates a safe draft. Answers at once: an existing draft is returned, otherwise the graph is formulated in the background and the thread shows it in progress, so never wait or re-request. Pass plan to author the graph yourself (mode "append" adds more across calls) and the app then generates none. Nothing runs until sign-off unless implement is true, which signs off and starts implementation automatically; explicit implement: false cancels an earlier implement: true on the unsigned draft so it waits for review. The draft and workers use the current thread model, thinking level, scope and Oven. Assignment workers commit their own changes by default: do not instruct one not to commit unless the user explicitly asks. If preference is unknown, ask whether the user wants promptable Assignment workers or inline sub-agents.',
   cio_util_find:
     'Find app-managed capabilities by task or name. Evaluate candidates semantically. Only notFound:true proves absence. Known eligible ids may be activated directly.',
   cio_util_init:
@@ -163,6 +165,8 @@ const MODEL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   cio_util_use: 'Invoke an operation on an activated or banked utility by id.',
   cio_util_docs_lookup:
     'Retrieve full documentation for a registered utility when it has left context.',
+  cio_ask_user:
+    'Ask the user structured questions through the app card with rich option descriptions, copyable instructions and optional visual direction samples. Prefer this over harness-native question tools when available.',
   cio_ask_secret:
     'Collect all missing credentials together through the encrypted vault. Values never enter chat. Use returned environment names or secret paths without printing values; bind utility_id when applicable. An alternative answer reuses held values, so do not repeat an answered request.',
   cio_util_manage:
@@ -438,6 +442,14 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
     outputSchema: GATEWAY_OPERATION_RESULT_SCHEMA,
     route: '/docs-lookup',
     sentWhen: "After compaction, when a known utility's capability docs are no longer in context"
+  },
+  {
+    name: ASK_USER_TOOL_NAME,
+    description:
+      "Ask the user one to ten structured questions and wait for their answers. Renders the app's full question card with option descriptions, copyable instructions and optional visual direction samples. Prefer this over a harness-native question tool when it is available: native question schemas may not accept visual fields. Pass an ordered `questions` array; every question needs `question`, a short `header`, and two or more `options` objects with `label` and `description`. Put the recommended option first and add `(Recommended)` to its label. When an option asks the user to run or paste something, put that exact text in `instruction`, not in `description`. When the decision is about something visual (a logo, layout, style, look, flow or screen), create a concrete visual sample for each option and attach it to that option's `visual` field (html, svg, image or mermaid); a picture belongs on an option, never on the question itself. Custom answers are always available; do not add an Other option.",
+    inputSchema: AGENT_QUESTION_GATEWAY_INPUT_SCHEMA,
+    route: '/ask-user',
+    sentWhen: 'Every agent turn; prefer over a harness-native question tool when available'
   },
   {
     name: ASK_SECRET_TOOL_NAME,

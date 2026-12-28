@@ -145,13 +145,15 @@ export class SpecEngine {
     this.assertScope(projectId, threadId)
     this.assertId('specification', specId)
     this.assertVersion(version)
-    const row = this.db.get<{ data: string }>(
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM spec_versions WHERE spec_id=? AND version=?',
-      specId,
-      version
+      [specId, version],
+      1
     )
-    if (row) {
-      const spec = JSON.parse(row.data) as EngineeringSpec
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the specification version')
+    const data = result.rows[0]?.['data']
+    if (typeof data === 'string') {
+      const spec = JSON.parse(data) as EngineeringSpec
       return this.withDecisionComments(spec)
     }
     return null
@@ -173,12 +175,13 @@ export class SpecEngine {
   ): Promise<EngineeringSpec[]> {
     this.assertScope(projectId, threadId)
     this.assertId('specification', specId)
-    const dbVersionNumbers = this.db
-      .all<{ version: number }>(
-        'SELECT version FROM spec_versions WHERE spec_id=? ORDER BY version',
-        specId
-      )
-      .map((r) => r.version)
+    const versions = await this.db.queryViaWorker(
+      'SELECT version FROM spec_versions WHERE spec_id=? ORDER BY version',
+      [specId],
+      0
+    )
+    if (!versions.ok) throw new Error(versions.error ?? 'Could not list specification versions')
+    const dbVersionNumbers = versions.rows.map((row) => Number(row['version']))
 
     const specs: EngineeringSpec[] = []
     for (const version of dbVersionNumbers) {
@@ -198,7 +201,7 @@ export class SpecEngine {
     this.assertId('specification', specId)
     this.assertVersion(version)
     const featureSlug = await ensureFeatureSlug(this.db, projectId, threadId)
-    const project = requireLocalProject(this.db, projectId)
+    const project = await requireLocalProject(this.db, projectId)
     return this.storage.resolveProjectSpecArtifact(
       projectId,
       featureSlug,
@@ -487,7 +490,15 @@ export class SpecEngine {
     threadId: string
   ): Promise<EngineeringWorkflowState | null> {
     this.assertScope(projectId, threadId)
-    const row = this.db.get<{
+    const result = await this.db.queryViaWorker(
+      'SELECT project_id, thread_id, stage, active_spec_id, active_spec_version, approved_spec_version, updated_at FROM spec_workflow WHERE project_id=? AND thread_id=?',
+      [projectId, threadId],
+      1
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the specification workflow')
+    const raw = result.rows[0]
+    if (!raw) return null
+    const row = raw as {
       project_id: string
       thread_id: string
       stage: string
@@ -495,12 +506,7 @@ export class SpecEngine {
       active_spec_version: number | null
       approved_spec_version: number | null
       updated_at: number
-    }>(
-      'SELECT project_id, thread_id, stage, active_spec_id, active_spec_version, approved_spec_version, updated_at FROM spec_workflow WHERE project_id=? AND thread_id=?',
-      projectId,
-      threadId
-    )
-    if (!row) return null
+    }
     return {
       projectId: row.project_id,
       threadId: row.thread_id,
@@ -597,7 +603,7 @@ export class SpecEngine {
     // appear for a specification an agent created on a plain conversation.
     markThreadEngineeringEngaged(this.db, spec.projectId, spec.threadId)
     const featureSlug = await ensureFeatureSlug(this.db, spec.projectId, spec.threadId)
-    const project = requireLocalProject(this.db, spec.projectId)
+    const project = await requireLocalProject(this.db, spec.projectId)
     const markdown = exportEngineeringSpecMarkdown(spec)
     const writes = [
       this.storage.writeProjectSpecRaw(

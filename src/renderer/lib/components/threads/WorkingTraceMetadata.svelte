@@ -14,7 +14,6 @@
 
   const ThinkingMetadataIcon = CONVERSATION_METADATA_ICONS.thinking
   const AccountMetadataIcon = CONVERSATION_METADATA_ICONS.account
-  const LocalMetadataIcon = CONVERSATION_METADATA_ICONS.local
 
   interface Props {
     /** The model doing the work. The whole group only renders when this is set. */
@@ -61,6 +60,8 @@
 
   const showProviderMark = $derived(showProviderName && (providerName ?? '').trim() !== '')
 
+  const harnessBadgeLabel = $derived(`Harness: ${harnessName?.trim() || harnessId || 'unknown'}`)
+
   // An account badge explains which of several credentials paid for the run. An
   // ACP agent has no accounts at all (it signs in through its own CLI), and a
   // blank or default label names nothing, so neither case gets a badge: a person
@@ -78,17 +79,27 @@
      the trace header so it stays on screen whether the trace is folded or not.
      One nowrap cluster that truncates its longest label: letting it break
      inside itself split the attribution over two rules. -->
-<span class="flex min-w-0 items-center gap-x-1.5 whitespace-nowrap text-[0.5625rem] text-dimmed">
+<span
+  class="flex min-w-0 max-w-full items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-[0.5625rem] text-dimmed"
+>
   {#if harnessId}
-    <span class="flex shrink-0 items-center gap-1">
-      <AgentIcon agentId={harnessId} size={14} />
-      {#if harnessName}<span>{harnessName}</span>{/if}
+    <span
+      class="flex shrink-0 items-center"
+      title={harnessBadgeLabel}
+      aria-label={harnessBadgeLabel}
+    >
+      <AgentIcon agentId={harnessId} size={14} class="shrink-0" />
     </span>
     <span class="shrink-0">·</span>
   {/if}
   {#if showProviderMark}
-    <span class="flex shrink-0 items-center gap-1" title={`Provider: ${providerName ?? ''}`}>
-      <VendorIcon name={providerName ?? ''} id={providerId ?? undefined} size={11} />
+    <span class="flex min-w-0 items-center gap-1" title={`Provider: ${providerName ?? ''}`}>
+      <VendorIcon
+        name={providerName ?? ''}
+        id={providerId ?? undefined}
+        size={11}
+        class="shrink-0"
+      />
       <span class="truncate">{providerName}</span>
     </span>
     <span class="shrink-0">·</span>
@@ -128,15 +139,13 @@
       {accountBadge}
     </span>
   {/if}
-  {#if ovenLabel}
+  {#if ovenLabel && !ovenIsLocal}
     <span
       class={CONVERSATION_METADATA_BADGE_CLASS}
       title={`Oven: ${ovenLabel}`}
       aria-label={`Oven: ${ovenLabel}`}
     >
-      {#if ovenIsLocal}
-        <LocalMetadataIcon size={10} class="shrink-0" />
-      {:else if ovenAppearance}
+      {#if ovenAppearance}
         <img
           class="h-3 w-3 shrink-0"
           alt=""

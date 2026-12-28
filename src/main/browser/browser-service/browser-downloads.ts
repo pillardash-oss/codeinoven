@@ -35,6 +35,7 @@ import {
   type MenuItemConstructorOptions,
   type Session
 } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserDownload, BrowserDownloadState } from '../../../lib/ipc-contract'
 import { Logger } from '../../system/logger'
@@ -48,6 +49,7 @@ import {
   stagedDownloadPath
 } from './browser-download-files'
 import { downloadFileName } from './browser-download-name'
+import { AGENT_DOWNLOAD_FOLDER, agentDownloadPath } from './browser-download-destination'
 import {
   extensionDownloadItem,
   type BrowserDownloadExtensionItem
@@ -129,6 +131,17 @@ interface PendingAdoption {
 export interface BrowserDownloadOwner {
   projectId: string
   boxId: string | null
+  /**
+   * The scratch pad of the conversation driving the page, when an agent is the
+   * one working on it.
+   *
+   * Set for a download from a page an agent opened, is reading, or belongs to a
+   * browser assistant's conversation. Such a download is saved there silently (in
+   * its `downloads/` folder) instead of putting a save dialog on the user's
+   * screen in the middle of the agent's work. A download from the user's own tab
+   * leaves this null and keeps the dialog that asks them where to put the file.
+   */
+  agentDownloadDirectory?: string | null
 }
 
 /** The `chrome.downloads` event names an installed download manager listens on. */
@@ -172,7 +185,9 @@ export interface BrowserDownloadManagerDeps {
   findTabId?: (projectId: string, contentsId: number) => string | undefined
   /** The tab behind a page, whatever project or box it belongs to. Replaced by
    *  `setOwnerResolver` on attach, for the same reason as `findTabId` above. */
-  findOwnerTab?: (contentsId: number) => BrowserDownloadOwner | null
+  findOwnerTab?: (
+    contentsId: number
+  ) => BrowserDownloadOwner | null | Promise<BrowserDownloadOwner | null>
 }
 
 export class BrowserDownloadManager {
@@ -186,7 +201,9 @@ export class BrowserDownloadManager {
    *  is in flight is never cleared by the write that missed it. */
   private readonly removedRecords = new Set<string>()
   private findTabId: ((projectId: string, contentsId: number) => string | undefined) | null
-  private findOwnerTab: ((contentsId: number) => BrowserDownloadOwner | null) | null
+  private findOwnerTab:
+    | ((contentsId: number) => BrowserDownloadOwner | null | Promise<BrowserDownloadOwner | null>)
+    | null
   /** The installed extensions that watch downloads. Wired by the browser
    *  service, because nothing below this manager knows an extension exists. */
   private extensionObserver: ((event: BrowserDownloadExtensionEvent) => void) | null = null
@@ -220,7 +237,11 @@ export class BrowserDownloadManager {
   /** Point the owner lookup at that same service, so a download is recorded
    *  against the project whose tab started it, and resumed through the jar that
    *  page ran in, rather than against whichever context opened the jar first. */
-  setOwnerResolver(resolver: ((contentsId: number) => BrowserDownloadOwner | null) | null): void {
+  setOwnerResolver(
+    resolver:
+      | ((contentsId: number) => BrowserDownloadOwner | null | Promise<BrowserDownloadOwner | null>)
+      | null
+  ): void {
     this.findOwnerTab = resolver
   }
 
@@ -361,12 +382,30 @@ export class BrowserDownloadManager {
     // the right jar.
     const jarBoxId = boxIdFromPartition(partition)
     browserSession.on('will-download', (_event, item, contents) => {
-      const owner = contents ? (this.findOwnerTab?.(contents.id) ?? null) : null
+      const resolved = contents ? (this.findOwnerTab?.(contents.id) ?? null) : null
+      if (resolved instanceof Promise) {
+        void resolved
+          .then((owner) => {
+            this.handleDownload(
+              owner?.projectId ?? projectId,
+              item,
+              contents?.id,
+              owner?.boxId ?? jarBoxId,
+              owner ?? null
+            )
+          })
+          .catch((error: unknown) => {
+            Logger.error('A browser download owner could not be resolved:', error)
+          })
+        return
+      }
+      const owner = resolved
       this.handleDownload(
         owner?.projectId ?? projectId,
         item,
         contents?.id,
-        owner?.boxId ?? jarBoxId
+        owner?.boxId ?? jarBoxId,
+        owner
       )
     })
   }
@@ -630,7 +669,8 @@ export class BrowserDownloadManager {
     projectId: string,
     item: DownloadItem,
     contentsId?: number,
-    boxId: string | null = null
+    boxId: string | null = null,
+    owner: BrowserDownloadOwner | null = null
   ): void {
     const url = item.getURL().slice(0, MAX_BROWSER_URL_LENGTH)
     const savePath = item.getSavePath()
@@ -662,8 +702,15 @@ export class BrowserDownloadManager {
       // browser's copy and fetches the file itself. Asking the user where to put a
       // file that is about to be discarded would be a dialog that closes itself.
       const watched = this.downloadWatcher?.(projectId, boxId) === true
+      const agentDirectory = owner?.agentDownloadDirectory ?? null
       if (watched) {
         item.setSavePath(join(app.getPath('downloads'), safeBasename(item.getFilename())))
+      } else if (agentDirectory !== null && agentDirectory !== '') {
+        // The agent asked for this file on a page it is driving: put it in its own
+        // scratch pad and keep the dialog out of the user's way. The path is what
+        // the record and the `downloads` answer carry, so the agent can read it.
+        mkdirSync(join(agentDirectory, AGENT_DOWNLOAD_FOLDER), { recursive: true })
+        item.setSavePath(agentDownloadPath(agentDirectory, item.getFilename()))
       } else {
         item.setSaveDialogOptions({
           title: 'Save downloaded file',

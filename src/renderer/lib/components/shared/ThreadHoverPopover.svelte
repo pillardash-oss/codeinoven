@@ -51,6 +51,7 @@
       | 'todo'
       | 'completed'
       | 'working'
+      | 'formulating-assignment'
       | 'waiting-subagents'
       | 'working-paused'
       | 'spec'
@@ -296,6 +297,15 @@
       <dd class="flex items-center gap-1 text-muted">
         <StatusBadge stage="working" size="sm" title={stageLabel} />
         {stageLabel}
+      </dd>
+    </div>
+  {/if}
+  {#if threadState === 'formulating-assignment'}
+    <div class="flex gap-2">
+      <dt class="w-16 shrink-0 text-dimmed">Stage</dt>
+      <dd class="flex items-center gap-1" style="color: var(--color-thread-spec)">
+        <StatusBadge tone="spec" variant="spinner" size="sm" title="Formulating Assignment" />
+        Formulating Assignment
       </dd>
     </div>
   {/if}

@@ -80,3 +80,38 @@ describe('a caught failure reaching the Exceptions panel', () => {
     expect(entry.details).toContain('The SSH key was refused')
   })
 })
+
+describe('main-process exceptions reaching the Exceptions panel', () => {
+  it('adopts a main snapshot entry with its stack, build and timestamp', () => {
+    appErrorState.ingest({
+      id: 'main-error-1',
+      kind: 'error',
+      message: 'A background sweep failed',
+      timestamp: 1_234,
+      count: 1,
+      details: 'Error: disk full\n    at sweep (/app/sweep.ts:1:1)'
+    })
+
+    const [entry] = appErrorState.entries
+    expect(entry.id).toBe('main-error-1')
+    expect(entry.message).toBe('A background sweep failed')
+    expect(entry.details).toContain('Error: disk full')
+    expect(entry.details?.startsWith(`${entry.environment}\n\n`)).toBe(true)
+    expect(entry.timestamp).toBe(1_234)
+  })
+
+  it('does not double an entry when its live event and snapshot both arrive', () => {
+    const record = {
+      id: 'main-error-2',
+      kind: 'error' as const,
+      message: 'A background sweep failed',
+      timestamp: 2_000,
+      count: 1
+    }
+    appErrorState.ingest(record)
+    appErrorState.ingest({ ...record, count: 2 })
+
+    expect(appErrorState.entries).toHaveLength(1)
+    expect(appErrorState.entries[0]?.count).toBe(2)
+  })
+})

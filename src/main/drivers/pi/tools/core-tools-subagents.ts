@@ -49,16 +49,16 @@ export function piCoreToolsSubagentSource(): string {
   // sessions the app cannot address. The driver publishes a stop request into
   // this session's stop-flag file when the user stops the thread (or one
   // worker), and this is the only code that can act on it.
-  const CIO_STOP_FLAG_PATH = '__CIO_STOP_FLAG_PATH__'
+  const CIO_STOP_FLAG_PATH = process.env.CIO_STOP_FLAG_PATH || ''
   // The workers a thread move carried to this instance. The adopting driver
   // writes the roster before the resumed thread's first turn; this session
   // starts each worker from its own session file and empties the file again.
-  const CIO_HANDOFF_WORKERS_PATH = '__CIO_HANDOFF_WORKERS_PATH__'
+  const CIO_HANDOFF_WORKERS_PATH = process.env.CIO_HANDOFF_WORKERS_PATH || ''
   // The workers this session is running right now. A background worker has no
   // persisted card until its turn is flushed, so a thread that is moving has no
   // roster anywhere else: this file is what the adopting instance reads while
   // the departure is still settling.
-  const CIO_LIVE_SUBAGENTS_PATH = '__CIO_LIVE_SUBAGENTS_PATH__'
+  const CIO_LIVE_SUBAGENTS_PATH = process.env.CIO_LIVE_SUBAGENTS_PATH || ''
   // Poll window while workers are live: two orders of magnitude below a
   // worker's own turn latency, and armed only while a worker runs, so an idle
   // session never polls.
@@ -230,7 +230,7 @@ export function piCoreToolsSubagentSource(): string {
   // an unwatched worker still streams every structural record (messages, tool
   // calls, lifecycle, settle), which is all the card, the transcript capture
   // and the settle path need.
-  const CIO_WATCH_FLAG_PATH = '__CIO_SUBAGENT_WATCH_PATH__'
+  const CIO_WATCH_FLAG_PATH = process.env.CIO_SUBAGENT_WATCH_PATH || ''
   const CIO_WATCHED_CHILD_IDS = new Set()
   let watchFlagMtimeMs = -1
 
@@ -911,7 +911,7 @@ export function piCoreToolsSubagentSource(): string {
   }
 
   /** Built-in worker tools wrapped with the same permission gate as the primary. */
-  function gatedWorkerTools(parentCtx, touchedFiles) {
+  function gatedWorkerTools(parentCtx, touchedFiles, workerShellChannel) {
     async function gate(toolName, params, skipSensitive = false) {
       const cuaBypass = unmanagedCuaShellReason(toolName, recordValue(params) ?? {})
       if (cuaBypass) return cuaBypass
@@ -969,12 +969,54 @@ export function piCoreToolsSubagentSource(): string {
       createEditToolDefinition(parentCtx.cwd),
       createWriteToolDefinition(parentCtx.cwd)
     ]
-    return builtins.map(function (definition) {
-      const inner = definition.execute.bind(definition)
+    /**
+     * Give a worker's shell tool the same background mode the primary agent's
+     * shell has, but wake the worker session instead of the primary. A worker
+     * that starts a long build, download or test run keeps owning the task: the
+     * worker run stays running until the command finishes, the worker is
+     * prompted with its output, and only then does the primary receive the
+     * worker's final result.
+     */
+    function workerBackgroundOptions(definition) {
       return {
-        ...definition,
+        owner: workerShellChannel ? workerShellChannel.owner : undefined,
+        ui: parentCtx && parentCtx.ui,
+        notify: workerShellChannel ? workerShellChannel.notify : undefined,
+        launch:
+          definition.name === 'bash'
+            ? function (command, cwd, ctx) {
+                const config = getShellConfig()
+                const env = __cioShellEnvironment(ctx)
+                const args = Array.isArray(config.args) ? config.args.slice() : []
+                let stdinCommand
+                if (config.commandTransport === 'stdin') stdinCommand = command
+                else if (config.commandTransport === 'env')
+                  env[SHELL_COMMAND_ENV_VAR] = command
+                else args.push(command)
+                return {
+                  file: config.shell,
+                  args,
+                  env,
+                  ...(stdinCommand !== undefined ? { stdinCommand } : {})
+                }
+              }
+            : backgroundLaunchFor(definition)
+      }
+    }
+    return builtins.map(function (definition) {
+      const toolName = definition.name
+      let toolDefinition = definition
+      if (toolName === 'bash' || toolName === 'powershell' || toolName === 'cmd') {
+        toolDefinition = __cioBackgroundShells(
+          pi,
+          process.env.CIO_STOP_FLAG_PATH || ''
+        ).wrap(definition, workerBackgroundOptions(definition))
+      }
+      const inner = toolDefinition.execute.bind(toolDefinition)
+      return {
+        ...toolDefinition,
         async execute(toolCallId, params, signal, onUpdate, ctx) {
-          const denial = await gate(definition.name, params)
+          const denial = await gate(toolName, params)
           if (denial) {
             return { content: [{ type: 'text', text: denial }] }
           }
@@ -983,7 +1025,7 @@ export function piCoreToolsSubagentSource(): string {
           // in its final message instead.
           if (
             touchedFiles &&
-            (definition.name === 'edit' || definition.name === 'write') &&
+            (toolName === 'edit' || toolName === 'write') &&
             typeof params === 'object' &&
             params !== null &&
             typeof params.path === 'string' &&
@@ -1108,6 +1150,38 @@ export function piCoreToolsSubagentSource(): string {
     // Declared before the session is built: gatedWorkerTools receives this
     // array at creation time, so it must not sit in the temporal dead zone.
     const touchedFiles = []
+    const workerShellOwner = { childSessionId: '' }
+    const workerShellChannel = {
+      session: null,
+      record: null,
+      owner: workerShellOwner,
+      notify: null,
+      notifyChain: Promise.resolve()
+    }
+    workerShellChannel.notify = function (_shellRecord, content) {
+      const run = workerShellChannel.notifyChain.then(function () {
+        const target = workerShellChannel.session
+        const ownerRecord = workerShellChannel.record
+        if (!target) return undefined
+        if (
+          !ownerRecord ||
+          ownerRecord.stopRequested ||
+          ownerRecord.status === 'aborted' ||
+          ownerRecord.handedOff
+        ) {
+          return undefined
+        }
+        const framed =
+          'A background command you started has finished and woke you. Continue the task you were doing. If another background command is still running when this turn ends you will be woken again when it finishes; otherwise complete the work and report to the agent that spawned you.\\n\\n' +
+          content
+        return target.prompt(framed, {
+          expandPromptTemplates: false,
+          streamingBehavior: 'steer'
+        })
+      })
+      workerShellChannel.notifyChain = run.catch(function () {})
+      return run
+    }
     let session
     let sharedServices = false
     try {
@@ -1133,7 +1207,7 @@ export function piCoreToolsSubagentSource(): string {
         sessionManager,
         resolvedModel,
         spec,
-        gatedWorkerTools(parentCtx, touchedFiles).concat([
+        gatedWorkerTools(parentCtx, touchedFiles, workerShellChannel).concat([
           createAgentMessageTool(agentId, spec.purpose),
           createWorkerSpawnTool()
         ])
@@ -1183,6 +1257,9 @@ export function piCoreToolsSubagentSource(): string {
       resumed: handoff !== undefined,
       session
     }
+    workerShellOwner.childSessionId = childSessionId
+    workerShellChannel.session = session
+    workerShellChannel.record = record
     subAgents.set(agentId, record)
     publishLiveSubAgents()
     // The child's transcript streams to the app from the moment the session
@@ -1234,6 +1311,19 @@ export function piCoreToolsSubagentSource(): string {
         await session.prompt(handoff ? handoffWorkerPrompt(spec, agentId) : workerPrompt(spec, agentId), {
           expandPromptTemplates: false
         })
+        // A worker that backgrounded a long command is not done when its first
+        // turn ends: keep the worker running until every shell it started has
+        // finished and the follow-up wake turn has settled. Each completion
+        // wakes the worker session with its output, and the loop repeats if
+        // that continuation starts another background command.
+        const workerShells = __cioBackgroundShells(pi, process.env.CIO_STOP_FLAG_PATH || '')
+        while (
+          record.status === 'running' &&
+          !record.handedOff &&
+          workerShells.hasOwnerActivity(workerShellOwner)
+        ) {
+          await workerShells.waitForOwnerIdle(workerShellOwner)
+        }
         // A worker the user stopped never resolves as a completion: an aborted
         // child run resolves its prompt, so the status must not be reset here.
         // A handed-off worker is still running, just on another instance.
@@ -1535,7 +1625,7 @@ export function piCoreToolsSubagentSource(): string {
     name: '${CIO_SPAWN_AGENT_TOOL_NAME}',
     label: 'Spawn a sub-agent',
     description:
-      'Spawn a sub-agent worker thread that executes one focused task (explore, implementation, tests, cleanup, documentation, or any custom purpose) and returns only its final result, keeping its transcript out of your context. By default, unless the user explicitly asks you to use sub-agents differently, delegate any task that can run in parallel with your own work to a sub-agent: explore or research a topic while you continue working, hand off long-running work so you can proceed without waiting and without polluting your context, and once your own work is done, spawn a sub-agent to run the checks for the files you touched (lint, typecheck, tests) so the work finishes faster. Every worker you spawn is listed on the spawn board of this thread and can open the thread that spawned it, so delegate in whatever shape the work needs instead of forcing one arrangement. Workers are addressable while they run and may delegate a piece of their own work further: reach one with ${CIO_AGENT_MESSAGE_TOOL_NAME} instead of respawning it to change direction. Run several sub-agents concurrently with background:true; each one automatically steers you a notification with its final output the moment it finishes, so you can keep working and act on results as they land. Omit background to block until the sub-agent finishes and returns its result directly; use that whenever you need the output before proceeding. You must never end your turn while any sub-agent is still running, regardless of outcome. When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. A worker reports every file it touched as uncommitted. At most four sub-agents run at once and anything past that is refused, so queue the rest behind the cap. Only when the work genuinely needs five or more worker runs in flight at the same time and waiting for a free slot would stall it, when the work has to run on another harness, another account or another Oven (a sub-agent is always this harness on this account), or when the user explicitly asks for pawns, hand the overflow to pawn agents (${PAWN_AGENT_TOOL_NAME})   up to four working at a time on one account, with the next batch started as the current one reports   instead of splitting the fan-out. When the user asks to split work across workers and wants to prompt or steer those workers themselves, use ${CREATE_ASSIGNMENT_TOOL_NAME} instead: an Assignment gives each worker a thread the user can direct independently, while a sub-agent only reports back to you.',
+      'Spawn a sub-agent worker thread that executes one focused task (explore, implementation, tests, cleanup, documentation, or any custom purpose) and returns only its final result, keeping its transcript out of your context. By default, unless the user explicitly asks you to use sub-agents differently, delegate any task that can run in parallel with your own work to a sub-agent: explore or research a topic while you continue working, hand off long-running work so you can proceed without waiting and without polluting your context, and once your own work is done, spawn a sub-agent to run the checks for the files you touched (lint, typecheck, tests) so the work finishes faster. Every worker you spawn is listed on the spawn board of this thread and can open the thread that spawned it, so delegate in whatever shape the work needs instead of forcing one arrangement. Workers are addressable while they run and may delegate a piece of their own work further: reach one with ${CIO_AGENT_MESSAGE_TOOL_NAME} instead of respawning it to change direction. Run several sub-agents concurrently with background:true; each one automatically steers you a notification with its final output the moment it finishes, so you can keep working and act on results as they land. Omit background to block until the sub-agent finishes and returns its result directly; use that whenever you need the output before proceeding. You must never end your turn while any sub-agent is still running, regardless of outcome. When creating these types of agents, they are not to commit, you are the one to validate and commit their work. But do not get it twisted, you are to commit your work every time you make a change, unless otherwise asked not to. A worker reports every file it touched as uncommitted. At most four sub-agents run at once and anything past that is refused, so queue the rest behind the cap. Only when the work genuinely needs five or more worker runs in flight at the same time and waiting for a free slot would stall it, when the work has to run on another harness, another account or another Oven (a sub-agent is always this harness on this account), or when the user explicitly asks for pawns, hand the overflow to pawn agents (${PAWN_AGENT_TOOL_NAME})   up to four working at a time on one account, with the next batch started as the current one reports   instead of splitting the fan-out. When the user asks to split work across workers and wants to prompt or steer those workers themselves, use ${CREATE_ASSIGNMENT_TOOL_NAME} instead: an Assignment gives each worker a thread the user can direct independently, while a sub-agent only reports back to you. When the user asks to use a swarm, make that same call with implement: true: a swarm means create the Assignment, sign it off and continue implementing it, without asking the worker-preference or draft-preview question.',
     promptSnippet: 'Spawn sub-agent worker threads for focused or parallelizable tasks (explore, implement, tests, cleanup, docs)',
     promptGuidelines: CIO_SUBAGENT_PROMPT_GUIDELINES,
     parameters: Type.Object({

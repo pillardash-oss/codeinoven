@@ -44,7 +44,7 @@ export interface FollowUpServiceDeps {
    */
   isOwner: () => boolean
   /** Read a thread row, or null when it no longer exists. */
-  findThread: (threadId: string) => FollowUpThread | null
+  findThread: (threadId: string) => FollowUpThread | null | Promise<FollowUpThread | null>
   /** Resume a thread with an internal turn, the same way the app resumes its own. */
   sendPrompt: (input: {
     projectId: string
@@ -188,7 +188,7 @@ export class FollowUpService {
     if (dueAt - now > FOLLOW_UP_MAX_HORIZON_MS) {
       throw new Error('A follow-up cannot be scheduled more than 30 days ahead')
     }
-    const thread = this.deps.findThread(input.threadId)
+    const thread = await this.deps.findThread(input.threadId)
     if (!thread) throw new Error('That thread no longer exists, so nothing can be scheduled on it')
     if (thread.projectId !== input.projectId) {
       throw new Error('A follow-up can only be scheduled on the thread that is running')
@@ -289,7 +289,7 @@ export class FollowUpService {
    * that never arrived and is reported as such.
    */
   private async fire(followUp: FollowUp): Promise<void> {
-    const thread = this.deps.findThread(followUp.threadId)
+    const thread = await this.deps.findThread(followUp.threadId)
     if (!thread || thread.projectId !== followUp.projectId) {
       this.deps.store.remove(followUp.id)
       Logger.info('Follow-up dropped: its thread is gone', {

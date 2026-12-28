@@ -388,6 +388,16 @@ export class ChatEngineState {
   /** When the current draft run started, so its card keeps one honest start time. */
   assignmentDraftStartedAt = new Map<string, number>()
 
+  /**
+   * Coordinators whose finished Assignment draft must be signed off and started
+   * automatically, keyed by `${projectId}:${threadId}`.
+   *
+   * The user chose immediate implementation through the question card (or stated
+   * it plainly), so the draft is held only until it exists and the coordinator is
+   * idle enough to begin a fresh implementation session.
+   */
+  autoImplementAssignmentThreads = new Set<string>()
+
   userAbortedAssignmentDraftOperations = new Set<string>()
 
   activeAchievementAuditorEnsures = new Map<string, Promise<Thread>>()
@@ -459,6 +469,12 @@ export class ChatEngineState {
 
   /** Sessions currently running an explicit context compaction. */
   activeCompactions = new Set<string>()
+
+  /** A mid-turn checkpoint the app claimed and will continue on a successor. */
+  pendingTurnCheckpoints = new Map<
+    string,
+    { reason: string; resume: boolean; tokensBefore?: number; requestedAt: number }
+  >()
 
   /**
    * Last provider/model each harness session was successfully dispatched
@@ -553,6 +569,14 @@ export class ChatEngineState {
   /** Identifies the one queued handoff currently being delivered through sendPrompt. */
   readonly dispatchingCoordinatorHandoffIds = new Set<string>()
 
+  /**
+   * In-flight turn starts per thread, settled once the dispatch has bound its
+   * session and handed the prompt to the driver. A steer that arrives while a
+   * thread is still starting its first turn (or rotating its session) waits
+   * for this start instead of racing session creation with no session id yet.
+   */
+  readonly pendingThreadSendStarts = new Map<string, Set<Promise<void>>>()
+
   memoryService!: MemoryService
 
   providerCache = new Map<string, ProviderCatalog[]>()
@@ -636,7 +660,7 @@ export class ChatEngineState {
    * bootstrap, which owns the assistant manager; absent means assistant tasks get
    * no model fallback.
    */
-  assistantAgentsResolver: ((task: Thread) => AssistantAgents | undefined) | null = null
+  assistantAgentsResolver: ((task: Thread) => Promise<AssistantAgents | undefined>) | null = null
 
   /**
    * Records that an assistant task's turn settled with a final status, so the
@@ -644,7 +668,8 @@ export class ChatEngineState {
    * Attached by the bootstrap, which owns the assistant manager; absent means run
    * outcomes are not tracked.
    */
-  assistantRunSettled: ((threadId: string, status: ThreadStatus) => void) | null = null
+  assistantRunSettled: ((threadId: string, status: ThreadStatus) => void | Promise<void>) | null =
+    null
 
   /**
    * Receives one report per gate the engine resolves without the user: a

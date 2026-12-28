@@ -1,5 +1,6 @@
 import { trustedIpcMain as ipcMain } from './trusted-ipc-main'
 import { Logger } from '../system/logger'
+import { recordAppError, snapshotAppErrors } from '../system/app-error-bridge'
 import type { RendererLogEntry, RendererLogLevel, RendererLogSource } from '../../lib/ipc-contract'
 import { isBenignRendererErrorMessage } from '../../lib/renderer-error-classification'
 import { logEngineNotice } from './renderer-notice-fold'
@@ -57,11 +58,15 @@ function sanitize(raw: unknown): RendererLogEntry | null {
   ) {
     source = record.source
   }
-  return { level, message, source, stack, at: Date.now() }
+  const at = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : Date.now()
+  const id =
+    typeof record.id === 'string' && record.id.trim() ? record.id.trim().slice(0, 80) : undefined
+  return { ...(id ? { id } : {}), level, message, source, stack, at }
 }
 
 export function registerRendererLogIpcHandler(): void {
   ipcMain.handle('logger:environment', () => Logger.environmentFacts())
+  ipcMain.handle('app:errors', () => snapshotAppErrors())
 
   ipcMain.handle('renderer:log', (_event, raw: unknown) => {
     const entry = sanitize(raw)
@@ -73,12 +78,22 @@ export function registerRendererLogIpcHandler(): void {
       logEngineNotice(prefix, entry.message)
       return
     }
+    if (entry.level === 'error' && entry.id) {
+      // The renderer's panel already holds this entry; keep the main snapshot
+      // so a reloaded or newly attached renderer still shows the same row.
+      recordAppError({
+        id: entry.id,
+        message: entry.message,
+        ...(entry.stack ? { details: entry.stack } : {}),
+        timestamp: entry.at
+      })
+    }
     if (entry.stack) {
-      Logger.error(prefix, entry.message, { stack: entry.stack })
+      Logger.errorFromRenderer(prefix, entry.message, { stack: entry.stack })
       return
     }
     if (entry.level === 'info') Logger.info(prefix, entry.message)
     else if (entry.level === 'dev') Logger.dev(prefix, entry.message)
-    else Logger.error(prefix, entry.message)
+    else Logger.errorFromRenderer(prefix, entry.message)
   })
 }

@@ -145,6 +145,7 @@ export interface QueuedResponseReference extends PromptReference {
  * composer, or deleted.
  */
 export interface QueuedMessageEntry {
+  planMode?: boolean
   /** Stable identity for this queued item, independent of its message text. */
   id: string
   text: string
@@ -649,6 +650,7 @@ function parseQueuedMessages(value: unknown): Record<string, QueuedMessageEntry[
         projectReferences,
         presentation: isUserMessagePresentation(item.presentation) ? item.presentation : undefined,
         taskReferences,
+        ...(item.planMode === true ? { planMode: true } : {}),
         startAfterThreads: parseStartAfterThreads(item.startAfterThreads)
       })
       count += 1

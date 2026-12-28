@@ -12,7 +12,7 @@ import { SvelteMap } from 'svelte/reactivity'
 import { toast } from 'svelte-sonner'
 import { invoke, subscribe } from '$lib/ipc.svelte'
 import { logRendererError } from '$lib/system/renderer-logger'
-import { showToastError } from '$lib/stores/app-errors.svelte'
+import { captureError, showToastError } from '$lib/stores/app-errors.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import type { ForeignRunNotice, ThreadTransferResult } from '$shared/types'
 
@@ -119,7 +119,10 @@ class ForeignRunsStore {
     const cardOnScreen = this.runs.has(key)
     if (result.ok || !cardOnScreen) this.transferStates.delete(key)
     else this.#setTransferState(key, { pending: false, error: result.reason })
-    if (!result.ok && !cardOnScreen) showToastError(result.reason)
+    if (!result.ok && !cardOnScreen) {
+      captureError(result.reason)
+      showToastError(result.reason)
+    }
   }
 
   async #refreshThread(projectId: string, threadId: string): Promise<void> {

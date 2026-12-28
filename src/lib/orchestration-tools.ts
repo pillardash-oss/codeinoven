@@ -145,7 +145,7 @@ const DISPATCH_INPUT_SCHEMA: Record<string, unknown> = {
     accountId: {
       type: 'string',
       description:
-        'Exact account id from cio_orchestrate_targets for the selected harness. Omit to use the account the app already marks as default for that harness, and ask the user when no default exists and the user did not name one.'
+        'Exact account id from cio_orchestrate_targets for the selected harness. Omit to use the account the app marks as default for that harness, even when the harness has multiple accounts; name an accountId only when the user specified that account. Ask the user only when no default exists and the user did not name one.'
     },
     thinkingLevel: {
       type: 'string',
@@ -214,7 +214,7 @@ const CONTINUE_INPUT_SCHEMA: Record<string, unknown> = {
     accountId: {
       type: 'string',
       description:
-        'Exact account id for the harness from cio_orchestrate_targets. Omit to keep the account the thread already uses for that harness.'
+        "Exact account id for the harness from cio_orchestrate_targets. Omit to keep the account the thread already uses when the harness stays the same, or to use the new harness's default account when changing harness."
     },
     thinkingLevel: {
       type: 'string',

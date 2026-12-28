@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { OvenProbe, OvenWorkspaceRequest, OvenWorkspaceResult } from '../../lib/ovens'
-import { ovenDataRoot, ovenDirKey } from './remote/oven-root-paths'
+import { ovenDataRoot } from './remote/oven-root-paths'
+import { piExtensionVersionSegment } from '../drivers/pi/pi-extension-paths'
 
 /**
  * The app's own Pi extensions have to exist on the machine Pi runs on.
@@ -83,15 +84,13 @@ export function ovenPiExtensionsRoot(home: string): string {
 }
 
 /**
- * The directory one session's extensions are published into.
+ * The directory one app version's extensions are published into.
  *
- * The core-tools module embeds the session's own handoff paths, so its content is
- * session-scoped and two sessions can never share one file. The directory name is
- * derived through the same hash the Oven's scope checkouts use, so an id with any
- * character in it still resolves to a safe, collision-resistant segment.
+ * The extensions are shared by every session of this app version; session
+ * handoff paths travel in each run's environment, not in the module source.
  */
-export function ovenPiSessionExtensionsRoot(home: string, sessionId: string): string {
-  return `${ovenPiExtensionsRoot(home)}/${ovenDirKey(sessionId)}`
+export function ovenPiSessionExtensionsRoot(home: string, _sessionId?: string): string {
+  return `${ovenPiExtensionsRoot(home)}/${piExtensionVersionSegment()}`
 }
 
 /**

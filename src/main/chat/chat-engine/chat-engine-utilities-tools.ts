@@ -47,7 +47,8 @@ import {
   UNBOUNDED_MUTATING_TOOLS,
   changedPathsFromTool,
   fileChangeSource,
-  normalizedToolName
+  normalizedToolName,
+  toolWriteTargets
 } from './chat-engine-changes'
 import type { ChatEngine } from '../chat-engine'
 
@@ -388,12 +389,13 @@ export class ChatEngineUtilitiesTools {
   ): Promise<void> {
     await this.host.threadManager.updateThread(projectId, threadId, { engineering: true })
     const engine = this.host.state.engineeringLifecycleEngine
-    const current = engine.get(projectId, threadId)
+    const current = await engine.get(projectId, threadId)
     if (current?.activeStage || current?.humanGate) return
     const stages = [...(current?.selectedStages ?? [])]
     if (!stages.includes(stage)) stages.push(stage)
-    engine.select(projectId, threadId, { stages })
-    if (!engine.get(projectId, threadId)?.activeStage) engine.start(projectId, threadId, stage)
+    await engine.select(projectId, threadId, { stages })
+    if (!(await engine.get(projectId, threadId))?.activeStage)
+      await engine.start(projectId, threadId, stage)
   }
 
   async runEngineeringTool(
@@ -413,15 +415,15 @@ export class ChatEngineUtilitiesTools {
     switch (operation) {
       case 'brainstorm': {
         const hadWorkflow =
-          this.host.state.brainstormEngine.getWorkflowState(projectId, threadId) !== null
-        this.host.state.brainstormEngine.ensureWorkflow(projectId, threadId)
+          (await this.host.state.brainstormEngine.getWorkflowState(projectId, threadId)) !== null
+        await this.host.state.brainstormEngine.ensureWorkflow(projectId, threadId)
         try {
           // A draft is only creatable from the brainstorm entry choice. The UI
           // sets it before it generates; a tool call had no such step, so every
           // agent-created Brainstorm failed in `createDraft` with "A brainstorm
           // draft requires the brainstorm entry choice" after the generation had
           // already run.
-          this.host.state.brainstormEngine.chooseEntry(projectId, threadId, 'brainstorm')
+          await this.host.state.brainstormEngine.chooseEntry(projectId, threadId, 'brainstorm')
           // The stage starts only once a draft exists. Starting it before the
           // generation is what left a thread stuck on a Brainstorm entry gate
           // whenever the generator failed: the lifecycle stayed active, the
@@ -450,7 +452,7 @@ export class ChatEngineUtilitiesTools {
         }
       }
       case 'prd': {
-        const active = this.host.state.prdEngine.getActive(projectId, threadId)
+        const active = await this.host.state.prdEngine.getActive(projectId, threadId)
         if (active) {
           return {
             artifact: 'prd',
@@ -459,9 +461,9 @@ export class ChatEngineUtilitiesTools {
             message: `The active PRD v${active.version} already exists.`
           }
         }
-        let workflow = this.host.state.prdEngine.ensureWorkflow(projectId, threadId)
+        let workflow = await this.host.state.prdEngine.ensureWorkflow(projectId, threadId)
         if (workflow.stage === 'choice_pending') {
-          workflow = this.host.state.prdEngine.chooseEntry(projectId, threadId, 'start_prd')
+          workflow = await this.host.state.prdEngine.chooseEntry(projectId, threadId, 'start_prd')
         }
         if (workflow.stage === 'brainstorming') {
           throw new Error(
@@ -518,9 +520,18 @@ export class ChatEngineUtilitiesTools {
         }
       }
       case 'assignment': {
-        const active = this.host.state.assignmentEngine.getActive(projectId, threadId)
+        const active = await this.host.state.assignmentEngine.getActive(projectId, threadId)
         const rawPlan = input['plan']
+        const rawImplement = input['implement']
+        const implement = rawImplement === true
+        const cancelImplement = rawImplement === false
         await this.enableEngineeringStage(projectId, threadId, 'assignment')
+        // An explicit false reverses an earlier implement: true while the draft is
+        // still unsigned. Omitting implement only reads the current status, so a
+        // status check after implement: true never cancels automatic start.
+        if (cancelImplement) {
+          this.host.units['assignment'].clearAssignmentImplementation(projectId, threadId)
+        }
         // The agent authored the graph itself, so the app never generates one. A
         // progressive call adds by id to the unsigned draft, which is how a task
         // graph can be written in parts while the user watches it grow.
@@ -539,15 +550,41 @@ export class ChatEngineUtilitiesTools {
             providerId: settings.providerId,
             modelId: settings.modelId
           })
+          if (implement) {
+            this.host.units['assignment'].requestAssignmentImplementation(projectId, threadId)
+            void this.host.units['assignment'].maybeAutoStartAssignment(projectId, threadId)
+          }
           return {
             artifact: 'assignment',
             status: assignment.status,
             id: assignment.id,
             version: assignment.version,
-            message: `The Assignment draft v${assignment.version} was authored from the submitted plan and is ready for review and sign-off.`
+            message: implement
+              ? `The Assignment draft v${assignment.version} was authored from the submitted plan and will be signed off and implemented automatically as soon as this turn ends.`
+              : `The Assignment draft v${assignment.version} was authored from the submitted plan and is ready for review and sign-off.`
           }
         }
         if (active) {
+          if (implement && active.status === 'draft') {
+            this.host.units['assignment'].requestAssignmentImplementation(projectId, threadId)
+            void this.host.units['assignment'].maybeAutoStartAssignment(projectId, threadId)
+            return {
+              artifact: 'assignment',
+              status: active.status,
+              id: active.id,
+              version: active.version,
+              message: `The Assignment draft v${active.version} will be signed off and implemented automatically as soon as this turn ends.`
+            }
+          }
+          if (cancelImplement && active.status === 'draft') {
+            return {
+              artifact: 'assignment',
+              status: active.status,
+              id: active.id,
+              version: active.version,
+              message: `The Assignment draft v${active.version} stays a draft for review; it will not be signed off or implemented automatically.`
+            }
+          }
           return {
             artifact: 'assignment',
             status: active.status,
@@ -556,37 +593,56 @@ export class ChatEngineUtilitiesTools {
             message: `This thread already has an Assignment with status ${active.status}.`
           }
         }
+        if (implement) {
+          this.host.units['assignment'].requestAssignmentImplementation(projectId, threadId)
+        }
         // Assignment generation is gated on the mode flag, which a plain thread
         // does not carry. The gate stops an ordinary turn from silently raising a
         // board; this call is the agent acting on the user's request, so the flag
         // is supplied for this dispatch only and never persisted.
-        const started = await this.host.requestAssignmentDraft({
-          projectId,
-          coordinatorThreadId: threadId,
-          settings: { ...settings, assignmentMode: true },
-          instructions: instructions || undefined,
-          sessionId: context.sessionId
-        })
+        let started
+        try {
+          started = await this.host.requestAssignmentDraft({
+            projectId,
+            coordinatorThreadId: threadId,
+            settings: { ...settings, assignmentMode: true },
+            instructions: instructions || undefined,
+            sessionId: context.sessionId
+          })
+        } catch (error) {
+          if (implement) {
+            this.host.units['assignment'].clearAssignmentImplementation(projectId, threadId)
+          }
+          throw error
+        }
         if (started.state === 'draft') {
+          if (implement) {
+            void this.host.units['assignment'].maybeAutoStartAssignment(projectId, threadId)
+          }
           return {
             artifact: 'assignment',
             status: started.assignment.status,
             id: started.assignment.id,
             version: started.assignment.version,
-            message: `The Assignment draft v${started.assignment.version} already exists for this thread.`
+            message: implement
+              ? `The Assignment draft v${started.assignment.version} already exists and will be signed off and implemented automatically.`
+              : `The Assignment draft v${started.assignment.version} already exists for this thread.`
           }
         }
         return {
           artifact: 'assignment',
           status: 'formulating',
-          message:
-            'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
+          message: implement
+            ? 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. When it is ready the app signs it off and starts implementing it automatically. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
+            : cancelImplement
+              ? 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Automatic implementation is cancelled, so when it is ready it will wait as a draft for review.'
+              : 'The Assignment draft is being formulated in the background and the thread already shows it as in progress, so do not wait for it: finish your turn. Call cio_create_assignment again to read the outcome, or pass plan (with mode "append" to extend it in parts) to write the task graph yourself, in which case the app stops generating one.'
         }
       }
       case 'achievement': {
         if (
-          this.host.state.engineeringLifecycleEngine.get(projectId, threadId)?.activeStage ===
-          'achievement'
+          (await this.host.state.engineeringLifecycleEngine.get(projectId, threadId))
+            ?.activeStage === 'achievement'
         ) {
           return {
             artifact: 'achievement',
@@ -857,10 +913,13 @@ export class ChatEngineUtilitiesTools {
     }
     if (!openTools.delete(toolPartId)) return
     if (openTools.size > 0) return
-    this.closeUnboundedToolWindow(session)
+    this.closeUnboundedToolWindow(session, part)
   }
 
-  closeUnboundedToolWindow(session: SessionInfo): void {
+  closeUnboundedToolWindow(
+    session: SessionInfo,
+    closingPart?: Extract<AgentPart, { type: 'tool' }>
+  ): void {
     const start = session.unboundedWindowStart
     const toolIds = session.unboundedWindowToolIds ?? new Set<string>()
     session.unboundedWindowToolIds = undefined
@@ -930,9 +989,11 @@ export class ChatEngineUtilitiesTools {
             session.changedPaths.delete(path)
           }
         }
+        const claimableMoved: string[] = []
         for (const path of moved) {
           if (userMoved?.has(path)) continue
           if (session.userTouchedPaths?.has(path)) continue
+          claimableMoved.push(path)
           // Tool provenance enriches the card when available. A measured file
           // change survives even when the tool's write syntax is opaque.
           const sources = session.changeSources?.get(path) ?? []
@@ -952,6 +1013,21 @@ export class ChatEngineUtilitiesTools {
           if (enriched.length > 0) session.changeSources?.set(path, enriched)
           session.changedPaths.add(path)
         }
+        // The journal is the settled turn's source of truth. A command can hide
+        // writes behind a repo script, a wrapper or a harness mode that no
+        // static operand scan can follow; the fingerprint diff saw the file
+        // move, so content-verify it and record it against the call that closed
+        // the window. Otherwise the card drops a real batch edit completely.
+        if (claimableMoved.length > 0 && turnId && closingPart && toolIds.has(closingPart.id)) {
+          await this.recordWindowToolJournal(
+            session,
+            turnId,
+            closingPart,
+            claimableMoved,
+            before.capturedAt,
+            after.capturedAt
+          )
+        }
       } catch (error) {
         Logger.error('turn change window scan failed:', error)
       }
@@ -965,6 +1041,129 @@ export class ChatEngineUtilitiesTools {
     )
     pendingScans.add(verified)
     void verified.finally(() => pendingScans.delete(verified))
+  }
+
+  /**
+   * Record content-verified paths that moved during one tool window into the
+   * turn journal. Static per-tool writes are awaited first so paths they already
+   * recorded compare against their after-state and are skipped here instead of
+   * duplicated. The source keeps the window verification so the entry never
+   * pretends to be an exact parsed target.
+   */
+  private async recordWindowToolJournal(
+    session: SessionInfo,
+    turnId: string,
+    part: Extract<AgentPart, { type: 'tool' }>,
+    paths: readonly string[],
+    startedAt: number,
+    endedAt: number
+  ): Promise<void> {
+    if (part.state.status !== 'completed') return
+    const source = fileChangeSource(part)
+    if (!source) return
+    const pendingWrites = [...(session.pendingJournalWrites ?? [])]
+    if (pendingWrites.length > 0) {
+      await Promise.all(pendingWrites.map((write) => write.catch(() => undefined)))
+    }
+    if (session.activeTurnId !== turnId) return
+    try {
+      const changed = await this.host.checkpointManager.recordToolCallJournalChange({
+        projectId: session.projectId,
+        threadId: session.threadId,
+        turnId,
+        projectPath: session.projectPath,
+        toolPartId: part.id,
+        paths,
+        source: {
+          ...source,
+          verification: 'shell-window-and-content',
+          window: { startedAt, endedAt }
+        }
+      })
+      if (changed.length > 0) {
+        this.host.broadcast({
+          type: 'checkpoint.liveUpdated',
+          sessionId: session.sessionId,
+          projectId: session.projectId,
+          threadId: session.threadId
+        })
+      }
+    } catch (error) {
+      Logger.dev('Window journal recording failed:', error)
+    }
+  }
+
+  /**
+   * Tool-call-level change detector for the turn journal.
+   *
+   * A pending/running call captures its target files' content before it runs;
+   * a successful completion re-reads them, and the checkpoint tool records only
+   * the files whose bytes really changed. Failed or interrupted calls record
+   * nothing.
+   */
+  trackToolCallJournal(session: SessionInfo, part: Extract<AgentPart, { type: 'tool' }>): void {
+    const turnId = session.activeTurnId
+    if (!turnId || session.ephemeral) return
+    const status = part.state.status
+    if (status === 'pending' || status === 'running') {
+      const preStates = (session.toolJournalPreStates ??= new Map())
+      if (preStates.has(part.id)) return
+      const paths = toolWriteTargets(session.projectPath, part)
+      if (paths.length === 0) return
+      preStates.set(
+        part.id,
+        this.host.checkpointManager
+          .captureToolPathStates(session.projectId, session.projectPath, paths)
+          .then((before) => ({ paths, before }))
+      )
+      return
+    }
+    if (status !== 'completed') {
+      session.toolJournalPreStates?.delete(part.id)
+      return
+    }
+    const key = `${turnId}:${part.id}`
+    const recorded = (session.recordedToolJournalCalls ??= new Set())
+    if (recorded.has(key)) return
+    recorded.add(key)
+    const prePromise = session.toolJournalPreStates?.get(part.id)
+    const pending = (session.pendingJournalWrites ??= new Set())
+    const write = (async () => {
+      try {
+        const pre = prePromise ? await prePromise.catch(() => undefined) : undefined
+        const paths = [
+          ...new Set([...(pre?.paths ?? []), ...toolWriteTargets(session.projectPath, part)])
+        ].filter((path) => !session.userTouchedPaths?.has(path))
+        if (paths.length === 0) return
+        const source = fileChangeSource(part)
+        if (!source) return
+        const changed = await this.host.checkpointManager.recordToolCallJournalChange({
+          projectId: session.projectId,
+          threadId: session.threadId,
+          turnId,
+          projectPath: session.projectPath,
+          toolPartId: part.id,
+          paths,
+          ...(pre?.before ? { before: pre.before } : {}),
+          source
+        })
+        if (changed.length > 0) {
+          this.host.broadcast({
+            type: 'checkpoint.liveUpdated',
+            sessionId: session.sessionId,
+            projectId: session.projectId,
+            threadId: session.threadId
+          })
+        }
+      } catch (error) {
+        recorded.delete(key)
+        Logger.dev('Tool call journal record failed:', error)
+      } finally {
+        session.toolJournalPreStates?.delete(part.id)
+      }
+    })()
+    pending.add(write)
+    void write.finally(() => pending.delete(write))
   }
 
   /** Record bounded provenance from terminal tool calls; the checkpoint validates content. */

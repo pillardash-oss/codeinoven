@@ -96,8 +96,8 @@ describe('BrainstormEngine', () => {
     const { projectRoot, storage, db } = await setup()
     const brainstorm = engine(storage, db)
 
-    expect(brainstorm.ensureWorkflow('project-1', 'thread-1').stage).toBe('choice_pending')
-    brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
+    expect((await brainstorm.ensureWorkflow('project-1', 'thread-1')).stage).toBe('choice_pending')
+    await brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
     const draft = await brainstorm.createDraft({
       projectId: 'project-1',
       threadId: 'thread-1',
@@ -105,7 +105,7 @@ describe('BrainstormEngine', () => {
       provenance: { source: 'agent', actor: 'Sr. Engineer' }
     })
 
-    expect(brainstorm.getWorkflowState('project-1', 'thread-1')).toMatchObject({
+    expect(await brainstorm.getWorkflowState('project-1', 'thread-1')).toMatchObject({
       entryChoice: 'brainstorm',
       stage: 'drafting',
       activeBrainstormId: draft.id,
@@ -129,7 +129,7 @@ describe('BrainstormEngine', () => {
   it('freezes a deterministic finalization input and keeps historical versions immutable', async () => {
     const { storage, db } = await setup()
     const brainstorm = engine(storage, db)
-    brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
+    await brainstorm.chooseEntry('project-1', 'thread-1', 'brainstorm')
     const first = await brainstorm.createDraft({
       projectId: 'project-1',
       threadId: 'thread-1',
@@ -150,7 +150,9 @@ describe('BrainstormEngine', () => {
       content: content('Include restart recovery.'),
       provenance: { source: 'agent', actor: 'Sr. Engineer' }
     })
-    expect(brainstorm.getVersion('project-1', 'thread-1', first.id, 1)?.status).toBe('superseded')
+    expect((await brainstorm.getVersion('project-1', 'thread-1', first.id, 1))?.status).toBe(
+      'superseded'
+    )
     await expect(
       brainstorm.saveDraft('project-1', 'thread-1', first.id, 1, content())
     ).rejects.toBeInstanceOf(BrainstormEngineError)
@@ -174,7 +176,7 @@ describe('BrainstormEngine', () => {
     )
     expect(finalized).toMatchObject({ status: 'finalized', finalizedInputHash: expect.any(String) })
     expect(finalized.finalizedInputHash).toHaveLength(64)
-    expect(brainstorm.getWorkflowState('project-1', 'thread-1')).toMatchObject({
+    expect(await brainstorm.getWorkflowState('project-1', 'thread-1')).toMatchObject({
       stage: 'finalized',
       finalizedBrainstormVersion: 2,
       finalizedInputHash: finalized.finalizedInputHash
@@ -229,7 +231,7 @@ describe('BrainstormEngine', () => {
   it('persists the skip choice without creating a document', async () => {
     const { storage, db } = await setup()
     const brainstorm = engine(storage, db)
-    expect(brainstorm.chooseEntry('project-1', 'thread-1', 'spec')).toMatchObject({
+    expect(await brainstorm.chooseEntry('project-1', 'thread-1', 'spec')).toMatchObject({
       entryChoice: 'spec',
       stage: 'skipped'
     })

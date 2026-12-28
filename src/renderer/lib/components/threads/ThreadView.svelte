@@ -45,6 +45,7 @@
   import { tick } from 'svelte'
   import { perfMark, perfSpan } from '$lib/perf-trace'
   import { isRemoteOvenId } from '$shared/ovens'
+  import { isRealProjectId } from '$shared/types'
 
   let {
     thread: threadProp,
@@ -183,12 +184,13 @@
     }
   }
   let composerShoe = $derived.by((): ComposerShoeData => {
-    const isNewThread = board.loadOlderMessages.messages.length === 0 && !board.switchProject.busy
+    const isNewThread =
+      board.loadOlderMessages.messages.length === 0 && !board.switchProject.visibleBusy
     const identity = board.contextUsage.composerIdentity(board.handleAgentEvent.thread, isNewThread)
     return {
       identity,
       scope: board.composerScope.composerScope(identity, isNewThread),
-      isWorking: board.switchProject.busy,
+      isWorking: board.switchProject.visibleBusy,
       oven: ovenPicker,
       onOpenOven: () => void board.openOvenPicker.openOvenPicker(),
       // Only a worker has a coordinator to report to, so only a worker gets the
@@ -230,7 +232,7 @@
             kind: 'harness'
           },
           keywords: [provider.harnessId, provider.id, model.id, model.name],
-          ...(board.switchProject.busy
+          ...(board.switchProject.visibleBusy
             ? { disabledReason: 'Wait for the active run to finish' }
             : {})
         })
@@ -264,7 +266,8 @@
     if (!board.props.chatMode || board.loadOlderMessages.settings.fileSystemMode === true) {
       actions.push(
         ...permissionLevelActions(board.state.applicationActionSource, {
-          oven: isRemoteOvenId(board.loadOlderMessages.settings.ovenId)
+          oven: isRemoteOvenId(board.loadOlderMessages.settings.ovenId),
+          project: isRealProjectId(board.handleAgentEvent.thread.projectId)
         })
       )
     }
@@ -282,7 +285,9 @@
       source: board.state.applicationActionSource,
       keywords: ['compact', 'context', 'tokens', 'free', 'fresh', 'session', 'summarize'],
       slashCommand: true,
-      ...(board.switchProject.busy ? { disabledReason: 'Wait for the active run to finish' } : {})
+      ...(board.switchProject.visibleBusy
+        ? { disabledReason: 'Wait for the active run to finish' }
+        : {})
     })
     // The old spelling keeps working and takes the same checkpoint: a typed
     // `/compact` must never reach a harness that would rewrite the transcript.
@@ -294,7 +299,9 @@
       source: board.state.applicationActionSource,
       keywords: ['checkpoint', 'context', 'tokens'],
       slashCommand: true,
-      ...(board.switchProject.busy ? { disabledReason: 'Wait for the active run to finish' } : {})
+      ...(board.switchProject.visibleBusy
+        ? { disabledReason: 'Wait for the active run to finish' }
+        : {})
     })
 
     // Quick chat is anchored at the last agent turn, so it only makes sense once
@@ -374,7 +381,7 @@
           command.source === 'skill' ? 'skill' : command.source === 'mcp' ? 'mcp' : 'command',
         source: board.unmirroredTraceStartTime.harnessActionSource,
         keywords: [command.name, command.source, board.loadOlderMessages.settings.harnessId],
-        ...(board.switchProject.busy || board.switchProject.commandExecuting
+        ...(board.switchProject.visibleBusy || board.switchProject.commandExecuting
           ? { disabledReason: 'Wait for the active run to finish' }
           : {})
       })
@@ -391,7 +398,7 @@
       source: board.state.applicationActionSource,
       keywords: ['cio', 'utility', 'utilities', 'setup', 'install', 'skill', 'mcp', 'debug'],
       slashCommand: true,
-      ...(board.switchProject.busy || board.switchProject.commandExecuting
+      ...(board.switchProject.visibleBusy || board.switchProject.commandExecuting
         ? { disabledReason: 'Wait for the active run to finish' }
         : {})
     })
@@ -408,7 +415,7 @@
       source: board.state.applicationActionSource,
       keywords: ['cio', 'design', 'designer', 'prototype', 'ui', 'landing', 'page', 'wireframe'],
       slashCommand: true,
-      ...(board.switchProject.busy || board.switchProject.commandExecuting
+      ...(board.switchProject.visibleBusy || board.switchProject.commandExecuting
         ? { disabledReason: 'Wait for the active run to finish' }
         : {})
     })
@@ -425,7 +432,7 @@
       source: board.state.applicationActionSource,
       keywords: ['cio', 'video', 'motion', 'edit', 'cut', 'reel', 'animation', 'composition'],
       slashCommand: true,
-      ...(board.switchProject.busy || board.switchProject.commandExecuting
+      ...(board.switchProject.visibleBusy || board.switchProject.commandExecuting
         ? { disabledReason: 'Wait for the active run to finish' }
         : {})
     })
@@ -454,7 +461,7 @@
         'rail'
       ],
       slashCommand: true,
-      ...(board.switchProject.busy || board.switchProject.commandExecuting
+      ...(board.switchProject.visibleBusy || board.switchProject.commandExecuting
         ? { disabledReason: 'Wait for the active run to finish' }
         : {})
     })
@@ -481,7 +488,7 @@
           'fallback'
         ],
         slashCommand: true,
-        ...(board.switchProject.busy || board.switchProject.commandExecuting
+        ...(board.switchProject.visibleBusy || board.switchProject.commandExecuting
           ? { disabledReason: 'Wait for the active run to finish' }
           : {})
       })
@@ -515,7 +522,7 @@
         slashCommand: true,
         ...(!skill.enabled
           ? { disabledReason: 'Disabled in Utilities' }
-          : board.switchProject.busy || board.switchProject.commandExecuting
+          : board.switchProject.visibleBusy || board.switchProject.commandExecuting
             ? { disabledReason: 'Wait for the active run to finish' }
             : {})
       })
@@ -805,7 +812,7 @@
       bind:this={board.openOvenPicker.ovenControl}
       thread={board.handleAgentEvent.thread}
       settings={board.loadOlderMessages.settings}
-      busy={board.switchProject.busy}
+      busy={board.switchProject.visibleBusy}
       variant="segment"
       onSettingsChange={board.contextUsage.updateSettings}
     />
@@ -832,7 +839,7 @@
           filename={item.filename}
           startAt={board.studioTemporaryChatContext.messageViewer?.startAt}
           autoPlay={board.studioTemporaryChatContext.messageViewer?.playing ?? false}
-          messageId={board.studioTemporaryChatContext.messageViewer?.messageId}
+          messageId={item.messageId}
           marks={board.composerScope.marksFor(item.url)}
           editingId={board.unmirroredTraceStartTime.imageMarkEditorId}
           onEditClosed={board.unmirroredTraceStartTime.clearImageMarkEditor}
@@ -848,7 +855,7 @@
           url={item.url}
           src={board.state.imageUrls.getUrl(item.url)}
           filename={item.filename}
-          messageId={board.studioTemporaryChatContext.messageViewer?.messageId}
+          messageId={item.messageId}
           marks={board.composerScope.marksFor(item.url)}
           editingId={board.unmirroredTraceStartTime.imageMarkEditorId}
           onEditClosed={board.unmirroredTraceStartTime.clearImageMarkEditor}
@@ -1045,7 +1052,7 @@
             history={board.composerScope.brainstormStudioHistories.forDocument(
               `${board.editVideoNote.studioBrainstorm.id}:${board.editVideoNote.studioBrainstorm.version}`
             )}
-            busy={board.harnessUsage.brainstormBusy || board.switchProject.busy}
+            busy={board.harnessUsage.brainstormBusy || board.switchProject.visibleBusy}
             error={board.harnessUsage.brainstormError}
             agentMessagesOpen={workspaceState.specAgentSidebarOpen}
             specAvailable={board.submitBrainstormDecision.spec !== null}
@@ -1097,7 +1104,7 @@
           <PrdStudio
             prd={board.harnessUsage.studioPrd}
             versions={board.harnessUsage.prdVersions}
-            busy={board.harnessUsage.prdBusy || board.switchProject.busy}
+            busy={board.harnessUsage.prdBusy || board.switchProject.visibleBusy}
             error={board.harnessUsage.prdError}
             brainstormAvailable={board.editVideoNote.brainstorm !== null}
             specAvailable={board.submitBrainstormDecision.spec !== null}
@@ -1138,7 +1145,7 @@
             history={board.composerScope.auditStudioHistories.forDocument(
               `${board.contextUsage.auditReport.id}:${board.contextUsage.auditReport.version}`
             )}
-            busy={board.submitSpecDecision.auditBusy || board.switchProject.busy}
+            busy={board.submitSpecDecision.auditBusy || board.switchProject.visibleBusy}
             error={board.buildSpecActionPrompt.auditError}
             assignmentAvailable={board.submitSpecDecision.assignment !== null}
             brainstormAvailable={board.editVideoNote.brainstorm !== null}
@@ -1205,7 +1212,7 @@
             favoriteModels={rendererRecovery.favoriteModels}
             recentModels={rendererRecovery.recentModels}
             onRemoveRecent={(key) => rendererRecovery.removeRecentModel(key)}
-            busy={board.submitSpecDecision.assignmentBusy || board.switchProject.busy}
+            busy={board.submitSpecDecision.assignmentBusy || board.switchProject.visibleBusy}
             error={board.submitSpecDecision.assignmentError}
             readOnly={board.unmirroredTraceStartTime.studioAssignment.status !== 'draft' ||
               board.unmirroredTraceStartTime.studioAssignment.version !==
@@ -1286,7 +1293,7 @@
             )}
             validation={board.unmirroredTraceStartTime.specValidation}
             versions={board.unmirroredTraceStartTime.specVersions}
-            busy={board.abortRun.specBusy || board.switchProject.busy}
+            busy={board.abortRun.specBusy || board.switchProject.visibleBusy}
             error={board.abortRun.specError}
             agentMessagesOpen={workspaceState.specAgentSidebarOpen}
             assignmentAvailable={board.submitSpecDecision.assignment !== null}

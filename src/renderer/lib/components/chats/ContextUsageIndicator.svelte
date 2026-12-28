@@ -4,6 +4,7 @@
   import CioChevronDown from '@pdslng/cio-icon/CioChevronDown.svelte'
   import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import CioMemory from '@pdslng/cio-icon/CioMemory.svelte'
+  import CioPerson from '@pdslng/cio-icon/CioPerson.svelte'
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { slide } from 'svelte/transition'
@@ -39,6 +40,8 @@
     efficiencyKpis?: UsageEfficiencyKpis
     /** Per-harness quota telemetry when a thread used more than one harness. */
     harnessUsage?: AgentHarnessUsage[]
+    /** Display label of the account the usage readings belong to. */
+    accountLabel?: string
     /** The account quota window stated beside the context meter. */
     accountLimit?: AgentRateLimitWindow
     canCompact?: boolean
@@ -61,6 +64,7 @@
     previewContextWindow,
     efficiencyKpis,
     harnessUsage = [],
+    accountLabel,
     accountLimit,
     canCompact = false,
     compacting = false,
@@ -339,8 +343,20 @@
     </div>
   {/if}
   <div class="flex items-start justify-between gap-3">
-    <div>
-      <p class="text-xs font-semibold text-foreground">Usage</p>
+    <div class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1.5">
+        <p class="text-xs font-semibold text-foreground">Usage</p>
+        {#if accountLabel}
+          <span
+            class="flex min-w-0 shrink items-center gap-1 bg-elevated px-1.5 py-0.5 text-[0.5625rem] font-medium text-muted"
+            title={`Account: ${accountLabel}`}
+            aria-label={`Account: ${accountLabel}`}
+          >
+            <CioPerson size={9} class="shrink-0" aria-hidden="true" />
+            <span class="min-w-0 max-w-32 truncate">{accountLabel}</span>
+          </span>
+        {/if}
+      </div>
       <p class="mt-0.5 text-[0.625rem] text-dimmed">
         {usage && costTotalKnown ? `${formatMoney(usage.costUsd)} spent` : 'Cost not reported'}
       </p>

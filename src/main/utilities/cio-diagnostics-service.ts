@@ -470,7 +470,7 @@ export class CioDiagnosticsService {
 
   constructor(
     private readonly db: Database,
-    private readonly projectNameById: () => Map<string, string>,
+    private readonly projectNameById: () => Promise<Map<string, string>>,
     /**
      * Hybrid thread search (keyword plus semantic), supplied by the turn's
      * thread manager. It takes the same narrowing options a caller passes, so a
@@ -493,10 +493,11 @@ export class CioDiagnosticsService {
   async lookupThread(query: string): Promise<ThreadLookupResult> {
     const needle = query.trim()
     if (!needle) return { matchedThread: null, candidates: [] }
+    const names = await this.projectNameById()
     const direct = await this.threadRepo.getViaWorker(needle)
     if (direct) {
       return {
-        matchedThread: this.summarize(direct),
+        matchedThread: this.summarize(direct, names),
         candidates: []
       }
     }
@@ -505,9 +506,7 @@ export class CioDiagnosticsService {
     const byTitle = all
       .filter((thread) => thread.title.toLocaleLowerCase() === lowered)
       .slice(0, MAX_THREAD_LIST_RESULTS)
-    const candidates = byTitle.map((thread) =>
-      this.summarize(thread, this.projectNameById().get(thread.projectId) ?? '')
-    )
+    const candidates = byTitle.map((thread) => this.summarize(thread, names))
     return { matchedThread: candidates[0] ?? null, candidates }
   }
 
@@ -527,6 +526,7 @@ export class CioDiagnosticsService {
   ): Promise<DiagnosticThreadSummary[]> {
     const needle = query.trim()
     if (!needle) return []
+    const names = await this.projectNameById()
     if (this.threadSearch) {
       const results = await this.threadSearch(needle, options).catch(() => [])
       if (results.length > 0) {
@@ -536,7 +536,8 @@ export class CioDiagnosticsService {
           .map((result) =>
             this.summarize(
               result.thread,
-              this.projectNameById().get(result.thread.projectId) ?? '',
+              names,
+              undefined,
               result.kind === 'intent' ? 'intent' : result.kind,
               result.snippet
             )
@@ -545,7 +546,6 @@ export class CioDiagnosticsService {
     }
     const lowered = needle.toLocaleLowerCase()
     const all = await this.threadRepo.listAllForHydrationViaWorker({ limit: 500 })
-    const names = this.projectNameById()
     return all
       .filter(
         (thread) =>
@@ -553,7 +553,7 @@ export class CioDiagnosticsService {
           thread.title.toLocaleLowerCase().includes(lowered)
       )
       .slice(0, MAX_THREAD_LIST_RESULTS)
-      .map((thread) => this.summarize(thread, names.get(thread.projectId) ?? '', 'title'))
+      .map((thread) => this.summarize(thread, names, undefined, 'title'))
   }
 
   /**
@@ -654,11 +654,11 @@ export class CioDiagnosticsService {
         `No message ${beforeId} in thread ${threadId}. Pass a message id from this thread as before_id, or omit before_id for the newest page.`
       )
     }
-    const page = this.messageRepo.loadPageByThread(
+    const page = await this.messageRepo.loadPageByThread(
       threadId,
       before,
       boundedLimit,
-      this.messageRepo.inheritsHistory(threadId)
+      await this.messageRepo.inheritsHistory(threadId)
     )
     return this.toMessagePage({
       threadId,
@@ -930,14 +930,14 @@ export class CioDiagnosticsService {
 
   private summarize(
     thread: Thread,
+    projectNames: Map<string, string>,
     projectNameOverride?: string,
     matchedIn?: DiagnosticThreadSummary['matchedIn'],
     snippet?: string
   ): DiagnosticThreadSummary {
-    const names = this.projectNameById()
     return summarizeDiagnosticThread(
       thread,
-      projectNameOverride ?? names.get(thread.projectId) ?? '',
+      projectNameOverride ?? projectNames.get(thread.projectId) ?? '',
       thread.usedHarnessIds ?? [],
       matchedIn,
       snippet

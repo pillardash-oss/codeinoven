@@ -56,8 +56,8 @@ export class ChatEngineAssistantAuthoring {
    * thread every turn and never memoized, so the interview ends the moment the
    * knowledge is saved.
    */
-  isAssistantAuthoringThread(thread: Thread | null | undefined): boolean {
-    return this.assistantConversation(thread) === 'authoring'
+  async isAssistantAuthoringThread(thread: Thread | null | undefined): Promise<boolean> {
+    return (await this.assistantConversation(thread)) === 'authoring'
   }
 
   /**
@@ -76,9 +76,11 @@ export class ChatEngineAssistantAuthoring {
    *
    * `null` for every thread that belongs to no assistant.
    */
-  assistantConversation(thread: Thread | null | undefined): 'authoring' | 'update' | 'run' | null {
+  async assistantConversation(
+    thread: Thread | null | undefined
+  ): Promise<'authoring' | 'update' | 'run' | null> {
     if (!thread || thread.projectId !== ASSISTANT_SPACE_ID || !thread.assistantId) return null
-    const assistant = this.host.state.assistantRepo.get(thread.assistantId)
+    const assistant = await this.host.state.assistantRepo.getViaWorker(thread.assistantId)
     if (!assistant) return null
     // An assistant with no knowledge cannot run, so every one of its threads is the
     // interview, exactly as before the Getting started thread's flag existed.
@@ -116,14 +118,14 @@ export class ChatEngineAssistantAuthoring {
     threadId: string,
     thread: Thread | null | undefined
   ): Promise<string | undefined> {
-    const conversation = this.assistantConversation(thread)
+    const conversation = await this.assistantConversation(thread)
     // Only the two Getting started conversations have a contract here: a run
     // thread carries the run contract instead, and the app's own next-steps turn
     // on a task thread carries none.
     if ((conversation !== 'authoring' && conversation !== 'update') || !thread?.assistantId) {
       return undefined
     }
-    const assistant = this.host.state.assistantRepo.get(thread.assistantId)
+    const assistant = await this.host.state.assistantRepo.getViaWorker(thread.assistantId)
     if (!assistant) return undefined
     // The assistant is saved, so this is no longer an interview: the user is back
     // to tweak the knowledge, the schedule, or the connections, and the saved state
@@ -189,9 +191,13 @@ export class ChatEngineAssistantAuthoring {
    * of the knowledge, which the recap saves with the rest of the instructions.
    */
   async saveAssistantIdentity(assistantId: string, identity: { name: string }): Promise<void> {
-    const updated = this.host.state.assistantRepo.updateIdentity(assistantId, identity, Date.now())
+    const updated = await this.host.state.assistantRepo.updateIdentity(
+      assistantId,
+      identity,
+      Date.now()
+    )
     if (!updated) return
-    broadcastAssistantsChanged(this.host.state.assistantRepo.list())
+    broadcastAssistantsChanged(await this.host.state.assistantRepo.listViaWorker())
   }
 
   /**
@@ -363,10 +369,10 @@ export class ChatEngineAssistantAuthoring {
    * whether the run is dispatched by the scheduler, a missed-run "Run now", or a
    * user message on the task.
    */
-  assistantRunHiddenContext(thread: Thread | null | undefined): string | undefined {
-    if (this.assistantConversation(thread) !== 'run') return undefined
+  async assistantRunHiddenContext(thread: Thread | null | undefined): Promise<string | undefined> {
+    if ((await this.assistantConversation(thread)) !== 'run') return undefined
     const assistant = thread?.assistantId
-      ? this.host.state.assistantRepo.get(thread.assistantId)
+      ? await this.host.state.assistantRepo.getViaWorker(thread.assistantId)
       : null
     if (!assistant) return undefined
     return assistantRunContext(assistant)
@@ -401,9 +407,9 @@ export class ChatEngineAssistantAuthoring {
    * even after a session rotation dropped the run messages from the native
    * transcript.
    */
-  assistantPersonaLayers(thread: Thread | null | undefined): string | undefined {
+  async assistantPersonaLayers(thread: Thread | null | undefined): Promise<string | undefined> {
     if (!thread || thread.projectId !== ASSISTANT_SPACE_ID || !thread.assistantId) return undefined
-    const assistant = this.host.state.assistantRepo.get(thread.assistantId)
+    const assistant = await this.host.state.assistantRepo.getViaWorker(thread.assistantId)
     if (!assistant || !assistantKnowledgeComplete(assistant)) return undefined
     return [this.assistantPersonaContext(), assistant.knowledge.trim()]
       .filter((layer) => layer.length > 0)
@@ -415,7 +421,9 @@ export class ChatEngineAssistantAuthoring {
    * A scheduled assistant run that hits a provider failure falls over to the
    * assistant's next model instead of waiting out the failed provider's reset.
    */
-  attachAssistantAgentsResolver(resolver: (task: Thread) => AssistantAgents | undefined): void {
+  attachAssistantAgentsResolver(
+    resolver: (task: Thread) => Promise<AssistantAgents | undefined>
+  ): void {
     this.host.state.assistantAgentsResolver = resolver
   }
 
@@ -425,7 +433,7 @@ export class ChatEngineAssistantAuthoring {
    * the task's last successful run once the run actually completes.
    */
   attachAssistantRunSettledRecorder(
-    recorder: ((threadId: string, status: ThreadStatus) => void) | null
+    recorder: ((threadId: string, status: ThreadStatus) => void | Promise<void>) | null
   ): void {
     this.host.state.assistantRunSettled = recorder
   }
@@ -471,7 +479,7 @@ export class ChatEngineAssistantAuthoring {
   ): Promise<AssistantReportFile | null> {
     try {
       const assistant = thread.assistantId
-        ? this.host.state.assistantRepo.get(thread.assistantId)
+        ? await this.host.state.assistantRepo.getViaWorker(thread.assistantId)
         : null
       // A run's own title is just its start time, so the report's header names the
       // task it ran for. A turn on the task's own thread is already titled.
@@ -642,7 +650,7 @@ export class ChatEngineAssistantAuthoring {
     // AFTER it, skipping a model and racing two sends onto one thread.
     const fallbackKey = `${info.projectId}:${info.threadId}`
     if (this.host.state.assistantFallbackResumes.has(fallbackKey)) return true
-    const next = nextAssistantModel(settings, resolver(thread))
+    const next = nextAssistantModel(settings, await resolver(thread))
     if (!next) return false
     try {
       await this.host.threadManager.updateSettings(

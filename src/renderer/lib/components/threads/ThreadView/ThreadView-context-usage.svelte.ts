@@ -18,6 +18,7 @@ import {
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
 import { modelKey } from '$lib/model-keys'
 import { INDEPENDENT_AUDIT_STOPPED_MESSAGE } from '$shared/audit/audit-stop-request'
+import { DEFAULT_INDEPENDENT_AUDIT_PROMPT } from '$shared/audit/independent-audit-prompt'
 import { ASSISTANT_SPACE_ID, GLOBAL_BROWSER_PROJECT_ID } from '$shared/types'
 import type {
   ComposerProject,
@@ -289,7 +290,10 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
       ...committed,
       harnessId: this.root.loadOlderMessages.settings.harnessId,
       providerId: this.root.loadOlderMessages.settings.providerId,
-      modelId: this.root.loadOlderMessages.settings.modelId
+      modelId: this.root.loadOlderMessages.settings.modelId,
+      ...(this.root.handleAgentEvent.thread.sessionId
+        ? { sessionId: this.root.handleAgentEvent.thread.sessionId }
+        : {})
     }
     // Persist with the thread so the next mount restores instantly. Fire and
     // forget   the live value is already displayed; a failed write only delays
@@ -326,7 +330,12 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
   usageActivity = $derived(this.contextUsage?.contextUsed)
 
   /** The window the shoe states beside the context meter. */
-  shoeLimit = $derived(headlineQuotaWindow(this.selectedAccountLimits ?? []))
+  shoeLimit = $derived(
+    headlineQuotaWindow(this.selectedAccountLimits ?? [], {
+      harnessId: this.root.loadOlderMessages.settings.harnessId,
+      modelId: this.root.loadOlderMessages.settings.modelId
+    })
+  )
 
   /**
    * Update the shoe without committing the thread's usage snapshot: that write
@@ -453,6 +462,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
           finalComplete: this.root.unmirroredTraceStartTime.assignmentFinalComplete,
           reportAvailable: this.root.unmirroredTraceStartTime.assignmentReportAvailable,
           selectedThreadId: this.root.handleAgentEvent.thread.id,
+          auditorSettings: this.auditSettings,
           coordinatorWorking:
             this.root.switchProject.busy || this.root.buildSpecActionPrompt.delegatedWorkBusy,
           onOpenAssignment: () => {
@@ -460,6 +470,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
               this.root.submitSpecDecision.openAssignmentStudio()
           },
           onOpenAuditWork: this.root.buildSpecActionPrompt.openAssignmentAuditWork,
+          onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
           onViewReport: () => {
             if (!this.root.currentWorkingTraceAttribution.openOwnerStudio('audit'))
               this.openAuditStudio()
@@ -507,6 +518,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
           coordinatorWorking:
             this.root.switchProject.busy || this.root.buildSpecActionPrompt.delegatedWorkBusy,
           onOpenAudit: () => void this.root.buildSpecActionPrompt.generateAudit(this.auditSettings),
+          onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
           onViewReport: this.openAuditStudio,
           onOpenThread: (auditor) => workspaceState.openThread(auditor, this.project),
           onResume: this.root.composerScope.resumeAchievementCoordination,
@@ -542,8 +554,11 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
           onOpenAudit: () => void this.generateIndependentAudit(this.auditSettings),
           onStopAudit: () => this.stopIndependentAudit(),
           onViewReport: this.openAuditStudio,
-          onNewAudit: () =>
-            this.root.buildSpecActionPrompt.startFreshIndependentAudit(this.auditSettings),
+          onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
+          onNewAudit: (prompt) => {
+            const next = this.auditSettingsWithPrompt(prompt)
+            return this.root.buildSpecActionPrompt.startFreshIndependentAudit(next)
+          },
           onDeleteThread: this.root.unmirroredTraceStartTime.deleteAuditorThread,
           onOpenThread: (auditor) => workspaceState.openThread(auditor, this.project),
           onModelChange: this.changeAuditModel,
@@ -603,6 +618,7 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
               this.root.handleAgentEvent.thread.id
           ),
         onViewReport: this.openAuditStudio,
+        onPromptChange: (prompt) => this.changeAuditPrompt(prompt),
         onOpenThread: (auditor) => workspaceState.openThread(auditor, this.project),
         onModelChange: this.changeAuditModel,
         onToggleFavorite: (providerId, modelId, harnessId) =>
@@ -810,6 +826,40 @@ export class ThreadViewContextUsage extends BoardUnit<ThreadView> {
       this.root.buildSpecActionPrompt.auditError =
         error instanceof Error ? error.message : 'The audit could not be stopped.'
     }
+  }
+
+  /** The audit settings with the edited prompt applied, or the default when
+   *  the user cleared the editor. */
+  auditSettingsWithPrompt(prompt: string | undefined): ThreadSettings {
+    const next: ThreadSettings = { ...this.auditSettings }
+    const trimmed = prompt?.trim()
+    if (!trimmed || trimmed === DEFAULT_INDEPENDENT_AUDIT_PROMPT.trim()) delete next.auditorPrompt
+    else next.auditorPrompt = trimmed
+    return next
+  }
+
+  changeAuditPrompt(prompt: string | undefined): void {
+    const next = this.auditSettingsWithPrompt(prompt)
+    this.auditSettings = next
+    const current: ThreadSettings = { ...this.root.loadOlderMessages.settings }
+    if (next.auditorPrompt) current.auditorPrompt = next.auditorPrompt
+    else delete current.auditorPrompt
+    this.updateSettings(current)
+    // The panel can be open on the auditor's own thread; the prompt belongs to
+    // the coordinator that owns the audits, so persist it there as well.
+    const projectId = this.root.handleAgentEvent.thread.projectId
+    const currentThreadId = this.root.handleAgentEvent.thread.id
+    const workflowThreadId = this.root.submitSpecDecision.auditWorkflowThreadId()
+    if (workflowThreadId === currentThreadId) return
+    void invoke('thread:get', projectId, workflowThreadId)
+      .then((coordinator) => {
+        if (!coordinator?.settings) return undefined
+        const updated: ThreadSettings = { ...coordinator.settings }
+        if (next.auditorPrompt) updated.auditorPrompt = next.auditorPrompt
+        else delete updated.auditorPrompt
+        return invoke('thread:updateSettings', projectId, workflowThreadId, updated)
+      })
+      .catch(() => undefined)
   }
 
   changeAuditModel(selected: ThreadSettings): void {

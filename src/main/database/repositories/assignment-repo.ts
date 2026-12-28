@@ -18,91 +18,116 @@ export interface AssignmentApiCapabilityRow {
 export class AssignmentRepo {
   constructor(private readonly db: Database) {}
 
-  getVersion(assignmentId: string, version: number): AssignmentPlan | null {
-    const row = this.db.get<{ data: string }>(
+  async getVersion(assignmentId: string, version: number): Promise<AssignmentPlan | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM assignment_versions WHERE assignment_id=? AND version=?',
-      assignmentId,
-      version
+      [assignmentId, version],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Assignment version read failed')
+    const row = result.rows[0] as { data: string } | undefined
     return row ? (JSON.parse(row.data) as AssignmentPlan) : null
   }
 
-  getActive(projectId: string, coordinatorThreadId: string): AssignmentPlan | null {
-    const workflow = this.db.get<AssignmentWorkflowRow>(
+  async getActive(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT assignment_id, active_version, approved_version, status FROM assignment_workflow WHERE project_id=? AND coordinator_thread_id=?',
-      projectId,
-      coordinatorThreadId
+      [projectId, coordinatorThreadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Assignment workflow read failed')
+    const workflow = result.rows[0] as unknown as AssignmentWorkflowRow | undefined
     return workflow ? this.getVersion(workflow.assignment_id, workflow.active_version) : null
   }
 
-  listVersions(assignmentId: string): AssignmentPlan[] {
-    return this.db
-      .all<{ data: string }>(
-        'SELECT data FROM assignment_versions WHERE assignment_id=? ORDER BY version',
-        assignmentId
-      )
-      .map((row) => JSON.parse(row.data) as AssignmentPlan)
+  async listVersions(assignmentId: string): Promise<AssignmentPlan[]> {
+    const result = await this.db.queryViaWorker(
+      'SELECT data FROM assignment_versions WHERE assignment_id=? ORDER BY version',
+      [assignmentId],
+      0
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Assignment versions read failed')
+    return (result.rows as Array<{ data: string }>).map(
+      (row) => JSON.parse(row.data) as AssignmentPlan
+    )
   }
 
-  save(plan: AssignmentPlan, approvedVersion?: number): void {
-    const existingWorkflow = this.db.get<{ approved_version: number | null }>(
+  async save(
+    plan: AssignmentPlan,
+    approvedVersion?: number,
+    extraStatements: Array<{ sql: string; params: unknown[] }> = []
+  ): Promise<void> {
+    const existingResult = await this.db.queryViaWorker(
       'SELECT approved_version FROM assignment_workflow WHERE project_id=? AND coordinator_thread_id=?',
-      plan.projectId,
-      plan.coordinatorThreadId
+      [plan.projectId, plan.coordinatorThreadId],
+      1
     )
-    this.db.run(
-      `INSERT INTO assignment_versions(
-        assignment_id, version, project_id, coordinator_thread_id,
-        spec_id, spec_version, status, data, created_at, updated_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(assignment_id, version) DO UPDATE SET
-        status=excluded.status,
-        data=excluded.data,
-        updated_at=excluded.updated_at`,
-      plan.id,
-      plan.version,
-      plan.projectId,
-      plan.coordinatorThreadId,
-      plan.specId ?? null,
-      plan.specVersion ?? null,
-      plan.status,
-      JSON.stringify(plan),
-      plan.createdAt,
-      plan.updatedAt
-    )
-    this.db.run(
-      `INSERT INTO assignment_workflow(
-        project_id, coordinator_thread_id, assignment_id, active_version,
-        approved_version, status, updated_at
-      ) VALUES(?,?,?,?,?,?,?)
-      ON CONFLICT(project_id, coordinator_thread_id) DO UPDATE SET
-        assignment_id=excluded.assignment_id,
-        active_version=excluded.active_version,
-        approved_version=excluded.approved_version,
-        status=excluded.status,
-        updated_at=excluded.updated_at`,
-      plan.projectId,
-      plan.coordinatorThreadId,
-      plan.id,
-      plan.version,
-      approvedVersion ?? existingWorkflow?.approved_version ?? null,
-      plan.status,
-      plan.updatedAt
-    )
+    if (!existingResult.ok) {
+      throw new Error(existingResult.error ?? 'Assignment workflow read failed')
+    }
+    const existingWorkflow = existingResult.rows[0] as
+      { approved_version: number | null } | undefined
+    const result = await this.db.transactionViaWorker([
+      {
+        sql: `INSERT INTO assignment_versions(
+          assignment_id, version, project_id, coordinator_thread_id,
+          spec_id, spec_version, status, data, created_at, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(assignment_id, version) DO UPDATE SET
+          status=excluded.status,
+          data=excluded.data,
+          updated_at=excluded.updated_at`,
+        params: [
+          plan.id,
+          plan.version,
+          plan.projectId,
+          plan.coordinatorThreadId,
+          plan.specId ?? null,
+          plan.specVersion ?? null,
+          plan.status,
+          JSON.stringify(plan),
+          plan.createdAt,
+          plan.updatedAt
+        ]
+      },
+      {
+        sql: `INSERT INTO assignment_workflow(
+          project_id, coordinator_thread_id, assignment_id, active_version,
+          approved_version, status, updated_at
+        ) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(project_id, coordinator_thread_id) DO UPDATE SET
+          assignment_id=excluded.assignment_id,
+          active_version=excluded.active_version,
+          approved_version=excluded.approved_version,
+          status=excluded.status,
+          updated_at=excluded.updated_at`,
+        params: [
+          plan.projectId,
+          plan.coordinatorThreadId,
+          plan.id,
+          plan.version,
+          approvedVersion ?? existingWorkflow?.approved_version ?? null,
+          plan.status,
+          plan.updatedAt
+        ]
+      },
+      ...extraStatements
+    ])
+    if (!result.ok) throw new Error(result.error ?? 'Assignment save failed')
   }
 
-  getOperation(
+  async getOperation(
     operationId: string,
     assignmentId: string,
     toolName: string
-  ): AssignmentToolResult | null {
-    const row = this.db.get<{ result: string }>(
+  ): Promise<AssignmentToolResult | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT result FROM assignment_operations WHERE operation_id=? AND assignment_id=? AND tool_name=?',
-      operationId,
-      assignmentId,
-      toolName
+      [operationId, assignmentId, toolName],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Assignment operation read failed')
+    const row = result.rows[0] as { result: string } | undefined
     if (!row || row.result === 'null') return null
     return JSON.parse(row.result) as AssignmentToolResult
   }
@@ -173,10 +198,14 @@ export class AssignmentRepo {
     )
   }
 
-  loadApiPort(): number | null {
-    const row = this.db.get<{ value: string }>(
-      "SELECT value FROM db_meta WHERE key = 'assignment_api_port'"
+  async loadApiPort(): Promise<number | null> {
+    const result = await this.db.queryViaWorker(
+      "SELECT value FROM db_meta WHERE key = 'assignment_api_port'",
+      [],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Assignment API port read failed')
+    const row = result.rows[0] as { value: string } | undefined
     const port = Number(row?.value)
     return Number.isSafeInteger(port) && port > 0 ? port : null
   }
@@ -202,14 +231,20 @@ export class AssignmentRepo {
   }
 
   /** Load every persisted capability token, keyed by token. */
-  loadApiCapabilities(): Map<string, AssignmentApiCapabilityRow> {
-    const rows = this.db.all<{
+  async loadApiCapabilities(): Promise<Map<string, AssignmentApiCapabilityRow>> {
+    const result = await this.db.queryViaWorker(
+      'SELECT token, role, assignment_id, thread_id, task_id FROM assignment_api_capabilities',
+      [],
+      0
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Assignment API capabilities read failed')
+    const rows = result.rows as Array<{
       token: string
       role: 'coordinator' | 'worker'
       assignment_id: string
       thread_id: string
       task_id: string | null
-    }>('SELECT token, role, assignment_id, thread_id, task_id FROM assignment_api_capabilities')
+    }>
     const capabilities = new Map<string, AssignmentApiCapabilityRow>()
     for (const row of rows) {
       capabilities.set(row.token, {

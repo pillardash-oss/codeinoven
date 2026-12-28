@@ -734,7 +734,7 @@
             <!-- A finished response nobody has opened: the same unread green a
                  thread row wears, so one read state looks the same everywhere. -->
             <StatusBadge color="var(--color-thread-unread)" title="Unread response" />
-          {:else if agentRuns.isBusy(conversation.projectId, conversation.conversationId)}
+          {:else if agentRuns.isVisiblyBusy(conversation.projectId, conversation.conversationId)}
             <StatusBadge stage="working" title="Working" />
           {/if}
         {/if}

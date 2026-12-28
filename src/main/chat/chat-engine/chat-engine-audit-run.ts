@@ -18,6 +18,10 @@ import {
   INDEPENDENT_AUDIT_STOPPED_MESSAGE,
   auditStopAppliesToRun
 } from '../../../lib/audit/audit-stop-request'
+import {
+  buildIndependentAuditPrompt,
+  resolveAuditorInstructions
+} from '../../../lib/audit/independent-audit-prompt'
 import type { AssignmentAuditRepairManifest } from './chat-engine-types'
 import { rawErrorDetail, rawErrorMessage } from './chat-engine-errors'
 import {
@@ -28,7 +32,7 @@ import {
   INDEPENDENT_AUDIT_SYSTEM_PROMPT,
   formatOpenAnnotations
 } from './chat-engine-prompts'
-import { auditWorktreeIssues } from './chat-engine-audit-write-guard'
+import { auditReadOnlyViolation } from './chat-engine-audit-write-guard'
 import {
   assignmentAuditErrorsUnchanged,
   assignmentAuditRepairPrompt,
@@ -51,14 +55,17 @@ import { ChatEngine } from '../chat-engine'
  */
 class AuditWithoutToolEvidenceError extends Error {}
 
+/** Raised when an Auditor wrote to the project it was only supposed to read. */
+class AuditReadOnlyViolationError extends Error {}
+
 /** ChatEngine audit-run: one concern, moved verbatim from the composition root. */
 export class ChatEngineAuditRun {
   constructor(private readonly host: ChatEngine) {}
 
   /**
-   * What this run changed in the project, added to the evidence issues the report
-   * already carries. A report is never discarded over it: the studio marks it
-   * unverified exactly as it marks an unmatched verification claim.
+   * Enforce the Auditor's read-only task after each turn: any project file it
+   * changed is restored and the audit fails, so no source edit and no report
+   * from a writing run can ever stand.
    */
   private async collectWorktreeIssues(
     captured: Awaited<ReturnType<ChatEngine['units']['audit-write-guard']['capture']>>,
@@ -66,7 +73,10 @@ export class ChatEngineAuditRun {
   ): Promise<string[]> {
     const changed = await this.host.units['audit-write-guard'].changedPaths(captured)
     if (changed.length === 0) return existing
-    return [...new Set([...existing, ...auditWorktreeIssues(changed)])]
+    const reverted = await this.host.units['audit-write-guard'].revertChanges(captured)
+    throw new AuditReadOnlyViolationError(
+      auditReadOnlyViolation(reverted.length > 0 ? reverted : changed)
+    )
   }
 
   /**
@@ -127,9 +137,13 @@ export class ChatEngineAuditRun {
     // against the previous findings instead of re-judging the whole thread.
     const previousReport =
       coordinator.activeAuditId !== undefined
-        ? (this.host.state.auditEngine
-            .listVersions(projectId, coordinatorThreadId, coordinator.activeAuditId)
-            .sort((left, right) => right.version - left.version)[0] ?? null)
+        ? ((
+            await this.host.state.auditEngine.listVersions(
+              projectId,
+              coordinatorThreadId,
+              coordinator.activeAuditId
+            )
+          ).sort((left, right) => right.version - left.version)[0] ?? null)
         : null
     const previousReportPath = previousReport
       ? await this.host.units['media-artifacts'].artifactRef(
@@ -138,21 +152,18 @@ export class ChatEngineAuditRun {
           join('versions', `${previousReport.id}-audit-v${previousReport.version}.md`)
         )
       : undefined
-    const basePrompt = [
-      'Independently audit the current work of this thread.',
-      'No specification exists: the transcript below contains the user\u2019s requests and the agent\u2019s final outputs. Treat it as the contract, and verify the delivered work against the repository with read-only tools before reporting.',
+    const basePrompt = buildIndependentAuditPrompt({
+      instructions: auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+      transcript,
       ...(previousReport && previousReportPath
-        ? [
-            '',
-            `This is a rework-verification pass. A previous audit report (v${previousReport.version}) exists at ${previousReportPath}; read it first. The transcript below also contains the rework instructions and the agent\u2019s latest response that acted on that report.`,
-            'Judge this run against the previous report: keep every previous finding that is still unresolved (same id, updated evidence), omit findings the rework resolved, report new findings the rework introduced, and state the resolution outcome of every previous finding in the executive summary. Re-run the applicable verification checks against the reworked files.'
-          ]
-        : []),
-      '',
-      'Thread transcript:',
-      '',
-      transcript
-    ].join('\n')
+        ? {
+            previousReport: {
+              version: previousReport.version,
+              path: previousReportPath
+            }
+          }
+        : {})
+    })
     const auditStartedAt = Date.now()
     const runId = `${auditStartedAt}-${randomBytes(4).toString('hex')}`
     let lastError: Error | null = null
@@ -304,6 +315,7 @@ export class ChatEngineAuditRun {
             .filter(Boolean)
             .join('\n\n'),
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion
@@ -464,6 +476,11 @@ export class ChatEngineAuditRun {
         // Retrying a session that never had tools only burns attempts and then
         // persists the same unusable report, so the run ends with the reason.
         if (lastError instanceof AuditWithoutToolEvidenceError) break
+        // A writing Auditor is never retried and its candidate report is dropped.
+        if (lastError instanceof AuditReadOnlyViolationError) {
+          partialCandidate = null
+          break
+        }
         const correctableOutput =
           lastError instanceof AuditReportValidationError ||
           lastError instanceof SyntaxError ||
@@ -580,7 +597,10 @@ export class ChatEngineAuditRun {
     // the repository. An approved specification wins whenever it exists.
     const activeSpec = await this.host.units['spec'].getActiveSpec(projectId, coordinatorThreadId)
     const spec = activeSpec && activeSpec.status === 'approved' ? activeSpec : null
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment || assignment.status !== 'completed') {
       throw new Error('A completed Assignment is required before its durable audit can start.')
     }
@@ -656,9 +676,12 @@ export class ChatEngineAuditRun {
       : null
     const previousProgressBrief = previousProgress ? formatAuditProgressBrief(previousProgress) : ''
     const basePrompt = [
-      spec
-        ? 'Audit the current project implementation against the approved specification and completed Assignment:'
-        : 'Audit the current project implementation against the completed Assignment and the thread that defined it. No specification exists for this work; the Assignment graph and its task prompts are the contract.',
+      resolveAuditorInstructions(
+        auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+        spec
+          ? 'Audit the current project implementation against the approved specification and completed Assignment:'
+          : 'Audit the current project implementation against the completed Assignment and the thread that defined it. No specification exists for this work; the Assignment graph and its task prompts are the contract.'
+      ),
       ...(specPath ? [`Specification: ${specPath}`] : []),
       `Assignment: ${assignmentPath}`,
       `Assignment implementation scope and persisted evidence:\n${taskScope}`,
@@ -903,6 +926,7 @@ export class ChatEngineAuditRun {
           // allowlist never opens file-mutating tools, even when the gateway
           // runtime is prepared (previously this branch was unrestricted).
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion
@@ -1025,6 +1049,7 @@ export class ChatEngineAuditRun {
       } catch (error) {
         terminalFailure =
           error instanceof Error ? error : new Error('The Assignment auditor failed.')
+        if (terminalFailure instanceof AuditReadOnlyViolationError) partialCandidate = null
         break
       } finally {
         this.host.units['runtime-connectivity'].clearCompletionWaiter(sessionId)
@@ -1040,7 +1065,7 @@ export class ChatEngineAuditRun {
     this.host.units['audit-progress'].endRun(auditorThread.id)
 
     const failure = terminalFailure
-    const stoppedAssignment = this.host.state.assignmentEngine.getActive(
+    const stoppedAssignment = await this.host.state.assignmentEngine.getActive(
       projectId,
       coordinatorThreadId
     )
@@ -1145,9 +1170,12 @@ export class ChatEngineAuditRun {
         : join('versions', `${brainstorm?.id}-v${brainstorm?.version}-brainstorm.md`)
     )
     const basePrompt = [
-      spec
-        ? `Independently audit the current project implementation against the approved specification at this project-relative path: ${contractPath}`
-        : `Audit the current project implementation against the finalized Brainstorm at this project-relative path: ${contractPath}. No specification exists. This Brainstorm is the authoritative implementation contract. Verify its agreed direction, requirements, constraints, and prototypes against the repository. Do not require a specification or invent additional requirements.`,
+      resolveAuditorInstructions(
+        auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+        spec
+          ? `Independently audit the current project implementation against the approved specification at this project-relative path: ${contractPath}`
+          : `Audit the current project implementation against the finalized Brainstorm at this project-relative path: ${contractPath}. No specification exists. This Brainstorm is the authoritative implementation contract. Verify its agreed direction, requirements, constraints, and prototypes against the repository. Do not require a specification or invent additional requirements.`
+      ),
       `Open annotations on the implementation contract:\n${formatOpenAnnotations(spec?.annotations ?? brainstorm?.annotations ?? [])}`
     ].join('\n\n')
     let lastError: Error | null = null
@@ -1225,6 +1253,7 @@ export class ChatEngineAuditRun {
             .filter(Boolean)
             .join('\n\n'),
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion
@@ -1290,6 +1319,7 @@ export class ChatEngineAuditRun {
         }
       } catch (error) {
         lastError = error instanceof Error ? error : new Error('The Auditor failed.')
+        if (lastError instanceof AuditReadOnlyViolationError) break
         const correctableOutput =
           lastError instanceof AuditReportValidationError ||
           lastError instanceof SyntaxError ||
@@ -1369,11 +1399,17 @@ export class ChatEngineAuditRun {
     }
     const basePrompt = specPath
       ? [
-          `Independently audit the current project implementation against the approved Achievement specification at this project-relative path: ${specPath}`,
+          resolveAuditorInstructions(
+            auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+            `Independently audit the current project implementation against the approved Achievement specification at this project-relative path: ${specPath}`
+          ),
           `Open annotations on the specification:\n${formatOpenAnnotations(spec?.annotations ?? [])}`
         ].join('\n\n')
       : [
-          'Independently audit the current project implementation against the Achievement goal below.',
+          resolveAuditorInstructions(
+            auditorSettings.auditorPrompt ?? settings.auditorPrompt,
+            'Independently audit the current project implementation against the Achievement goal below.'
+          ),
           'Verify the delivered work against the repository with read-only tools before reporting.',
           ...(goal ? ['Achievement goal:', '', goal] : []),
           ...(transcript ? ['', 'Thread transcript:', '', transcript] : [])
@@ -1454,6 +1490,7 @@ export class ChatEngineAuditRun {
             .filter(Boolean)
             .join('\n\n'),
           allowedTools: AUDIT_ALLOWED_TOOLS,
+          readOnly: true,
           userMessageId: messageId
         })
         const streamed = await completion

@@ -102,7 +102,7 @@ export class ChatEngineBrainstorm {
     try {
       const thread = await this.host.threadManager.getThread(projectId, threadId)
       if (!thread?.settings) throw new Error('Sr. Engineer settings are missing')
-      this.host.state.brainstormEngine.chooseEntry(projectId, threadId, choice)
+      await this.host.state.brainstormEngine.chooseEntry(projectId, threadId, choice)
       await this.host.threadManager.setStatus(projectId, threadId, 'planning')
 
       if (choice === 'spec') {
@@ -138,7 +138,7 @@ export class ChatEngineBrainstorm {
         await this.host.threadManager.setStatus(projectId, threadId, 'interrupted', { read: true })
         return null
       }
-      this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
+      await this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
       await this.host.threadManager.setStatus(projectId, threadId, 'failed', {
         read: false,
         error: rawErrorMessage(error),
@@ -282,11 +282,11 @@ export class ChatEngineBrainstorm {
         version,
         note
       )
-      const prdWorkflow = this.host.state.prdEngine.getWorkflowState(projectId, threadId)
+      const prdWorkflow = await this.host.state.prdEngine.getWorkflowState(projectId, threadId)
       if (prdWorkflow?.stage === 'brainstorming') {
-        const lifecycle = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+        const lifecycle = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
         if (lifecycle?.humanGate === 'brainstorm_finalization' && lifecycle.resumeToken) {
-          this.host.state.engineeringLifecycleEngine.resume(
+          await this.host.state.engineeringLifecycleEngine.resume(
             projectId,
             threadId,
             lifecycle.resumeToken,
@@ -294,26 +294,32 @@ export class ChatEngineBrainstorm {
             'prd'
           )
         }
-        this.host.state.prdEngine.beginDrafting(projectId, threadId)
+        await this.host.state.prdEngine.beginDrafting(projectId, threadId)
         await this.host.threadManager.setStatus(projectId, threadId, 'planning', { read: false })
         return finalized
       }
-      let lifecycle = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+      let lifecycle = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
       if (
         lifecycle?.resumeToken &&
         (lifecycle.humanGate === 'prototype_selection' ||
           lifecycle.humanGate === 'brainstorm_finalization')
       ) {
-        lifecycle = this.host.state.engineeringLifecycleEngine.resume(
-          projectId,
-          threadId,
-          lifecycle.resumeToken,
-          lifecycle.humanGate === 'prototype_selection' ? 'continue_without_hifi' : 'continue',
-          'brainstorm'
+        lifecycle = (
+          await this.host.state.engineeringLifecycleEngine.resume(
+            projectId,
+            threadId,
+            lifecycle.resumeToken,
+            lifecycle.humanGate === 'prototype_selection' ? 'continue_without_hifi' : 'continue',
+            'brainstorm'
+          )
         ).state
       }
       if (lifecycle?.activeStage === 'brainstorm') {
-        this.host.state.engineeringLifecycleEngine.completeStage(projectId, threadId, 'brainstorm')
+        await this.host.state.engineeringLifecycleEngine.completeStage(
+          projectId,
+          threadId,
+          'brainstorm'
+        )
         // The Brainstorm stage is done: park the thread on the user for review
         // under the engineering-specific `spec` status, never the generic
         // needs-attention one.
@@ -363,7 +369,7 @@ export class ChatEngineBrainstorm {
       if (!generated) throw new Error(SPEC_GENERATION_FAILURE_USER_MESSAGE)
       return generated
     } catch (error) {
-      this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
+      await this.host.units['turns'].markEngineeringLifecycleFailure(projectId, threadId, error)
       await this.host.threadManager.setStatus(projectId, threadId, 'failed', {
         read: false,
         error: rawErrorMessage(error),
@@ -376,11 +382,11 @@ export class ChatEngineBrainstorm {
   }
 
   async publishBrainstormReady(brainstorm: BrainstormDocument, sessionId?: string): Promise<void> {
-    const lifecycle = this.host.state.engineeringLifecycleEngine.get(
+    const lifecycle = await this.host.state.engineeringLifecycleEngine.get(
       brainstorm.projectId,
       brainstorm.threadId
     )
-    const prdWorkflow = this.host.state.prdEngine.getWorkflowState(
+    const prdWorkflow = await this.host.state.prdEngine.getWorkflowState(
       brainstorm.projectId,
       brainstorm.threadId
     )
@@ -392,7 +398,7 @@ export class ChatEngineBrainstorm {
       const needsPrototypeSelection =
         prototypes.some((prototype) => prototype.fidelity === 'lofi') &&
         !prototypes.some((prototype) => prototype.fidelity === 'hifi')
-      this.host.state.engineeringLifecycleEngine.advance(
+      await this.host.state.engineeringLifecycleEngine.advance(
         brainstorm.projectId,
         brainstorm.threadId,
         {
@@ -617,7 +623,7 @@ export class ChatEngineBrainstorm {
       const threads = await this.host.threadManager.listAllThreads()
       for (const thread of threads) {
         if (thread.status !== 'planning') continue
-        const workflow = this.host.state.brainstormEngine.getWorkflowState(
+        const workflow = await this.host.state.brainstormEngine.getWorkflowState(
           thread.projectId,
           thread.id
         )
@@ -699,7 +705,7 @@ export class ChatEngineBrainstorm {
       featureSlug,
       relativePath,
       `${JSON.stringify(artifact, null, 2)}\n`,
-      requireLocalProject(this.host.database, input.projectId)
+      await requireLocalProject(this.host.database, input.projectId)
     )
     return artifactPath
   }

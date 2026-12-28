@@ -326,9 +326,9 @@ export class DiagnosticsService {
     )
 
     const projects: DiagnosticsProjectSummary[] = []
-    const allProjects = this.projectRepo.list()
+    const allProjects = await this.projectRepo.list()
     for (const project of allProjects) {
-      const threads = this.threadRepo.listByProject(project.id)
+      const threads = await this.threadRepo.listByProject(project.id)
       projects.push(summarizeProject(project, threads))
     }
 

@@ -55,7 +55,7 @@ export class AuditEngine {
   ) {}
 
   async create(input: CreateAuditReportInput): Promise<AuditReport> {
-    const previous = this.getActive(input.projectId, input.threadId)
+    const previous = await this.getActive(input.projectId, input.threadId)
     const now = this.now()
     const report: AuditReport = {
       schemaVersion: 1,
@@ -88,30 +88,32 @@ export class AuditEngine {
     return report
   }
 
-  getActive(projectId: string, threadId: string): AuditReport | null {
-    const row = this.db.get<{ data: string }>(
+  async getActive(projectId: string, threadId: string): Promise<AuditReport | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM audit_reports WHERE project_id=? AND thread_id=? ORDER BY version DESC LIMIT 1',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
-    return row ? (JSON.parse(row.data) as AuditReport) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the active audit report')
+    const data = result.rows[0]?.['data']
+    return typeof data === 'string' ? (JSON.parse(data) as AuditReport) : null
   }
 
   /** Fetch one persisted audit report version, or null when it does not exist. */
-  getVersion(
+  async getVersion(
     projectId: string,
     threadId: string,
     reportId: string,
     version: number
-  ): AuditReport | null {
-    const row = this.db.get<{ data: string }>(
+  ): Promise<AuditReport | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM audit_reports WHERE report_id=? AND version=? AND project_id=? AND thread_id=?',
-      reportId,
-      version,
-      projectId,
-      threadId
+      [reportId, version, projectId, threadId],
+      1
     )
-    return row ? (JSON.parse(row.data) as AuditReport) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the audit report version')
+    const data = result.rows[0]?.['data']
+    return typeof data === 'string' ? (JSON.parse(data) as AuditReport) : null
   }
 
   /** Resolve the materialized markdown artifact for an audit report version. */
@@ -126,16 +128,25 @@ export class AuditEngine {
       projectId,
       featureSlug,
       join('versions', `${reportId}-audit-v${version}.md`),
-      requireLocalProject(this.db, projectId)
+      await requireLocalProject(this.db, projectId)
     )
   }
 
-  listVersions(projectId: string, threadId: string, reportId: string): AuditReport[] {
-    const rows = this.db.all<{ data: string }>(
+  async listVersions(
+    projectId: string,
+    threadId: string,
+    reportId: string
+  ): Promise<AuditReport[]> {
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM audit_reports WHERE report_id=? ORDER BY version',
-      reportId
+      [reportId],
+      0
     )
-    return rows.map((r) => JSON.parse(r.data) as AuditReport)
+    if (!result.ok) throw new Error(result.error ?? 'Could not list audit report versions')
+    return result.rows.flatMap((row) => {
+      const data = row['data']
+      return typeof data === 'string' ? [JSON.parse(data) as AuditReport] : []
+    })
   }
 
   async save(report: AuditReport): Promise<AuditReport> {
@@ -151,7 +162,7 @@ export class AuditEngine {
     version: number,
     input: AddAuditAnnotationInput
   ): Promise<AuditReport> {
-    const report = this.requireVersion(projectId, threadId, reportId, version)
+    const report = await this.requireVersion(projectId, threadId, reportId, version)
     const annotation: AuditAnnotation = {
       id: this.idFactory(),
       ...input,
@@ -169,7 +180,7 @@ export class AuditEngine {
     annotationId: string,
     body: string
   ): Promise<AuditReport> {
-    const report = this.requireVersion(projectId, threadId, reportId, version)
+    const report = await this.requireVersion(projectId, threadId, reportId, version)
     return this.save({
       ...report,
       annotations: report.annotations.map((annotation) =>
@@ -185,7 +196,7 @@ export class AuditEngine {
     version: number,
     annotationId: string
   ): Promise<AuditReport> {
-    const report = this.requireVersion(projectId, threadId, reportId, version)
+    const report = await this.requireVersion(projectId, threadId, reportId, version)
     const now = this.now()
     return this.save({
       ...report,
@@ -197,19 +208,23 @@ export class AuditEngine {
     })
   }
 
-  private requireVersion(
+  private async requireVersion(
     projectId: string,
     threadId: string,
     reportId: string,
     version: number
-  ): AuditReport {
-    const row = this.db.get<{ data: string }>(
+  ): Promise<AuditReport> {
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM audit_reports WHERE report_id=? AND version=?',
-      reportId,
-      version
+      [reportId, version],
+      1
     )
-    if (!row) throw new Error(`Audit report not found: ${reportId} v${version}`)
-    return JSON.parse(row.data) as AuditReport
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the audit report version')
+    const data = result.rows[0]?.['data']
+    if (typeof data !== 'string') {
+      throw new Error(`Audit report not found: ${reportId} v${version}`)
+    }
+    return JSON.parse(data) as AuditReport
   }
 
   private writeStored(report: AuditReport): void {
@@ -234,7 +249,7 @@ export class AuditEngine {
     // artifacts so agents and the file system can read the report.
     let project: Project
     try {
-      project = requireLocalProject(this.db, report.projectId)
+      project = await requireLocalProject(this.db, report.projectId)
     } catch {
       return
     }

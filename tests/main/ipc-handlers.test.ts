@@ -626,19 +626,19 @@ describe('brainstorm IPC', () => {
     seedSpecThread(storageRoot)
     registerIpcHandlers(storage, database)
 
-    expect(
+    await expect(
       handlers.get('brainstorm:ensureWorkflow')?.(trustedEvent(), 'project-1', 'thread-1')
-    ).toMatchObject({
+    ).resolves.toMatchObject({
       stage: 'choice_pending'
     })
-    expect(
+    await expect(
       handlers.get('brainstorm:chooseEntry')?.(
         trustedEvent(),
         'project-1',
         'thread-1',
         'brainstorm'
       )
-    ).toMatchObject({ entryChoice: 'brainstorm', stage: 'drafting' })
+    ).resolves.toMatchObject({ entryChoice: 'brainstorm', stage: 'drafting' })
     const draft = (await handlers.get('brainstorm:createDraft')?.(
       trustedEvent(),
       'project-1',
@@ -649,9 +649,9 @@ describe('brainstorm IPC', () => {
     await expect(
       handlers.get('brainstorm:getActive')?.(trustedEvent(), 'project-1', 'thread-1')
     ).resolves.toEqual(draft)
-    expect(
+    await expect(
       handlers.get('brainstorm:listVersions')?.(trustedEvent(), 'project-1', 'thread-1', draft.id)
-    ).toEqual([draft])
+    ).resolves.toEqual([draft])
     expect(() =>
       handlers.get('brainstorm:chooseEntry')?.(trustedEvent(), 'project-1', 'thread-1', 'invalid')
     ).toThrow('brainstorm or spec')
@@ -846,7 +846,7 @@ describe('git IPC', () => {
       value: { branch: 'feature/git' }
     })
 
-    const thread = new ThreadRepo(database).get('git-thread')
+    const thread = await new ThreadRepo(database).get('git-thread')
     expect(thread?.branch).toBe('feature/git')
 
     await rm(gitDir, { recursive: true, force: true })

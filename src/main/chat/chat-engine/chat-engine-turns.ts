@@ -107,17 +107,25 @@ export class ChatEngineTurns {
     this.host.state.prototypePreviewRegistrar = registrar
   }
 
-  markEngineeringLifecycleFailure(projectId: string, threadId: string, error: unknown): void {
-    const state = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+  async markEngineeringLifecycleFailure(
+    projectId: string,
+    threadId: string,
+    error: unknown
+  ): Promise<void> {
+    const state = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
     if (!state?.activeStage || state.selection === 'none') return
-    this.host.state.engineeringLifecycleEngine.fail(projectId, threadId, rawErrorMessage(error))
+    await this.host.state.engineeringLifecycleEngine.fail(
+      projectId,
+      threadId,
+      rawErrorMessage(error)
+    )
   }
 
   /** Whether the thread's Engineering lifecycle currently has an active stage
    *  selection or Auto Pilot   the legacy `engineeringMode` settings flag was
    *  scrubbed and the lifecycle is the single source of truth. */
-  engineeringLifecycleActive(projectId: string, threadId: string): boolean {
-    const lifecycle = this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
+  async engineeringLifecycleActive(projectId: string, threadId: string): Promise<boolean> {
+    const lifecycle = await this.host.state.engineeringLifecycleEngine.get(projectId, threadId)
     return (
       lifecycle !== null && (lifecycle.selection !== 'none' || lifecycle.startedAt !== undefined)
     )
@@ -567,6 +575,26 @@ export class ChatEngineTurns {
       void this.host.units['providers-catalog'].rebroadcastUpdatedCatalogs()
       return
     }
+    if (event.type === 'session.checkpoint_request') {
+      this.host.units['checkpoints'].requestMidTurnCheckpoint(event.sessionId, {
+        reason: event.reason
+      })
+      return
+    }
+    const eventSessionId = 'sessionId' in event ? event.sessionId : undefined
+    if (
+      eventSessionId !== undefined &&
+      this.host.state.pendingTurnCheckpoints.has(eventSessionId) &&
+      (event.type === 'session.error' ||
+        (event.type === 'message.completed' && event.error) ||
+        (event.type === 'session.status' && event.status.state === 'error'))
+    ) {
+      Logger.dev('Dropped a checkpoint abort error; the turn continues on its successor', {
+        sessionId: eventSessionId,
+        driverId
+      })
+      return
+    }
     // `providerCatalog.updated` is a chat-engine broadcast, never a driver event.
     if (event.type === 'providerCatalog.updated') return
     // A transport swap deferred because a turn owned the harness converges the
@@ -666,6 +694,7 @@ export class ChatEngineTurns {
         this.host.units['turns-dispatch'].driverForRuntime(driverId, eventOwner.accountId)
           ?.capabilities.tokenUsageScope ?? 'message'
       if (selection) event.providerId ??= selection.providerId
+      if (event.contextUsed !== undefined) eventOwner.lastReportedContextUsed = event.contextUsed
       if (event.contextWindow === undefined && selection) {
         const contextWindow = this.host.units['transcripts'].modelContextWindow(
           eventOwner.projectId,
@@ -1080,8 +1109,10 @@ export class ChatEngineTurns {
           if (latePaths.length > 0 || unboundedLate) {
             const owner = session
             void this.reopenSettledTurnForLateClaim(owner, latePaths, unboundedLate).then(() => {
-              if (owner.activeTurnId)
+              if (owner.activeTurnId) {
                 this.host.units['utilities-tools'].recordToolChangeSources(owner, part)
+                this.host.units['utilities-tools'].trackToolCallJournal(owner, part)
+              }
             })
           }
         }
@@ -1090,6 +1121,7 @@ export class ChatEngineTurns {
           // evidence must not depend on recognizing its name or command syntax.
           session.unboundedToolObserved = true
           this.host.units['utilities-tools'].trackUnboundedToolWindow(session, part)
+          this.host.units['utilities-tools'].trackToolCallJournal(session, part)
           const precisePaths = this.host.units['utilities-tools'].recordToolChangeSources(
             session,
             part
@@ -1118,6 +1150,12 @@ export class ChatEngineTurns {
                 .catch((error) => Logger.dev('live scan after tool failed:', error))
             }
           }
+        }
+        if (part.state.status === 'completed' || part.state.status === 'error') {
+          this.host.units['checkpoints'].noteContextUsage(
+            event.sessionId,
+            eventOwner?.lastReportedContextUsed
+          )
         }
         let perSession = this.host.state.toolTimes.get(event.sessionId)
         if (!perSession) {

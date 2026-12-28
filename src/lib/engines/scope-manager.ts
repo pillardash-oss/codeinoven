@@ -206,23 +206,8 @@ export class ScopeManager {
    * board; version 1 records migrate deterministically to version 2; malformed
    * records fail loudly instead of silently discarding user scopes.
    */
-  getBoard(projectId: string): ScopeBoard {
-    const row = this.db.get<{ data: string }>(
-      'SELECT data FROM scope_boards WHERE project_id=?',
-      projectId
-    )
-    let board: ScopeBoard
-    if (row) {
-      board = this.parsePersisted(row.data)
-    } else {
-      board = defaultBoard()
-    }
-    this.assertInvariants(board)
-    this.reassignStrandedThreads(projectId, board)
-    if (!row || this.needsPersistence(board, row.data)) {
-      this.persist(projectId, board)
-    }
-    return board
+  async getBoard(projectId: string): Promise<ScopeBoard> {
+    return this.getBoardViaWorker(projectId)
   }
 
   /** UI reads repair stranded scopes on the database worker, guarded against concurrent edits. */
@@ -297,11 +282,9 @@ export class ScopeManager {
    */
   async scopedBucketIds(): Promise<Set<string>> {
     const result = await this.db.queryViaWorker('SELECT data FROM scope_boards', [], 0)
-    const rows: Record<string, unknown>[] = result.ok
-      ? result.rows
-      : this.db.all('SELECT data FROM scope_boards')
+    if (!result.ok) throw new ScopeManagerError('Could not read scope boards')
     const ids = new Set<string>()
-    for (const row of rows) {
+    for (const row of result.rows) {
       const data = row['data']
       if (typeof data !== 'string') continue
       try {
@@ -312,47 +295,6 @@ export class ScopeManager {
       }
     }
     return ids
-  }
-
-  /**
-   * Reassign every thread whose scope is no longer on the board to the Default
-   * scope.
-   *
-   * Scope deletion settles a scope's threads before it drops the record, but a
-   * create that was already in flight can land after that sweep. Such a row has
-   * no root to resolve and no scope list to appear in, so the board read is
-   * where it heals. The move touches the row the same way an explicit scope
-   * move does (`ThreadManager.updateThread`): activity and scope ordering land
-   * on the destination, so a healed thread is neither invisible nor the
-   * immediate eviction candidate on arrival.
-   */
-  private reassignStrandedThreads(projectId: string, board: ScopeBoard): void {
-    const known = board.buckets.map((bucket) => bucket.id)
-    const placeholders = known.map(() => '?').join(', ')
-    const stranded = this.db.all<{ id: string }>(
-      `SELECT id FROM threads
-        WHERE project_id = ? AND scope_bucket_id IS NOT NULL
-          AND scope_bucket_id NOT IN (${placeholders})`,
-      projectId,
-      ...known
-    )
-    if (stranded.length === 0) return
-    const now = Date.now()
-    this.db.run(
-      `UPDATE threads
-          SET scope_bucket_id = ?, scope_sort_order = NULL, last_activity = ?, updated_at = ?
-        WHERE project_id = ? AND scope_bucket_id IS NOT NULL
-          AND scope_bucket_id NOT IN (${placeholders})`,
-      DEFAULT_SCOPE_BUCKET_ID,
-      now,
-      now,
-      projectId,
-      ...known
-    )
-    Logger.dev('Reassigned threads whose scope no longer exists to the Default scope', {
-      projectId,
-      count: stranded.length
-    })
   }
 
   private parsePersisted(data: string): ScopeBoard {
@@ -366,10 +308,6 @@ export class ScopeManager {
     if (parsed.version === 1) return migrateVersion1(parsed)
     if (parsed.version === SCOPE_BOARD_VERSION) return normalizeVersion2(parsed)
     throw new ScopeManagerError(`Unsupported scope board version: ${String(parsed.version)}`)
-  }
-
-  private needsPersistence(board: ScopeBoard, rawData: string): boolean {
-    return JSON.stringify(board) !== rawData
   }
 
   private assertInvariants(board: ScopeBoard): void {
@@ -404,7 +342,7 @@ export class ScopeManager {
     )
   }
 
-  private loadMutable(projectId: string): ScopeBoard {
+  private async loadMutable(projectId: string): Promise<ScopeBoard> {
     return this.getBoard(projectId)
   }
 
@@ -415,8 +353,8 @@ export class ScopeManager {
   }
 
   /** Reorder buckets without touching appearance or lifecycle metadata. */
-  updateLayout(projectId: string, orderedIds: readonly string[]): ScopeBoard {
-    const board = this.loadMutable(projectId)
+  async updateLayout(projectId: string, orderedIds: readonly string[]): Promise<ScopeBoard> {
+    const board = await this.loadMutable(projectId)
     if (orderedIds.length !== board.buckets.length) {
       throw new ScopeManagerError('Layout update must include every scope exactly once')
     }
@@ -441,12 +379,12 @@ export class ScopeManager {
   }
 
   /** Update display-only metadata. Branch and directory names stay stable. */
-  updateAppearance(
+  async updateAppearance(
     projectId: string,
     bucketId: string,
     patch: UpdateScopeAppearanceInput
-  ): ScopeBoard {
-    const board = this.loadMutable(projectId)
+  ): Promise<ScopeBoard> {
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -466,12 +404,12 @@ export class ScopeManager {
     return updated
   }
 
-  updateCollapse(
+  async updateCollapse(
     projectId: string,
     bucketId: string,
     patch: { collapsed?: boolean; collapsedSlices?: ScopeBucket['collapsedSlices'] }
-  ): ScopeBoard {
-    const board = this.loadMutable(projectId)
+  ): Promise<ScopeBoard> {
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -491,11 +429,11 @@ export class ScopeManager {
   }
 
   /** Create a new custom scope rooted at the project directory. */
-  createBucket(
+  async createBucket(
     projectId: string,
     input: CreateScopeBucketInput
-  ): { board: ScopeBoard; bucket: ScopeBucket } {
-    const board = this.loadMutable(projectId)
+  ): Promise<{ board: ScopeBoard; bucket: ScopeBucket }> {
+    const board = await this.loadMutable(projectId)
     const name = input.name.trim()
     if (!name) throw new ScopeManagerError('Scope name must not be empty')
     const bucket: ScopeBucket = {
@@ -514,11 +452,11 @@ export class ScopeManager {
    * that derive deterministic scope IDs). Existing buckets are returned
    * unchanged; lifecycle metadata is never overwritten.
    */
-  ensureBucket(
+  async ensureBucket(
     projectId: string,
     input: CreateScopeBucketInput & { id: string }
-  ): { board: ScopeBoard; bucket: ScopeBucket } {
-    const board = this.loadMutable(projectId)
+  ): Promise<{ board: ScopeBoard; bucket: ScopeBucket }> {
+    const board = await this.loadMutable(projectId)
     const existing = board.buckets.find((candidate) => candidate.id === input.id)
     if (existing) return { board, bucket: existing }
     const name = input.name.trim() || 'Scope'
@@ -539,11 +477,11 @@ export class ScopeManager {
   }
 
   /** Archive or restore a scope. Archival performs no filesystem mutation. */
-  setArchive(projectId: string, bucketId: string, archived: boolean): ScopeBoard {
+  async setArchive(projectId: string, bucketId: string, archived: boolean): Promise<ScopeBoard> {
     if (bucketId === DEFAULT_SCOPE_BUCKET_ID) {
       throw new ScopeManagerError('The Default scope cannot be archived')
     }
-    const board = this.loadMutable(projectId)
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -564,11 +502,11 @@ export class ScopeManager {
    * eviction and their threads do not count toward the project thread limit.
    * The Default scope is the bucket itself, so pinning it is refused.
    */
-  setPinned(projectId: string, bucketId: string, pinned: boolean): ScopeBoard {
+  async setPinned(projectId: string, bucketId: string, pinned: boolean): Promise<ScopeBoard> {
     if (bucketId === DEFAULT_SCOPE_BUCKET_ID) {
       throw new ScopeManagerError('The Default scope cannot be pinned')
     }
-    const board = this.loadMutable(projectId)
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -585,15 +523,15 @@ export class ScopeManager {
   }
 
   /** Attach a managed-worktree root to a non-Default scope. */
-  attachManagedRoot(
+  async attachManagedRoot(
     projectId: string,
     bucketId: string,
     descriptor: ManagedWorktreeDescriptor
-  ): ScopeBoard {
+  ): Promise<ScopeBoard> {
     if (bucketId === DEFAULT_SCOPE_BUCKET_ID) {
       throw new ScopeManagerError('The Default scope cannot become a managed worktree')
     }
-    const board = this.loadMutable(projectId)
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -607,11 +545,11 @@ export class ScopeManager {
   }
 
   /** Detach a managed worktree, returning the scope to the project directory. */
-  detachManagedRoot(projectId: string, bucketId: string): ScopeBoard {
+  async detachManagedRoot(projectId: string, bucketId: string): Promise<ScopeBoard> {
     if (bucketId === DEFAULT_SCOPE_BUCKET_ID) {
       throw new ScopeManagerError('The Default scope already uses the project directory')
     }
-    const board = this.loadMutable(projectId)
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -624,11 +562,11 @@ export class ScopeManager {
   }
 
   /** Delete a non-Default scope bucket from the board. */
-  deleteBucket(projectId: string, bucketId: string): ScopeBoard {
+  async deleteBucket(projectId: string, bucketId: string): Promise<ScopeBoard> {
     if (bucketId === DEFAULT_SCOPE_BUCKET_ID) {
       throw new ScopeManagerError('The Default scope cannot be deleted')
     }
-    const board = this.loadMutable(projectId)
+    const board = await this.loadMutable(projectId)
     this.requireBucket(board, bucketId)
     const updated: ScopeBoard = {
       ...board,
@@ -641,8 +579,11 @@ export class ScopeManager {
   }
 
   /** Persist project-level managed-worktree defaults. */
-  setWorktreeDefaults(projectId: string, defaults: ScopeWorktreeDefaults): ScopeBoard {
-    const board = this.loadMutable(projectId)
+  async setWorktreeDefaults(
+    projectId: string,
+    defaults: ScopeWorktreeDefaults
+  ): Promise<ScopeBoard> {
+    const board = await this.loadMutable(projectId)
     const updated: ScopeBoard = {
       ...board,
       worktreeDefaults: {

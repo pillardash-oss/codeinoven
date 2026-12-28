@@ -129,6 +129,7 @@ function titleCase(s: string): string {
 const FAMILY_ALIASES: Record<string, string> = {
   parakeet: 'Parakeet',
   whisper: 'Whisper',
+  cohere: 'Cohere',
   kokoro: 'Kokoro',
   qwen: 'Qwen',
   sherpa: 'Sherpa',
@@ -188,7 +189,7 @@ export function parseModelIdentityFromPath(
   const lowerTokens = tokens.map((t) => t.toLowerCase())
 
   // Family is usually first token if known (handle suffixed tokens like Qwen2)
-  const knownFamilies = new Set(['parakeet', 'whisper', 'kokoro', 'qwen', 'sherpa', 'nemo', 'fluidaudio'])
+  const knownFamilies = new Set(['parakeet', 'whisper', 'cohere', 'kokoro', 'qwen', 'sherpa', 'nemo', 'fluidaudio'])
   const lowerFirst = lowerTokens[0] ?? ''
   const familyKey = [...knownFamilies].find((k) => lowerFirst === k || lowerFirst.startsWith(k))
   if (familyKey) {
@@ -197,6 +198,8 @@ export function parseModelIdentityFromPath(
     family = 'Parakeet'
   } else if (lowerTokens.some((tok) => tok === 'whisper' || tok.startsWith('whisper'))) {
     family = 'Whisper'
+  } else if (lowerTokens.some((tok) => tok === 'cohere' || tok.startsWith('cohere'))) {
+    family = 'Cohere'
   } else if (lowerTokens.some((tok) => tok === 'kokoro' || tok.startsWith('kokoro'))) {
     family = 'Kokoro'
   } else if (lowerTokens.some((tok) => tok === 'qwen' || tok.startsWith('qwen'))) {

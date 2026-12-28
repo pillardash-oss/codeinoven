@@ -917,6 +917,7 @@ export class RendererRecoveryStore {
       projectReferences: entry.projectReferences,
       presentation: entry.presentation,
       taskReferences: entry.taskReferences,
+      ...(entry.planMode ? { planMode: true } : {}),
       startAfterThreads: entry.startAfterThreads
     }
     next[key] = [...(queue ?? []), persistedEntry]
@@ -942,6 +943,7 @@ export class RendererRecoveryStore {
         projectReferences: entry.projectReferences,
         presentation: entry.presentation,
         taskReferences: entry.taskReferences,
+        ...(entry.planMode ? { planMode: true } : {}),
         startAfterThreads: entry.startAfterThreads
       },
       ...queue.slice(1)

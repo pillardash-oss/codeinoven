@@ -751,6 +751,17 @@ export interface UserMessageSummary {
   createdAt: number
 }
 
+/** One file part across a thread, for fullscreen attachment navigation. */
+export interface ThreadAttachmentSummary {
+  messageId: string
+  url: string
+  filename: string
+  mime: string
+  /** True when the file was published as an inline artifact, so its pictures
+   *  and videos can be annotated. */
+  annotatable: boolean
+}
+
 /** Options controlling how a conversation transcript is serialized. */
 export interface TranscriptExportOptions {
   /** Whether the working trace (reasoning, tool calls, sub-agents) is included. */

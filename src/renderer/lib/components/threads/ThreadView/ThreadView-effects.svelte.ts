@@ -1409,32 +1409,6 @@ export class ThreadViewEffects extends BoardUnit<ThreadView> {
       }
     })
 
-    // A trace's step list is complete the moment the reader looks at it. The rows
-    // are folded and cheap and their content stays lazy, so the trace fills the
-    // rest of its own fold in the background instead of streaming steps in as the
-    // reader scrolls. One page per frame and bounded, so nothing blocks a frame.
-    $effect(() => {
-      void this.root.pollStreamParts.streamTrace.parts.length
-      void this.root.pollStreamParts.streamTrace.hasOlder
-      void this.root.pollStreamParts.streamFoldVersion
-      if (!this.root.props.active || appQuitState.quitting) return
-      if (!this.root.pollStreamParts.streamTrace.hasOlder) return
-      if (
-        this.root.pollStreamParts.streamTrace.parts.length >= this.root.state.EAGER_STREAM_PARTS_CAP
-      )
-        return
-      const foldVersion = this.root.pollStreamParts.streamFoldVersion
-      const frame = requestAnimationFrame(() => {
-        if (
-          !this.root.loadOlderMessages.alive ||
-          foldVersion !== this.root.pollStreamParts.streamFoldVersion
-        )
-          return
-        void this.root.pollStreamParts.loadOlderStreamParts()
-      })
-      return () => cancelAnimationFrame(frame)
-    })
-
     $effect(() => {
       const anchor = this.root.pollStreamParts.turnAnchorCreatedAt()
       if (anchor === null) return

@@ -208,6 +208,8 @@ export function auditCorrectionPrompt(error: Error | null): string {
     return [
       'Your previous audit response was not valid JSON.',
       'Correct only the reported contract violation in your previous audit response, preserving its findings and evidence. Return exactly one corrected audit-report JSON object with no Markdown fences or commentary.',
+      'Required shape: {"executiveSummary":"...","findings":[{"id":"F1","title":"short title","severity":"critical|high|medium|low|info","description":"what is wrong","evidence":"concrete evidence"}],"resolutionRecommendation":"...","conclusion":"...","auditedFiles":[{"path":"project/relative/path","reason":"why in scope"}],"verification":{"repositoryRevision":"...","scope":"...","checks":[{"id":"format","kind":"format|lint|typecheck|test|build|other","command":"...","files":["project/relative/path"],"status":"passed|failed|not_applicable","exitCode":0,"evidence":"...","justification":"...","findingIds":[]}],"utilities":[{"name":"...","status":"used|unavailable|not_applicable","evidence":"..."}],"limitations":[]}}.',
+      'Every finding must use title and description (never "finding"); auditedFiles entries must be {path, reason} objects (never plain strings); verification must use the exact keys above, not method/observations. Include format, lint, typecheck, and test checks.',
       `Previous validation error: ${error?.message ?? 'unknown format error'}`
     ].join('\n\n')
   }

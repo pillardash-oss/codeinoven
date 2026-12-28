@@ -514,8 +514,8 @@ export class ThreadViewAbortRun extends BoardUnit<ThreadView> {
   /**
    * Run the assistant now from its setup card, ignoring the schedule, so the user
    * can see what they just built instead of waiting for the next fire. It runs
-   * every task of the assistant, and the first fresh run is opened, since a run
-   * happens on its own thread.
+   * every function on the assistant's clock, and the first fresh run is opened,
+   * since a run happens on its own thread.
    */
   async runAssistantNow(): Promise<void> {
     const current = this.assistant

@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, stat, symlink, unlink } from 'node:fs/promises'
+import { lstat, mkdir, rm, stat, symlink, unlink } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, normalize, sep } from 'node:path'
 import { Logger } from '../../system/logger'
 
 /** Where macOS keeps the login keychain, relative to the user's home. */
@@ -34,17 +34,6 @@ export async function linkMacosLoginKeychain(
   if (process.platform !== 'darwin') return
   const realKeychains = join(realHome, MAC_KEYCHAINS_DIR)
   if (!existsSync(realKeychains)) return
-  const accountKeychainPath = join(realKeychains, ACCOUNT_KEYCHAIN_FILE)
-  if (existsSync(accountKeychainPath)) {
-    try {
-      await runSecurity('security', ['unlock-keychain', '-p', '', accountKeychainPath])
-    } catch (error) {
-      Logger.dev(
-        `Antigravity account keychain could not be unlocked at ${accountKeychainPath}:`,
-        error
-      )
-    }
-  }
   const linkPath = join(containerHome, MAC_KEYCHAINS_DIR)
   try {
     // A dangling symlink already occupies the path, and lstat sees it.
@@ -77,6 +66,94 @@ export async function linkMacosLoginKeychain(
 
 const runSecurity = promisify(execFile)
 
+interface SecurityRunOptions {
+  env?: NodeJS.ProcessEnv
+  keychainPath?: string
+  maxBuffer?: number
+}
+
+/**
+ * Run one `security` subcommand whose failure is a note, not an error.
+ *
+ * Keychain repair runs while the user is using the app, and a step that fails
+ * must never abort the steps after it: a refused `set-keychain-settings` once
+ * skipped the unlock that this whole file depends on. Returns whether it ran.
+ */
+async function runSecurityBestEffort(
+  args: string[],
+  note: string,
+  options: SecurityRunOptions = {}
+): Promise<boolean> {
+  try {
+    await runSecurity(SECURITY_BINARY, args, {
+      ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.maxBuffer === undefined ? {} : { maxBuffer: options.maxBuffer })
+    })
+    return true
+  } catch (error) {
+    Logger.dev(note, {
+      ...(options.keychainPath === undefined ? {} : { keychainPath: options.keychainPath }),
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return false
+  }
+}
+
+/**
+ * Unlock a container keychain with the empty password it was created with.
+ *
+ * A keychain is locked again by sleep and by a restart, and nothing may unlock
+ * it non-interactively except this call, so a failed unlock has to stop the
+ * preparation instead of letting the next `security` call raise a password
+ * sheet at the user.
+ *
+ * `wrong-password` is the odd answer: the file holds a password this app never
+ * set, which means SecurityAgent created it from a prompt or it is damaged.
+ */
+async function unlockAccountKeychain(
+  keychainPath: string
+): Promise<'unlocked' | 'locked' | 'wrong-password'> {
+  try {
+    await runSecurity(SECURITY_BINARY, ['unlock-keychain', '-p', '', keychainPath])
+    return 'unlocked'
+  } catch (error) {
+    // `security` exits with the low byte of the Security framework status, so 51
+    // is errSecAuthFailed and every other code (50: no such keychain) is a
+    // transient failure that must not cost the account its credential.
+    const wrongPassword = (error as { code?: unknown }).code === 51
+    Logger.dev('Antigravity account keychain could not be unlocked', {
+      keychainPath,
+      wrongPassword,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return wrongPassword ? 'wrong-password' : 'locked'
+  }
+}
+
+/**
+ * Replace a keychain nothing can unlock with a fresh one this app owns.
+ *
+ * A keychain whose password is not the empty one cannot be opened by anyone
+ * again, so the items inside it are already lost and every attempt to use it
+ * ends in a password sheet. Replacing it costs the account one sign-in and buys
+ * back a credential store that answers without asking.
+ */
+async function replaceAccountKeychain(keychainPath: string): Promise<boolean> {
+  try {
+    await rm(keychainPath, { force: true })
+    await runSecurity(SECURITY_BINARY, ['create-keychain', '-p', '', keychainPath])
+  } catch (error) {
+    Logger.info('Antigravity account keychain could not be replaced', {
+      keychainPath,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return false
+  }
+  if ((await unlockAccountKeychain(keychainPath)) !== 'unlocked') return false
+  Logger.info('Replaced an Antigravity account keychain no password could open', { keychainPath })
+  return true
+}
+
 /**
  * The account keychain's file name. It must not be `login.keychain-db`: macOS
  * treats a file of that name as the user's login keychain, refuses to unlock it
@@ -87,6 +164,70 @@ const ACCOUNT_KEYCHAIN_FILE = 'codeinoven-account.keychain-db'
 /** The isolated login keychain a managed account's HOME owns. */
 export function accountKeychainPath(containerHome: string): string {
   return join(containerHome, MAC_KEYCHAINS_DIR, ACCOUNT_KEYCHAIN_FILE)
+}
+
+/**
+ * Whether a search-list entry points inside CodeInOven's container root.
+ *
+ * Kept as a plain predicate over two paths so the pruning rule can be checked
+ * without a keychain, and so it works for any data root the user configures.
+ */
+export function isContainerKeychainEntry(entry: string, containersRoot: string): boolean {
+  const path = normalize(entry)
+  const root = normalize(containersRoot)
+  return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
+}
+
+/** The keychain paths printed by `security list-keychains`, unquoted. */
+export function parseKeychainList(stdout: string): string[] {
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 2 && line.startsWith('"') && line.endsWith('"'))
+    .map((line) => line.slice(1, -1))
+}
+
+/**
+ * Take the container keychains that older builds added to the user's own
+ * keychain search list back out of it.
+ *
+ * Before the account keychain was named `codeinoven-account.keychain-db`, the
+ * app registered a container's `login.keychain` as a user-level search list
+ * entry. That preference belongs to the user, so deleting the accounts left the
+ * entries behind, and every keychain search in every app now walks paths that no
+ * longer exist. Only entries under CodeInOven's container root are dropped, and
+ * the surviving list is written back exactly as it was found.
+ *
+ * Returns whether the list changed.
+ */
+export async function pruneContainerKeychainsFromUserSearchList(
+  containersRoot: string
+): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  let current: string[]
+  try {
+    const { stdout } = await runSecurity(SECURITY_BINARY, ['list-keychains', '-d', 'user'], {
+      maxBuffer: KEYCHAIN_OUTPUT_LIMIT
+    })
+    current = parseKeychainList(stdout)
+  } catch (error) {
+    Logger.dev('User keychain search list could not be read:', error)
+    return false
+  }
+  const kept = current.filter((entry) => !isContainerKeychainEntry(entry, containersRoot))
+  // Nothing stale, or a list this call must not touch: a failed read parses to
+  // an empty list, and writing that would hide the user's own keychains.
+  if (kept.length === 0 || kept.length === current.length) return false
+  const written = await runSecurityBestEffort(
+    ['list-keychains', '-d', 'user', '-s', ...kept],
+    'User keychain search list could not be rewritten',
+    { maxBuffer: KEYCHAIN_OUTPUT_LIMIT }
+  )
+  if (!written) return false
+  Logger.info('Removed CodeInOven container keychains from the user keychain search list', {
+    removed: current.length - kept.length
+  })
+  return true
 }
 
 /** Login-keychain item the CLI's Go keyring package stores its token under. */
@@ -124,23 +265,47 @@ export async function ensureIsolatedLoginKeychain(containerHome: string): Promis
     await mkdir(keychainsDir, { recursive: true })
     await mkdir(join(containerHome, 'Library', 'Preferences'), { recursive: true })
     if (!existsSync(keychainPath)) {
-      await runSecurity('security', ['create-keychain', '-p', '', keychainPath])
+      await runSecurity(SECURITY_BINARY, ['create-keychain', '-p', '', keychainPath])
     }
-    // No timeout and no lock on sleep, so a background turn never meets a
-    // locked keychain and an unlock prompt.
-    await runSecurity('security', ['set-keychain-settings', keychainPath])
-    await runSecurity('security', ['unlock-keychain', '-p', '', keychainPath])
-    // `security` writes these preferences under the HOME it is given, so the
-    // account's own preferences name its keychain and the user's stay as they are.
-    const env = { ...process.env, HOME: containerHome }
-    await runSecurity('security', ['list-keychains', '-d', 'user', '-s', keychainPath], { env })
-    await runSecurity('security', ['default-keychain', '-d', 'user', '-s', keychainPath], { env })
   } catch (error) {
-    Logger.info('Antigravity account keychain could not be prepared', {
+    Logger.info('Antigravity account keychain could not be created', {
       containerHome,
       error: error instanceof Error ? error.message : String(error)
     })
+    return
   }
+  // Unlock before touching any other setting. `unlock-keychain` is the only
+  // keychain operation given the account's empty password, so it is the only
+  // one that can never raise the SecurityAgent password sheet; everything below
+  // and every later read by the CLI depends on the keychain being unlocked
+  // already.
+  let unlock = await unlockAccountKeychain(keychainPath)
+  if (unlock === 'wrong-password' && (await replaceAccountKeychain(keychainPath))) {
+    unlock = 'unlocked'
+  }
+  if (unlock !== 'unlocked') return
+  // No timeout and no lock on sleep, so a background turn never meets a locked
+  // keychain and an unlock prompt. `set-keychain-settings` takes no password, so
+  // on a locked keychain it raises that sheet instead of unlocking: it runs
+  // unlocked here, and a refusal must never skip the registration below.
+  await runSecurityBestEffort(
+    ['set-keychain-settings', keychainPath],
+    'Antigravity account keychain settings could not be applied',
+    { keychainPath }
+  )
+  // `security` writes these preferences under the HOME it is given, so the
+  // account's own preferences name its keychain and the user's stay as they are.
+  const env = { ...process.env, HOME: containerHome }
+  await runSecurityBestEffort(
+    ['list-keychains', '-d', 'user', '-s', keychainPath],
+    'Antigravity account keychain could not be added to the search list',
+    { keychainPath, env }
+  )
+  await runSecurityBestEffort(
+    ['default-keychain', '-d', 'user', '-s', keychainPath],
+    'Antigravity account keychain could not be made the default',
+    { keychainPath, env }
+  )
 }
 
 /**

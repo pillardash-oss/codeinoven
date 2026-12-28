@@ -228,6 +228,12 @@ export type AgentEvent =
       bankedResets?: AgentBankedResets
     }
   | { type: 'session.status'; sessionId: string; status: AgentSessionStatus }
+  | {
+      type: 'session.checkpoint_request'
+      sessionId: string
+      reason: string
+      tokensBefore?: number
+    }
   | { type: 'session.idle'; sessionId: string }
   | {
       type: 'session.error'
@@ -248,6 +254,13 @@ export type AgentEvent =
       sessionId: string
       requestId: string
       reply: PermissionReply
+    }
+  | {
+      type: 'permission.updated'
+      sessionId: string
+      requestId: string
+      /** The card's current deadline; absent while the countdown is held. */
+      expiresAt?: number
     }
   | {
       type: 'question.asked'

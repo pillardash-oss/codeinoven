@@ -145,11 +145,29 @@ export class AppOnKeydown extends BoardUnit<App> {
       this.openThreadFromNotification(thread, project, temporaryChatId)
     // A thread created or found outside the shell's own navigation (a repeated
     // conversation, a spun-off passage, a process's thread) has to be shown by
-    // the view that owns its family; only the shell may move the view.
+    // the view that owns its family; only the shell may move the view. A project
+    // thread returns to whichever project-family view the user last used
+    // (Projects, Threads, Scoped or Board) instead of always resetting to
+    // Projects; the Board is entered through the scoped view because the board
+    // itself cannot show a thread or its Git panel.
     workspaceState.navigateToThreadView = (thread) => {
-      if (!viewShowsThread(this.activeView, thread)) {
+      if (viewShowsThread(this.activeView, thread)) return
+      const family = contentThreadFamily(thread)
+      if (family !== 'projects') {
         this.navigate(contentViewForThread(thread), { reconcileThread: false })
+        return
       }
+      const landing = this.root.openAssistantFromSearch.navigation.projectFamilyLanding()
+      if (landing === 'threads') {
+        this.navigate('threads', { reconcileThread: false })
+        return
+      }
+      if (landing === 'scoped' || landing === 'scope') {
+        scopeState.showSidebarForThread(thread)
+        this.navigate('projects-scope', { reconcileThread: false })
+        return
+      }
+      this.navigate('projects', { reconcileThread: false })
     }
     return () => {
       workspaceState.navigateToSettings = null
@@ -358,7 +376,8 @@ export class AppOnKeydown extends BoardUnit<App> {
    * - Regular project view → stay there (no scope sidebar).
    * - Scope state / scope view → stay there and reveal the thread in the sidebar.
    * - Threads view → stay there (no scope sidebar), the project family's own timeline.
-   * - Settings or any other view → return to Projects for the thread.
+   * - Settings or any other view → return to the project family's last layout for
+   *   the thread, which is Threads when that is the one the user was using.
    */
   async openThreadFromNotification(
     thread: Thread,
@@ -403,10 +422,19 @@ export class AppOnKeydown extends BoardUnit<App> {
       // Stay in the threads view without entering the scope state.
       scopeState.clearSidebarContext()
     } else {
-      // A project thread belongs in Projects, so return to it from Settings, the
-      // chats view, the assistant view, or any other out-of-family view rather
-      // than leaving it selected somewhere that cannot own it.
-      if (this.activeView !== 'projects') this.navigate('projects')
+      // A project thread belongs in the project family, and which layout of it
+      // the user gets is their own last choice, never a default: the notification
+      // must not re-lay-out the sidebar the user was working in. The shell's
+      // active view alone cannot answer that here, because on a takeover page
+      // (Settings, Scope, the browser) the workspace underneath still carries
+      // the project layout the user last used, and Threads is a layout of the
+      // projects page rather than a view of its own. The rail keeps that answer,
+      // and the Ctrl+Tab switcher already lands by it.
+      const landing = this.root.openAssistantFromSearch.navigation.projectFamilyLanding()
+      const target = landing === 'threads' ? 'threads' : 'projects'
+      // The thread being opened is the deliberate selection, so the view change
+      // must not reconcile some other remembered thread into place first.
+      if (this.activeView !== target) this.navigate(target, { reconcileThread: false })
       scopeState.clearSidebarContext()
     }
 

@@ -2,6 +2,12 @@ import { tick } from 'svelte'
 import { createComposerAttachmentPreview } from '../../chats/chat-composer-preview.svelte'
 import type { PreviewPagerState } from '../../ui/PreviewPager.svelte'
 import { attachmentPreviewKind, isImageMime, isVideoMime } from '$lib/mime'
+import {
+  mergePreviewableFileParts,
+  previewableFilePartsFromSummaries,
+  previewableFilePartsOfMessage,
+  previewableThreadFileParts
+} from './thread-previewable-files'
 import { invoke } from '$lib/ipc.svelte'
 
 import { assistants } from '$lib/stores/assistants.svelte'
@@ -181,21 +187,13 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
    */
   queuedAttachmentViewer = $state<{ items: PromptAttachment[]; index: number } | null>(null)
 
-  /** The message file parts a fullscreen preview can render, and which one is
+  /** The thread's previewable file parts, across every turn, and which one is
    *  open. Parts no preview can render stay out of `items`, so the pager walks
-   *  only the attachments that can be shown. */
+   *  only the attachments that can be shown. Raw HTML/SVG artifacts are text
+   *  parts, not file parts, so they never enter the walk. */
   messageViewer = $state<{
     items: PreviewableFilePart[]
     index: number
-    /** The message the parts came from, so a mark can name what it was drawn on. */
-    messageId: string
-    /**
-     * Whether this message published its parts as an inline artifact, which is
-     * what makes its pictures annotatable. A mark is answered back to the agent
-     * as an attachment beside the comment, so the lane is for the material the
-     * agent delivered, not for what the user attached themselves.
-     */
-    annotatable: boolean
     /**
      * Where the media was up to when it was opened: an inline video hands over
      * its position, so the fullscreen player starts where the small one stopped
@@ -518,20 +516,16 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
    * navigation never lands on an empty frame.
    */
   previewableFileParts(msg: AgentMessage): PreviewableFilePart[] {
-    const items: PreviewableFilePart[] = []
-    for (const part of msg.parts) {
-      if (part.type !== 'file') continue
-      const filename = part.filename ?? part.url.split('/').pop() ?? 'file'
-      const kind = attachmentPreviewKind(part.mime, filename)
-      if (!kind) continue
-      items.push({
-        url: part.url,
-        filename,
-        mime: part.mime,
-        media: kind === 'image' || kind === 'video' || kind === 'audio'
-      })
-    }
-    return items
+    return previewableFilePartsOfMessage(msg)
+  }
+
+  /**
+   * Every previewable file part currently loaded in the transcript cache, across
+   * all loaded turns and in transcript order. The viewer opens on this walk, then
+   * widens to the persisted thread list from `refreshMessageViewerAttachments`.
+   */
+  previewableThreadFileParts(): PreviewableFilePart[] {
+    return previewableThreadFileParts(this.root.loadOlderMessages.messages)
   }
 
   /** Prepare the payload for the item a preview is about to show: media render
@@ -548,16 +542,43 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
     if (!viewer) return
     const index = viewer.index + delta
     if (index < 0 || index >= viewer.items.length) return
-    this.messageViewer = {
-      items: viewer.items,
-      index,
-      messageId: viewer.messageId,
-      annotatable: viewer.annotatable
-    }
+    this.messageViewer = { items: viewer.items, index }
     this.loadViewerItem(viewer.items[index])
   }
 
+  /**
+   * Replace the viewer's loaded-message walk with the whole thread's persisted
+   * attachment list. Opens immediately on the local items and widens later, so
+   * old turns the reader never scrolled to are still one Previous away.
+   */
+  private messageViewerLoadToken = 0
+
+  async refreshMessageViewerAttachments(): Promise<void> {
+    if (!this.messageViewer) return
+    const token = ++this.messageViewerLoadToken
+    const { projectId, id } = this.root.handleAgentEvent.thread
+    try {
+      const summaries = await invoke('thread:listAttachments', projectId, id)
+      if (token !== this.messageViewerLoadToken) return
+      const viewer = this.messageViewer
+      if (!viewer) return
+      const current = viewer.items[viewer.index]
+      if (!current) return
+      const persisted = previewableFilePartsFromSummaries(summaries)
+      const live = previewableThreadFileParts(this.root.loadOlderMessages.messages)
+      const items = mergePreviewableFileParts(persisted, live)
+      const index = items.findIndex(
+        (item) => item.messageId === current.messageId && item.url === current.url
+      )
+      if (index === -1) return
+      this.messageViewer = { ...viewer, items, index }
+    } catch {
+      // Keep the loaded-message walk; the viewer still works locally.
+    }
+  }
+
   closeMessageViewer(): void {
+    this.messageViewerLoadToken += 1
     this.messageViewer = null
     this.attachmentPreview.close()
   }
@@ -672,9 +693,9 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
    */
   viewerAnnotatableItem = $derived.by(() => {
     const viewer = this.messageViewer
-    if (!viewer || !viewer.annotatable) return null
+    if (!viewer) return null
     const item = viewer.items[viewer.index]
-    if (!item) return null
+    if (!item || !item.annotatable) return null
     return isImageMime(item.mime) || isVideoMime(item.mime) ? item : null
   })
 

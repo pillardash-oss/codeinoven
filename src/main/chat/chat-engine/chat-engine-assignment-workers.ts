@@ -91,7 +91,15 @@ export class ChatEngineAssignmentWorkers {
   ): Promise<ChildSessionInfo> {
     const tracked = this.host.state.childSessionOwners.get(sessionId)
     if (tracked) {
-      if (tracked.projectId !== projectId || tracked.threadId !== threadId) {
+      if (
+        tracked.projectId !== projectId ||
+        !(await this.childSessionAccessibleFromThread(
+          projectId,
+          threadId,
+          sessionId,
+          tracked.threadId
+        ))
+      ) {
         throw new Error('Sub-agent session does not belong to this thread')
       }
       return tracked
@@ -105,7 +113,9 @@ export class ChatEngineAssignmentWorkers {
     // a reopen (where nothing is tracked in memory yet) still finds the pawn:
     // the thread must point back at the thread whose card opened it.
     const pawnThread = (await this.host.threadManager.listThreads(projectId)).find(
-      (candidate) => candidate.sessionId === sessionId && candidate.coordinatorThreadId === threadId
+      (candidate) =>
+        candidate.sessionId === sessionId &&
+        (candidate.coordinatorThreadId === threadId || candidate.id === threadId)
     )
     if (pawnThread) {
       const pawnDriverId = pawnThread.settings?.harnessId ?? DEFAULT_HARNESS
@@ -158,6 +168,28 @@ export class ChatEngineAssignmentWorkers {
     }
     this.host.state.childSessionOwners.set(sessionId, owner)
     return owner
+  }
+
+  /**
+   * A pawn's session belongs to two threads at once: the pawn's own thread,
+   * which owns the conversation, and the thread that spawned it, whose card
+   * opens the same session. Both may read and act on it, and neither may be
+   * locked out because the other resolved the owner first.
+   */
+  private async childSessionAccessibleFromThread(
+    projectId: string,
+    threadId: string,
+    sessionId: string,
+    ownerThreadId: string
+  ): Promise<boolean> {
+    if (threadId === ownerThreadId) return true
+    const [requested, owner] = await Promise.all([
+      this.host.threadManager.getThread(projectId, threadId),
+      this.host.threadManager.getThread(projectId, ownerThreadId)
+    ])
+    if (requested?.sessionId === sessionId) return true
+    if (owner?.coordinatorThreadId === threadId) return true
+    return requested?.coordinatorThreadId === ownerThreadId
   }
 
   /** Return retained lifecycle state for one verified child session. */
@@ -266,7 +298,10 @@ export class ChatEngineAssignmentWorkers {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
     workerThreadId = validateEntityId(workerThreadId, 'Worker thread ID')
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const task = assignment.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
@@ -344,7 +379,10 @@ export class ChatEngineAssignmentWorkers {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
     workerThreadId = validateEntityId(workerThreadId, 'Worker thread ID')
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const task = assignment.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
@@ -746,7 +784,9 @@ export class ChatEngineAssignmentWorkers {
     if (thread?.assignmentRole !== 'worker' || !thread.assignmentId || !thread.assignmentTaskId) {
       return ''
     }
-    const assignment = this.host.state.assignmentEngine.listVersions(thread.assignmentId).at(-1)
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(thread.assignmentId)
+    ).at(-1)
     const task = assignment?.content.tasks.find(
       (candidate) => candidate.id === thread.assignmentTaskId
     )
@@ -791,14 +831,14 @@ export class ChatEngineAssignmentWorkers {
     if (!workerReportsToCoordinator(input.settings)) {
       return ASSIGNMENT_WORKER_REPORT_DISABLED_INSTRUCTION
     }
-    const workerToken = this.host.units['assignment-run'].assignmentApiCapability({
+    this.host.units['assignment-run'].assignmentApiCapability({
       role: 'worker',
       assignmentId: input.assignmentId,
       threadId: input.threadId,
       taskId: input.taskId
     })
     return [
-      this.host.units['assignment-run'].assignmentApiInstructions(workerToken, 'worker'),
+      this.host.units['assignment-run'].assignmentApiInstructions('worker'),
       `Submit baseline evidence before changing files and check evidence after verification, using a unique operationId for each submission. ${input.completion}, POST report-task with assignmentId ${input.assignmentId}, taskId ${input.taskId}, and workerThreadId ${input.threadId}.`
     ].join('\n\n')
   }
@@ -916,6 +956,10 @@ export class ChatEngineAssignmentWorkers {
       // here threw a valid report away, flipped the task to `attention` and
       // re-dispatched work that had already passed review.
       if (task.report && (!task.startedAt || task.report.reportedAt >= task.startedAt)) continue
+      // A worker the user switched reporting off for is a private iteration
+      // loop: its finished task is intentionally frozen rather than missing,
+      // so recovering it would flip a completed private run to attention.
+      if (worker && !workerReportsToCoordinator(worker.settings)) continue
       // A retry-paused worker is waiting for its own scheduled resume, which is
       // the app's clock and not a missing worker: recovering it discarded the
       // backoff and restarted the turn the retry was about to continue.
@@ -949,8 +993,8 @@ export class ChatEngineAssignmentWorkers {
     if (!Array.isArray(references) || references.length > 20) {
       throw new TypeError('Assignment task references must be an array of at most 20 tasks')
     }
-    const assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
-    if (!assignment || assignment.id !== thread.assignmentId || assignment.status === 'completed') {
+    const assignment = await this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
+    if (!assignment || assignment.id !== thread.assignmentId) {
       throw new Error('The active Assignment is unavailable for task routing')
     }
     const routed: AssignmentWorkerContext[] = []
@@ -994,11 +1038,16 @@ export class ChatEngineAssignmentWorkers {
       result.assignment.coordinatorThreadId
     )
     const featureSlug = coordinator?.featureSlug ?? 'feature'
+    const { stoppedByUserAt: _stoppedByUserAt, ...resumedWorkerSettings } = result.thread.settings
+    const workerSettings = validateThreadSettings(resumedWorkerSettings)
+    // Re-dispatching to an existing worker is an explicit assignment action, so
+    // it must clear any durable Stop latch left from the failure or user stop.
+    await this.host.threadManager.clearStoppedByUser(result.assignment.projectId, result.thread.id)
     const reportInstruction = this.workerReportInstruction({
       assignmentId: result.assignment.id,
       threadId: result.thread.id,
       taskId: result.task.id,
-      settings: result.thread.settings,
+      settings: workerSettings,
       completion: 'When the work is complete'
     })
     // A dispatch is a resumption whenever the worker's harness session already
@@ -1013,7 +1062,7 @@ export class ChatEngineAssignmentWorkers {
     // capability is the same, so it gets the reminder and the ids instead of the
     // whole contract. Turning reporting off still replaces both with the explicit
     // disabled instruction.
-    const workerReporting = workerReportsToCoordinator(result.thread.settings)
+    const workerReporting = workerReportsToCoordinator(workerSettings)
     let reportingPrompt =
       resumingWorker && workerReporting
         ? `Reporting is unchanged: submit fresh baseline evidence before the correction and check evidence after verifying it, each with its own operationId, then POST report-task with assignmentId ${result.assignment.id}, taskId ${result.task.id}, and workerThreadId ${result.thread.id}.`
@@ -1024,16 +1073,15 @@ export class ChatEngineAssignmentWorkers {
       // stale, so the current pair travels with the reminder that tells it to
       // report.
       await this.host.units['assignment-run'].ensureAssignmentApi()
+      this.host.units['assignment-run'].assignmentApiCapability({
+        role: 'worker',
+        assignmentId: result.assignment.id,
+        threadId: result.thread.id,
+        taskId: result.task.id
+      })
       reportingPrompt = [
         reportingPrompt,
-        this.host.units['assignment-run'].assignmentApiReconnectInstructions(
-          this.host.units['assignment-run'].assignmentApiCapability({
-            role: 'worker',
-            assignmentId: result.assignment.id,
-            threadId: result.thread.id,
-            taskId: result.task.id
-          })
-        )
+        this.host.units['assignment-run'].assignmentApiReconnectInstructions()
       ].join('\n\n')
     }
     const taskPrompt = resumingWorker
@@ -1059,7 +1107,7 @@ export class ChatEngineAssignmentWorkers {
     await this.host.sendPrompt(
       result.assignment.projectId,
       result.thread.id,
-      result.thread.settings,
+      workerSettings,
       [taskPrompt, reportingPrompt].join('\n\n'),
       [],
       undefined,
@@ -1080,7 +1128,7 @@ export class ChatEngineAssignmentWorkers {
     assignmentId: string,
     workerThreadId: string
   ): Promise<AssignmentWorkerContext> {
-    const assignment = this.host.state.assignmentEngine.listVersions(assignmentId).at(-1)
+    const assignment = (await this.host.state.assignmentEngine.listVersions(assignmentId)).at(-1)
     if (!assignment) throw new AssignmentApiRequestError(404, 'Assignment not found')
     const task = assignment.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
@@ -1102,17 +1150,22 @@ export class ChatEngineAssignmentWorkers {
     const { assignment, task, worker } = context
     if (!worker.settings) throw new Error('Worker settings are missing')
     await this.host.units['assignment-run'].ensureAssignmentApi()
+    const { stoppedByUserAt: _stoppedByUserAt, ...resumedWorkerSettings } = worker.settings
+    const workerSettings = validateThreadSettings(resumedWorkerSettings)
+    // Steering a worker — including one stopped days ago — is an explicit
+    // action, so clear the durable Stop latch before its new turn.
+    await this.host.threadManager.clearStoppedByUser(worker.projectId, worker.id)
     const reportInstruction = this.workerReportInstruction({
       assignmentId: assignment.id,
       threadId: worker.id,
       taskId: task.id,
-      settings: worker.settings,
+      settings: workerSettings,
       completion: 'When this update is complete'
     })
     await this.host.sendPrompt(
       worker.projectId,
       worker.id,
-      worker.settings,
+      workerSettings,
       [
         `The Sr. Engineer forwarded an update for your assigned task “${task.title}”.`,
         'Apply the user’s instruction within your existing task scope. Preserve unrelated concurrent work and verify your changes before reporting.',
@@ -1152,7 +1205,7 @@ export class ChatEngineAssignmentWorkers {
     // without a report, so there is nothing to hand back here. Attempting one
     // anyway would be refused by the engine and logged as an error every turn.
     if (!workerReportsToCoordinator(worker.settings)) return
-    const assignment = this.host.state.assignmentEngine.getActive(
+    const assignment = await this.host.state.assignmentEngine.getActive(
       worker.projectId,
       worker.coordinatorThreadId
     )
@@ -1189,9 +1242,11 @@ export class ChatEngineAssignmentWorkers {
     }
   }
 
-  assignmentWorkerCapabilityIsCurrent(capability: AssignmentApiCapability): boolean {
+  async assignmentWorkerCapabilityIsCurrent(capability: AssignmentApiCapability): Promise<boolean> {
     if (capability.role !== 'worker' || !capability.taskId) return false
-    const assignment = this.host.state.assignmentEngine.listVersions(capability.assignmentId).at(-1)
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(capability.assignmentId)
+    ).at(-1)
     return (
       assignment?.status !== 'stopped' &&
       assignment?.content.tasks.some(
@@ -1220,7 +1275,9 @@ export class ChatEngineAssignmentWorkers {
 
   async retireOrphanedAssignmentWorker(capability: AssignmentApiCapability): Promise<void> {
     if (capability.role !== 'worker') return
-    const assignment = this.host.state.assignmentEngine.listVersions(capability.assignmentId).at(-1)
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(capability.assignmentId)
+    ).at(-1)
     if (
       !assignment ||
       assignment.content.tasks.some((task) => task.threadId === capability.threadId)

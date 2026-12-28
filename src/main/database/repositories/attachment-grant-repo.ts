@@ -83,12 +83,13 @@ export function syncAttachmentGrants(
 export class AttachmentGrantRepo {
   constructor(private readonly db: Database) {}
 
-  isApproved(canonicalPath: string): boolean {
-    return (
-      this.db.get<{ approved: number }>(
-        'SELECT 1 AS approved FROM attachment_grants WHERE canonical_path = ? LIMIT 1',
-        canonicalPath
-      )?.approved === 1
+  async isApproved(canonicalPath: string): Promise<boolean> {
+    const result = await this.db.queryViaWorker(
+      'SELECT 1 AS approved FROM attachment_grants WHERE canonical_path = ? LIMIT 1',
+      [canonicalPath],
+      1
     )
+    if (!result.ok) return false
+    return result.rows[0]?.['approved'] === 1
   }
 }

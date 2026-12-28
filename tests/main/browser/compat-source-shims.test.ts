@@ -175,6 +175,39 @@ describe('injected compatibility shims', () => {
     ).resolves.toBe(false)
   })
 
+  it('replaces a runtime permissions namespace that answers for the runtime, not the manifest', async () => {
+    // Electron 45 exposes its own `chrome.permissions` (measured, `.cio/tmp/nm-probe2`),
+    // and its `contains` answers `false` for a permission the extension declares as
+    // optional. Bitwarden reads exactly that answer before every biometric call, so
+    // an add-only shim left it asking a question the runtime answers wrongly.
+    const nativeContains = () => Promise.resolve(false)
+    const nativeRequest = () =>
+      Promise.reject(new Error('This function must be called during a user gesture'))
+    const chromeRoot = {
+      runtime: {
+        id: 'cio-test-extension',
+        getManifest: () => ({ permissions: ['storage'], optional_permissions: ['nativeMessaging'] })
+      },
+      permissions: {
+        contains: nativeContains,
+        request: nativeRequest,
+        remove: () => Promise.resolve(true),
+        getAll: () => Promise.resolve({ permissions: [], origins: [] })
+      }
+    }
+    const sandbox = run(
+      await compileShim('cio-page-permissions.ts'),
+      createSandbox({ chrome: chromeRoot })
+    )
+    const permissions = record(field(sandbox, 'chrome')).permissions
+    const contains = field(permissions, 'contains') as (details: unknown) => Promise<boolean>
+    const request = field(permissions, 'request') as (details: unknown) => Promise<boolean>
+
+    expect(contains).not.toBe(nativeContains)
+    await expect(contains({ permissions: ['nativeMessaging'] })).resolves.toBe(true)
+    await expect(request({ permissions: ['nativeMessaging'] })).resolves.toBe(true)
+  })
+
   it('carries openOptionsPage to the app through the page', async () => {
     const posted: unknown[] = []
     const chromeRoot: Record<string, unknown> = { runtime: {} }

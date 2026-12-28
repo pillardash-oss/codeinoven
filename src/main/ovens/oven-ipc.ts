@@ -39,7 +39,7 @@ export function registerOvenIpc(
   resolveImagePath: (value: unknown) => Promise<string>,
   projects: ProjectManager,
   projectFiles: ProjectFilesService,
-  scopeNames: (projectId: string) => Record<string, string>
+  scopeNames: (projectId: string) => Promise<Record<string, string>>
 ): OvenService {
   registerOvenHostTrustIpc()
   const registry = new OvenRegistry(storage, vault)

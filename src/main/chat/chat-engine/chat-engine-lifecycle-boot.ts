@@ -465,7 +465,8 @@ export class ChatEngineLifecycleBoot {
         promptReferences?: PromptReference[],
         projectReferences?: PromptProjectReference[],
         presentation?: UserMessagePresentation,
-        taskReferences?: PromptAssignmentTaskReference[]
+        taskReferences?: PromptAssignmentTaskReference[],
+        planMode?: boolean
       ) => {
         const message = await this.host.steerPrompt(
           projectId,
@@ -477,7 +478,8 @@ export class ChatEngineLifecycleBoot {
           promptReferences,
           projectReferences,
           presentation,
-          taskReferences
+          taskReferences,
+          planMode === true
         )
         // Tell the renderer whether the steer is held for the undo window or
         // already reached the harness, so it anchors the running turn on the
@@ -918,6 +920,9 @@ export class ChatEngineLifecycleBoot {
       unboundedToolObserved: continuesTurn ? existing?.unboundedToolObserved : false,
       unboundedWindowStart: continuesTurn ? existing?.unboundedWindowStart : undefined,
       pendingWindowScans: continuesTurn ? existing?.pendingWindowScans : new Set(),
+      toolJournalPreStates: continuesTurn ? existing?.toolJournalPreStates : undefined,
+      pendingJournalWrites: continuesTurn ? existing?.pendingJournalWrites : new Set(),
+      recordedToolJournalCalls: continuesTurn ? existing?.recordedToolJournalCalls : undefined,
       ephemeral: ephemeral ?? existing?.ephemeral
     })
     this.host.state.agentProcesses.claimSession(sessionId, projectId, threadId)

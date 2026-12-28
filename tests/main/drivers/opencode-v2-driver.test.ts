@@ -469,9 +469,13 @@ describe('opencode v2 permission rules', () => {
     })
     expect(rules.some((rule) => rule.action === '*' && rule.effect === 'deny')).toBe(false)
     expect(rules.some((rule) => rule.action === 'read' && rule.effect === 'deny')).toBe(false)
+    // Listed tools (write aliases edit, grep is listed) keep the agent's rules.
+    expect(rules).not.toContainEqual({ action: 'edit', resource: '*', effect: 'deny' })
+    expect(rules).not.toContainEqual({ action: 'grep', resource: '*', effect: 'deny' })
+    // Unlisted shell is denied under both its current and legacy action names.
+    expect(rules).toContainEqual({ action: 'shell', resource: '*', effect: 'deny' })
     expect(rules).toContainEqual({ action: 'bash', resource: '*', effect: 'deny' })
-    // `write` is expressed as v2's `edit`, and it must come after the denies.
-    expect(rules).toContainEqual({ action: 'edit', resource: '*', effect: 'allow' })
+    expect(rules).not.toContainEqual({ action: 'edit', resource: '*', effect: 'allow' })
     expect(rules.at(-1)).toEqual({ action: 'external_directory', resource: '*', effect: 'allow' })
   })
 
@@ -493,12 +497,14 @@ describe('opencode v2 permission rules', () => {
     expect(rules).toContainEqual({ action: 'webfetch', resource: '*', effect: 'allow' })
     expect(rules).toEqual(
       expect.arrayContaining([
+        { action: 'shell', resource: '*', effect: 'deny' },
+        { action: 'shell', resource: 'curl *', effect: 'allow' },
         { action: 'bash', resource: '*', effect: 'deny' },
         { action: 'bash', resource: 'curl *', effect: 'allow' }
       ])
     )
     // The scoped allow must come after the catch-all deny for it to win.
-    expect(rules.findIndex((rule) => rule.action === 'bash')).toBeGreaterThan(
+    expect(rules.findIndex((rule) => rule.action === 'shell')).toBeGreaterThan(
       rules.findIndex((rule) => rule.action === 'edit')
     )
   })

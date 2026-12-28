@@ -250,6 +250,7 @@ export class ThreadSearchPaletteController {
     this.previewThreads = this.matchKnownThreads(normalized)
     this.lastResults = []
     this.renderRows()
+    void this.warmScopeBoards(request)
     this.loading = this.actions.length === 0
     this.timer = window.setTimeout(() => {
       this.timer = null
@@ -270,6 +271,7 @@ export class ThreadSearchPaletteController {
     this.previewThreads = this.matchKnownThreads(this.lastQuery.trim())
     this.lastResults = []
     this.renderRows()
+    void this.warmScopeBoards(request)
     this.loading = this.actions.length === 0
     void this.search(this.lastQuery.trim(), request)
   }
@@ -378,8 +380,8 @@ export class ThreadSearchPaletteController {
     // A scope badge needs the thread's project scope board, which is only cached
     // for projects the user already opened. Warm the missing boards in the
     // background and repaint the rows once they land   the search itself never
-    // waits on a board read. Only project threads carry scope badges.
-    if (this.family === 'projects') void this.warmScopeBoards(request)
+    // waits on a board read.
+    void this.warmScopeBoards(request)
   }
 
   /** Whether this screen fans out into one search per selected sub-container. */
@@ -478,14 +480,16 @@ export class ThreadSearchPaletteController {
     this.actions = actions
   }
 
-  /** Cache the scope boards of the projects in the current results that are not
+  /** Cache the scope boards of the projects in the current rows that are not
    *  cached yet, then repaint so their scope badges appear. Deduped per project
-   *  and bounded by the number of projects the results actually span. */
+   *  and bounded by the number of projects the rows actually span. */
   private async warmScopeBoards(request: number): Promise<void> {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const missing = new Set<string>()
-    for (const result of this.lastResults) {
-      const thread = result.thread
+    for (const thread of [
+      ...this.previewThreads,
+      ...this.lastResults.map((result) => result.thread)
+    ]) {
       if (thread.archived || isOrchestrationChildThread(thread)) continue
       if (scopeState.hasBoard(thread.projectId)) continue
       missing.add(thread.projectId)
@@ -601,9 +605,7 @@ export class ThreadSearchPaletteController {
           id,
           thread,
           container: this.containerFor(thread),
-          ...(snippet ? { snippet } : {}),
-          // Only project threads carry a scope board.
-          withScope: this.family === 'projects'
+          ...(snippet ? { snippet } : {})
         })
       )
     }

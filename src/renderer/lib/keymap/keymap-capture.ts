@@ -92,7 +92,7 @@ export const MODIFIER_TAP_WINDOW_MS = 600
  *
  * A single tap binds nothing (the keys would read as "just Alt"). Two taps are
  * the gestures the registry already uses (`alt alt` for dictation, `alt alt alt`
- * for Don), and two taps of the platform's primary modifier are the double
+ * for free voice transcription), and two taps of the platform's primary modifier are the double
  * modifier gesture, which is one token rather than a repetition.
  */
 export function modifierTapTokens(modifier: string, taps: number): string[] | null {

@@ -417,17 +417,19 @@ export class DesignService {
     // whole state, so one gesture is one round trip, and every mutation
     // announces the new stamp so every window reading this board agrees about
     // what the user arranged.
-    ipcMain.handle('design:workGroups', async (_event, rawProjectId, rawKind) =>
-      this.workGroups.state(requireId(rawProjectId, 'project id'), requireWorkKind(rawKind))
+    ipcMain.handle(
+      'design:workGroups',
+      async (_event, rawProjectId, rawKind) =>
+        await this.workGroups.state(requireId(rawProjectId, 'project id'), requireWorkKind(rawKind))
     )
     ipcMain.handle('design:workGroupsCreate', async (_event, rawProjectId, rawKind, name) => {
       const projectId = requireId(rawProjectId, 'project id')
       const kind = requireWorkKind(rawKind)
-      return this.announceWorkGroups(this.workGroups.create(projectId, kind, name))
+      return this.announceWorkGroups(await this.workGroups.create(projectId, kind, name))
     })
     ipcMain.handle('design:workGroupsRename', async (_event, rawProjectId, groupId, name) =>
       this.announceWorkGroups(
-        this.workGroups.rename(
+        await this.workGroups.rename(
           requireId(rawProjectId, 'project id'),
           requireId(groupId, 'group id'),
           name
@@ -436,7 +438,7 @@ export class DesignService {
     )
     ipcMain.handle('design:workGroupsRemove', async (_event, rawProjectId, groupId) =>
       this.announceWorkGroups(
-        this.workGroups.remove(
+        await this.workGroups.remove(
           requireId(rawProjectId, 'project id'),
           requireId(groupId, 'group id')
         )
@@ -444,7 +446,7 @@ export class DesignService {
     )
     ipcMain.handle('design:workGroupsCollapse', async (_event, rawProjectId, groupId, collapsed) =>
       this.announceWorkGroups(
-        this.workGroups.setCollapsed(
+        await this.workGroups.setCollapsed(
           requireId(rawProjectId, 'project id'),
           requireId(groupId, 'group id'),
           collapsed === true
@@ -456,7 +458,7 @@ export class DesignService {
       const projectId = requireId(rawProjectId, 'project id')
       const kind = requireWorkKind(rawKind)
       return this.announceWorkGroups(
-        this.workGroups.reorder(
+        await this.workGroups.reorder(
           projectId,
           kind,
           groupIds.map((id) => requireId(id, 'group id'))
@@ -468,7 +470,7 @@ export class DesignService {
       const projectId = requireId(rawProjectId, 'project id')
       const kind = requireWorkKind(rawKind)
       return this.announceWorkGroups(
-        this.workGroups.move(
+        await this.workGroups.move(
           projectId,
           kind,
           moves.map((move) => requireWorkGroupMove(move))
@@ -479,7 +481,7 @@ export class DesignService {
       const projectId = requireId(rawProjectId, 'project id')
       const kind = requireWorkKind(rawKind)
       return this.announceWorkGroups(
-        this.workGroups.setView(projectId, kind, requireWorkGroupView(view))
+        await this.workGroups.setView(projectId, kind, requireWorkGroupView(view))
       )
     })
     ipcMain.handle(
@@ -574,12 +576,12 @@ export class DesignService {
           // it runs in, and every assistant task shares one project id, so writing
           // it would repoint every other assistant's designs at once.
           projectScope: !scope.appOwned,
-          onRelocated: (moves) => {
+          onRelocated: async (moves) => {
             // A folder in another checkout is not this project's registry entry:
             // its moves are recorded by the checkout it lives in, and listing it
             // from disk already follows them.
             if (!absoluteSpelling) {
-              this.followRelocatedFolders(projectId, details.kind, moves)
+              await this.followRelocatedFolders(projectId, details.kind, moves)
               this.options.onWorkRelocated?.(projectId, moves)
             }
             // A moved folder is a new directory, so the tab and port remembered
@@ -721,7 +723,7 @@ export class DesignService {
     return withWorkRegistryLock(projectId, async () => {
       const target = await this.historyTarget(projectId, threadId, directory)
       const state = await this.history.checkpoint(target, entry, label)
-      this.recordPreview({ projectId, threadId, directory: target.directory, entry, kind })
+      await this.recordPreview({ projectId, threadId, directory: target.directory, entry, kind })
       this.options.onHistoryChanged?.(projectId, target.directory)
       return {
         directory: target.directory,
@@ -940,15 +942,15 @@ export class DesignService {
    * served either way, because a delivery is watched before it is exported; what
    * it does not do is put the thread in an editing session.
    */
-  recordPreview(input: {
+  async recordPreview(input: {
     projectId: string
     threadId: string
     directory: string
     entry: string | null
     kind: AuthoredWorkKind
-  }): void {
+  }): Promise<void> {
     if (input.kind === 'video' && isAgentScratchDirectory(input.directory)) return
-    this.designs.upsert(input)
+    await this.designs.upsert(input)
     // The capability previews inside a session the tag already opened, but the
     // mirror is unconditional so the row's marker never depends on which of the
     // two writers happened to run first. Fire-and-forget: the folder record above
@@ -1025,7 +1027,7 @@ export class DesignService {
       ) ??
       null
     if (kind === null) return NO_TAB_MARK
-    const directory = this.designs.resolveDirectory(projectId, observedDirectory)
+    const directory = await this.designs.resolveDirectory(projectId, observedDirectory)
     if (kind === 'design') return { design: { directory, origin }, composition: null }
     // A composition with no readable manifest has no timeline, so there is nothing
     // to play: it is shown as an ordinary page rather than driven by a guess.
@@ -1095,18 +1097,15 @@ export class DesignService {
    * tidied the name. It runs for every move the change made, then the renderer is
    * told once, which is what the board's own relocation handler expects.
    */
-  private followRelocatedFolders(
+  private async followRelocatedFolders(
     projectId: string,
     kind: AuthoredWorkKind,
     moves: ReadonlyArray<{ from: string; to: string }>
-  ): void {
+  ): Promise<void> {
     if (moves.length === 0) return
-    for (const move of moves) this.workGroups.relocate({ projectId, kind, ...move })
-    this.options.onWorkGroupsChanged?.(
-      projectId,
-      kind,
-      this.workGroups.state(projectId, kind).updatedAt
-    )
+    for (const move of moves) await this.workGroups.relocate({ projectId, kind, ...move })
+    const state = await this.workGroups.state(projectId, kind)
+    this.options.onWorkGroupsChanged?.(projectId, kind, state.updatedAt)
   }
 
   forgetProject(projectId: string): void {
@@ -1227,7 +1226,7 @@ export class DesignService {
   ): Promise<DesignOpenResult> {
     const kind = forcedKind ?? (await this.resolveKind(threadId))
     const placement = await this.placeFolder(projectId, threadId, directory, kind)
-    const display = this.designs.resolveDirectory(projectId, placement.display)
+    const display = await this.designs.resolveDirectory(projectId, placement.display)
     const result = await this.serveWork({
       kind,
       projectPath: placement.root.path,
@@ -1248,7 +1247,7 @@ export class DesignService {
       tab: kind === 'design' ? 'screen' : 'board'
     })
     if (forcedKind === undefined) {
-      this.designs.upsert({
+      await this.designs.upsert({
         projectId,
         threadId,
         directory: result.directory,
@@ -1358,7 +1357,7 @@ export class DesignService {
     // The registry lock keeps a listing of the same project from reading the
     // rows between the deletions and putting the design back.
     await new WorkFolderRegistry(this.options.database).forgetDeleted(projectId, display)
-    const groups = this.workGroups.removeDirectory(projectId, kind, display)
+    const groups = await this.workGroups.removeDirectory(projectId, kind, display)
     this.options.onWorkGroupsChanged?.(projectId, kind, groups.updatedAt)
     await this.history.discardFolder(projectId, display)
     await this.options.screenBoards?.forgetFolder(projectId, display)

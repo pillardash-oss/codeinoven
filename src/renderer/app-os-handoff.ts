@@ -1,7 +1,7 @@
 import { toast } from 'svelte-sonner'
 import { invoke } from '$lib/ipc.svelte'
 import { openProjectFileFromAbsolutePath } from '$lib/reveal-file'
-import { captureError, showToastError } from '$lib/stores/app-errors.svelte'
+import { captureFailure, showToastError } from '$lib/stores/app-errors.svelte'
 import { scopeState } from '$lib/stores/scope.svelte'
 import { showOpenedFiles } from '$lib/stores/standalone-files.svelte'
 import { workspaceState } from '$lib/stores/workspace.svelte'
@@ -106,7 +106,7 @@ async function openDirectoryAsProject(directory: OpenedPath, deps: OsHandoffDeps
     await deps.onProjectCreated(project)
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The folder could not be opened'
-    captureError(message)
+    captureFailure(error, message, { description: message })
     showToastError(message)
   }
 }

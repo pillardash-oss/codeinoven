@@ -44,6 +44,7 @@ import type {
   PawnToolContext,
   VideoCapabilityExecutor,
   ScopeToolExecutor,
+  AgentQuestionRequestContext,
   SecretRequestContext,
   McpSignInContext,
   UtilitySuggestionContext
@@ -572,6 +573,12 @@ export class ChatEngine {
   ): Promise<AgentSecretResolution> {
     return this.units['secrets'].requestUtilitySecrets(input, context)
   }
+  async requestAgentQuestion(
+    questions: import('../../lib/types').AgentQuestion[],
+    context: AgentQuestionRequestContext
+  ): Promise<import('../../lib/agent-question-request').AgentQuestionGatewayResolution> {
+    return this.units['questions-ask'].requestAgentQuestion(questions, context)
+  }
   async requestUtilitySuggestion(
     entry: AgentUtilitySuggestionEntry,
     context: UtilitySuggestionContext
@@ -874,10 +881,10 @@ export class ChatEngine {
   async readAssistantCheckpoint(assistantId: string): Promise<string | null> {
     return this.units['assistant-authoring'].readAssistantCheckpoint(assistantId)
   }
-  assistantRunHiddenContext(thread: Thread | null | undefined): string | undefined {
+  async assistantRunHiddenContext(thread: Thread | null | undefined): Promise<string | undefined> {
     return this.units['assistant-authoring'].assistantRunHiddenContext(thread)
   }
-  assistantPersonaLayers(thread: Thread | null | undefined): string | undefined {
+  async assistantPersonaLayers(thread: Thread | null | undefined): Promise<string | undefined> {
     return this.units['assistant-authoring'].assistantPersonaLayers(thread)
   }
   async truncateMessages(
@@ -927,7 +934,8 @@ export class ChatEngine {
     promptReferences?: PromptReference[],
     projectReferences?: PromptProjectReference[],
     presentation?: UserMessagePresentation,
-    taskReferences?: PromptAssignmentTaskReference[]
+    taskReferences?: PromptAssignmentTaskReference[],
+    planMode = false
   ): Promise<AgentMessage> {
     return this.units['turns-steer'].steerPrompt(
       projectId,
@@ -939,7 +947,8 @@ export class ChatEngine {
       promptReferences,
       projectReferences,
       presentation,
-      taskReferences
+      taskReferences,
+      planMode
     )
   }
   async restoreCoordinatorHandoffQueues(): Promise<void> {
@@ -1020,32 +1029,50 @@ export class ChatEngine {
      */
     deliverAsNewTurn = false
   ): Promise<AgentMessage> {
-    // A user turn may not start on a machine that has no room for it. The window
-    // parks the message before it gets here, so this is the guard for every other
-    // caller that reaches a thread without a composer.
-    if (origin === 'user') {
-      const held = await deviceHoldForNewTurn()
-      if (held !== null) throw held
-      const ovenHeld = await ovenHoldForNewTurn(this.state.ovenChat, settings.ovenId)
-      if (ovenHeld !== null) throw ovenHeld
+    // Publish this start before any awaited check or session work so a steer
+    // arriving in the same tick waits for the session binding instead of
+    // reading a thread that does not have its harness session yet.
+    const startKey = `${projectId}:${threadId}`
+    let releaseStart!: () => void
+    const startPending = new Promise<void>((resolve) => {
+      releaseStart = resolve
+    })
+    const pendingStarts =
+      this.state.pendingThreadSendStarts.get(startKey) ?? new Set<Promise<void>>()
+    pendingStarts.add(startPending)
+    this.state.pendingThreadSendStarts.set(startKey, pendingStarts)
+    try {
+      // A user turn may not start on a machine that has no room for it. The window
+      // parks the message before it gets here, so this is the guard for every other
+      // caller that reaches a thread without a composer.
+      if (origin === 'user') {
+        const held = await deviceHoldForNewTurn()
+        if (held !== null) throw held
+        const ovenHeld = await ovenHoldForNewTurn(this.state.ovenChat, settings.ovenId)
+        if (ovenHeld !== null) throw ovenHeld
+      }
+      return await this.units['turns-send-prompt'].sendPrompt(
+        projectId,
+        threadId,
+        settings,
+        text,
+        attachments,
+        specAction,
+        userMessageId,
+        promptContext,
+        promptReferences,
+        projectReferences,
+        origin,
+        presentation,
+        taskReferences,
+        visiblePrompt,
+        deliverAsNewTurn
+      )
+    } finally {
+      pendingStarts.delete(startPending)
+      if (pendingStarts.size === 0) this.state.pendingThreadSendStarts.delete(startKey)
+      releaseStart()
     }
-    return this.units['turns-send-prompt'].sendPrompt(
-      projectId,
-      threadId,
-      settings,
-      text,
-      attachments,
-      specAction,
-      userMessageId,
-      promptContext,
-      promptReferences,
-      projectReferences,
-      origin,
-      presentation,
-      taskReferences,
-      visiblePrompt,
-      deliverAsNewTurn
-    )
   }
   async sendTemporaryPrompt(
     projectId: string,
@@ -1230,8 +1257,12 @@ export class ChatEngine {
   ): Promise<{ rootThreadId: string; ownerPid: number | null }> {
     return this.units['threads-title'].resolveTransferTarget(projectId, threadId)
   }
-  async deleteThreadSession(projectId: string, threadId: string): Promise<void> {
-    return this.units['threads-delete'].deleteThreadSession(projectId, threadId)
+  async deleteThreadSession(
+    projectId: string,
+    threadId: string,
+    threadSnapshot?: Thread
+  ): Promise<void> {
+    return this.units['threads-delete'].deleteThreadSession(projectId, threadId, threadSnapshot)
   }
   async replyPermission(
     projectId: string,
@@ -1693,11 +1724,13 @@ export class ChatEngine {
   attachRetryScheduler(scheduler: RetrySchedulerService): void {
     return this.units['runtime-connectivity'].attachRetryScheduler(scheduler)
   }
-  attachAssistantAgentsResolver(resolver: (task: Thread) => AssistantAgents | undefined): void {
+  attachAssistantAgentsResolver(
+    resolver: (task: Thread) => Promise<AssistantAgents | undefined>
+  ): void {
     return this.units['assistant-authoring'].attachAssistantAgentsResolver(resolver)
   }
   attachAssistantRunSettledRecorder(
-    recorder: ((threadId: string, status: ThreadStatus) => void) | null
+    recorder: ((threadId: string, status: ThreadStatus) => void | Promise<void>) | null
   ): void {
     return this.units['assistant-authoring'].attachAssistantRunSettledRecorder(recorder)
   }

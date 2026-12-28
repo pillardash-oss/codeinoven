@@ -223,7 +223,7 @@ export interface CloseConfirmationDeps {
  * takes the window, the app's browser, its previews and its terminals with it,
  * so the prompt is shown even with nothing pending.
  */
-export function requestCloseConfirmation(deps: CloseConfirmationDeps): void {
+export async function requestCloseConfirmation(deps: CloseConfirmationDeps): Promise<void> {
   const { state, window, park = false, install = false } = deps
   if (state.quitCleanupStarted || state.quitConfirmed) return
   if (!window || window.isDestroyed() || window.webContents.isDestroyed()) {
@@ -242,7 +242,7 @@ export function requestCloseConfirmation(deps: CloseConfirmationDeps): void {
   const working =
     install || park || instanceRegistry.hasOtherLiveInstance()
       ? []
-      : getActiveThreadProjects(deps.database, deps.backgroundWorkThreads)
+      : await getActiveThreadProjects(deps.database, deps.backgroundWorkThreads)
   // Downloads follow the opposite rule. A park keeps the backend alive, so a
   // download keeps running and the section stays empty; a quit stops what it
   // holds open, whichever instance is quitting, because the manager and the
@@ -260,7 +260,7 @@ export function requestCloseConfirmation(deps: CloseConfirmationDeps): void {
   // not. An install lists it for the same reason the update gate waits on it: a
   // restart ends the call, so the user gets the warning even when they approved
   // the install by hand.
-  const tabs = getCapturingTabsReport(deps.browser)
+  const tabs = await getCapturingTabsReport(deps.browser)
   sendToRenderer(window.webContents, 'window:confirmClose', {
     projects: working,
     tabs,

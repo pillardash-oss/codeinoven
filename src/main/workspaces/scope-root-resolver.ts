@@ -55,7 +55,9 @@ interface ProjectLookup {
 
 interface ScopeBoardLookup {
   getBoardSnapshot?(projectId: string): Promise<import('../../lib/types').ScopeBoard>
-  getBoard(projectId: string): import('../../lib/types').ScopeBoard
+  getBoard(
+    projectId: string
+  ): import('../../lib/types').ScopeBoard | Promise<import('../../lib/types').ScopeBoard>
 }
 
 /**
@@ -76,7 +78,7 @@ export class ScopeRootResolver {
   async resolve(target: ScopeTarget): Promise<ScopeResolution> {
     const board = this.scopes.getBoardSnapshot
       ? await this.scopes.getBoardSnapshot(target.projectId)
-      : this.scopes.getBoard(target.projectId)
+      : await this.scopes.getBoard(target.projectId)
     const bucket = board.buckets.find((candidate) => candidate.id === target.scopeBucketId)
     if (!bucket) {
       // Resolution itself stays fail-closed: only the thread adapter

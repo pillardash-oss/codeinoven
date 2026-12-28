@@ -4,6 +4,7 @@ import {
   failedAssignmentDraftError
 } from '../../../src/lib/assignment/assignment-draft'
 import type { AgentMessage, AgentSubagentActivity } from '../../../src/lib/types'
+import { parseGeneratedAssignmentContent } from '../../../src/lib/assignment/assignment-validation'
 
 const PROJECT = 'project1'
 const THREAD = 'thread1'
@@ -113,5 +114,35 @@ describe('failedAssignmentDraftError', () => {
         lastError: undefined
       })
     ).toBe('')
+  })
+})
+
+describe('parseGeneratedAssignmentContent', () => {
+  const graph = {
+    title: 'Fix the editor',
+    summary: 'Repair the editor.',
+    phases: [{ id: 'fix', title: 'Fix', description: 'Fix the editor.' }],
+    tasks: [
+      {
+        id: 'editor-fix',
+        phaseId: 'fix',
+        title: 'Fix the toolbar',
+        description: 'Restore the toolbar.',
+        prompt: 'Restore the toolbar.',
+        owner: 'worker',
+        dependsOn: [],
+        expectedFiles: ['src/editor.ts'],
+        auditChecklist: ['Toolbar works']
+      }
+    ]
+  }
+
+  it('accepts a graph wrapped in a schemaVersion/content envelope', () => {
+    const parsed = parseGeneratedAssignmentContent({
+      schemaVersion: 1,
+      content: graph
+    })
+    expect(parsed.title).toBe('Fix the editor')
+    expect(parsed.tasks).toHaveLength(1)
   })
 })

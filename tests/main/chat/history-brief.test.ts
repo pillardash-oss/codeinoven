@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatHistoryBrief } from '../../../src/main/chat/chat-engine/chat-engine-message-text'
+import {
+  formatCheckpointContinuation,
+  formatHistoryBrief
+} from '../../../src/main/chat/chat-engine/chat-engine-message-text'
 import type { AgentMessage, AgentPart } from '../../../src/lib/types'
 
 /**
@@ -227,5 +230,53 @@ describe('formatHistoryBrief', () => {
 
   it('renders nothing when there is no history to recap', () => {
     expect(formatHistoryBrief([], { threadId: 'thread-abc', maxInputTokens: 4000 })).toBe('')
+  })
+})
+
+describe('formatCheckpointContinuation', () => {
+  it('carries the current request and steering, the last 15 steps, the thread id, and the continue order', () => {
+    const steps = Array.from({ length: 17 }, (_, index) =>
+      assistantMessage(
+        `step-${index}`,
+        [
+          toolPart(
+            `step-${index}`,
+            'bash',
+            { command: `echo step-${index}` },
+            'completed',
+            `step-${index}`
+          )
+        ],
+        2000 + index
+      )
+    )
+    const messages: AgentMessage[] = [
+      userMessage('old-request', 'An earlier completed task', 1000),
+      assistantMessage('old-done', [textPart('old-done', 'Done.')], 1100),
+      userMessage('turn-start', 'Build the new checkpoint flow', 2000),
+      ...steps,
+      userMessage('steer-one', 'Keep the last 15 steps only', 3000),
+      userMessage('steer-two', 'Include the thread id pointer', 3001)
+    ]
+    const continuation = formatCheckpointContinuation(messages, {
+      threadId: 'thread-checkpoint',
+      threadTitle: 'Checkpoint flow',
+      turnStartMessageId: 'turn-start'
+    })
+
+    expect(continuation).toContain(
+      'Checkpoint continuation for thread thread-checkpoint ("Checkpoint flow")'
+    )
+    expect(continuation).toContain('cio_util_diagnose')
+    expect(continuation).toContain('Build the new checkpoint flow')
+    expect(continuation).toContain('Keep the last 15 steps only')
+    expect(continuation).toContain('Include the thread id pointer')
+    expect(continuation).not.toContain('An earlier completed task')
+    expect(continuation).toContain('Last 15 steps (oldest first):')
+    expect(continuation).not.toContain('- step-0:')
+    expect(continuation).not.toContain('- step-1:')
+    expect(continuation).toContain('- step-2:')
+    expect(continuation).toContain('- step-16:')
+    expect(continuation).toContain('Continue the work from the latest request and steering above.')
   })
 })

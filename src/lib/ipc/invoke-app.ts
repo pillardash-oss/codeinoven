@@ -15,6 +15,7 @@ import type {
   NativeFloatingPanelOptions
 } from '../native-floating-panel'
 import type { RendererLogEntry } from './logging'
+import type { AppErrorRecord } from './app-errors'
 import type { CustomIconImage } from '../custom-icon'
 import type { LocalAiRepoDecision } from '../local-ai-repo'
 import type { Contract } from './contract-helpers'
@@ -296,6 +297,9 @@ export const invokeAppContract = {
    * rejections, console errors) to the main-process durable Logger. Fire and
    * forget; returns `void`.
    */
+  /** Main-process exceptions recorded this session, newest first, so a renderer
+   *  that attaches after one landed still shows its visual record. */
+  'app:errors': {} as Contract<[], AppErrorRecord[]>,
   'renderer:log': {} as Contract<[entry: RendererLogEntry], void>,
   /**
    * The build and host facts the durable Logger stamps on every record.

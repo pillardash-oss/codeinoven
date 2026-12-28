@@ -76,11 +76,9 @@ beforeEach(async () => {
 
   const handoffPath = join(root, 'gateway-handoff.json')
   await writeFile(handoffPath, JSON.stringify({ url: endpoint, token: 'test-token' }), 'utf8')
+  process.env.CIO_GATEWAY_HANDOFF_PATH = handoffPath
 
-  const source = piUtilityGatewayExtension().replace(
-    '__HANDOFF_PATH__',
-    JSON.stringify(handoffPath).slice(1, -1)
-  )
+  const source = piUtilityGatewayExtension()
   const modulePath = join(root, 'gateway-extension.mjs')
   await writeFile(
     modulePath,
@@ -106,6 +104,7 @@ beforeEach(async () => {
 afterEach(async () => {
   delete process.env['CIO_TEST_COMMAND']
   delete process.env['CIO_TEST_CWD']
+  delete process.env['CIO_GATEWAY_HANDOFF_PATH']
   await new Promise<void>((closed) => server.close(() => closed()))
   await rm(root, { recursive: true, force: true })
 })

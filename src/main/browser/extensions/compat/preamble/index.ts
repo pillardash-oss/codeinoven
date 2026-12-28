@@ -23,7 +23,10 @@
  *   1. It must never throw. A preamble that throws is worse than no preamble,
  *      because the extension's own code then never runs at all.
  *   2. It must never overwrite something that already exists. `ensure` is
- *      add-only.
+ *      add-only. The single exception is `chrome.permissions`, whose own answers
+ *      are wrong in the direction an extension cannot work around (see
+ *      `namespaces.ts`), and it is written through `overrideNamespace` so the
+ *      exception is visible in this file's imports.
  *   3. It records everything it did on `globalThis.__cioCompat`, so the app can
  *      read back what it had to fake and report it as capability loss rather than
  *      pretending the extension is whole.

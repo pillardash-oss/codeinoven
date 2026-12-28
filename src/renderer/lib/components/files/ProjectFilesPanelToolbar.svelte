@@ -3,7 +3,6 @@
   import CioCode from '@pdslng/cio-icon/CioCode.svelte'
   import CioDiff from '@pdslng/cio-icon/CioDiff.svelte'
   import CioEye from '@pdslng/cio-icon/CioEye.svelte'
-  import CioMessagePlus from '@pdslng/cio-icon/CioMessagePlus.svelte'
   import CioSave from '@pdslng/cio-icon/CioSave.svelte'
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
   import type { ProjectFileTab, ProjectFileView } from '$lib/stores/project-files.svelte'
@@ -28,11 +27,6 @@
     diffStats: DiffStats | null
     previewKindLabel: string
     showPreviewToggle: boolean
-    /** Annotate is offered for the documents whose rendered preview can carry
-     *  annotations (Markdown); nothing else has selectable text to anchor. */
-    showAnnotateToggle: boolean
-    /** Annotate is refused while no conversation is open to attach to. */
-    annotateDisabled: boolean
     /** The active document as a read-aloud target, or null when the viewer
      *  cannot hand this file to the speech model. Same documents as the
      *  annotation toggle, and the control itself stays hidden until a
@@ -96,8 +90,6 @@
     diffStats,
     previewKindLabel,
     showPreviewToggle,
-    showAnnotateToggle,
-    annotateDisabled,
     readAloud,
     deletedAtCheckpoint,
     showUndoRedo,
@@ -139,7 +131,7 @@
 
 <div class="flex h-8 shrink-0 items-center gap-0.5 border-b border-border px-2">
   <!-- Read-aloud leads the row, away from the view toggles: it is an action,
-       and sitting between annotate and preview it was tapped by mistake. -->
+       and sitting beside the view toggles it was tapped by mistake. -->
   {#if readAloud}
     <SpeechPlaybackButton
       messageId={readAloud.messageId}
@@ -165,26 +157,6 @@
   >
     <CioDiff size={12} />
   </button>
-  {#if showAnnotateToggle}
-    <button
-      type="button"
-      class={[
-        'flex h-6 w-6 items-center justify-center transition-colors disabled:opacity-30',
-        activeTab.view === 'annotate'
-          ? 'bg-overlay text-foreground'
-          : 'text-dimmed hover:bg-elevated hover:text-foreground'
-      ]}
-      aria-label={`Annotate ${activeTab.path}`}
-      aria-pressed={activeTab.view === 'annotate'}
-      title={annotateDisabled
-        ? 'Open a conversation to annotate this document'
-        : 'Annotate this document and attach the notes to your next message'}
-      disabled={annotateDisabled}
-      onclick={() => onSetView('annotate')}
-    >
-      <CioMessagePlus size={12} />
-    </button>
-  {/if}
   {#if showPreviewToggle}
     <button
       type="button"

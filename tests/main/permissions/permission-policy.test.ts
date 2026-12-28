@@ -9,6 +9,42 @@ import {
 
 const projectRoot = resolve('/workspace/project')
 
+describe('read-only permission level', () => {
+  it('allows reads and writes only inside .cio/tmp and .cio/work', () => {
+    const policy = new PermissionPolicy({ projectRoot, mode: 'read_only' })
+
+    expect(policy.evaluate({ permission: 'read', path: 'src/main.ts' })).toMatchObject({
+      decision: 'read_only',
+      approved: true
+    })
+    expect(policy.evaluate({ permission: 'write', path: '.cio/work/plan.md' }).approved).toBe(true)
+    expect(policy.evaluate({ permission: 'edit', path: '.cio/tmp/stage/a.ts' }).approved).toBe(true)
+    expect(policy.evaluate({ permission: 'write', path: 'src/main.ts' })).toMatchObject({
+      decision: 'read_only',
+      approved: false,
+      approval: { required: false }
+    })
+    expect(policy.evaluate({ permission: 'delete', path: 'src/main.ts' }).approved).toBe(false)
+  })
+
+  it('refuses project shell writes and allows read-only checks plus tmp/work writes', () => {
+    const policy = new PermissionPolicy({ projectRoot, mode: 'read_only' })
+
+    expect(policy.evaluate({ permission: 'bash', commands: ['git status --short'] }).approved).toBe(
+      true
+    )
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['mkdir -p .cio/work/feature'] }).approved
+    ).toBe(true)
+    expect(
+      policy.evaluate({ permission: 'bash', commands: ['echo x > src/main.ts'] }).approved
+    ).toBe(false)
+    expect(policy.evaluate({ permission: 'bash', commands: ['rm src/main.ts'] }).approved).toBe(
+      false
+    )
+  })
+})
+
 describe('permission policy', () => {
   it('normalizes permission names and assigns each risk tier', () => {
     expect(normalizePermissionName(' File_Read:Contents ')).toBe('file-read-contents')
@@ -196,6 +232,60 @@ describe('permission policy', () => {
     expect(policy.evaluate({ permission: 'bash', commands: ['cd /tmp && ls'] }).approved).toBe(
       false
     )
+  })
+
+  it('authorizes inline script work written into the chat workspace without asking', () => {
+    const workspace = resolve('/workspace/chats-cwd/abc')
+    const policy = new PermissionPolicy({
+      projectRoot: workspace,
+      mode: 'auto_review',
+      scratchPaths: [workspace],
+      restrictToAllowed: true
+    })
+
+    // The image-generation one-liners a chat writes: inline interpreter code
+    // that saves its output under its own workspace is workspace work, not
+    // external access, and must not raise a card that claims it left the cwd.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          `which python3 && python3 -c "from PIL import Image; img = Image.new('RGB', (200, 200), 'white'); img.save('${workspace}/generate_image.png'); print('Created image')"`
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // A multiline inline script is one quoted argument, so its newlines are
+    // data, not shell separators.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [
+          `python3 -c "\nfrom PIL import Image\nimg = Image.new('RGB', (200, 200), 'white')\nimg.save('${workspace}/generate_image.png')\n"`
+        ]
+      })
+    ).toMatchObject({ decision: 'auto_review', approved: true })
+    // Extra operands stay checked against the workspace, and a shell wrapper
+    // is still a command parser bypass rather than script data.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [`python3 -c "print(1)" /Users/me/Documents/secret.txt`]
+      }).approved
+    ).toBe(false)
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [`bash -c "cat /Users/me/Documents/secret.txt"`]
+      }).approved
+    ).toBe(false)
+    // An unquoted newline is still a shell separator, so the multiline chain
+    // stays unproven instead of being read as one command.
+    expect(
+      policy.evaluate({
+        permission: 'bash',
+        commands: [`cd ${workspace}\ncat /Users/me/Documents/secret.txt`]
+      }).approved
+    ).toBe(false)
   })
 
   it('asks for a bare command when the scratch root is not the session directory', () => {

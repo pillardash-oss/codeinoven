@@ -24,7 +24,7 @@ export class AssignmentArtifactWriter {
       projectId,
       featureSlug,
       'assignment.md',
-      requireLocalProject(this.db, projectId)
+      await requireLocalProject(this.db, projectId)
     )
   }
 
@@ -35,7 +35,7 @@ export class AssignmentArtifactWriter {
       featureSlug,
       'assignment.md',
       exportAssignmentMarkdown(plan),
-      requireLocalProject(this.db, plan.projectId)
+      await requireLocalProject(this.db, plan.projectId)
     )
   }
 
@@ -47,7 +47,7 @@ export class AssignmentArtifactWriter {
       featureSlug,
       join('tasks', task.threadId, 'audit-checklist.md'),
       exportAuditChecklist(task),
-      requireLocalProject(this.db, plan.projectId)
+      await requireLocalProject(this.db, plan.projectId)
     )
   }
 
@@ -63,7 +63,7 @@ export class AssignmentArtifactWriter {
       featureSlug,
       join('tasks', workerThreadId, 'test', `${kind}.txt`),
       content,
-      requireLocalProject(this.db, plan.projectId)
+      await requireLocalProject(this.db, plan.projectId)
     )
   }
 
@@ -73,7 +73,7 @@ export class AssignmentArtifactWriter {
     }
     const featureSlug = await ensureFeatureSlug(this.db, plan.projectId, plan.coordinatorThreadId)
     const evidenceRoot = join(
-      requireLocalProject(this.db, plan.projectId).path,
+      (await requireLocalProject(this.db, plan.projectId)).path,
       '.cio',
       'specs',
       featureSlug,

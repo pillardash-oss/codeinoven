@@ -108,7 +108,7 @@ describe('permission card deadline', () => {
 
     await unit.schedulePermissionTimeout(entry)
     expect(entry.expiresAt).toBe(Date.now() + QUESTION_TIMEOUT_MS)
-    expect(entry.request.policy?.expiresAt).toBe(entry.expiresAt)
+    expect(entry.request.expiresAt).toBe(entry.expiresAt)
 
     await vi.advanceTimersByTimeAsync(QUESTION_TIMEOUT_MS - 1)
     expect(settled).toHaveLength(0)

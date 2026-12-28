@@ -112,7 +112,9 @@
     )
   )
   const traceHoldsClosingText = $derived(!groupThread && traceIsLive && !turnClosingVisible)
-  const traceIsLiveTurn = $derived(isCurrentAssistantTurn || traceIsLive || traceIsRestored)
+  const traceIsLiveTurn = $derived(
+    traceIsLive || traceIsRestored || (isCurrentAssistantTurn && !turnDone)
+  )
   const turnClosingTextId = $derived(
     closingTextIdOverride !== undefined
       ? closingTextIdOverride
@@ -142,7 +144,7 @@
   const segmentIsLast = $derived(segment.segmentIndex === segment.boundaries.length)
   const segmentBusy = $derived(traceIsLive && segmentIsLast)
   const segmentDone = $derived(segmentIsLast ? turnDone : true)
-  const liveTracePaging = $derived(isCurrentAssistantTurn && segmentIsLast)
+  const liveTracePaging = $derived(traceIsLiveTurn && segmentIsLast)
   const segmentStartTime = $derived(
     segment.segmentIndex === 0
       ? isTraceTurnLatest
@@ -304,6 +306,7 @@
     threadId={board.handleAgentEvent.thread.id}
     checkpointId={segmentCheckpoint?.id ?? null}
     checkpointPaths={segmentCheckpoint?.changes.map((change) => change.path) ?? []}
+    checkpointChanges={segmentCheckpoint?.changes ?? []}
     onToggle={(open, userOpened, userFolded) => {
       if (isCurrentAssistantTurn) {
         agentRuns.setTraceOpen(

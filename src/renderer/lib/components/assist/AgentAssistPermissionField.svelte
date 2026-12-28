@@ -1,10 +1,11 @@
 <script lang="ts">
   import CioChevronDown from '@pdslng/cio-icon/CioChevronDown.svelte'
+  import CioEye from '@pdslng/cio-icon/CioEye.svelte'
   import CioShield from '@pdslng/cio-icon/CioShield.svelte'
   import CioShieldAlert from '@pdslng/cio-icon/CioShieldAlert.svelte'
   import { DropdownMenu } from 'bits-ui'
   import { permissionLevelLabel, permissionLevelsFor } from '$lib/actions'
-  import { isUnrestrictedLevel } from '$shared/permission-level'
+  import { isReadOnlyLevel, isUnrestrictedLevel } from '$shared/permission-level'
   import type { PermissionLevel } from '$shared/types'
 
   /**
@@ -24,6 +25,7 @@
 
   let label = $derived(permissionLevelLabel(value))
   let unrestricted = $derived(isUnrestrictedLevel(value))
+  let readOnly = $derived(isReadOnlyLevel(value))
 
   /** A handoff is started from this dialog, never from a thread that targets an
    *  external Oven, so Oven Mode is not offered here: it would hand a task the
@@ -33,13 +35,17 @@
 
 <DropdownMenu.Root>
   <DropdownMenu.Trigger
-    class="flex min-h-8 min-w-0 items-center gap-1.5 px-2.5 transition-colors {unrestricted
-      ? 'text-warning'
-      : 'text-muted hover:text-foreground'}"
-    title="Permission level: {label}. Auto review approves each tool call unless it is denied; full access approves everything."
+    class="flex min-h-8 min-w-0 items-center gap-1.5 px-2.5 transition-colors {readOnly
+      ? 'text-green-500'
+      : unrestricted
+        ? 'text-warning'
+        : 'text-muted hover:text-foreground'}"
+    title="Permission level: {label}. Read-only discusses without changing the project; auto review approves each tool call unless it is denied; full access approves everything."
     aria-label="Permission level: {label}"
   >
-    {#if unrestricted}
+    {#if readOnly}
+      <CioEye size={12} strokeWidth={2.75} class="shrink-0" />
+    {:else if unrestricted}
       <CioShieldAlert size={12} strokeWidth={2.75} class="shrink-0" />
     {:else}
       <CioShield size={12} class="shrink-0" />
@@ -62,9 +68,15 @@
           onSelect={() => onSelect(level.id)}
         >
           <span
-            class="mt-0.5 shrink-0 {isUnrestrictedLevel(level.id) ? 'text-warning' : 'text-muted'}"
+            class="mt-0.5 shrink-0 {isReadOnlyLevel(level.id)
+              ? 'text-green-500'
+              : isUnrestrictedLevel(level.id)
+                ? 'text-warning'
+                : 'text-muted'}"
           >
-            {#if isUnrestrictedLevel(level.id)}
+            {#if isReadOnlyLevel(level.id)}
+              <CioEye size={12} strokeWidth={2.75} />
+            {:else if isUnrestrictedLevel(level.id)}
               <CioShieldAlert size={12} strokeWidth={2.75} />
             {:else}
               <CioShield size={12} />

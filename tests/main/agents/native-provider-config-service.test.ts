@@ -9,6 +9,7 @@ import {
 } from '../../../src/main/agents/native-provider-config-service'
 import { BaseUrlProviderService } from '../../../src/main/providers/base-url-provider-service'
 import { StorageEngine } from '../../../src/main/storage/storage-engine'
+import { PI_THINKING_PRESETS } from '../../../src/lib/pi-thinking-presets'
 import type { BaseUrlProvider, BaseUrlProviderCreateRequest } from '../../../src/lib/types'
 
 /**
@@ -373,6 +374,74 @@ describe('pi: a disable is emulated in the CodeInOven parked store', () => {
   it('rejects a provider id that could escape the parked directory', async () => {
     await expect(native.deleteProvider(piFixture('../escape'))).rejects.toThrow(TypeError)
     await expect(native.deleteProvider(piFixture('../../etc/passwd'))).rejects.toThrow(TypeError)
+  })
+})
+
+describe('custom provider model capabilities', () => {
+  it('returns thinking presets for a reasoning model edited on a native harness', async () => {
+    await writePiModels({
+      'cio-local-reasoning': {
+        baseUrl: 'http://127.0.0.1:9931',
+        api: 'openai-completions',
+        apiKey: 'none',
+        name: 'Local Reasoning',
+        models: [{ id: 'local-model', name: 'Local Model', reasoning: false }]
+      }
+    })
+
+    const updated = await providers.updateProvider('pi', 'cio-local-reasoning', {
+      models: [
+        {
+          id: 'local-model',
+          name: 'Local Model',
+          reasoning: true,
+          vision: true,
+          contextWindow: 128000
+        }
+      ]
+    })
+
+    expect(updated.models[0]).toMatchObject({ reasoning: true, vision: true })
+    expect(updated.models[0].thinkingPresets?.map((preset) => preset.id)).toEqual(
+      PI_THINKING_PRESETS.map((preset) => preset.id)
+    )
+  })
+
+  it('defaults a reasoning model to thinking presets and keeps explicit ones across saves', async () => {
+    const created = await providers.createProvider(
+      providerInput('unregistered-harness', 'Stored Reasoning', {
+        models: [
+          {
+            id: 'stored-model',
+            name: 'Stored Model',
+            reasoning: true,
+            thinkingPresets: [{ id: 'high', label: 'High' }]
+          }
+        ]
+      })
+    )
+    expect(created.models[0].thinkingPresets).toEqual([{ id: 'high', label: 'High' }])
+
+    const updated = await providers.updateProvider('unregistered-harness', created.id, {
+      models: [
+        {
+          id: 'stored-model',
+          name: 'Stored Model',
+          reasoning: true,
+          vision: true
+        }
+      ]
+    })
+    expect(updated.models[0].thinkingPresets).toEqual([{ id: 'high', label: 'High' }])
+
+    const added = await providers.createProvider(
+      providerInput('unregistered-harness', 'Default Presets', {
+        models: [{ id: 'default-model', name: 'Default Model', reasoning: true }]
+      })
+    )
+    expect(added.models[0].thinkingPresets?.map((preset) => preset.id)).toEqual(
+      PI_THINKING_PRESETS.map((preset) => preset.id)
+    )
   })
 })
 

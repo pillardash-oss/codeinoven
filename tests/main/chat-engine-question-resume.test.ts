@@ -408,3 +408,78 @@ describe('ChatEngine turn attribution', () => {
     expect(session.preciseChangedPaths?.has('src/written.ts')).toBe(true)
   })
 })
+
+describe('ChatEngine app-owned cio_ask_user gateway flow', () => {
+  it('settles the waiting gateway call with the submitted answers', async () => {
+    const { engine, threadId } = await setup()
+    setDriver(engine, 'antigravity', { hasActiveTurn: () => true })
+    const pendingPromise = engine.requestAgentQuestion(
+      [
+        {
+          prompt: 'Which vibe?',
+          header: 'Vibe',
+          options: ['Warm', 'Sharp'],
+          richOptions: [
+            {
+              label: 'Warm',
+              description: 'Approachable and personal',
+              visual: { svg: '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' }
+            },
+            { label: 'Sharp', description: 'Clean and technical' }
+          ]
+        }
+      ],
+      {
+        harnessId: 'antigravity',
+        projectId: PROJECT_ID,
+        threadId,
+        projectPath: PROJECT_PATH,
+        sessionId: SESSION_ID
+      }
+    )
+    await vi.waitFor(() => {
+      expect(
+        [...internals(engine).pendingQuestions.values()].some(
+          (candidate) => candidate.settleAgentQuestion !== undefined
+        )
+      ).toBe(true)
+    })
+    const pending = [...internals(engine).pendingQuestions.values()].find(
+      (candidate) => candidate.settleAgentQuestion !== undefined
+    )
+    if (!pending) throw new Error('gateway question was not registered')
+    await engine.answerQuestion(PROJECT_ID, threadId, pending.request.requestId, [['Warm']])
+    const resolution = await pendingPromise
+    expect(resolution).toEqual({ status: 'answered', answers: [['Warm']] })
+    expect(internals(engine).pendingQuestions.has(pending.request.requestId)).toBe(false)
+  })
+
+  it('settles the waiting gateway call as dismissed when the card is closed', async () => {
+    const { engine, threadId } = await setup()
+    setDriver(engine, 'antigravity', { hasActiveTurn: () => true })
+    const pendingPromise = engine.requestAgentQuestion(
+      [{ prompt: 'Pick one', header: 'Pick', options: ['A', 'B'] }],
+      {
+        harnessId: 'antigravity',
+        projectId: PROJECT_ID,
+        threadId,
+        projectPath: PROJECT_PATH,
+        sessionId: SESSION_ID
+      }
+    )
+    await vi.waitFor(() => {
+      expect(
+        [...internals(engine).pendingQuestions.values()].some(
+          (candidate) => candidate.settleAgentQuestion !== undefined
+        )
+      ).toBe(true)
+    })
+    const pending = [...internals(engine).pendingQuestions.values()].find(
+      (candidate) => candidate.settleAgentQuestion !== undefined
+    )
+    if (!pending) throw new Error('gateway question was not registered')
+    await engine.dismissQuestion(PROJECT_ID, threadId, pending.request.requestId)
+    const resolution = await pendingPromise
+    expect(resolution).toEqual({ status: 'dismissed', answers: [[]] })
+  })
+})

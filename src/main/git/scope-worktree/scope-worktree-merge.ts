@@ -48,7 +48,7 @@ export async function resolveMergeTargetRoot(
   mergeTarget: ScopeTarget,
   repoPath: string | undefined
 ): Promise<{ root: string; branch: string }> {
-  const board = scopes.getBoard(mergeTarget.projectId)
+  const board = await scopes.getBoard(mergeTarget.projectId)
   const bucket = board.buckets.find((candidate) => candidate.id === mergeTarget.scopeBucketId)
   if (!bucket) throw new Error(`Merge target scope not found: ${mergeTarget.scopeBucketId}`)
   if (bucket.root.kind === 'worktree') {

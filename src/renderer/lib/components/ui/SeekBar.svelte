@@ -88,6 +88,18 @@
     disabled = false
   }: Props = $props()
 
+  /**
+   * Whether the pointer release already committed the value this gesture reached.
+   *
+   * A range input fires `change` only after the release handlers return, and a
+   * controlled track whose caller drops its scrub pin on `pointerup` re-renders
+   * the input to the old value in the microtask between: the browser then sees an
+   * unchanged control and never fires `change`, so the seek is lost. The release
+   * itself therefore commits the value the input already holds, and the matching
+   * `change` is ignored so a caller still reacts to each gesture once.
+   */
+  let pointerCommitted = false
+
   /** How much of the track is filled, as the gradient's stop. */
   const fill = $derived(
     `${Math.min(100, Math.max(0, (fillRatio ?? (value - min) / Math.max(max - min, 1e-6)) * 100))}%`
@@ -104,6 +116,7 @@
    */
   function onKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return
+    pointerCommitted = false
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     const stride = event.shiftKey ? (fineStep ?? step) : (arrowStep ?? step)
     const input = event.currentTarget
@@ -133,12 +146,29 @@
   {disabled}
   aria-label={label}
   {title}
-  onpointerdown={() => onScrubStart?.(value)}
-  onpointerup={() => onScrubEnd?.()}
-  onpointercancel={() => onScrubEnd?.()}
+  onpointerdown={() => {
+    pointerCommitted = false
+    onScrubStart?.(value)
+  }}
+  onpointerup={(event) => {
+    const settled = Number(event.currentTarget.value)
+    onScrubEnd?.()
+    pointerCommitted = true
+    onCommit?.(settled)
+  }}
+  onpointercancel={() => {
+    pointerCommitted = false
+    onScrubEnd?.()
+  }}
   onkeydown={onKeydown}
   oninput={(event) => onInput(Number(event.currentTarget.value))}
-  onchange={(event) => onCommit?.(Number(event.currentTarget.value))}
+  onchange={(event) => {
+    if (pointerCommitted) {
+      pointerCommitted = false
+      return
+    }
+    onCommit?.(Number(event.currentTarget.value))
+  }}
 />
 
 <style>

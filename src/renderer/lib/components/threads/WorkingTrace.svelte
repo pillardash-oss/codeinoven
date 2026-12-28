@@ -5,7 +5,12 @@
   import { foldSlide } from '$lib/components/shared/card-motion'
   import ActionSheet from '../ui/ActionSheet.svelte'
   import type { MenuItem } from '$lib/components/shared/ThreadDropdown.svelte'
-  import type { AgentPart, OvenPrepareStep, ThinkingLevel } from '$shared/types'
+  import type {
+    AgentPart,
+    OvenPrepareStep,
+    ThinkingLevel,
+    TurnCheckpointChangeSummary
+  } from '$shared/types'
   import type { TraceSpan } from '$shared/working-trace-span'
   import { traceEndInstant } from '$shared/working-trace-span'
   import type { OvenAppearance } from '$shared/ovens'
@@ -52,10 +57,11 @@
     /** The parallel preparation steps behind that note: install the harness,
      *  install git, clone the checkout. Each reports its own state. */
     steps?: OvenPrepareStep[] | null
-    /** What this trace is, in the header. Defaults to "Working Trace". A trace
-     *  that belongs to another session   an Assignment draft offshoot bubbled
-     *  up into its coordinator thread   names itself here, so it never reads as
-     *  a second copy of the turn's own trace above it. */
+    /** What this trace is, in the header. Defaults to "Worked" once settled
+     *  and "Working" while live. A trace that belongs to another session   an
+     *  Assignment draft offshoot bubbled up into its coordinator thread   names
+     *  itself here, so it never reads as a second copy of the turn's own trace
+     *  above it. */
     headerLabel?: string
     initialOpen?: boolean
     /**
@@ -169,6 +175,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onToggle?: (open: boolean, userOpened: boolean, userFolded: boolean) => void
     /**
      * Tell the conversation the reader took the viewport by working inside this
@@ -202,7 +209,7 @@
     foreignRun = false,
     note = null,
     steps = null,
-    headerLabel = 'Working Trace',
+    headerLabel = 'Worked',
     initialOpen = false,
     folded,
     initialUserOpened = false,
@@ -235,6 +242,7 @@
     threadId,
     checkpointId = null,
     checkpointPaths = [],
+    checkpointChanges = [],
     onToggle,
     onReaderClaimsViewport,
     onOpenSubagent,
@@ -258,7 +266,6 @@
   let localUserFolded = $state(initiallyFolded)
   /** True when the caller owns the fold, so this trace only reflects it. */
   const controlled = $derived(folded !== undefined)
-  const isOpen = $derived(controlled ? !folded : localOpen)
   const userOpened = $derived(controlled ? initialUserOpened : localUserOpened)
   const userFolded = $derived(controlled ? initiallyFolded : localUserFolded)
   /** True once this mount has carried live work. A trace that was live and is
@@ -298,6 +305,7 @@
   let foldRequest: { open: boolean; activity: number } | null = null
   let imageUrls = new FileBlobUrlManager()
   const visibleParts = $derived(latestWorkingTraceParts(parts))
+  const isOpen = $derived(controlled ? !folded : localOpen)
   /** The conversation this trace belongs to: the key its steps' expansion state
    *  is remembered against, for as long as the reader stays in the thread. */
   const stepScope = $derived(traceStepScope(projectId, threadId))
@@ -307,6 +315,12 @@
       (part) => part.type !== 'text' && traceStepExpansion.isOpen(stepScope, part.id)
     )
   )
+  /** True while a page is being pulled in above the mounted rows. The chain
+   *  key is the step that opened it, so prepending an older page remounts the
+   *  chain that now starts at the older step. Its fold animation must stay off
+   *  during that remount, or the body measures mid-slide and the reader's
+   *  place is corrected by a height the transition has not finished growing. */
+  let pagingOlder = $state(false)
   /** The trace's root. It exists only to find the transcript scroller the trace
    *  lives in, because the trace no longer owns a scroller of its own. */
   let traceRootEl = $state<HTMLDivElement>()
@@ -314,7 +328,7 @@
    *  load above once the reader reaches the top of the mounted work. */
   let traceBodyEl = $state<HTMLDivElement>()
   /** The transcript scroller that now drives the trace's own scrolling. */
-  const scrollRoot = $derived(traceRootEl?.closest('.conversation-scroll') ?? null)
+  const scrollRoot = $derived(traceRootEl?.closest<HTMLElement>('.conversation-scroll') ?? null)
   /** The element whose scrolling reaches this trace's older pages.
    *
    * A full-width trace has no scroller of its own, so the transcript arriving at
@@ -351,6 +365,12 @@
    *  it, so a trace showing only its newest window still states the real size
    *  and the figure never climbs as older pages load. */
   const stepCount = $derived(Math.max(mountedStepCount, totalSteps))
+  /** Whether older mounted steps exist beyond what is currently on screen.
+   *  The durable fold's own `hasOlder` flag can lag behind a live header when
+   *  parts arrived through a path that did not also toggle it; the turn's own
+   *  step total is the second witness, so a trace that reports more steps than
+   *  it has mounted can still ask for the older page. */
+  const hasOlderSteps = $derived(olderPartsAvailable || totalSteps > mountedStepCount)
   /** The trace's whole wall-clock span, from its earliest entry to its latest.
    *  The turn's own span wins when the durable fold reported one: the mounted
    *  entries are only the pages loaded so far. */
@@ -362,18 +382,7 @@
   /** Latched while the oldest mounted step sits in the top zone, so standing
    *  there does not load a page per scroll event. */
   let atTraceTop = false
-  /** How close to the header the oldest mounted step counts as the top. */
-  const TRACE_TOP_REACH = 48
-  /** How many older pages one arrival at the top may pull. A page mounts above
-   *  the viewport and the correction below keeps the reader where they were, so
-   *  the sentinel can land right back in the top zone: a page of folded chain
-   *  headers is shorter than the reach, and a page the body already drew adds
-   *  no height at all. Without this loop that one page was all a reader ever
-   *  got, however much they kept scrolling back. Bounded so a trace made of
-   *  one-line pages cannot run away into the whole turn. */
-  const TRACE_FILL_LIMIT = 8
-
-  /** Pull older pages while the reader stays at the top of the mounted work,
+  /** Pull one older page while the reader stays at the top of the mounted work,
    *  holding their place across every prepend. The added rows land above what
    *  is on screen, so the scroller is moved down by exactly the height they
    *  added. The transcript turns native scroll anchoring off, so this is the
@@ -385,41 +394,37 @@
    *  transcript is the app's own doing and leaves the fold alone. */
   async function pullOlderPage(byReader = false): Promise<void> {
     if (loadingOlderParts) return
+    if (!hasOlderSteps || !onLoadOlderParts) return
+    const body = traceBodyEl
+    if (!body || !pagingRoot) return
     loadingOlderParts = true
+    pagingOlder = true
     try {
-      for (let pulled = 0; pulled < TRACE_FILL_LIMIT; pulled += 1) {
-        if (!olderPartsAvailable || !onLoadOlderParts) return
-        const body = traceBodyEl
-        if (!body || !pagingRoot) return
-        // The body is the trace's own content box: its height moves only when
-        // the trace grows, where the transcript's scroll height also moves for
-        // every other message that streams while the read is in flight.
-        const previousBodyHeight = body.scrollHeight
-        try {
-          await onLoadOlderParts()
-        } catch {
-          // A failed page read leaves the reader where they are; the next
-          // gesture tries again.
-          return
-        }
-        if (byReader) markReaderInteraction()
-        await tick()
-        const scroller = pagingRoot
-        if (!scroller) return
-        const grown = (traceBodyEl?.scrollHeight ?? previousBodyHeight) - previousBodyHeight
-        if (grown > 0) scroller.scrollTop += grown
-        // The sentinel left the top zone: the page the reader asked for is
-        // behind them, and the next gesture is theirs, not another load.
-        if (!traceTopReached()) return
+      // The body is the trace's own content box: its height moves only when
+      // the trace grows, where the transcript's scroll height also moves for
+      // every other message that streams while the read is in flight.
+      const previousBodyHeight = body.scrollHeight
+      try {
+        await onLoadOlderParts()
+      } catch {
+        // A failed page read leaves the reader where they are; the next
+        // gesture tries again.
+        return
       }
+      if (byReader) markReaderInteraction()
+      await tick()
+      const scroller = pagingRoot
+      if (!scroller) return
+      const grown = (traceBodyEl?.scrollHeight ?? previousBodyHeight) - previousBodyHeight
+      if (grown > 0) scroller.scrollTop += grown
     } finally {
+      await tick()
+      pagingOlder = false
       loadingOlderParts = false
-      // A batch can end while the oldest mounted row is still in the top zone:
-      // a page made mostly of bookkeeping entries (step markers, task-list
-      // snapshots) grows the fold but hardly moves the rendered rows, so the
-      // latch this batch set would block every later scroll-up and leave the
-      // reader on the same couple of steps. Releasing it here lets the next
-      // upward scroll page again instead of hitting the latch forever.
+      // A page can land while the oldest mounted row is still in the top zone:
+      // a page made mostly of bookkeeping entries grows the fold but hardly
+      // moves the rendered rows, so the latch this load set must release for
+      // the next scroll-up instead of blocking it forever.
       atTraceTop = false
     }
   }
@@ -437,14 +442,22 @@
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return false
+    // At the very top of the loaded content there is nothing left to scroll
+    // toward, whatever sits above the trace (the prompt, an earlier answer).
+    // Measuring only against the trace header failed when the prompt above it
+    // kept the first row hundreds of pixels down the scroller, so the top of
+    // the conversation never paged older steps in.
+    if (root.scrollTop <= 1) return isOpen
     const oldest = body.firstElementChild
     // A trace with nothing mounted is already at the top of what it shows: it
     // has to pull its first page before it has a sentinel to measure.
     if (!oldest) return isOpen
     const offset = oldest.getBoundingClientRect().top - root.getBoundingClientRect().top
-    return (
-      offset <= pagingTopInset + TRACE_TOP_REACH && offset >= pagingTopInset - root.clientHeight
-    )
+    // The oldest mounted row has entered the viewport (or sits within one
+    // viewport above it, where a fast scroll overshoots the narrow top band).
+    // It no longer has to reach the trace header itself: a prompt or other
+    // block above the trace can sit above it at the scroll top forever.
+    return offset <= root.clientHeight && offset >= pagingTopInset - root.clientHeight
   }
 
   /** Fold the trace so its header keeps the screen position it already had.
@@ -470,6 +483,47 @@
     root.scrollTop = headerOffset
   }
 
+  /** True when the oldest mounted trace row is inside the visible area of its
+   *  paging scroller. A full-width trace can be shorter than the transcript
+   *  viewport (it has no scroller of its own), so a scroll event never fires
+   *  when the reader wheels up over its rows: the wheel gesture itself has to
+   *  ask for the older page. */
+  function oldestMountedWorkVisible(): boolean {
+    const root = pagingRoot
+    const body = traceBodyEl
+    if (!root || !body) return false
+    const oldest = body.firstElementChild
+    if (!oldest) return true
+    const rootRect = root.getBoundingClientRect()
+    const oldestRect = oldest.getBoundingClientRect()
+    return oldestRect.bottom > rootRect.top && oldestRect.top < rootRect.bottom
+  }
+
+  // A wheel-up over the trace itself asks for older steps even when the
+  // transcript has nothing to scroll. One page per gesture burst: the page
+  // prepends above the reader (the transcript compensates their scrollTop), so
+  // loading on every wheel tick of one flick would keep cancelling the gesture.
+  let lastWheelOlderAt = 0
+  $effect(() => {
+    // Listen on the paging scroller rather than the trace's own box: when the
+    // trace sits below the prompt, a reader wheeling up from the top of the
+    // transcript is over the prompt, not over a trace row, and a scroller with
+    // nothing left to scroll never fires a scroll event for the older page.
+    const el = pagingRoot
+    if (!el || !isOpen) return
+    const onWheel = (event: WheelEvent): void => {
+      if (event.deltaY >= 0) return
+      if (!active || !hasOlderSteps || !onLoadOlderParts) return
+      if (!oldestMountedWorkVisible()) return
+      const now = Date.now()
+      if (now - lastWheelOlderAt < 250) return
+      lastWheelOlderAt = now
+      void pullOlderPage(true)
+    }
+    el.addEventListener('wheel', onWheel, { passive: true })
+    return () => el.removeEventListener('wheel', onWheel)
+  })
+
   // The transcript scroller drives a full-width trace, and a height-bounded
   // reply body drives its own. Reaching the top of the mounted work on a
   // scroll-up loads one older page; following the live tail and keeping the
@@ -477,7 +531,7 @@
   // scrolls this trace by hand any more.
   $effect(() => {
     const root = pagingRoot
-    if (!root || !isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
+    if (!root || !isOpen || !active || !hasOlderSteps || !onLoadOlderParts) return
     let previousTop = root.scrollTop
     const onScroll = (): void => {
       const top = root.scrollTop
@@ -542,8 +596,8 @@
     void visibleParts.length
     void parts.length
     void isOpen
-    void olderPartsAvailable
-    if (!isOpen || !active || !olderPartsAvailable || !onLoadOlderParts) return
+    void hasOlderSteps
+    if (!isOpen || !active || !hasOlderSteps || !onLoadOlderParts) return
     const root = pagingRoot
     const body = traceBodyEl
     if (!root || !body) return
@@ -871,6 +925,7 @@
           {chain}
           {flat}
           ownScroll={bodyMaxHeightRem !== undefined}
+          animate={!pagingOlder}
           {formatOutput}
           scope={stepScope}
           onReaderInteraction={markReaderInteraction}
@@ -885,6 +940,7 @@
           {threadId}
           {checkpointId}
           {checkpointPaths}
+          {checkpointChanges}
           {onOpenSubagent}
         />
       {/each}

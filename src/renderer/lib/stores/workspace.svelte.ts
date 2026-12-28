@@ -198,7 +198,9 @@ class WorkspaceState {
    * a project's thread list).
    *
    * A no-op when the view already owns the family, so a project thread opened
-   * from Projects or Threads never moves the user off it.
+   * from Projects or Threads never moves the user off it. Returning to the
+   * project family from another view lands on the project-family view the user
+   * last used, not always on Projects.
    */
   navigateToThreadView: ((thread: Thread) => void) | null = null
 
@@ -433,7 +435,7 @@ class WorkspaceState {
   /**
    * Open a thread in the view that owns its family, with the composer focused:
    * a chat lands in Chats, an assistant task in Assistant, a project thread in
-   * Projects (or Threads, if that is where the user already is).
+   * the project-family view the user last used (Projects, Threads or Scoped).
    *
    * Every surface that continues or spins off a conversation goes through here,
    * because opening a thread without moving was how a hand-off from Assistant or

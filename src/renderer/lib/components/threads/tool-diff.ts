@@ -1,4 +1,4 @@
-import type { AgentPart, TurnCheckpointFileDiff } from '$shared/types'
+import type { AgentPart, TurnCheckpointChangeSummary, TurnCheckpointFileDiff } from '$shared/types'
 import { toPosixPath } from '$shared/paths'
 import { computeDiffLines } from '../files/file-diff'
 
@@ -15,9 +15,6 @@ export interface ToolFileDiff {
   truncated: boolean
 }
 
-const MAX_DIFF_LINES = 120
-const CONTEXT_LINES = 3
-
 function recordValue(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null
 }
@@ -33,29 +30,6 @@ function filePath(record: Record<string, unknown>, fallback = 'Changed file'): s
   return (
     firstString(record, ['path', 'filePath', 'file_path', 'notebook_path', 'filename']) ?? fallback
   )
-}
-
-function bounded(lines: ToolDiffLine[]): Pick<ToolFileDiff, 'lines' | 'truncated'> {
-  if (lines.length <= MAX_DIFF_LINES) return { lines, truncated: false }
-  return { lines: lines.slice(0, MAX_DIFF_LINES), truncated: true }
-}
-
-function compactContext(lines: ToolDiffLine[]): ToolDiffLine[] {
-  const changedIndexes = lines
-    .map((line, index) => (line.kind === 'context' ? -1 : index))
-    .filter((index) => index >= 0)
-  if (changedIndexes.length === 0) return []
-  const visible = new Set<number>()
-  for (const index of changedIndexes) {
-    for (
-      let candidate = Math.max(0, index - CONTEXT_LINES);
-      candidate <= Math.min(lines.length - 1, index + CONTEXT_LINES);
-      candidate += 1
-    ) {
-      visible.add(candidate)
-    }
-  }
-  return lines.filter((_, index) => visible.has(index))
 }
 
 function snippetDiff(beforeSource: string, afterSource: string): ToolDiffLine[] {
@@ -91,7 +65,7 @@ function snippetDiff(beforeSource: string, afterSource: string): ToolDiffLine[] 
       text
     }))
   ]
-  return compactContext(lines)
+  return lines
 }
 
 function fullLineDiff(
@@ -105,7 +79,7 @@ function fullLineDiff(
   // prefix/suffix snippet rendered a small edit in a large file as a whole-file
   // rewrite, because a line insertion shifts every subsequent line.
   const lines = computeDiffLines(beforeSource, afterSource, beforeStartLine, afterStartLine)
-  return compactContext(lines as unknown as ToolDiffLine[])
+  return lines as unknown as ToolDiffLine[]
 }
 
 function patchDiffs(source: string, fallbackPath: string): ToolFileDiff[] {
@@ -181,7 +155,7 @@ function patchDiffs(source: string, fallbackPath: string): ToolFileDiff[] {
 
   return [...files.entries()]
     .filter(([, lines]) => lines.some((line) => line.kind !== 'context'))
-    .map(([path, lines]) => ({ path, ...bounded(compactContext(lines)) }))
+    .map(([path, lines]) => ({ path, lines, truncated: false }))
 }
 
 /** Cline's replace_in_file tool sends SEARCH/REPLACE blocks, not a unified
@@ -195,12 +169,12 @@ function searchReplaceDiffs(source: string, path: string): ToolFileDiff[] {
     matched = true
     lines.push(...snippetDiff(match[1] ?? '', match[2] ?? ''))
   }
-  return matched ? [{ path, ...bounded(lines) }] : []
+  return matched ? [{ path, lines, truncated: false }] : []
 }
 
 function recordDiff(record: Record<string, unknown>, fallbackPath: string): ToolFileDiff[] {
   const path = filePath(record, fallbackPath)
-  const patch = firstString(record, ['diff', 'patch'])
+  const patch = firstString(record, ['diff', 'patch', 'patchText'])
   if (patch) {
     const searchReplace = searchReplaceDiffs(patch, path)
     return searchReplace.length > 0 ? searchReplace : patchDiffs(patch, path)
@@ -210,7 +184,7 @@ function recordDiff(record: Record<string, unknown>, fallbackPath: string): Tool
   const after = firstString(record, ['new_string', 'newString', 'new_str', 'after', 'newText'])
   if (before !== undefined && after !== undefined) {
     const lines = snippetDiff(before, after)
-    return lines.length > 0 ? [{ path, ...bounded(lines) }] : []
+    return lines.length > 0 ? [{ path, lines, truncated: false }] : []
   }
 
   const content = firstString(record, ['content', 'text'])
@@ -220,12 +194,43 @@ function recordDiff(record: Record<string, unknown>, fallbackPath: string): Tool
       text,
       afterLine: index + 1
     }))
-    return [{ path, ...bounded(lines) }]
+    return [{ path, lines, truncated: false }]
   }
   return []
 }
 
+function projectPath(path: string): boolean {
+  return !toPosixPath(path).split('/').includes('.cio')
+}
+
+function checkpointAttributedPaths(
+  part: Extract<AgentPart, { type: 'tool' }>,
+  checkpointChanges: readonly TurnCheckpointChangeSummary[]
+): string[] {
+  return [
+    ...new Set(
+      checkpointChanges
+        .filter((change) => change.sources?.some((source) => source.toolPartId === part.id))
+        .map((change) => toPosixPath(change.path))
+    )
+  ]
+}
+
+export function hasProjectEdit(
+  part: AgentPart,
+  checkpointChanges: readonly TurnCheckpointChangeSummary[] = []
+): boolean {
+  if (part.type !== 'tool' || part.state.status !== 'completed') return false
+  return (
+    toolFileDiffs(part).length > 0 || checkpointAttributedPaths(part, checkpointChanges).length > 0
+  )
+}
+
 export function toolFileDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[] {
+  return actionDiffs(part).filter((diff) => projectPath(diff.path))
+}
+
+function actionDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[] {
   const normalizedName = part.tool.toLowerCase().replaceAll(/[^a-z0-9]/gu, '')
   if (
     !normalizedName.includes('edit') &&
@@ -240,7 +245,7 @@ export function toolFileDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolF
     return []
   }
 
-  const changes = part.state.input['changes']
+  const changes = part.state.input['changes'] ?? part.state.input['edits']
   if (Array.isArray(changes)) {
     const diffs = changes.flatMap((change) => {
       const record = recordValue(change)
@@ -252,7 +257,7 @@ export function toolFileDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolF
 }
 
 export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): string[] {
-  const changes = part.state.input['changes']
+  const changes = part.state.input['changes'] ?? part.state.input['edits']
   const paths = Array.isArray(changes)
     ? changes
         .map((change) => {
@@ -263,38 +268,45 @@ export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): str
     : []
   const directPath = filePath(part.state.input, '')
   if (directPath) paths.push(directPath)
-  return [...new Set(paths)]
+  return [...new Set(paths)].filter(projectPath)
 }
 
 export function checkpointPathsForTool(
   part: Extract<AgentPart, { type: 'tool' }>,
-  checkpointPaths: string[]
+  checkpointPaths: string[],
+  checkpointChanges: readonly TurnCheckpointChangeSummary[] = []
 ): string[] {
-  const canonicalPaths = [...new Set(checkpointPaths.map((path) => toPosixPath(path)))]
+  const attributed = checkpointAttributedPaths(part, checkpointChanges)
+  const canonicalPaths = [
+    ...new Set([...checkpointPaths.map((path) => toPosixPath(path)), ...attributed])
+  ]
   const longestFirst = [...canonicalPaths].sort((left, right) => right.length - left.length)
-  const resolved = toolChangePaths(part).flatMap((toolPath) => {
-    const normalized = toPosixPath(toolPath).replace(/^\.\//u, '')
-    const exact = canonicalPaths.find((path) => path === normalized)
-    if (exact) return [exact]
+  const resolved = [
+    ...attributed,
+    ...toolChangePaths(part).flatMap((toolPath) => {
+      const normalized = toPosixPath(toolPath).replace(/^\.\//u, '')
+      const exact = canonicalPaths.find((path) => path === normalized)
+      if (exact) return [exact]
 
-    const absoluteMatch = longestFirst.find((path) => normalized.endsWith(`/${path}`))
-    if (absoluteMatch) return [absoluteMatch]
+      const absoluteMatch = longestFirst.find((path) => normalized.endsWith(`/${path}`))
+      if (absoluteMatch) return [absoluteMatch]
 
-    if (normalized.includes('/')) return []
-    const basenameMatches = canonicalPaths.filter((path) => path.split('/').at(-1) === normalized)
-    return basenameMatches.length === 1 ? basenameMatches : []
-  })
+      if (normalized.includes('/')) return []
+      const basenameMatches = canonicalPaths.filter((path) => path.split('/').at(-1) === normalized)
+      return basenameMatches.length === 1 ? basenameMatches : []
+    })
+  ]
   return [...new Set(resolved)]
 }
 
 export function checkpointToolDiff(diff: TurnCheckpointFileDiff): ToolFileDiff | null {
-  if (diff.binary) return null
+  if (diff.binary || !projectPath(diff.path)) return null
   const lines = fullLineDiff(diff.before, diff.after, diff.beforeStartLine, diff.afterStartLine)
   return lines.length > 0
     ? {
         path: diff.path,
-        ...bounded(lines),
-        truncated: diff.truncated || lines.length > MAX_DIFF_LINES
+        lines,
+        truncated: diff.truncated
       }
     : null
 }

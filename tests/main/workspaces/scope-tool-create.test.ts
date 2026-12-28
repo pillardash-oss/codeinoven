@@ -154,7 +154,7 @@ describe.skipIf(process.platform === 'win32')('ScopeToolService create', () => {
 
     // No worktree-backed scope is left behind for a retry to fork a second one
     // beside: the bucket is gone from the board,
-    const board = f.scopes.getBoard('p1')
+    const board = await f.scopes.getBoard('p1')
     expect(board.buckets.map((bucket) => bucket.name)).not.toContain('Triage PR 334')
     // the checkout is gone from disk,
     expect(existsSync(getScopeRootPath('p1', 'triage-pr-334'))).toBe(false)

@@ -20,6 +20,7 @@
   import ChatComposerImageGate from './ChatComposerImageGate.svelte'
   import ChatComposerOvenSetupCard from './ChatComposerOvenSetupCard.svelte'
   import ChatComposerPermissionPicker from './ChatComposerPermissionPicker.svelte'
+  import { isRealProjectId } from '$shared/types'
   import ChatComposerPlusMenu from './ChatComposerPlusMenu.svelte'
   import { isEditablePastedTextAttachment } from './chat-composer-attachments'
   import { composerAssistantTagToken } from './composer-mentions'
@@ -117,6 +118,7 @@
     shoe,
     onNeedsAiAccount
   }: Props = $props()
+  const projectThread = $derived(isRealProjectId(projectId))
   const board = createChatComposer(() => ({
     onSend,
     disabled,
@@ -232,7 +234,6 @@
 </script>
 
 <svelte:window onkeydown={board.captureComposerRoot.onWindowKeydown} />
-
 {#if board.handleDropData.preview.file}
   {@const previewAttachment = board.handleDropData.preview.file}
   {#await loadCachedPanelModule('module:lib/components/chats/AttachmentPreview.svelte', () => import('./AttachmentPreview.svelte')) then { default: AttachmentPreview }}
@@ -516,6 +517,7 @@
         fileSystemMode={board.handleDropData.resolved.fileSystemMode}
         permissionLevel={board.handleDropData.resolved.permissionLevel}
         oven={board.handleDropData.externalOven}
+        project={projectThread}
         working={board.props.working}
         menuOpen={board.handleDropData.permissionMenuOpen}
         onToggle={() => {

@@ -374,9 +374,10 @@ export class ThreadViewEditVideoNote extends BoardUnit<ThreadView> {
 
   /**
    * Open one of a message's attachments in the fullscreen preview, collected
-   * with its previewable siblings so the modal can step between them. This is
-   * the click behaviour for an image thumbnail and for a chip the preview can
-   * render (PDF, document, Markdown, text); media chips land here too.
+   * with every previewable sibling across the thread's turns so the modal can
+   * step through the whole conversation's attachments. This is the click
+   * behaviour for an image thumbnail and for a chip the preview can render
+   * (PDF, document, Markdown, text); media chips land here too.
    */
   openMessageViewer(
     msg: AgentMessage,
@@ -384,18 +385,17 @@ export class ThreadViewEditVideoNote extends BoardUnit<ThreadView> {
     startAt?: number,
     playing?: boolean
   ): void {
-    const items = this.root.studioTemporaryChatContext.previewableFileParts(msg)
-    const index = items.findIndex((item) => item.url === part.url)
+    const items = this.root.studioTemporaryChatContext.previewableThreadFileParts()
+    const index = items.findIndex((item) => item.url === part.url && item.messageId === msg.id)
     if (index === -1) return
     this.root.studioTemporaryChatContext.messageViewer = {
       items,
       index,
-      messageId: msg.id,
-      annotatable: msg.inlineArtifact === true,
       ...(startAt !== undefined ? { startAt } : {}),
       ...(playing !== undefined ? { playing } : {})
     }
     this.root.studioTemporaryChatContext.loadViewerItem(items[index])
+    void this.root.studioTemporaryChatContext.refreshMessageViewerAttachments()
   }
 
   applyBrainstormDocument(updated: BrainstormDocument): BrainstormDocument {

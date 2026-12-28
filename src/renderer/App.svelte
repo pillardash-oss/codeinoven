@@ -40,7 +40,7 @@
   import { gitPullJobs } from '$lib/stores/git-pull-jobs.svelte'
   import { githubSignIn } from '$lib/stores/github-sign-in.svelte'
   import { questionWalkthrough } from '$lib/stores/question-walkthrough.svelte'
-  import { donListening } from '$lib/don-listening.svelte'
+  import { voicePanel } from '$lib/voice-panel.svelte'
   import { guideState } from '$lib/guide/guide-state.svelte'
   import { projectEnvDock } from '$lib/stores/project-env-dock.svelte'
   import { secretsPageState } from '$lib/stores/secrets-page-state.svelte'
@@ -344,12 +344,12 @@
     {/await}
   {/if}
 
-  {#if donListening.isOpen}
+  {#if voicePanel.isOpen}
     <!-- The surface the three-tap dictation gesture raises. It floats above every
          view because the gesture works anywhere in the window, and it outlives the
          thread that happened to be open when it was raised. -->
-    {#await loadCachedPanelModule('module:lib/components/don/DonListeningPanel.svelte', () => import('$lib/components/don/DonListeningPanel.svelte')) then { default: DonListeningPanel }}
-      <DonListeningPanel />
+    {#await loadCachedPanelModule('module:lib/components/speech/VoicePanel.svelte', () => import('$lib/components/speech/VoicePanel.svelte')) then { default: VoicePanel }}
+      <VoicePanel />
     {/await}
   {/if}
 

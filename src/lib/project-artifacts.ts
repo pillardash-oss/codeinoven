@@ -121,7 +121,7 @@ export async function ensureFeatureSlug(
   threadId: string
 ): Promise<string> {
   const threads = new ThreadRepo(db)
-  const thread = threads.get(threadId)
+  const thread = await threads.get(threadId)
   if (!thread) throw new Error(`Thread not found: ${threadId}`)
   if (thread.projectId !== projectId) {
     throw new Error(`Thread ${threadId} does not belong to project ${projectId}`)
@@ -130,8 +130,7 @@ export async function ensureFeatureSlug(
 
   const base = featureSlugFromTitle(thread.title)
   const assigned = new Set(
-    threads
-      .listByProject(projectId)
+    (await threads.listByProject(projectId))
       .filter((sibling) => sibling.id !== threadId && sibling.featureSlug)
       .map((sibling) => sibling.featureSlug as string)
   )
@@ -145,13 +144,8 @@ export async function ensureFeatureSlug(
   return featureSlug
 }
 
-export function requireLocalProject(db: Database, projectId: string): Project {
-  const project = new ProjectRepo(db).get(projectId)
-  if (!project) throw new Error(`Project not found: ${projectId}`)
-  if (project.source !== 'local' || !project.path) {
-    throw new Error(`Project ${projectId} has no local filesystem root`)
-  }
-  return project
+export async function requireLocalProject(db: Database, projectId: string): Promise<Project> {
+  return requireLocalProjectViaWorker(db, projectId)
 }
 
 /**

@@ -31,7 +31,7 @@ export class ThreadStatusService {
    */
   constructor(
     private readonly threadRepo: ThreadRepo,
-    private readonly requireOwned: (projectId: string, threadId: string) => Thread,
+    private readonly requireOwned: (projectId: string, threadId: string) => Promise<Thread>,
     private readonly announce: (thread: Thread, options?: ThreadAnnounceOptions) => Promise<void>,
     private readonly getThread: (projectId: string, threadId: string) => Promise<Thread | null>,
     private readonly onChange: (thread: Thread) => void
@@ -51,7 +51,7 @@ export class ThreadStatusService {
     threadId: string,
     reason: NonNullable<Thread['parkReason']>
   ): Promise<Thread> {
-    const existing = this.requireOwned(projectId, threadId)
+    const existing = await this.requireOwned(projectId, threadId)
     const now = Date.now()
     const updated: Thread = {
       ...existing,
@@ -92,7 +92,7 @@ export class ThreadStatusService {
       touchActivity?: boolean
     }
   ): Promise<Thread> {
-    const existing = this.requireOwned(projectId, threadId)
+    const existing = await this.requireOwned(projectId, threadId)
 
     const now = Date.now()
 
@@ -182,7 +182,7 @@ export class ThreadStatusService {
     threadId: string,
     outcome: ThreadSettledOutcome
   ): Promise<Thread> {
-    const existing = this.requireOwned(projectId, threadId)
+    const existing = await this.requireOwned(projectId, threadId)
     if (!canUpdateThreadStatus(existing.status)) {
       throw new Error(
         `Thread ${threadId} cannot be marked ${outcome} while it is ${existing.status}`
@@ -208,7 +208,7 @@ export class ThreadStatusService {
     specId: string,
     specVersion: number
   ): Promise<Thread> {
-    const existing = this.requireOwned(projectId, threadId)
+    const existing = await this.requireOwned(projectId, threadId)
 
     const now = Date.now()
     const updated: Thread = {
@@ -235,7 +235,7 @@ export class ThreadStatusService {
     auditState: Thread['auditState'],
     report?: { id: string; version: number }
   ): Promise<Thread> {
-    const existing = this.requireOwned(projectId, threadId)
+    const existing = await this.requireOwned(projectId, threadId)
     const now = Date.now()
     const updated: Thread = {
       ...existing,

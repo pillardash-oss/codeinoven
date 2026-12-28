@@ -57,10 +57,23 @@ function generatedModel(value: unknown): AssignmentModelSelection | undefined {
 }
 
 function mapGeneratedAssignmentContent(value: unknown): AssignmentPlanContent {
-  if (!isRecord(value) || !Array.isArray(value.phases) || !Array.isArray(value.tasks)) {
+  // Some models wrap the graph in a schemaVersion/content envelope even though
+  // the prompt asks for the graph itself. Accept that wrapper so a complete,
+  // valid graph is not thrown away for its envelope alone.
+  const unwrapped =
+    isRecord(value) &&
+    !Array.isArray(value.phases) &&
+    !Array.isArray(value.tasks) &&
+    isRecord(value.content)
+      ? value.content
+      : value
+  if (!isRecord(unwrapped)) throw new Error('Generated assignment is invalid')
+  const rawPhases = unwrapped.phases
+  const rawTasks = unwrapped.tasks
+  if (!Array.isArray(rawPhases) || !Array.isArray(rawTasks)) {
     throw new Error('Generated assignment is invalid')
   }
-  const phases: AssignmentPhase[] = value.phases.map((phase) => {
+  const phases: AssignmentPhase[] = rawPhases.map((phase) => {
     if (!isRecord(phase)) throw new Error('Generated assignment phase is invalid')
     return {
       id: requiredString(phase.id, 'phase ID'),
@@ -72,7 +85,7 @@ function mapGeneratedAssignmentContent(value: unknown): AssignmentPlanContent {
         : { defaultModel: generatedModel(phase.defaultModel) })
     }
   })
-  const tasks: AssignmentTask[] = value.tasks.map((task) => {
+  const tasks: AssignmentTask[] = rawTasks.map((task) => {
     if (!isRecord(task)) throw new Error('Generated assignment task is invalid')
     const owner = requiredString(task.owner, 'task owner')
     if (owner !== 'senior' && owner !== 'worker') {
@@ -94,8 +107,8 @@ function mapGeneratedAssignmentContent(value: unknown): AssignmentPlanContent {
     }
   })
   return {
-    title: requiredString(value.title, 'title'),
-    summary: requiredString(value.summary, 'summary'),
+    title: requiredString(unwrapped.title, 'title'),
+    summary: requiredString(unwrapped.summary, 'summary'),
     phases,
     tasks
   }

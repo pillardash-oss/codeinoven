@@ -13,7 +13,32 @@ function assembler(): PromptAssembler {
   return new PromptAssembler(memoryService)
 }
 
+function assemblerWithMemory(content: string): PromptAssembler {
+  const memoryService = { formatCurrent: async () => content } as unknown as MemoryService
+  return new PromptAssembler(memoryService)
+}
+
 describe('PromptAssembler application behavior', () => {
+  it('places the memory layer ahead of the workspace and behavior layers', async () => {
+    const layers = await assemblerWithMemory(
+      '<persistent_user_preferences>Standing rule.</persistent_user_preferences>'
+    ).getLayers(
+      'project-1',
+      'thread-1',
+      '/project',
+      { id: 'opencode', name: 'OpenCode' },
+      undefined,
+      'implement',
+      'Custom implementation behavior.'
+    )
+    expect(layers[0]?.title).toBe('Memory')
+    expect(layers[0]?.content).toContain('Standing rule.')
+    const workspaceIndex = layers.findIndex((layer) => layer.title.startsWith('Harness:'))
+    const behaviorIndex = layers.findIndex((layer) => layer.title.startsWith('Agent behavior'))
+    expect(workspaceIndex).toBeGreaterThan(0)
+    expect(behaviorIndex).toBeGreaterThan(0)
+  })
+
   it('uses the application behavior layer for Engineering project threads', async () => {
     const layers = await assembler().getLayers(
       'project-1',

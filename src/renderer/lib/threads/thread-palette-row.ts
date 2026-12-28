@@ -54,9 +54,6 @@ export interface ThreadPaletteRowInput {
   container: ThreadPaletteContainer
   /** The matching excerpt, when the row came from a message search. */
   snippet?: string
-  /** Whether the row may carry the thread's scope badge. Only project threads
-   *  belong to a scope board, so a chat or an assistant task passes false. */
-  withScope?: boolean
 }
 
 /** Build the palette row for one thread. */
@@ -92,8 +89,10 @@ export function threadPaletteRow(input: ThreadPaletteRowInput): ActionDefinition
   // creation time, so freshly worked-on threads read as "1h" etc.
   const activityLabel = relativeThreadTime(thread.lastActivity)
   // The thread's scope, so the row says which scope it belongs to - the same
-  // signal the sidebar thread rows and the hover card already carry.
-  const scope = input.withScope === false ? null : threadScopeBucket(thread)
+  // signal the sidebar thread rows and the hover card already carry. Only the
+  // project-rooted Default scope hides the badge; threads in other containers
+  // resolve to it and show nothing.
+  const scope = threadScopeBucket(thread)
   // Oven and branch, the two facts about where a thread actually runs.
   const oven =
     thread.settings?.ovenId && thread.settings.ovenId !== LOCAL_OVEN_ID

@@ -672,6 +672,7 @@
     previewContextWindow={usage.previewContextWindow}
     efficiencyKpis={usage.efficiencyKpis}
     harnessUsage={usage.harnessUsage ?? []}
+    accountLabel={usage.accountLabel}
     accountLimit={usage.accountLimit}
     canCompact={usage.canCompact ?? false}
     compacting={usage.compacting ?? false}

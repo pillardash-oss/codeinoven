@@ -188,7 +188,7 @@ export class ChatEngineBrainstormGenerate {
         const declared = new Map(
           (content.prototypes ?? []).map((prototype) => [prototype.id, prototype])
         )
-        const projectRoot = requireLocalProject(this.host.database, projectId).path
+        const projectRoot = (await requireLocalProject(this.host.database, projectId)).path
         const prototypes: NonNullable<BrainstormContent['prototypes']> = []
         for (const batch of prototypeBatches) {
           const finalized = await Promise.all(

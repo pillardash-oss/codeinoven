@@ -222,12 +222,24 @@ export class VideoStudioService {
               !document.edit?.tracks.find((track) => track.id === clip.trackId)?.muted &&
               document.edit?.assets.find((asset) => asset.id === clip.assetId)?.hasAudio
           )
+          const assetsById = new Map(
+            document.edit.assets.map((asset) => [asset.id, asset] as const)
+          )
+          const audio = [
+            ...new Set(
+              document.edit.clips.flatMap((clip) => {
+                const asset = assetsById.get(clip.assetId)
+                return asset?.kind === 'audio' ? [asset.source] : []
+              })
+            )
+          ]
           await atomicWrite(
             manifestPath,
             JSON.stringify(
               {
                 ...manifest,
                 duration: document.edit.duration,
+                audio,
                 audioPolicy: audible ? 'required' : 'silent'
               },
               null,

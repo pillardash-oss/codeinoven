@@ -235,6 +235,34 @@ describe('production send-composition budget (composeBudgetedSend)', () => {
     expect(assistant).toContain('at most 80 words')
   })
 
+  it('appends the standing-rules reminder last in both composed prompts', () => {
+    const reminder =
+      '<standing_user_rules_reminder>Re-check the standing rules.</standing_user_rules_reminder>'
+    const turn = composeTurnSystemPrompt({
+      chatPrompt: 'You are the CodeInOven engineering agent.',
+      memoryInstruction: 'Memory workflow boundary.',
+      imageDescriptorNote: '',
+      assignmentCoordinatorSystemPrompt: '',
+      behaviorPrompt: 'Behavior.',
+      utilityInstructions: 'Utility instructions.',
+      memoryReminder: reminder,
+      behaviorMode: 'chat'
+    })
+    expect(turn.endsWith(reminder)).toBe(true)
+    const brainstorm = composeBrainstormSystemPrompt({
+      activeBrainstormTurn: false,
+      assignmentMode: false,
+      engineeringSpecPrompt: 'Return the specification.',
+      revisionPrompt: '',
+      memoryInstruction: 'Memory workflow boundary.',
+      imageDescriptorNote: '',
+      behaviorPrompt: 'Behavior.',
+      utilityInstructions: 'Utility instructions.',
+      memoryReminder: reminder
+    })
+    expect(brainstorm.endsWith(reminder)).toBe(true)
+  })
+
   it('keeps the day-to-day reply to two plain paragraphs and no file inventory', () => {
     // The budget is the app's default reply shape, so its two load-bearing halves
     // are pinned here: two short paragraphs of plain sentences by default, and no

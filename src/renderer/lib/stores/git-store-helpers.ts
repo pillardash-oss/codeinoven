@@ -84,8 +84,13 @@ export type GitOperation =
   | 'deployment-rerun'
   | 'deployment-cancel'
 
-/** How long a cached PR page or bundle is served without refetching. */
-export const PR_CACHE_TTL_MS = 60_000
+/**
+ * How long a cached PR page, bundle, or GitHub listing is served without
+ * refetching. An explicit refresh button passes `force` and bypasses this, while
+ * repeated panel/issue views reuse the answer instead of paying another GitHub
+ * round trip (each PR page probe runs one to two seconds).
+ */
+export const PR_CACHE_TTL_MS = 3 * 60_000
 /**
  * How long a repository's @-mention candidate list stays fresh. Assignable
  * accounts change far more slowly than PR state, and the list is fetched only

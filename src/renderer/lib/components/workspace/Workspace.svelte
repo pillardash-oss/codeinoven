@@ -688,9 +688,7 @@
           title: 'New project',
           label: 'New project',
           onProjectCreated: board.switcherPanelTabs.handleProjectCreated,
-          onExisting: board.switcherPanelTabs.handleExistingProject,
-          triggerAddProject: board.state.projectCreateTrigger,
-          triggerKind: board.state.projectCreateTriggerKind
+          onExisting: board.switcherPanelTabs.handleExistingProject
         }
       },
       {
@@ -709,6 +707,17 @@
     ]
   }
 </script>
+
+<!-- Welcome actions need a single listener even before the sidebar exists. -->
+{#if board.props.mode === 'projects' || board.props.mode === 'threads'}
+  <ProjectCreateControl
+    mode="spotlight"
+    onProjectCreated={board.switcherPanelTabs.handleProjectCreated}
+    onExisting={board.switcherPanelTabs.handleExistingProject}
+    triggerAddProject={board.state.projectCreateTrigger}
+    triggerKind={board.state.projectCreateTriggerKind}
+  />
+{/if}
 
 <svelte:document
   onpointerdowncapture={board.switcherPanelTabs.handleComposerPointerDown}

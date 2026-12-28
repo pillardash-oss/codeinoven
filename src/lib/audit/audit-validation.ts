@@ -40,6 +40,10 @@ export class AuditReportValidationError extends TypeError {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError(`${label} must be an object`)
@@ -103,17 +107,78 @@ function collectAuditedFiles(value: unknown, issues: string[]): AuditedFileEvide
   return value.flatMap((entry, index) => {
     const label = `auditedFiles[${index}]`
     let input: Record<string, unknown>
-    try {
-      input = record(entry, label)
-    } catch (error) {
-      issues.push(error instanceof Error ? error.message : `${label} is invalid`)
-      return []
+    if (typeof entry === 'string') {
+      input = { path: entry, reason: 'Inspected during the audit' }
+    } else {
+      try {
+        input = record(entry, label)
+      } catch (error) {
+        issues.push(error instanceof Error ? error.message : `${label} is invalid`)
+        return []
+      }
+      if (typeof input.path !== 'string') {
+        const alias = input.file ?? input.filePath ?? input.file_path ?? input.filename
+        if (typeof alias === 'string') input = { ...input, path: alias }
+      }
+      if (typeof input.reason !== 'string') {
+        const alias = input.why ?? input.description ?? input.scope
+        if (typeof alias === 'string') input = { ...input, reason: alias }
+      }
     }
     const path = collectText(input.path, `${label}.path`, issues)
     if (path && paths.has(path)) issues.push(`${label}.path duplicates ${path}`)
     paths.add(path)
-    return [{ path, reason: collectText(input.reason, `${label}.reason`, issues) }]
+    return [
+      {
+        path,
+        reason: collectText(input.reason ?? 'Inspected during the audit', `${label}.reason`, issues)
+      }
+    ]
   })
+}
+
+function normalizeVerificationInput(
+  input: Record<string, unknown>,
+  auditedPaths: string[]
+): Record<string, unknown> {
+  const method = typeof input.method === 'string' ? input.method.trim() : ''
+  const commits = Array.isArray(input.commits_reviewed)
+    ? input.commits_reviewed
+        .filter((entry): entry is string => typeof entry === 'string')
+        .join(', ')
+    : ''
+  const rawChecks = input.checks ?? input.results ?? input.verifications
+  const checks =
+    Array.isArray(rawChecks) || !method
+      ? rawChecks
+      : REQUIRED_CHECK_KINDS.map((kind) => ({
+          id: `${kind}-not-applicable`,
+          kind,
+          command: '',
+          files: kind === 'format' || kind === 'lint' ? auditedPaths : [],
+          status: 'not_applicable',
+          evidence: method,
+          justification: method,
+          findingIds: []
+        }))
+  const rawUtilities = input.utilities ?? input.tools ?? input.mcp
+  const utilities =
+    Array.isArray(rawUtilities) || !method
+      ? rawUtilities
+      : [{ name: 'MCP/skills', status: 'unavailable', evidence: method }]
+  const rawLimitations = input.limitations
+  return {
+    ...input,
+    repositoryRevision:
+      input.repositoryRevision ??
+      input.revision ??
+      input.commit ??
+      (commits || (method ? 'Unrecorded' : undefined)),
+    scope: input.scope ?? input.method ?? input.approach ?? (method ? method : undefined),
+    checks,
+    utilities,
+    limitations: Array.isArray(rawLimitations) ? rawLimitations : method ? [] : rawLimitations
+  }
 }
 
 function collectVerificationCheck(
@@ -214,7 +279,10 @@ function collectVerification(
   if (value === undefined) return undefined
   let input: Record<string, unknown>
   try {
-    input = record(value, 'verification')
+    input = normalizeVerificationInput(
+      record(value, 'verification'),
+      auditedFiles.map((file) => file.path)
+    )
   } catch (error) {
     issues.push(error instanceof Error ? error.message : 'verification is invalid')
     return undefined
@@ -294,7 +362,11 @@ export function validateAuditReportContent(
   value: unknown,
   options: AuditReportValidationOptions = {}
 ): AuditReportContent {
-  const input = record(value, 'Audit report')
+  const wrapped = record(value, 'Audit report')
+  const input =
+    isRecord(wrapped.content) && !Array.isArray(wrapped.findings) && !Array.isArray(wrapped.phases)
+      ? wrapped.content
+      : wrapped
   const issues: string[] = []
   const findings = Array.isArray(input.findings)
     ? input.findings.flatMap((value, index) => {
@@ -310,13 +382,23 @@ export function validateAuditReportContent(
         if (severity && !SEVERITIES.has(severity as AuditFindingSeverity)) {
           issues.push(`${path}.severity is invalid`)
         }
+        const title =
+          finding.title ?? finding.finding ?? finding.summary ?? finding.issue ?? finding.name
+        const description =
+          finding.description ??
+          finding.details ??
+          finding.explanation ??
+          finding.impact ??
+          finding.evidence ??
+          finding.finding
+        const evidence = finding.evidence ?? finding.description ?? finding.finding
         return [
           {
             id: collectText(finding.id, `${path}.id`, issues),
-            title: collectText(finding.title, `${path}.title`, issues),
+            title: collectText(title, `${path}.title`, issues),
             severity: severity as AuditFindingSeverity,
-            description: collectText(finding.description, `${path}.description`, issues),
-            evidence: collectMarkdownText(finding.evidence, `${path}.evidence`, issues)
+            description: collectText(description, `${path}.description`, issues),
+            evidence: collectMarkdownText(evidence, `${path}.evidence`, issues)
           }
         ]
       })

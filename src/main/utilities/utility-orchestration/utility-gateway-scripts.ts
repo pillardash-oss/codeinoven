@@ -164,6 +164,16 @@ export const BROWSER_UTILITY_TOOLS: McpTool[] = [
     }
   },
   {
+    name: 'downloads',
+    description:
+      'List the files this conversation\u2019s browser pages downloaded, with the path each one landed on, its state, bytes received and any error. A download a page you are driving starts is saved silently into this conversation\u2019s scratch folder under downloads/ (inside .cio/tmp) with no save dialog, so this is how you find the file you just asked for: start the download (click the link, or run the flow that triggers it), then read the saved path here. Nothing is opened or shown to the user; a file still transferring reports state "progressing".',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false
+    }
+  },
+  {
     name: 'open',
     description:
       'Go to an http(s) URL in this conversation\u2019s own browser page, in the box (cookie jar) the thread browser is using, so a session the user signed in there is the one the page runs in. It is a page, not a pile of them: this conversation has one, so opening again navigates it rather than adding another, and the answer says reuse "navigated" when that is what happened. Opening the address the conversation is already showing returns the page it already has (reuse "already-open") instead of a second copy of the same site. Use navigate to change page once you have one, and open when you have no page yet. The page is mounted offscreen at a real viewport, so it loads, runs and can be read even while the user views another project or thread. Background is the default. Pass attention "focus" only when background interaction cannot accomplish the task.',

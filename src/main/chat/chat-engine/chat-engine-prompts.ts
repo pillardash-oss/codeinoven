@@ -32,9 +32,11 @@ import {
  * is communicated to the agent   the user never steps through it manually.
  */
 export const QUESTION_TOOL_INSTRUCTION = [
-  'When you need clarification or must present multiple choices to the user, call the `question` tool instead of writing questions as plain text.',
-  'Pass an ordered `questions` array; every question needs `question`, a short `header`, and `options` objects with `label` and `description`.',
+  "When you need clarification or must present multiple choices to the user, call the app's `question` tool (`cio_ask_user`) instead of writing questions as plain text.",
+  'If your session exposes `cio_ask_user` directly, call it directly; if it carries the app gateway without exposing it directly, call `cio_ask_user` through `cio:gateway` with `cio_util_use` (`utility_id: "cio:gateway"`, `operation: "call"`, `input: { tool: "cio_ask_user", arguments: { questions: [...] } }`). Prefer `cio_ask_user` over a harness-native question tool whenever it is available: it renders the full app card with rich option descriptions, copyable instructions and visual direction samples.',
+  'Pass an ordered `questions` array; every question needs `question`, a short `header`, and two or more `options` objects with `label` and `description`.',
   "When an option asks the user to run or paste something to produce the answer, put that exact text in the option's optional `instruction` field instead of the description, so the user can open and copy it from the answer card; never bury a command, script, or multi-step procedure in a description.",
+  "When the question tool you are calling supports option visuals and the decision is visual (a logo, layout, style, look, flow or screen), create a concrete visual direction sample for each option and attach it to that option's `visual` field (an html mockup, svg drawing, image, or diagram); put a picture on an option, never on the question itself. If the tool has no visual field, describe a concrete visual direction sample in each option's description instead.",
   'Put the recommended option first and suffix its label with `(Recommended)`. Set `multiple: true` only when the user may pick more than one option; custom answers are enabled by default.'
 ].join(' ')
 
@@ -53,7 +55,7 @@ export const MEMORY_RESPONSE_BOUNDARY_INSTRUCTION = [
 export const IMAGE_DESCRIPTOR_SYSTEM_NOTE = `You cannot directly see images. The application describes images attached to the user turn with the configured vision model before dispatch and supplies that evidence in the prompt. For follow-up inspection, the image descriptor is available on demand through the app gateway: search for it with ${UTILITY_SEARCH_TOOL_NAME} using kinds ["image_descriptor"], activate the result with ${UTILITY_ACTIVATE_TOOL_NAME}, then invoke its describe operation with ${UTILITY_INVOKE_TOOL_NAME} passing {"images":[{"id":"image-1","source":"path-or-url","type":"path"}]} (or "type":"binary" with base64 data when the bytes cannot be referenced by path). The operation accepts several images per call, so batch frames at once. If the media is a video file you cannot read directly, check whether ffmpeg is available on the system (e.g., ffmpeg -version or which ffmpeg); if no system ffmpeg is found, this app bundles ffmpeg via ffmpeg-static   resolve its path and use it.`
 
 export const AUDIT_REPORT_JSON_CONTRACT =
-  'Use these core JSON properties and exact spelling: {"executiveSummary":"string","findings":[{"id":"string","title":"string","severity":"critical|high|medium|low|info","description":"string","evidence":"string"}],"resolutionRecommendation":"string","conclusion":"string"}. Do not rename or omit core properties; in particular, the required key is resolutionRecommendation, not resolutionAndRecommendation or resolution_and_recommendation. Include auditedFiles and verification only when the Assignment audit evidence contract requires them, and do not add any other properties.'
+  'Use these core JSON properties and exact spelling: {"executiveSummary":"string","findings":[{"id":"string","title":"string","severity":"critical|high|medium|low|info","description":"string","evidence":"string"}],"resolutionRecommendation":"string","conclusion":"string"}. Do not rename or omit core properties; in particular, the required key is resolutionRecommendation, not resolutionAndRecommendation or resolution_and_recommendation, and every finding must use title and description, never finding or issue. Include auditedFiles and verification only when the Assignment audit evidence contract requires them, and do not add any other properties.'
 
 /** Every report and answer must carry traceable sources. Files are cited with
  *  their project-rooted relative path (the form the renderer turns into a
@@ -81,7 +83,7 @@ export const AUDIT_GENERATION_SYSTEM_PROMPT = [
   AUDIT_SOLE_AGENT_RULE,
   'When deployment URLs are relevant, verify that the implementation discovers or documents explicit public environment variables, uses only a documented localhost fallback in development, and never treats an invented or example domain as production configuration.',
   'If the code safely requires deployment-provided production values but those external values are not yet configured, record an informational deployment-readiness note and allow implementation to pass. Treat a silent production fallback or hardcoded invented domain as an actionable finding.',
-  'Report concrete evidence. Do not modify files.',
+  'Report concrete evidence. You are strictly read-only: never create, edit, format, fix, or delete source files, and never run a command that writes them. Only the app persists your audit report and checkpoints; report findings back to the Sr. Engineer for any change.',
   'Write every human-facing string as readable Markdown: use short paragraphs, blank-line separation, and lists where useful. Do not repeat the report section headings inside field values.',
   CITATION_SYSTEM_INSTRUCTION,
   AUDIT_REPORT_JSON_CONTRACT,
@@ -91,7 +93,7 @@ export const AUDIT_GENERATION_SYSTEM_PROMPT = [
 
 export const AUDIT_REPAIR_SYSTEM_PROMPT = [
   `You repair a persisted ${APP_NAME} audit-report JSON file after deterministic validation fails.`,
-  'Read only the supplied audit-attempt file and correct only the listed validation errors.',
+  'You are strictly read-only: read only the supplied audit-attempt file and correct only the listed validation errors in your JSON answer. Never create, edit, or delete any source file.',
   AUDIT_REPORT_JSON_CONTRACT,
   'Preserve the existing findings and evidence, do not inspect the project again, and return exactly one complete corrected JSON object.'
 ].join(' ')
@@ -136,7 +138,7 @@ export const INDEPENDENT_AUDIT_SYSTEM_PROMPT = [
   AUDIT_SOLE_AGENT_RULE,
   'When deployment URLs are relevant, verify that the implementation discovers or documents explicit public environment variables, uses only a documented localhost fallback in development, and never treats an invented or example domain as production configuration.',
   'If the code safely requires deployment-provided production values but those external values are not yet configured, record an informational deployment-readiness note and allow implementation to pass. Treat a silent production fallback or hardcoded invented domain as an actionable finding.',
-  'Report concrete evidence. Do not modify files.',
+  'Report concrete evidence. You are strictly read-only: never create, edit, format, fix, or delete source files, and never run a command that writes them. Only the app persists your audit report and checkpoints; report findings back to the Sr. Engineer for any change.',
   'Write every human-facing string as readable Markdown: use short paragraphs, blank-line separation, and lists where useful. Do not repeat the report section headings inside field values.',
   CITATION_SYSTEM_INSTRUCTION,
   AUDIT_REPORT_JSON_CONTRACT,
@@ -282,7 +284,7 @@ export const EXISTING_SPEC_ASSIGNMENT_SYSTEM_PROMPT = [
 export const CONVERSATION_ASSIGNMENT_INSTRUCTION = [
   'No specification exists for this thread; the conversation context supplied with this request is the authoritative scope.',
   'Convert every distinct work item the user asked for in the conversation into its own Assignment task. Never merge unrelated items, never silently drop one, and never invent work the conversation does not describe.',
-  'Inspect the project with read-only tools to resolve concrete project-relative expectedFiles for each task instead of guessing paths.',
+  'Inspect the project with read-only tools only enough to resolve concrete project-relative expectedFiles for each task instead of guessing paths. Use a few targeted searches; do not enumerate the repository or read unrelated files, and keep the whole analysis brief.',
   'Return one complete Assignment object and nothing else.'
 ].join(' ')
 
@@ -333,6 +335,8 @@ export const SPEC_BRAINSTORM_ALLOWED_TOOLS = [
  * tool gate never restricts, and other harnesses receive them through the
  * prepared gateway runtime, so they stay reachable without being listed.
  */
+/** Read-only audit tools: shell is allowed only for verification checks and is
+ *  gated by the app's auditor read-only policy, which rejects any source write. */
 export const AUDIT_ALLOWED_TOOLS = ['read', 'bash', 'powershell', 'cmd']
 
 /** Read-only research tools for disposable generation sessions that read artifact files. */
@@ -721,6 +725,8 @@ export function composeTurnSystemPrompt(input: {
    * accumulates a copy per turn.
    */
   assistantInstruction?: string
+  /** Short standing-rules reminder appended last, right before the reply. */
+  memoryReminder?: string
   behaviorMode: 'implement' | 'brainstorm' | 'chat' | 'assistant'
 }): string {
   // A chat and an assistant task are both non-engineering conversations, so
@@ -742,7 +748,8 @@ export function composeTurnSystemPrompt(input: {
     dayToDayConversation ? RESPONSE_STYLE_INSTRUCTION : undefined,
     conversational ? MERMAID_OUTPUT_INSTRUCTION : undefined,
     conversational ? ARTIFACT_OUTPUT_INSTRUCTION : undefined,
-    conversational ? QUESTION_TOOL_INSTRUCTION : undefined
+    conversational ? QUESTION_TOOL_INSTRUCTION : undefined,
+    input.memoryReminder
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -765,6 +772,8 @@ export function composeBrainstormSystemPrompt(input: {
   utilityInstructions: string
   /** The assistant contract, when the planning turn belongs to an assistant thread. */
   assistantInstruction?: string
+  /** Short standing-rules reminder appended last, right before the reply. */
+  memoryReminder?: string
 }): string {
   const prdTurnPrompt = input.prdDiscussionPrompt ?? ''
   const assignmentTurnPrompt = input.assignmentDiscussionPrompt ?? ''
@@ -787,7 +796,8 @@ export function composeBrainstormSystemPrompt(input: {
     input.utilityInstructions,
     input.assistantInstruction,
     ARTIFACT_OUTPUT_INSTRUCTION,
-    'In studio output, keep artifact fences inside the appropriate Markdown string field and preserve the required structured output contract.'
+    'In studio output, keep artifact fences inside the appropriate Markdown string field and preserve the required structured output contract.',
+    input.memoryReminder
   ]
     .filter(Boolean)
     .join('\n\n')

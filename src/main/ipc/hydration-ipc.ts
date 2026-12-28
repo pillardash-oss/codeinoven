@@ -181,7 +181,7 @@ export function registerHydrationIpcHandlers(
     // the shape the one Notes panel already reads.
     if (validProjectId === GLOBAL_BROWSER_PROJECT_ID) {
       if (!isBrowserTabId(threadId)) throw new TypeError('Browser tab ID is invalid')
-      const note = noteRepo.getForBrowserTab(threadId)
+      const note = await noteRepo.getForBrowserTabViaWorker(threadId)
       return note
         ? {
             threadId: note.tabId,
@@ -194,7 +194,7 @@ export function registerHydrationIpcHandlers(
     const validThreadId = validateEntityId(threadId, 'Thread ID')
     const thread = await threadManager.getThread(validProjectId, validThreadId)
     if (!thread) return null
-    return noteRepo.get(validThreadId)
+    return noteRepo.getViaWorker(validThreadId)
   })
   handle('thread:listRecent', async (_, rawOptions: unknown) => {
     const options = isRecord(rawOptions) ? rawOptions : {}
@@ -261,6 +261,12 @@ export function registerHydrationIpcHandlers(
   )
   handle('thread:loadUserMessages', async (_, projectId: unknown, threadId: unknown) =>
     threadManager.loadUserMessages(
+      validateEntityId(projectId, 'Project ID'),
+      validateEntityId(threadId, 'Thread ID')
+    )
+  )
+  handle('thread:listAttachments', async (_, projectId: unknown, threadId: unknown) =>
+    threadManager.listAttachments(
       validateEntityId(projectId, 'Project ID'),
       validateEntityId(threadId, 'Thread ID')
     )

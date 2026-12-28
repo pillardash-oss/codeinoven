@@ -135,6 +135,19 @@ export function firstString(...values: unknown[]): string | undefined {
     ?.trim()
 }
 
+function parseQuestionCandidateList(value: unknown): unknown[] | undefined {
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string') return undefined
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (Array.isArray(parsed)) return parsed
+    const record = recordValue(parsed)
+    return record ? [record] : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Convert the common question shapes emitted by agent CLIs into the shared UI model. */
 export function normalizeAgentQuestions(
   value: unknown,
@@ -142,8 +155,8 @@ export function normalizeAgentQuestions(
 ): AgentQuestion[] {
   const input = parseRecord(value) ?? {}
   const candidates = ['questions', 'prompts', 'items']
-    .map((key) => input[key])
-    .find((candidate): candidate is unknown[] => Array.isArray(candidate))
+    .map((key) => parseQuestionCandidateList(input[key]))
+    .find((candidate): candidate is unknown[] => candidate !== undefined)
   if (candidates) {
     const questions = candidates
       .map((candidate, index) => normalizeQuestion(candidate, index))
@@ -231,7 +244,12 @@ function normalizeQuestion(value: unknown, index: number): AgentQuestion | null 
     ...(description && description !== prompt ? { description } : {}),
     ...(options.length > 0 ? { options } : {}),
     ...(richOptions.length > 0 ? { richOptions } : {}),
-    ...(input['multiple'] === true || input['multiSelect'] === true ? { multiple: true } : {}),
+    ...(input['multiple'] === true ||
+    input['multiSelect'] === true ||
+    input['multi_select'] === true ||
+    input['is_multi_select'] === true
+      ? { multiple: true }
+      : {}),
     ...(input['fileRequest'] === true ? { fileRequest: true } : {}),
     ...(input['secretRequest'] === true
       ? {

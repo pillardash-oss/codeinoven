@@ -1,10 +1,11 @@
 import type { IsolatedSessionHandle } from '../../drivers/isolated-session'
-import type { ProjectFingerprint } from '../../git/change-tracking-service'
+import type { CheckpointFile, ProjectFingerprint } from '../../git/change-tracking-service'
 import type { PermissionDecisionResult } from '../../permissions/permission-policy'
 import type { HarnessDriver, StructuredOutputRequest } from '../../drivers/driver.interface'
 import type { AuxiliaryModelCandidate } from '../../drivers/driver.interface'
 import type { ResolvedImageEntry } from '../../providers/image-descriptor-provider'
 import type { AgentSecretResolution } from '../../utilities/agent-secret-service'
+import type { AgentQuestionGatewayResolution } from '../../../lib/agent-question-request'
 import type { UtilitySuggestionResolution } from '../../../lib/utility-suggestion'
 import type { AgentMcpSignInResolution } from '../../../lib/mcp-sign-in'
 import type {
@@ -95,6 +96,7 @@ export interface SessionInfo {
   accountId?: string
   /** Oven selected when the active turn was dispatched. */
   activeTurnOvenId?: string
+  activeTurnPlanMode?: boolean
   activeTurnId?: string
   /** Stable user message that starts the active provider turn. */
   activeTurnUserMessageId?: string
@@ -116,6 +118,9 @@ export interface SessionInfo {
   lastTurnId?: string
   /** Composed request occupancy used only when the harness emits no native context usage. */
   estimatedContextUsed?: number
+  /** Last real context occupancy reported for this session, used to checkpoint
+   *  a turn before the harness can summarize it. */
+  lastReportedContextUsed?: number
   /** True once this session's provider reported a real per-turn token usage
    *  total. Providers that report usage make the composed-send estimate
    *  (which measures only the composed text layers, never the harness
@@ -146,6 +151,15 @@ export interface SessionInfo {
   unboundedWindowStart?: Promise<ProjectFingerprint | null>
   /** Window-close scans that must settle before the turn checkpoint is completed. */
   pendingWindowScans?: Set<Promise<void>>
+  /** Per-tool pre-call content states captured for the turn journal. */
+  toolJournalPreStates?: Map<
+    string,
+    Promise<{ paths: string[]; before: Map<string, CheckpointFile | null> }>
+  >
+  /** In-flight journal writes that must settle before the turn completes. */
+  pendingJournalWrites?: Set<Promise<void>>
+  /** Tool calls already reported to the turn journal this turn. */
+  recordedToolJournalCalls?: Set<string>
   ephemeral?: boolean
 }
 
@@ -413,6 +427,14 @@ export interface PendingQuestionInfo {
    * finally resumes the session (the worker roster a transfer hands over).
    */
   transferNote?: string
+  /**
+   * Set for an app-owned `cio_ask_user` request. The gateway tool call that
+   * asked is still open, so the user's answers settle it here instead of going
+   * through a harness.
+   */
+  settleAgentQuestion?: (resolution: AgentQuestionGatewayResolution) => void
+  /** The gateway question card was answered, dismissed, or timed out. */
+  resumeAgentQuestionAfterSettlement?: boolean
   /**
    * Set for an app-owned `cio_ask_secret` request. The gateway tool call that
    * asked is still open, so it settles here instead of being answered through a

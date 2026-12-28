@@ -19,15 +19,19 @@ export function piCoreToolsInteractiveSource(questionCap: number): string {
   const visualGuideline = JSON.stringify(
     "When the decision is about something that does not exist yet (a new mark, layout, flow or screen), create the picture yourself, copy it inline and put it in the visual field of the option it describes, and the card shows it behind that option's eye button: html for a temporary mockup, svg for a drawing, image for a picture you generated, or mermaid for a flow. Never put a visual on the question itself: the picture belongs to an alternative the user is choosing between. Keep it simple, and copy the parts inline rather than pointing at a file so the picture survives the app data root. An option may carry both a picture and a walkthrough, and the card shows both buttons side by side."
   )
-  return `  pi.registerTool({
+  return `  const cioQuestionCap = (() => {
+    const raw = Number(process.env.CIO_QUESTION_CAP)
+    return Number.isInteger(raw) && raw > 0 ? raw : ${questionCap}
+  })()
+  pi.registerTool({
     name: '${CIO_ASK_USER_TOOL_NAME}',
     label: 'Ask the user a question',
     description:
-      'Ask the user one to ${questionCap} structured questions and wait for their answers. Each question offers two or more described choices plus a custom answer. Use this whenever a decision, preference, or clarification is needed before continuing. When the decision is about something the user cannot picture yet, attach a visual so they can see it.',
+      'Ask the user one to ' + cioQuestionCap + ' structured questions and wait for their answers. Each question offers two or more described choices plus a custom answer. Use this whenever a decision, preference, or clarification is needed before continuing. When the decision is about something the user cannot picture yet, attach a visual so they can see it.',
     promptSnippet: 'Ask structured questions with described choices and wait for answers',
     promptGuidelines: [
       'Use ${CIO_ASK_USER_TOOL_NAME} when a decision, preference, or clarification from the user is needed before continuing.',
-      'Ask one to ${questionCap} short questions at a time. Put the recommended option first and add (Recommended) to its label.',
+      'Ask one to ' + cioQuestionCap + ' short questions at a time. Put the recommended option first and add (Recommended) to its label.',
       'Keep option labels short. Put context and tradeoffs in each option description, not in the question text.',
       'When an option asks the user to run or paste something to produce the answer, put that exact text in the instruction field of the option instead of the description, so the user can copy it from the answer card without transcribing it. Never place a command, script, or multi-step procedure in the description.',
       ${visualGuideline},
@@ -64,7 +68,7 @@ export function piCoreToolsInteractiveSource(questionCap: number): string {
             Type.Boolean({ description: 'Allow more than one option to be selected.' })
           )
         }),
-        { description: 'Questions to ask, in order.', minItems: 1, maxItems: ${questionCap} }
+        { description: 'Questions to ask, in order.', minItems: 1, maxItems: cioQuestionCap }
       )
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

@@ -28,7 +28,7 @@ import type {
 import { isWorkflowCoordinatorThread } from '../../../lib/types'
 import { resolveWorkflowCoordinatorThreadId } from '../../../lib/engines/thread-manager-lineage'
 import { ASSIGNMENT_PLAN_SCHEMA } from '../../../lib/agent-tools'
-import { ChatEngineAssignmentDraftRun } from './chat-engine-assignment-draft-run'
+import { awaitDraftTurn, ChatEngineAssignmentDraftRun } from './chat-engine-assignment-draft-run'
 import { ensureFeatureSlug, featureArtifactDirectory } from '../../../lib/project-artifacts'
 import { parseGeneratedAssignmentContent } from '../../../lib/assignment/assignment-validation'
 import { assignmentRejectionBlock } from '../../../lib/assignment/assignment-draft-continuation'
@@ -76,7 +76,10 @@ export class ChatEngineAssignment {
     this.host.units['messages'].touchUserActivity()
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-    const assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment) throw new AssignmentEngineError('not_found', 'Assignment not found')
     // An explicit resume re-arms automatic work, but every prompt dispatched here
     // is internal. Clearing the durable stop latch is what tells the idle
@@ -100,7 +103,10 @@ export class ChatEngineAssignment {
   ): Promise<AssignmentPlan> {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-    let assignment = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    let assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (!assignment) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const retryableWorkerIds = assignment.content.tasks
       .filter(
@@ -130,7 +136,8 @@ export class ChatEngineAssignment {
     }
 
     assignment =
-      this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId) ?? assignment
+      (await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)) ??
+      assignment
     const coordinator = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
     // A deliberate user stop vetoes the automatic resume: the assignment state
     // itself is untouched by Stop, so without this latch the next launch (or the
@@ -157,7 +164,10 @@ export class ChatEngineAssignment {
         true
       )
     }
-    return this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId) ?? assignment
+    return (
+      (await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)) ??
+      assignment
+    )
   }
 
   /**
@@ -170,7 +180,7 @@ export class ChatEngineAssignment {
   async reconcileWorkingAssignmentState(thread: Thread): Promise<boolean> {
     try {
       if (thread.assignmentRole === 'worker' && thread.assignmentId && thread.coordinatorThreadId) {
-        const assignment = this.host.state.assignmentEngine.getActive(
+        const assignment = await this.host.state.assignmentEngine.getActive(
           thread.projectId,
           thread.coordinatorThreadId
         )
@@ -191,7 +201,7 @@ export class ChatEngineAssignment {
       }
 
       if (thread.assignmentRole !== 'coordinator' || !thread.assignmentId) return false
-      let assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
+      let assignment = await this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
       if (!assignment || assignment.id !== thread.assignmentId) return false
       if (assignment.status === 'stopped') return false
       let changed = false
@@ -464,7 +474,7 @@ export class ChatEngineAssignment {
   async stopAssignment(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-    const current = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const current = await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
     if (!current) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const auditRunKey = `${projectId}:${current.id}`
     this.host.state.stoppedAssignmentAuditRuns.add(auditRunKey)
@@ -522,7 +532,7 @@ export class ChatEngineAssignment {
   async resumeAssignment(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
-    const current = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const current = await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
     if (!current) throw new AssignmentEngineError('not_found', 'Assignment not found')
     const assignment = await this.host.units['assignment-run'].withAssignmentApiLock(
       current.id,
@@ -818,6 +828,7 @@ export class ChatEngineAssignment {
   coordinatorSteeringInstruction(): string {
     return [
       'A worker already carries the full Assignment API contract and the instruction to report when its work is done: the application writes both into every worker prompt and appends them to every update you forward.',
+      'Assignment workers commit their own changes by default. Do not tell a worker not to commit unless the user explicitly asked you to; a steer instruction must not suppress that.',
       'Write a steer instruction as the change in the work and nothing else. Never restate the protocol: no endpoint names, no report status values, no evidence submission steps, and no operationId. The application supplies those after your instruction.'
     ].join(' ')
   }
@@ -835,15 +846,9 @@ export class ChatEngineAssignment {
       'The approved Assignment may include user annotations. Treat every open annotation as a signed correction to its anchored section and incorporate it before dispatching affected work.',
       'Do not assign blocked tasks. When a worker reports, audit its checklist and evidence, then call the review endpoint. A passing review unblocks dependent tasks. A rework review automatically returns the same approved task and your complete review findings to its worker; do not create a replacement Assignment or ask the user to sign off again.',
       'Senior-owned tasks are already approved work. Complete them in this coordinator thread without asking the user for assistant implementation permission. Submit baseline and check evidence with this coordinator thread ID, report the task, and review it before continuing.',
-      'A task whose worker crashed or whose deliverable was rejected is marked failed   that is not terminal. A stopped worker leaves an attention task without a report. Re-dispatch either state by calling assign-task again: the API retires the stale worker and returns a fresh worker thread. Attention tasks that contain a report must be reviewed instead.',
+      'A task whose worker crashed or whose deliverable was rejected is marked failed   that is not terminal. A stopped worker leaves an attention task without a report. Re-dispatch either state by calling assign-task again: the API reuses the original worker thread and its full context whenever that thread still exists, even after weeks, and creates a fresh worker only if it was evicted. Attention tasks that contain a report must be reviewed instead.',
       'Task rework remains inside the signed Assignment. Let review-task dispatch it directly. Only propose a new Assignment when the user has requested genuinely new product scope that is not a correction of the approved task.',
-      this.host.units['assignment-run'].assignmentApiInstructions(
-        this.host.units['assignment-run'].assignmentApiCapability({
-          role: 'coordinator',
-          assignmentId: assignment.id,
-          threadId: assignment.coordinatorThreadId
-        })
-      ),
+      this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
       'Approved Assignment:',
       JSON.stringify(
         {
@@ -900,13 +905,7 @@ export class ChatEngineAssignment {
       'Continue coordinating the approved Assignment. Your coordinator brief, the Assignment API contract and the full task list are already in this thread, so do not reopen the work from them.',
       `Waiting is the application's job: end this turn instead of polling when every remaining task is a running worker. ${this.coordinatorSteeringInstruction()}`,
       'Act on the current state below. Assign ready tasks, review reported or attention tasks, and perform any Sr. Engineer task that is yours.',
-      this.host.units['assignment-run'].assignmentApiReconnectInstructions(
-        this.host.units['assignment-run'].assignmentApiCapability({
-          role: 'coordinator',
-          assignmentId: assignment.id,
-          threadId: assignment.coordinatorThreadId
-        })
-      ),
+      this.host.units['assignment-run'].assignmentApiReconnectInstructions(),
       'Actionable Assignment state:',
       JSON.stringify(
         {
@@ -948,16 +947,11 @@ export class ChatEngineAssignment {
     if (origin !== 'user' || thread?.assignmentRole !== 'coordinator' || !thread.assignmentId) {
       return ''
     }
-    const assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
-    if (!assignment || assignment.id !== thread.assignmentId || assignment.status === 'completed') {
+    const assignment = await this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
+    if (!assignment || assignment.id !== thread.assignmentId) {
       return ''
     }
     await this.host.units['assignment-run'].ensureAssignmentApi()
-    const token = this.host.units['assignment-run'].assignmentApiCapability({
-      role: 'coordinator',
-      assignmentId: assignment.id,
-      threadId: thread.id
-    })
     return [
       'Assignment coordinator delegation policy:',
       'Resolve which Assignment task the user is addressing from tagged task state first, then from an unambiguous task title or worker name in the message.',
@@ -968,7 +962,12 @@ export class ChatEngineAssignment {
       this.coordinatorSteeringInstruction(),
       'After a successful steer, tell the user exactly which worker and task were updated and that its live progress is visible in the Assignment coordinator panel, where the worker row opens its thread.',
       'If a targeted task has no worker thread, use the normal dependency and assignment rules; do not call steer-worker without a linked thread.',
-      this.host.units['assignment-run'].assignmentApiInstructions(token),
+      ...(assignment.status === 'completed'
+        ? [
+            'This Assignment is completed, and its finished work can still be sent back to its existing workers from this thread: steer-worker reactivates the linked worker task for its original worker thread, reopen-task returns a completed task as rework for assign-task, and add-followup-task appends a new task. Never ask the user to create a new Assignment to correct or reassign existing work.'
+          ]
+        : []),
+      this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
       'Current Assignment routing state:',
       JSON.stringify(
         {
@@ -1014,12 +1013,100 @@ export class ChatEngineAssignment {
    * never be overwritten by a generation that was already on its way.
    */
   cancelAssignmentDraftRun(projectId: string, coordinatorThreadId: string): void {
+    this.clearAssignmentImplementation(projectId, coordinatorThreadId)
     this.draftRun.cancel(projectId, coordinatorThreadId)
   }
 
   /** A user Stop ends the draft run and leaves its card honest about it. */
   stopAssignmentDraftRun(projectId: string, coordinatorThreadId: string): void {
+    this.clearAssignmentImplementation(projectId, coordinatorThreadId)
     this.draftRun.cancel(projectId, coordinatorThreadId, 'stopped')
+  }
+
+  /**
+   * Remember that the Assignment draft the user asked for must be signed off and
+   * implemented as soon as it exists and this coordinator is idle.
+   */
+  requestAssignmentImplementation(projectId: string, coordinatorThreadId: string): void {
+    this.host.state.autoImplementAssignmentThreads.add(
+      this.assignmentDraftKey(projectId, coordinatorThreadId)
+    )
+  }
+
+  clearAssignmentImplementation(projectId: string, coordinatorThreadId: string): void {
+    this.host.state.autoImplementAssignmentThreads.delete(
+      this.assignmentDraftKey(projectId, coordinatorThreadId)
+    )
+  }
+
+  /**
+   * Sign off and start an Assignment whose draft was requested for immediate
+   * implementation, once the draft exists and the coordinator has no live turn.
+   * Returns true when this call started the Assignment.
+   */
+  async maybeAutoStartAssignment(projectId: string, coordinatorThreadId: string): Promise<boolean> {
+    const key = this.assignmentDraftKey(projectId, coordinatorThreadId)
+    if (!this.host.state.autoImplementAssignmentThreads.has(key)) return false
+    const assignment = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
+    if (!assignment) return false
+    if (assignment.status !== 'draft') {
+      this.host.state.autoImplementAssignmentThreads.delete(key)
+      return false
+    }
+    const thread = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
+    const sessionId = thread?.sessionId
+    const status = sessionId ? this.host.sessionStatuses.get(sessionId)?.state : undefined
+    if (status === 'working' || status === 'waiting') return false
+    this.host.state.autoImplementAssignmentThreads.delete(key)
+    try {
+      const lifecycle = await this.host.state.engineeringLifecycleEngine.get(
+        projectId,
+        coordinatorThreadId
+      )
+      if (lifecycle?.humanGate === 'assignment_approval' && lifecycle.resumeToken) {
+        await this.host.state.engineeringLifecycleEngine.resume(
+          projectId,
+          coordinatorThreadId,
+          lifecycle.resumeToken,
+          'continue'
+        )
+      }
+      const started = await this.host.units['assignment-run'].startAssignment(
+        projectId,
+        coordinatorThreadId,
+        'internal'
+      )
+      const after = await this.host.state.engineeringLifecycleEngine.get(
+        projectId,
+        coordinatorThreadId
+      )
+      if (after?.activeStage === 'assignment') {
+        await this.host.state.engineeringLifecycleEngine.completeStage(
+          projectId,
+          coordinatorThreadId,
+          'assignment'
+        )
+      }
+      this.host.broadcast({
+        type: 'assignment.ready',
+        sessionId: thread?.sessionId ?? '',
+        projectId,
+        threadId: coordinatorThreadId,
+        assignmentId: started.id,
+        version: started.version
+      })
+      return true
+    } catch (error) {
+      Logger.error('Assignment could not be auto-started', {
+        projectId,
+        threadId: coordinatorThreadId,
+        error: rawErrorMessage(error)
+      })
+      return false
+    }
   }
 
   /**
@@ -1065,6 +1152,10 @@ export class ChatEngineAssignment {
     projectId: string
     coordinatorThreadId: string
   }): Promise<AssignmentDraftStart> {
+    await this.host.state.engineeringLifecycleEngine.clearFailure(
+      input.projectId,
+      input.coordinatorThreadId
+    )
     return this.draftRun.retry({
       ...input,
       generate: (projectId, coordinatorThreadId, settings, request, rejected) =>
@@ -1191,34 +1282,20 @@ export class ChatEngineAssignment {
         ? undefined
         : validateBoundedString(instructions, 'Assignment instructions', 1, 20_000)
 
-    const active = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const active = await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
     if (active) return active
 
-    const key = `${projectId}:${coordinatorThreadId}`
-    const running = this.host.state.activeAssignmentDraftRuns.get(key)
-    if (running) return running
-
-    const task = this.createAssignmentDraftFromSource(
+    // The draft run owns `activeAssignmentDraftRuns`: it registers the promise
+    // returned by this call. Reading or writing that map here would find this
+    // very promise as the running run and return it from inside itself, which
+    // rejects with "Chaining cycle detected for promise".
+    return this.createAssignmentDraftFromSource(
       projectId,
       coordinatorThreadId,
       settings,
       request,
       rejected
     )
-    this.host.state.activeAssignmentDraftRuns.set(key, task)
-    void task.then(
-      () => {
-        if (this.host.state.activeAssignmentDraftRuns.get(key) === task) {
-          this.host.state.activeAssignmentDraftRuns.delete(key)
-        }
-      },
-      () => {
-        if (this.host.state.activeAssignmentDraftRuns.get(key) === task) {
-          this.host.state.activeAssignmentDraftRuns.delete(key)
-        }
-      }
-    )
-    return task
   }
 
   /**
@@ -1233,7 +1310,10 @@ export class ChatEngineAssignment {
     instructions?: string,
     rejected?: string
   ): Promise<AssignmentPlan> {
-    const existing = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const existing = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (existing) return existing
 
     const spec = await this.host.units['spec'].getActiveSpec(projectId, coordinatorThreadId)
@@ -1249,69 +1329,63 @@ export class ChatEngineAssignment {
     const draftKey = this.assignmentDraftKey(projectId, coordinatorThreadId)
     // A Stop pressed for a previous run must never silence this one's fallback.
     this.host.state.userAbortedAssignmentDraftOperations.delete(draftKey)
+    // The draft card owns draft failures; never leave an old lifecycle failure
+    // gate behind to duplicate it or block the retried stage.
+    await this.host.state.engineeringLifecycleEngine.clearFailure(projectId, coordinatorThreadId)
     const revision = this.assignmentDraftRevision(draftKey)
     await this.host.threadManager.setStatus(projectId, coordinatorThreadId, 'planning', {
       read: false
     })
-    try {
-      const content = await this.generateAssignmentContent(
-        projectId,
-        coordinatorThreadId,
-        settings,
-        source,
-        instructions,
-        rejected
-      )
-      // The agent authored the draft while this run was generating, or the run was
-      // cancelled: its content is the thread's draft and this result is thrown away
-      // instead of being persisted over it.
-      if (this.assignmentDraftRevision(draftKey) !== revision)
-        return this.requireDraft(projectId, coordinatorThreadId)
-      const concurrentlyCreated = this.host.state.assignmentEngine.getActive(
+    const content = await this.generateAssignmentContent(
+      projectId,
+      coordinatorThreadId,
+      settings,
+      source,
+      instructions,
+      rejected
+    )
+    // The agent authored the draft while this run was generating, or the run was
+    // cancelled: its content is the thread's draft and this result is thrown away
+    // instead of being persisted over it.
+    if (this.assignmentDraftRevision(draftKey) !== revision)
+      return this.requireDraft(projectId, coordinatorThreadId)
+    const concurrentlyCreated = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
+    if (concurrentlyCreated) return concurrentlyCreated
+
+    if (source.kind === 'spec') {
+      const currentSpec = await this.host.units['spec'].getActiveSpec(
         projectId,
         coordinatorThreadId
       )
-      if (concurrentlyCreated) return concurrentlyCreated
-
-      if (source.kind === 'spec') {
-        const currentSpec = await this.host.units['spec'].getActiveSpec(
-          projectId,
-          coordinatorThreadId
+      if (
+        !currentSpec ||
+        currentSpec.id !== source.spec.id ||
+        currentSpec.version !== source.spec.version
+      ) {
+        throw new Error(
+          'The active specification changed while the Assignment was being generated. Review it and generate the Assignment again.'
         )
-        if (
-          !currentSpec ||
-          currentSpec.id !== source.spec.id ||
-          currentSpec.version !== source.spec.version
-        ) {
-          throw new Error(
-            'The active specification changed while the Assignment was being generated. Review it and generate the Assignment again.'
-          )
-        }
       }
-
-      return await this.persistAssignmentDraft({
-        projectId,
-        coordinatorThreadId,
-        content,
-        // A draft that appeared while this graph was being generated is the
-        // user's, so it is left in place rather than overwritten.
-        replaceDraft: false,
-        provenance: {
-          source: 'agent',
-          actor: 'Sr. Engineer',
-          harnessId: settings.harnessId,
-          providerId: settings.providerId,
-          modelId: settings.modelId
-        }
-      })
-    } catch (error) {
-      this.host.units['turns'].markEngineeringLifecycleFailure(
-        projectId,
-        coordinatorThreadId,
-        error
-      )
-      throw error
     }
+
+    return await this.persistAssignmentDraft({
+      projectId,
+      coordinatorThreadId,
+      content,
+      // A draft that appeared while this graph was being generated is the
+      // user's, so it is left in place rather than overwritten.
+      replaceDraft: false,
+      provenance: {
+        source: 'agent',
+        actor: 'Sr. Engineer',
+        harnessId: settings.harnessId,
+        providerId: settings.providerId,
+        modelId: settings.modelId
+      }
+    })
   }
 
   /**
@@ -1320,8 +1394,11 @@ export class ChatEngineAssignment {
    * A superseded run never persisted anything, so the thread either holds the
    * draft that superseded it or holds nothing at all.
    */
-  private requireDraft(projectId: string, coordinatorThreadId: string): AssignmentPlan {
-    const active = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+  private async requireDraft(
+    projectId: string,
+    coordinatorThreadId: string
+  ): Promise<AssignmentPlan> {
+    const active = await this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
     if (active) return active
     throw new Error(
       'The Assignment draft was replaced by another request while it was being generated.'
@@ -1355,7 +1432,10 @@ export class ChatEngineAssignment {
         'Approve the specification before generating an Assignment from it, or dismiss the specification to build the Assignment from this conversation.'
       )
     }
-    const existing = this.host.state.assignmentEngine.getActive(projectId, coordinatorThreadId)
+    const existing = await this.host.state.assignmentEngine.getActive(
+      projectId,
+      coordinatorThreadId
+    )
     if (existing && existing.status !== 'draft') return existing
     const assignment =
       existing === null
@@ -1374,9 +1454,12 @@ export class ChatEngineAssignment {
               provenance
             )
           : existing
-    const lifecycle = this.host.state.engineeringLifecycleEngine.get(projectId, coordinatorThreadId)
+    const lifecycle = await this.host.state.engineeringLifecycleEngine.get(
+      projectId,
+      coordinatorThreadId
+    )
     if (lifecycle?.activeStage === 'assignment') {
-      this.host.state.engineeringLifecycleEngine.advance(projectId, coordinatorThreadId, {
+      await this.host.state.engineeringLifecycleEngine.advance(projectId, coordinatorThreadId, {
         gate: 'assignment_approval'
       })
     }
@@ -1525,6 +1608,7 @@ export class ChatEngineAssignment {
           attachments: [],
           systemPrompt: assignmentSystemPrompt,
           allowedTools: PROMPT_READ_ONLY_TOOLS,
+          readOnly: true,
           ...(useStructuredOutput
             ? { structuredOutput: { schema: ASSIGNMENT_PLAN_SCHEMA, retryCount: 2 } }
             : {})
@@ -1534,7 +1618,7 @@ export class ChatEngineAssignment {
         } else {
           await driver.sendPrompt(projectPath, request)
         }
-        const streamed = await completion
+        const streamed = await awaitDraftTurn(completion)
         if (streamed !== undefined) return parseGeneratedAssignmentContent(streamed)
         const generated =
           isolated && supportsIsolatedSessions(driver)
@@ -1676,7 +1760,7 @@ export class ChatEngineAssignment {
     // across a question-tool turn is consumed by the next finalization for this
     // session, which may belong to a later stage once the Assignment was signed
     // off or the lifecycle moved on, and creating a draft there would be wrong.
-    const turnLifecycle = this.host.state.engineeringLifecycleEngine.get(
+    const turnLifecycle = await this.host.state.engineeringLifecycleEngine.get(
       pending.projectId,
       pending.threadId
     )

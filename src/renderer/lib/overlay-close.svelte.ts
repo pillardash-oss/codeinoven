@@ -60,21 +60,36 @@ const nonBlockingHandlers = new SvelteSet<CloseHandler>()
  */
 const escapeRecordingHosts = new WeakMap<CloseHandler, () => readonly string[]>()
 
+/**
+ * How a surface steps aside when a navigation outside it asks every surface to.
+ *
+ * The close chord and stepping aside are not always the same act. The full
+ * screen thread browser separates them: Cmd/Ctrl+W closes the page the user is
+ * reading, while a navigation that came from elsewhere must only minimize the
+ * overlay and leave that page in the strip. Without this the notification's
+ * "Open thread" ran the chord's behavior on its way out and closed the tab the
+ * user was on.
+ */
+const dismissHandlers = new WeakMap<CloseHandler, CloseHandler>()
+
 /** Register an overlay's close behavior. Returns an unsubscribe function. */
 export function registerOverlayClose(
   handler: CloseHandler,
   blocksSwitching = true,
-  recordingTargets?: () => readonly string[]
+  recordingTargets?: () => readonly string[],
+  options: { dismiss?: CloseHandler } = {}
 ): () => void {
   closeHandlers.push(handler)
   if (!blocksSwitching) nonBlockingHandlers.add(handler)
   if (recordingTargets) escapeRecordingHosts.set(handler, recordingTargets)
+  if (options.dismiss) dismissHandlers.set(handler, options.dismiss)
   let removed = false
   return () => {
     if (removed) return
     removed = true
     nonBlockingHandlers.delete(handler)
     escapeRecordingHosts.delete(handler)
+    dismissHandlers.delete(handler)
     const index = closeHandlers.indexOf(handler)
     if (index !== -1) closeHandlers.splice(index, 1)
   }
@@ -144,6 +159,11 @@ export function promoteOverlay(handler: CloseHandler): void {
  * A closed overlay does not leave the stack until Svelte flushes its unmount, so
  * the handlers already asked to close are tracked here: re-reading the stack
  * would call the same overlay on every pass.
+ *
+ * Stepping aside runs the surface's dismiss behavior, never its close chord: a
+ * full screen reader that answers Cmd/Ctrl+W by closing the page it shows was
+ * closing that page here too, so a notification click left the user's tab gone
+ * from the strip instead of waiting for them where they left it.
  */
 export function closeBlockingSurfaces(limit = 6): void {
   const called: CloseHandler[] = []
@@ -157,7 +177,9 @@ export function closeBlockingSurfaces(limit = 6): void {
     }
     if (handler) {
       called.push(handler)
-      handler()
+      const dismiss = dismissHandlers.get(handler)
+      if (dismiss) dismiss()
+      else handler()
       continue
     }
     // Registered overlays are gone; anything still in front is a bits-ui dialog

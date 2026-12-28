@@ -134,7 +134,7 @@ interface GatewayHandoff {
  *  predates the published timeout. */
 const HUMAN_PACED_TIMEOUT_MS = 600000
 
-const HANDOFF_PATH = '__HANDOFF_PATH__'
+const HANDOFF_PATH = process.env.CIO_GATEWAY_HANDOFF_PATH || ''
 
 interface GatewayFailure extends Error {
   gatewayInactive?: boolean
@@ -1123,13 +1123,15 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     description: ${JSON.stringify(createAssignmentTool.description)},
     promptSnippet: "Create this thread's Assignment and split work across promptable workers",
     parameters: Type.Object({
-      instructions: Type.Optional(Type.String({ description: 'What the split should cover, as the user described it.' }))
+      instructions: Type.Optional(Type.String({ description: 'What the split should cover, as the user described it.' })),
+      implement: Type.Optional(Type.Boolean({ description: 'True only when the user chose to sign off and implement immediately; false or omitted previews the draft first. Explicit false cancels an earlier true on the unsigned draft; omitting it only reads status.' }))
     }),
     async execute(_toolCallId, params) {
       const result = await callGateway(
         ${JSON.stringify(createAssignmentTool.route)},
         {
-          ...(params.instructions !== undefined ? { instructions: params.instructions } : {})
+          ...(params.instructions !== undefined ? { instructions: params.instructions } : {}),
+          ...(params.implement !== undefined ? { implement: params.implement } : {})
         },
         HUMAN_PACED_TIMEOUT_MS
       )

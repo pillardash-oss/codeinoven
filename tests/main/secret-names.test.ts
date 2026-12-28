@@ -3,6 +3,7 @@ import {
   deriveAppEnvironmentVariable,
   isAppOwnedEnvironmentVariable,
   validateAppEnvironmentVariable,
+  validateCollectedSecretEnvironmentVariable,
   validateTargetEnvironmentVariable
 } from '../../src/lib/secret-names'
 
@@ -30,5 +31,17 @@ describe('secret name rules', () => {
   it('requires the app prefix for a variable the app invents', () => {
     expect(() => validateAppEnvironmentVariable('COOLIFY_TOKEN')).toThrow()
     expect(validateAppEnvironmentVariable('CIO_COOLIFY_TOKEN')).toBe('CIO_COOLIFY_TOKEN')
+  })
+
+  it('accepts both an explicit target name and an app-derived name for a collected secret', () => {
+    expect(validateCollectedSecretEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN')).toBe(
+      'GITHUB_PERSONAL_ACCESS_TOKEN'
+    )
+    expect(
+      validateCollectedSecretEnvironmentVariable(
+        deriveAppEnvironmentVariable('A1B2C3D4', 'PostHog project ID')
+      )
+    ).toBe('CIO_A1B2C3D4_POSTHOG_PROJECT_ID')
+    expect(() => validateCollectedSecretEnvironmentVariable('PATH')).toThrow()
   })
 })

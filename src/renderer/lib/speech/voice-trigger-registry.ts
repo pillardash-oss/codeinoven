@@ -218,8 +218,8 @@ export function armPreferredVoiceHost(): void {
 /**
  * Start the take on one named input, if that input exists.
  *
- * A surface that raised its own microphone (the Don Listening panel, opened by
- * the triple press) must not hand the take to whatever happens to be behind it,
+ * A surface that raised its own microphone (the free voice panel, opened by the
+ * triple press) must not hand the take to whatever happens to be behind it,
  * and it mounts after the gesture that opened it. It therefore asks for its own
  * target id once its mic is registered, and keeps asking for a frame or two
  * while the panel finishes mounting. Returns false while that input is not
@@ -244,7 +244,7 @@ export function triggerVoiceHost(targetId: string): boolean {
  *
  * A press can never start a second take while one is running, so the shortcut
  * reads this to mean the gesture can only be "stop", and to skip the wait that
- * exists purely to tell a new take apart from the longer Don gesture.
+ * exists purely to tell a new take apart from the longer triple-tap gesture.
  */
 export function isVoiceTakeActive(): boolean {
   const state = speechController.state.state

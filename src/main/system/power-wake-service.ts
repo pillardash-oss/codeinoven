@@ -48,7 +48,7 @@ export class PowerWakeService {
   private retryScheduler: RetrySchedulerService | null = null
   private readonly retryWakeWindows = new Map<string, number>()
   /** Reads the next due scheduled assistant run, or null when none is set. */
-  private scheduledRunSource: (() => number | null) | null = null
+  private scheduledRunSource: (() => number | null | Promise<number | null>) | null = null
   /** Background-mode wake policy; off keeps the scheduled-run input inert. */
   private backgroundEnabled = false
   private wakeLeadMs = 0
@@ -121,7 +121,7 @@ export class PowerWakeService {
   }
 
   /** The next due scheduled assistant run, read lazily on each evaluation. */
-  attachScheduledRunSource(source: (() => number | null) | null): void {
+  attachScheduledRunSource(source: (() => number | null | Promise<number | null>) | null): void {
     this.scheduledRunSource = source
     this.onScheduledRunChanged()
   }
@@ -198,7 +198,7 @@ export class PowerWakeService {
     if (this.stopped || request !== this.refreshRequest) return
     this.activeThread = activeThread
 
-    if (this.shouldKeepAwake()) {
+    if (await this.shouldKeepAwake()) {
       this.cancelScheduledRelease()
       this.acquire()
       return
@@ -213,10 +213,10 @@ export class PowerWakeService {
     this.scheduleRelease()
   }
 
-  private shouldKeepAwake(): boolean {
+  private async shouldKeepAwake(): Promise<boolean> {
     return (
       this.enabled &&
-      (this.hasActiveThread() || this.hasScheduledRetry() || this.isScheduledRunImminent())
+      (this.hasActiveThread() || this.hasScheduledRetry() || (await this.isScheduledRunImminent()))
     )
   }
 
@@ -226,12 +226,12 @@ export class PowerWakeService {
    * keep the machine awake forever: past the cap the hold is dropped and the
    * slot is caught up on the next wake instead.
    */
-  private isScheduledRunImminent(): boolean {
+  private async isScheduledRunImminent(): Promise<boolean> {
     if (!this.backgroundEnabled || !this.scheduledRunSource) return false
     if (!instanceRegistry.isIncumbentInstance()) return false
     let due: number | null
     try {
-      due = this.scheduledRunSource()
+      due = await this.scheduledRunSource()
     } catch (error) {
       Logger.error('Power wake: could not read the next scheduled run', error)
       return false
@@ -290,8 +290,13 @@ export class PowerWakeService {
 
     this.releaseTimer = setTimeout(() => {
       this.releaseTimer = null
-      if (this.shouldKeepAwake()) return
-      this.release()
+      void this.shouldKeepAwake()
+        .then((keepAwake) => {
+          if (!keepAwake) this.release()
+        })
+        .catch((error: unknown) => {
+          Logger.error('Power wake: evaluation failed (non-fatal)', error)
+        })
     }, IDLE_RELEASE_DELAY_MS)
     this.releaseTimer.unref()
   }

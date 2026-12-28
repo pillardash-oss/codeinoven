@@ -3,19 +3,22 @@ import type { AssignmentPlan, AssignmentTask } from '../types'
 import { AssignmentEngineError } from './assignment-engine-error'
 
 /** Latest durable version for a coordinator, or a typed `not_found`. */
-export function requireActivePlan(
+export async function requireActivePlan(
   repo: AssignmentRepo,
   projectId: string,
   coordinatorThreadId: string
-): AssignmentPlan {
-  const active = repo.getActive(projectId, coordinatorThreadId)
+): Promise<AssignmentPlan> {
+  const active = await repo.getActive(projectId, coordinatorThreadId)
   if (!active) throw new AssignmentEngineError('not_found', 'Assignment not found')
   return active
 }
 
 /** Latest version by Assignment id, or a typed `not_found`. */
-export function requirePlanById(repo: AssignmentRepo, assignmentId: string): AssignmentPlan {
-  const versions = repo.listVersions(assignmentId)
+export async function requirePlanById(
+  repo: AssignmentRepo,
+  assignmentId: string
+): Promise<AssignmentPlan> {
+  const versions = await repo.listVersions(assignmentId)
   const active = versions.at(-1)
   if (!active) throw new AssignmentEngineError('not_found', 'Assignment not found')
   return active

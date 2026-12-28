@@ -48,7 +48,7 @@ export function parseMcpOAuthConfig(value: unknown): McpOAuthConfig {
     ...optional('issuer', record['issuer'], 2_000),
     ...optional('clientId', record['clientId'], 512),
     ...(confidentialClient === undefined ? {} : { confidentialClient }),
-    ...optional('scope', record['scope'], 4_000),
+    ...optionalScope(record['scope']),
     ...optional('resource', record['resource'], 2_000),
     ...timestamp('expiresAt', record['expiresAt']),
     ...timestamp('authorizedAt', record['authorizedAt'])
@@ -74,6 +74,19 @@ function optional<Key extends keyof McpOAuthConfig>(
     throw new TypeError(`MCP OAuth ${key} must be between 1 and ${maxLength} characters`)
   }
   return { [key]: trimmed } as Pick<McpOAuthConfig, Key>
+}
+
+/**
+ * A scope is a space-delimited list defined by the authorization server, and the
+ * OAuth specifications put no length on it. Bounding it rejected real servers
+ * after a successful browser sign-in, so only non-emptiness is checked here.
+ */
+function optionalScope(value: unknown): Pick<McpOAuthConfig, 'scope'> | Record<string, never> {
+  if (value === undefined) return {}
+  if (typeof value !== 'string') throw new TypeError('MCP OAuth scope must be a string')
+  const trimmed = value.trim()
+  if (!trimmed) throw new TypeError('MCP OAuth scope must not be empty')
+  return { scope: trimmed }
 }
 
 function timestamp<Key extends 'expiresAt' | 'authorizedAt'>(
@@ -111,7 +124,7 @@ export function parseMcpOAuthAuthorizeRequest(value: unknown): McpOAuthAuthorize
     ...(clientSecret === undefined
       ? {}
       : { clientSecret: bounded(clientSecret, 'MCP OAuth client secret', 16_384) }),
-    ...optional('scope', record['scope'], 4_000)
+    ...optionalScope(record['scope'])
   }
 }
 

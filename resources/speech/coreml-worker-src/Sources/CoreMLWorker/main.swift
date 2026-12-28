@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreML
 import FluidAudio
 import Foundation
@@ -7,13 +8,32 @@ private struct WorkerRequest: Decodable {
     let operation: String
     let model: String
     let audio: String?
+    /// BCP-47-ish language code, or `auto` to let the model detect it.
+    let language: String?
+    /// `verbatim` keeps fillers, `clean` drops them.
+    let transcriptMode: String?
+}
+
+private struct WorkerWord: Encodable {
+    let text: String
+    let start: Double
+    let end: Double
 }
 
 private struct WorkerResponse: Encodable {
     let id: String
     let ok: Bool
     let text: String?
+    let words: [WorkerWord]?
     let error: String?
+
+    init(id: String, ok: Bool, text: String? = nil, words: [WorkerWord]? = nil, error: String? = nil) {
+        self.id = id
+        self.ok = ok
+        self.text = text
+        self.words = words
+        self.error = error
+    }
 }
 
 private enum WorkerError: LocalizedError {
@@ -21,6 +41,8 @@ private enum WorkerError: LocalizedError {
     case unsupported(String)
     case invalidModel(String)
     case invalidVocabulary(String)
+    case unsupportedSampleRate(Int)
+    case unreadableAudio(String)
 
     var errorDescription: String? {
         switch self {
@@ -30,6 +52,9 @@ private enum WorkerError: LocalizedError {
             "Core ML Parakeet model is incomplete at \(path). Expected Preprocessor.mlmodelc, Encoder.mlmodelc, Decoder.mlmodelc, JointDecision.mlmodelc, and parakeet_vocab.json."
         case .invalidVocabulary(let path):
             "Core ML Parakeet vocabulary at \(path) is not a token table keyed by token id."
+        case .unsupportedSampleRate(let rate):
+            "Audio must be 16 kHz mono for Cohere Transcribe, received \(rate) Hz."
+        case .unreadableAudio(let path): "Audio at \(path) could not be read as mono float samples."
         }
     }
 }
@@ -116,33 +141,166 @@ private enum ParakeetBundle {
     }
 }
 
+/// A Cohere Transcribe Core ML bundle: a FastConformer encoder, a cache-external
+/// transformer decoder, and the model's own 16,384-token SentencePiece table.
+///
+/// Cohere Transcribe 2.0 and 2.0 Nano publish the same file names and decoder
+/// contract, so the checkpoint is read from the installed decoder instead of a
+/// folder name: the layer count and the KV-head count of `k_cache_0` separate
+/// them (4 layers / 4 KV heads is 2.0 Nano, 8 / 4 is 2.0, 8 / 8 is 03-2026).
+/// The word timestamp heads are optional: an artifact without them still
+/// transcribes, it just reports no word timings.
+private enum CohereBundle {
+    /// Newest export first. `cohere_encoder_v3` is the 2.0 re-export whose
+    /// RMSNorm squares are `x * x`, which the fp16 `pow` of the earlier exports
+    /// got wrong on some Neural Engines.
+    static let encoderFiles = [
+        "cohere_encoder_v3.mlmodelc", "cohere_encoder_v2.mlmodelc", "cohere_encoder.mlmodelc",
+    ]
+    static let decoderFiles = [
+        "cohere_decoder_cache_external_v4.mlmodelc", "cohere_decoder_cache_external_v3.mlmodelc",
+        "cohere_decoder_cache_external_v2.mlmodelc", "cohere_decoder_cache_external.mlmodelc",
+    ]
+    static let vocabularyFile = "vocab.json"
+    static let alignmentHeadFile = "cohere_alignment_head.mlmodelc"
+    static let alignmentTokenizerFile = "alignment_tokenizer.json"
+
+    static func isComplete(at directory: URL) -> Bool {
+        let fileManager = FileManager.default
+        let hasEncoder = encoderFiles.contains {
+            fileManager.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+        let hasDecoder = decoderFiles.contains {
+            fileManager.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+        let hasVocabulary = fileManager.fileExists(
+            atPath: directory.appendingPathComponent(vocabularyFile).path)
+        return hasEncoder && hasDecoder && hasVocabulary
+    }
+
+    static func load(from directory: URL) async throws -> CoherePipeline.LoadedModels {
+        guard let decoderFile = firstPresent(decoderFiles, in: directory) else {
+            throw WorkerError.invalidModel(directory.path)
+        }
+        let model = try checkpoint(forDecoder: directory.appendingPathComponent(decoderFile))
+        return try await CoherePipeline.loadModels(
+            encoderDir: directory,
+            decoderDir: directory,
+            vocabDir: directory,
+            model: model,
+            wordTimestamps: hasWordTimestamps(at: directory)
+        )
+    }
+
+    /// Whether the optional word timestamp heads ship with this artifact.
+    static func hasWordTimestamps(at directory: URL) -> Bool {
+        let fileManager = FileManager.default
+        let head = directory.appendingPathComponent(alignmentHeadFile).path
+        let tokenizer = directory.appendingPathComponent(alignmentTokenizerFile).path
+        return fileManager.fileExists(atPath: head) && fileManager.fileExists(atPath: tokenizer)
+    }
+
+    private static func firstPresent(_ names: [String], in directory: URL) -> String? {
+        let fileManager = FileManager.default
+        return names.first {
+            fileManager.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+    }
+
+    /// Reads the checkpoint out of the decoder's own graph description.
+    ///
+    /// Loading the descriptor costs one load of the decoder (160 MB for 2.0
+    /// Nano) per model install, which buys a correct answer for any imported
+    /// bundle instead of a guess from its file names or byte sizes.
+    private static func checkpoint(forDecoder url: URL) throws -> CohereAsrConfig.Model {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuOnly
+        let decoder = try MLModel(contentsOf: url, configuration: configuration)
+        let inputs = decoder.modelDescription.inputDescriptionsByName
+        let names = Set(inputs.keys)
+        var layers = 0
+        while names.contains("k_cache_\(layers)"), names.contains("v_cache_\(layers)") { layers += 1 }
+        guard layers > 0, let constraint = inputs["k_cache_0"]?.multiArrayConstraint,
+            constraint.shape.count == 4
+        else {
+            throw CohereAsrError.modelNotFound(
+                "Decoder at \(url.path) is not cache-external (no k_cache_N/v_cache_N inputs).")
+        }
+        let kvHeads = constraint.shape[1].intValue
+        guard let model = CohereAsrConfig.Model.matching(decoderLayers: layers, kvHeads: kvHeads)
+        else {
+            throw CohereAsrError.modelNotFound(
+                "Decoder at \(url.path) has \(layers) layers and \(kvHeads) KV heads, which is no known Cohere Transcribe export.")
+        }
+        return model
+    }
+}
+
+private enum LoadedModel {
+    case parakeet(AsrManager)
+    case cohere(CoherePipeline, CoherePipeline.LoadedModels)
+}
+
+private struct Transcript {
+    let text: String
+    let words: [WorkerWord]?
+}
+
 private actor ModelCache {
-    private var managers: [String: AsrManager] = [:]
+    private var models: [String: LoadedModel] = [:]
 
     func warmup(modelPath: String) async throws {
-        _ = try await manager(for: modelPath)
+        _ = try await load(modelPath: modelPath)
     }
 
     /// A chunk with no speech is a normal answer, never a broken install:
     /// footage is full of silence, and the caller decides what an empty
     /// transcript means. Reporting it as an incomplete model sent the agent
     /// chasing a reinstall of a model that is perfectly fine.
-    func transcribe(modelPath: String, audioPath: String) async throws -> String {
-        let manager = try await manager(for: modelPath)
-        var decoderState = TdtDecoderState.make(decoderLayers: 2)
-        let result = try await manager.transcribe(
-            URL(fileURLWithPath: audioPath),
-            decoderState: &decoderState
-        )
-        return result.text
-            .split(whereSeparator: { $0.isWhitespace })
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    func transcribe(
+        modelPath: String,
+        audioPath: String,
+        language: String?,
+        transcriptMode: String?
+    ) async throws -> Transcript {
+        switch try await load(modelPath: modelPath) {
+        case .parakeet(let manager):
+            var decoderState = TdtDecoderState.make(decoderLayers: 2)
+            let result = try await manager.transcribe(
+                URL(fileURLWithPath: audioPath), decoderState: &decoderState)
+            return Transcript(text: normalized(result.text), words: nil)
+        case .cohere(let pipeline, let loaded):
+            let samples = try readSamples(audioPath)
+            if samples.isEmpty { return Transcript(text: "", words: nil) }
+            let result = try await pipeline.transcribeLong(
+                audio: samples,
+                models: loaded,
+                language: cohereLanguage(language),
+                transcriptMode: cohereTranscriptMode(transcriptMode)
+            )
+            let words = result.wordTimings?.map {
+                WorkerWord(text: $0.word, start: $0.startTime, end: $0.endTime)
+            }
+            return Transcript(
+                text: normalized(result.text), words: (words?.isEmpty ?? true) ? nil : words)
+        }
     }
 
-    private func manager(for modelPath: String) async throws -> AsrManager {
-        if let cached = managers[modelPath] { return cached }
+    private func load(modelPath: String) async throws -> LoadedModel {
+        if let cached = models[modelPath] { return cached }
         let directory = URL(fileURLWithPath: modelPath, isDirectory: true)
+        let loaded: LoadedModel
+        if CohereBundle.isComplete(at: directory) {
+            let models = try await CohereBundle.load(from: directory)
+            loaded = .cohere(CoherePipeline(), models)
+        } else {
+            loaded = .parakeet(try await parakeetManager(at: directory, modelPath: modelPath))
+        }
+        models[modelPath] = loaded
+        return loaded
+    }
+
+    private func parakeetManager(at directory: URL, modelPath: String) async throws -> AsrManager {
         let models: AsrModels
         if ParakeetBundle.isComplete(at: directory) {
             models = try ParakeetBundle.load(from: directory)
@@ -155,9 +313,52 @@ private actor ModelCache {
         }
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
-        managers[modelPath] = manager
         return manager
     }
+}
+
+/// Collapses whitespace runs and trims, so a transcript is one line of text
+/// whatever the model's tokenizer left behind.
+private func normalized(_ text: String) -> String {
+    text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+}
+
+/// `auto` (or nothing) lets Cohere Transcribe 2.0 detect the language; an
+/// unknown code is treated the same way rather than failing dictation over it.
+private func cohereLanguage(_ value: String?) -> CohereAsrConfig.Language? {
+    let raw = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !raw.isEmpty, raw != "auto" else { return nil }
+    return CohereAsrConfig.Language(rawValue: raw)
+}
+
+/// Dictation is transcribed clean by default: fillers and false starts are what
+/// the user wants removed, and `verbatim` stays available for callers that want
+/// every word that was spoken.
+private func cohereTranscriptMode(_ value: String?) -> CohereAsrConfig.TranscriptMode {
+    guard let raw = value?.lowercased(),
+        let mode = CohereAsrConfig.TranscriptMode(rawValue: raw)
+    else { return .clean }
+    return mode
+}
+
+/// The speech service hands this worker a mono 16 kHz WAV it decoded with the
+/// pinned ffmpeg, which is exactly what Cohere Transcribe expects: anything at
+/// another rate is refused instead of silently resampled into garbage.
+private func readSamples(_ path: String) throws -> [Float] {
+    let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+    let rate = Int(file.processingFormat.sampleRate.rounded())
+    guard rate == CohereAsrConfig.sampleRate else {
+        throw WorkerError.unsupportedSampleRate(rate)
+    }
+    let frames = AVAudioFrameCount(file.length)
+    guard frames > 0 else { return [] }
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames)
+    else { throw WorkerError.unreadableAudio(path) }
+    try file.read(into: buffer)
+    guard let channels = buffer.floatChannelData, buffer.format.channelCount > 0 else {
+        throw WorkerError.unreadableAudio(path)
+    }
+    return Array(UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength)))
 }
 
 private let decoder = JSONDecoder()
@@ -174,11 +375,17 @@ private func handle(_ request: WorkerRequest) async throws -> WorkerResponse {
     switch request.operation {
     case "warmup":
         try await cache.warmup(modelPath: request.model)
-        return WorkerResponse(id: request.id, ok: true, text: nil, error: nil)
+        return WorkerResponse(id: request.id, ok: true)
     case "transcribe":
         guard let audio = request.audio else { throw WorkerError.missing("audio") }
-        let text = try await cache.transcribe(modelPath: request.model, audioPath: audio)
-        return WorkerResponse(id: request.id, ok: true, text: text, error: nil)
+        let transcript = try await cache.transcribe(
+            modelPath: request.model,
+            audioPath: audio,
+            language: request.language,
+            transcriptMode: request.transcriptMode
+        )
+        return WorkerResponse(
+            id: request.id, ok: true, text: transcript.text, words: transcript.words)
     default:
         throw WorkerError.unsupported(request.operation)
     }
@@ -194,7 +401,7 @@ private enum CoreMLWorker {
                 emit(try await handle(request))
             } catch {
                 let id = (try? decoder.decode(WorkerRequest.self, from: data).id) ?? "unknown"
-                emit(WorkerResponse(id: id, ok: false, text: nil, error: error.localizedDescription))
+                emit(WorkerResponse(id: id, ok: false, error: error.localizedDescription))
             }
         }
     }

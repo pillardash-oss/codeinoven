@@ -1,7 +1,12 @@
 import { webContents } from 'electron'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { LOGS_DIRECTORY, logDayName } from './log-paths'
+import type { Dirent } from 'node:fs'
+import {
+  clampCioCleanupRetentionDays,
+  DEFAULT_CIO_CLEANUP_RETENTION_DAYS
+} from '../../lib/types/settings'
+import { LOGS_DIRECTORY, isLogDayName, logDayName } from './log-paths'
 import { Logger } from './logger'
 import { perfTrace } from './perf-trace'
 import type { StorageEngine } from '../storage/storage-engine'
@@ -18,6 +23,142 @@ export const HEAP_SNAPSHOT_COOLDOWN_MS = 10 * 60 * 1000
 
 /** App total at or above this is worth a snapshot without being asked. */
 export const HEAP_SNAPSHOT_AUTO_TOTAL_BYTES = 2_500 * 1024 * 1024
+
+/**
+ * Default days of heap snapshots kept. The cleanup run passes the user's
+ * configured CIO Cleanup retention in its place.
+ */
+export const HEAP_SNAPSHOT_RETENTION_DAYS = DEFAULT_CIO_CLEANUP_RETENTION_DAYS
+
+/** Most snapshot files kept in one day folder; the oldest are removed first. */
+export const HEAP_SNAPSHOT_MAX_FILES_PER_DAY = 8
+
+/** Most bytes of snapshots kept in one day folder; the oldest are removed first. */
+export const HEAP_SNAPSHOT_MAX_BYTES_PER_DAY = 2 * 1024 * 1024 * 1024
+
+/** What one pruning pass removed. */
+export interface HeapSnapshotPruneResult {
+  removedDays: number
+  removedFiles: number
+  freedBytes: number
+}
+
+/** Total bytes of the regular files under one directory, best-effort. */
+async function measureDirectoryBytes(directory: string): Promise<number> {
+  let entries: Dirent[]
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let total = 0
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) {
+      total += await measureDirectoryBytes(path)
+    } else if (entry.isFile()) {
+      try {
+        total += (await stat(path)).size
+      } catch {
+        // A file that vanished mid-measure frees nothing we can claim.
+      }
+    }
+  }
+  return total
+}
+
+/**
+ * Bound the heap snapshot tree on disk.
+ *
+ * Snapshots are hundreds of megabytes each, and a development or probe launch
+ * that crosses the auto-snapshot threshold a few times per session can leave
+ * gigabytes in one day folder. Day folders older than the supplied retention
+ * lose their `heap/` directory (the default is CIO Cleanup's 30 days, or the
+ * user's configured value), and a busy day keeps only its newest snapshots
+ * under both a file and byte cap. Every removal is best-effort: pruning is
+ * housekeeping and must never disturb a capture.
+ */
+export async function pruneOldHeapSnapshots(
+  storage: HeapSnapshotStorage,
+  now: Date = new Date(),
+  retentionDays: number = HEAP_SNAPSHOT_RETENTION_DAYS
+): Promise<HeapSnapshotPruneResult> {
+  const result: HeapSnapshotPruneResult = { removedDays: 0, removedFiles: 0, freedBytes: 0 }
+  let days: string[]
+  try {
+    const entries = await readdir(storage.resolve(LOGS_DIRECTORY), { withFileTypes: true })
+    days = entries
+      .filter((entry) => entry.isDirectory() && isLogDayName(entry.name))
+      .map((entry) => entry.name)
+  } catch {
+    return result
+  }
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  cutoff.setDate(cutoff.getDate() - clampCioCleanupRetentionDays(retentionDays))
+  const cutoffDay = logDayName(cutoff)
+  for (const day of days) {
+    const heapDirectory = storage.resolve(join(LOGS_DIRECTORY, day, 'heap'))
+    if (day < cutoffDay) {
+      try {
+        const info = await stat(heapDirectory)
+        if (!info.isDirectory()) continue
+        const bytes = await measureDirectoryBytes(heapDirectory)
+        await rm(heapDirectory, { recursive: true, force: true })
+        result.removedDays += 1
+        result.freedBytes += bytes
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          Logger.dev('Old heap snapshot day could not be pruned:', error)
+        }
+      }
+      continue
+    }
+    try {
+      const entries = await readdir(heapDirectory, { withFileTypes: true })
+      const files = (
+        await Promise.all(
+          entries
+            .filter((entry) => entry.isFile() && entry.name.endsWith('.heapsnapshot'))
+            .map(async (entry) => {
+              const path = join(heapDirectory, entry.name)
+              try {
+                const info = await stat(path)
+                return { path, size: info.size, mtimeMs: info.mtimeMs }
+              } catch {
+                return null
+              }
+            })
+        )
+      )
+        .filter((file): file is { path: string; size: number; mtimeMs: number } => file !== null)
+        .sort((left, right) => left.mtimeMs - right.mtimeMs)
+      let remaining = files.length
+      let totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+      while (
+        files.length > 0 &&
+        (remaining > HEAP_SNAPSHOT_MAX_FILES_PER_DAY ||
+          (totalBytes > HEAP_SNAPSHOT_MAX_BYTES_PER_DAY && remaining > 1))
+      ) {
+        const oldest = files.shift()
+        if (!oldest) break
+        try {
+          await rm(oldest.path, { force: true })
+          remaining -= 1
+          totalBytes -= oldest.size
+          result.removedFiles += 1
+          result.freedBytes += oldest.size
+        } catch {
+          break
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        Logger.dev('Heap snapshot day could not be pruned:', error)
+      }
+    }
+  }
+  return result
+}
 
 /** Whether the budget above allows one more capture right now. */
 export function mayCaptureHeapSnapshot(input: {
@@ -55,6 +196,26 @@ class PerfHeapSnapshots {
   /** Point the snapshot writer at the app's storage root. */
   initialize(storage: HeapSnapshotStorage): void {
     this.storage = storage
+  }
+
+  /**
+   * Prune snapshots under the cleanup retention. Called by the daily CIO Cleanup
+   * sweep so heap snapshot folders follow the same configured age as scratch.
+   */
+  async prune(
+    retentionDays: number = HEAP_SNAPSHOT_RETENTION_DAYS,
+    now: Date = new Date()
+  ): Promise<HeapSnapshotPruneResult> {
+    if (!this.storage) return { removedDays: 0, removedFiles: 0, freedBytes: 0 }
+    const pruned = await pruneOldHeapSnapshots(this.storage, now, retentionDays)
+    if (pruned.removedDays > 0 || pruned.removedFiles > 0) {
+      Logger.info('Old heap snapshots pruned', {
+        removedDays: pruned.removedDays,
+        removedFiles: pruned.removedFiles,
+        freedBytes: pruned.freedBytes
+      })
+    }
+    return pruned
   }
 
   /** Whether one more capture is allowed right now. */

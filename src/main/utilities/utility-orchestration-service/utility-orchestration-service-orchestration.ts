@@ -14,6 +14,7 @@ import { designGroupBriefing } from '../../design/design-group-service'
 import { designSessionBriefing } from '../cio-design-prompt'
 import { videoSessionBriefing } from '../cio-video-prompt'
 import {
+  ASK_USER_TOOL_NAME,
   ASK_SECRET_TOOL_NAME,
   GATEWAY_TOOLS,
   UTILITY_SEARCH_TOOL_NAME,
@@ -91,6 +92,10 @@ import { ThreadRepo } from '../../database/repositories/thread-repo'
 import { DesignRepo } from '../../database/repositories/design-repo'
 import { ProjectRepo } from '../../database/repositories/project-repo'
 import { type McpClient } from '../../agents/mcp-stdio-client'
+import {
+  agentQuestionGatewayResult,
+  normalizeAgentQuestionGatewayInput
+} from '../../../lib/agent-question-request'
 import { Logger } from '../../system/logger'
 import { UTILITY_EVENTS_LOG_FILE, dailyLogRelativePath } from '../../system/log-paths'
 import {
@@ -233,6 +238,8 @@ export class UtilityOrchestrationServiceOrchestration {
         return (state, input) => this.host.units['processes'].run(state, input, 'start')
       case PROCESS_STOP_TOOL_NAME:
         return (state, input) => this.host.units['processes'].run(state, input, 'stop')
+      case ASK_USER_TOOL_NAME:
+        return (state, input) => this.askUser(state, input)
       case ASK_SECRET_TOOL_NAME:
         return (state, input) => this.askSecret(state, input)
       case ENV_RUN_TOOL_NAME:
@@ -654,10 +661,10 @@ export class UtilityOrchestrationServiceOrchestration {
   }
 
   /** Project id → name map used to label diagnostic thread results. */
-  projectNames(): Map<string, string> {
+  async projectNames(): Promise<Map<string, string>> {
     if (!this.host.database) return new Map()
     try {
-      const projects = new ProjectRepo(this.host.database).list()
+      const projects = await new ProjectRepo(this.host.database).list()
       return new Map(projects.map((project) => [project.id, project.name]))
     } catch {
       return new Map()
@@ -674,6 +681,29 @@ export class UtilityOrchestrationServiceOrchestration {
    * own process, and every MCP transport strips it before the result reaches a
    * model.
    */
+  /**
+   * Ask the user structured questions through the app's full question card.
+   *
+   * The gateway call stays open while the card is on screen, so the model
+   * receives the user's real answers as the tool result and continues in the
+   * same turn. Harness-native question tools are preferred only when this tool
+   * is unavailable, because their schemas cannot carry rich option descriptions
+   * or visual direction samples.
+   */
+  async askUser(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
+    const executor = this.host.agentQuestionExecutor
+    if (!executor) throw new Error('Agent questions are unavailable in this deployment')
+    const questions = normalizeAgentQuestionGatewayInput(input)
+    const resolution = await executor(questions, {
+      projectId: state.request.projectId,
+      threadId: state.request.threadId,
+      projectPath: state.request.projectPath,
+      sessionId: state.request.sessionId,
+      harnessId: state.request.harnessId
+    })
+    return agentQuestionGatewayResult(questions, resolution)
+  }
+
   async askSecret(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
     const executor = this.host.secretRequestExecutor
     if (!executor) throw new Error('Secret collection is unavailable in this deployment')
@@ -1222,7 +1252,7 @@ export class UtilityOrchestrationServiceOrchestration {
             currentWorkRoot('design', state.request.projectId),
             this.host.database === undefined
               ? ''
-              : designGroupBriefing(this.host.database, state.request.projectId)
+              : await designGroupBriefing(this.host.database, state.request.projectId)
           )
         : ''
     }
@@ -1308,14 +1338,29 @@ export class UtilityOrchestrationServiceOrchestration {
     }
   }
 
-  /** Keep every Cua operation on the app-owned visible session. */
+  /**
+   * Keep every Cua operation that accepts a session label on the app-owned
+   * visible session.
+   *
+   * Newer drivers advertise tools whose schema rejects `session` outright
+   * (`apps`, `computer`, `browser`, recording controls). Attaching the label to
+   * those is a schema error that executes nothing, so a tool discovered without
+   * the field keeps its input exactly as the caller wrote it.
+   */
   routeComputerUseInput(
     state: TurnState,
     utilityId: string,
-    input: Record<string, unknown>
+    input: Record<string, unknown>,
+    operation?: string
   ): Record<string, unknown> {
     const sessionId = state.cuaSessionIds.get(utilityId)
-    return sessionId ? { ...input, session: sessionId } : input
+    if (!sessionId) return input
+    if (operation) {
+      const client = state.clients.get(utilityId)
+      const acceptsSession = client ? this.host.sessionInputTools.get(client) : undefined
+      if (acceptsSession && !acceptsSession.has(operation)) return input
+    }
+    return { ...input, session: sessionId }
   }
 
   /**
@@ -1450,7 +1495,9 @@ export class UtilityOrchestrationServiceOrchestration {
       ...(want === 'elements' ? { timeout_ms: 5000 } : {})
     }
     const routed =
-      session === 'labelled' ? this.routeComputerUseInput(state, utilityId, request) : request
+      session === 'labelled'
+        ? this.routeComputerUseInput(state, utilityId, request, 'get_window_state')
+        : request
     const result = await client.callTool('get_window_state', routed).catch((error: unknown) => {
       Logger.dev('Cua snapshot refresh failed:', error)
       return null

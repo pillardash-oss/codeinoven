@@ -3,10 +3,12 @@ import { createServer } from 'http'
 import type { IncomingMessage, ServerResponse } from 'http'
 import { Logger } from '../../system/logger'
 import { AssignmentEngineError } from '../../../lib/engines/assignment-engine'
+import { workerReportsToCoordinator } from '../../../lib/types'
 import { validateBoundedString, validateEntityId } from '../../ipc/ipc-validation'
 import type { AgentMessage, AssignmentPlan, AuditReport, ThreadSettings } from '../../../lib/types'
 import { parseGeneratedAssignmentContent } from '../../../lib/assignment/assignment-validation'
 import type { AssignmentApiCapability } from './chat-engine-types'
+import type { ProjectEnvironmentContext } from '../../utilities/agent-secret-service'
 import { AssignmentApiRequestError, rawErrorMessage } from './chat-engine-errors'
 import {
   apiFollowUpTask,
@@ -71,6 +73,7 @@ export class ChatEngineAssignmentRun {
   ): Promise<AssignmentPlan> {
     projectId = validateEntityId(projectId, 'Project ID')
     coordinatorThreadId = validateEntityId(coordinatorThreadId, 'Coordinator thread ID')
+    this.host.units['assignment'].clearAssignmentImplementation(projectId, coordinatorThreadId)
     await this.ensureAssignmentApi()
     const coordinator = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
     if (!coordinator?.settings) throw new Error('Sr. Engineer settings are missing')
@@ -120,10 +123,11 @@ export class ChatEngineAssignmentRun {
     return assignment
   }
 
-  assignmentApiInstructions(token: string, role: 'coordinator' | 'worker' = 'coordinator'): string {
+  assignmentApiInstructions(role: 'coordinator' | 'worker' = 'coordinator'): string {
     const shared = [
       `API base URL: ${this.host.state.assignmentApiBaseUrl}`,
-      `Authorization header: Bearer ${token}`,
+      'Authorization header: Bearer $CIO_ASSIGNMENT_API_TOKEN',
+      "The app injects CIO_ASSIGNMENT_API_URL and CIO_ASSIGNMENT_API_TOKEN into this thread's shell environment on every turn. Use those variables directly in commands, never print or paste their values, and never ask the user for this internal token.",
       'Allowed POST JSON endpoints:'
     ]
     const workerEndpoints = [
@@ -132,15 +136,15 @@ export class ChatEngineAssignmentRun {
     ]
     const coordinatorEndpoints = [
       '- /v1/assignments/get   { "assignmentId": "..." }',
-      '- /v1/assignments/assign-task   { "assignmentId": "...", "taskId": "...", "operationId": "unique-id" }. Assigns ready/rework/failed tasks and retries stopped attention tasks that have no report.',
+      '- /v1/assignments/assign-task   { "assignmentId": "...", "taskId": "...", "operationId": "unique-id" }. Assigns ready/rework/failed tasks and retries stopped attention tasks that have no report. Re-dispatching reuses the original worker thread and its context whenever that thread still exists, and creates a fresh worker only if it was evicted.',
       ...workerEndpoints,
       '- /v1/assignments/review-task   { "assignmentId": "...", "taskId": "...", "coordinatorThreadId": "...", "operationId": "unique-id", "review": { "decision": "pass|rework|fail", "checklistResults": [{ "item": "...", "passed": true, "evidence": "..." }], "notes": "..." } }. A rework decision automatically reassigns the approved task and sends these findings to its worker; do not call assign-task or propose-rework-assignment afterward.',
-      '- /v1/assignments/reopen-task   { "assignmentId": "...", "taskId": "..." }',
+      '- /v1/assignments/reopen-task   { "assignmentId": "...", "taskId": "..." }. Reopens a completed task as rework for assign-task; its existing worker thread is reused.',
       '- /v1/assignments/add-followup-task   { "assignmentId": "...", "task": { "id": "...", "phaseId": "...", "title": "...", "description": "...", "prompt": "...", "owner": "senior|worker", "dependsOn": [], "expectedFiles": [], "auditChecklist": [] } }',
       '- /v1/assignments/propose-rework-assignment (coordinator only)   { "assignmentId": "...", "assignment": { "title": "...", "summary": "...", "phases": [], "tasks": [] } }. Reserved for genuinely new product scope outside the signed Assignment; never use it for task corrections, review findings, or audit rework.',
       '- /v1/assignments/request-reaudit (coordinator only, after direct Sr. Engineer corrections are checked)   { "assignmentId": "..." }',
-      '- /v1/assignments/steer-worker   { "assignmentId": "...", "workerThreadId": "...", "instruction": "1-20000 characters of user instruction" }',
-      '- /v1/assignments/stop-worker   { "assignmentId": "...", "workerThreadId": "..." }. Reassign the resulting attention task with assign-task when a fresh worker should retry it.'
+      '- /v1/assignments/steer-worker   { "assignmentId": "...", "workerThreadId": "...", "instruction": "1-20000 characters of user instruction" }. Reopens the worker task and Assignment when they had completed, then forwards the update to that same worker thread.',
+      '- /v1/assignments/stop-worker   { "assignmentId": "...", "workerThreadId": "..." }. Reassign the resulting attention task with assign-task to retry it in the same worker thread while that thread still exists.'
     ]
     return [
       ...shared,
@@ -159,12 +163,66 @@ export class ChatEngineAssignmentRun {
    * later turn therefore states the pair that is live right now, and says it
    * replaces any earlier one.
    */
-  assignmentApiReconnectInstructions(token: string): string {
+  assignmentApiReconnectInstructions(): string {
     return [
       'Assignment API reconnect for this app run (the address and access key change when the app restarts; this pair replaces any earlier one, and the endpoints and the rest of the contract are already in this thread):',
       `API base URL: ${this.host.state.assignmentApiBaseUrl}`,
-      `Authorization header: Bearer ${token}`
+      'Authorization header: Bearer $CIO_ASSIGNMENT_API_TOKEN',
+      "The app injects the live URL and token into this thread's shell environment as CIO_ASSIGNMENT_API_URL and CIO_ASSIGNMENT_API_TOKEN. Use those variables directly, never print or paste their values, and never ask the user for this internal token."
     ].join('\n')
+  }
+
+  /**
+   * The environment every agent turn runs with: project and collected secrets
+   * plus the internal Assignment API channel for this thread. The capability is
+   * delivered through the shell environment rather than prompt text, so a
+   * harness that compacts or re-reads its thread can still authenticate without
+   * ever asking the user for an app-internal key.
+   */
+  async turnEnvironment(context: ProjectEnvironmentContext): Promise<Record<string, string>> {
+    const environment = await this.host.state.agentSecrets.turnEnvironment(context)
+    try {
+      return { ...environment, ...(await this.assignmentEnvironment(context)) }
+    } catch (error) {
+      Logger.dev('Assignment API environment could not be resolved:', error)
+      return environment
+    }
+  }
+
+  private async assignmentEnvironment(
+    context: ProjectEnvironmentContext
+  ): Promise<Record<string, string>> {
+    const thread = await this.host.threadManager.getThread(context.projectId, context.threadId)
+    if (!thread?.assignmentId || !thread.assignmentRole) return {}
+    if (thread.assignmentRole === 'worker' && !workerReportsToCoordinator(thread.settings)) {
+      return {}
+    }
+    const assignment = (
+      await this.host.state.assignmentEngine.listVersions(thread.assignmentId)
+    ).at(-1)
+    if (!assignment || assignment.status === 'stopped') return {}
+    let capability: AssignmentApiCapability
+    if (thread.assignmentRole === 'worker') {
+      if (!thread.assignmentTaskId) return {}
+      const task = assignment.content.tasks.find(
+        (candidate) => candidate.id === thread.assignmentTaskId && candidate.threadId === thread.id
+      )
+      if (!task) return {}
+      capability = {
+        role: 'worker',
+        assignmentId: assignment.id,
+        threadId: thread.id,
+        taskId: task.id
+      }
+    } else {
+      if (assignment.coordinatorThreadId !== thread.id) return {}
+      capability = { role: 'coordinator', assignmentId: assignment.id, threadId: thread.id }
+    }
+    await this.ensureAssignmentApi()
+    const baseUrl = this.host.state.assignmentApiBaseUrl
+    if (!baseUrl) return {}
+    const token = this.assignmentApiCapability(capability)
+    return { CIO_ASSIGNMENT_API_URL: baseUrl, CIO_ASSIGNMENT_API_TOKEN: token }
   }
 
   async ensureAssignmentApi(): Promise<void> {
@@ -172,7 +230,7 @@ export class ChatEngineAssignmentRun {
     const server = createServer((request, response) => {
       void this.handleAssignmentApiRequest(request, response)
     })
-    const persistedPort = this.host.state.assignmentEngine.loadApiPort()
+    const persistedPort = await this.host.state.assignmentEngine.loadApiPort()
     let boundPort: number | null = null
     if (persistedPort !== null) {
       try {
@@ -187,10 +245,15 @@ export class ChatEngineAssignmentRun {
     this.host.state.assignmentApiServer = server
     this.host.state.assignmentApiBaseUrl = `http://127.0.0.1:${boundPort}`
     this.host.state.assignmentEngine.saveApiPort(boundPort)
-    for (const [token, capability] of this.host.state.assignmentEngine.loadApiCapabilities()) {
+    for (const [
+      token,
+      capability
+    ] of await this.host.state.assignmentEngine.loadApiCapabilities()) {
       if (
         capability.role === 'worker' &&
-        !this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(capability)
+        !(await this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(
+          capability
+        ))
       ) {
         this.host.state.assignmentEngine.removeApiCapability(token)
         void this.host.units['assignment-workers']
@@ -226,12 +289,14 @@ export class ChatEngineAssignmentRun {
       }
       const body = await readAssignmentApiBody(request)
       const path = new URL(request.url ?? '/', this.host.state.assignmentApiBaseUrl).pathname
-      this.assertAssignmentApiCapability(token, capability, path, body)
+      await this.assertAssignmentApiCapability(token, capability, path, body)
       const requestAssignmentId = apiString(body.assignmentId, 'assignmentId')
       await this.withAssignmentApiLock(requestAssignmentId, async () => {
         if (path === '/v1/assignments/get') {
           const assignmentId = apiString(body.assignmentId, 'assignmentId')
-          const assignment = this.host.state.assignmentEngine.listVersions(assignmentId).at(-1)
+          const assignment = (await this.host.state.assignmentEngine.listVersions(assignmentId)).at(
+            -1
+          )
           let auditReport: AuditReport | null = null
           if (
             assignment?.auditCycle?.reportId &&
@@ -239,12 +304,12 @@ export class ChatEngineAssignmentRun {
           ) {
             try {
               auditReport =
-                this.host.state.auditEngine.getVersion(
+                (await this.host.state.auditEngine.getVersion(
                   assignment.projectId,
                   assignment.coordinatorThreadId,
                   assignment.auditCycle.reportId,
                   assignment.auditCycle.reportVersion
-                ) ?? null
+                )) ?? null
             } catch {
               auditReport = null
             }
@@ -256,8 +321,9 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/assign-task') {
-          const previousTask = this.host.state.assignmentEngine
-            .listVersions(requestAssignmentId)
+          const previousTask = (
+            await this.host.state.assignmentEngine.listVersions(requestAssignmentId)
+          )
             .at(-1)
             ?.content.tasks.find((task) => task.id === body.taskId)
           const result = await this.host.state.assignmentEngine.assignTask(
@@ -435,9 +501,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/reopen-task') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           const assignment = await this.host.state.assignmentEngine.reopenCompletedTask(
             current.projectId,
@@ -448,9 +516,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/add-followup-task') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           const assignment = await this.host.state.assignmentEngine.appendFollowUpTask(
             current.projectId,
@@ -461,9 +531,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/propose-rework-assignment') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           const coordinator = await this.host.threadManager.getThread(
             current.projectId,
@@ -494,9 +566,11 @@ export class ChatEngineAssignmentRun {
           return
         }
         if (path === '/v1/assignments/request-reaudit') {
-          const current = this.host.state.assignmentEngine
-            .listVersions(apiString(body.assignmentId, 'assignmentId'))
-            .at(-1)
+          const current = (
+            await this.host.state.assignmentEngine.listVersions(
+              apiString(body.assignmentId, 'assignmentId')
+            )
+          ).at(-1)
           if (!current) throw new AssignmentApiRequestError(404, 'Assignment not found')
           if (
             current.auditCycle?.status === 'running' ||
@@ -628,12 +702,12 @@ export class ChatEngineAssignmentRun {
     return token
   }
 
-  assertAssignmentApiCapability(
+  async assertAssignmentApiCapability(
     token: string,
     capability: AssignmentApiCapability,
     path: string,
     body: Record<string, unknown>
-  ): void {
+  ): Promise<void> {
     const assignmentId = apiString(body.assignmentId, 'assignmentId')
     if (assignmentId !== capability.assignmentId) {
       throw new AssignmentApiRequestError(
@@ -642,7 +716,11 @@ export class ChatEngineAssignmentRun {
       )
     }
     if (capability.role === 'worker') {
-      if (!this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(capability)) {
+      if (
+        !(await this.host.units['assignment-workers'].assignmentWorkerCapabilityIsCurrent(
+          capability
+        ))
+      ) {
         this.host.state.assignmentApiCapabilities.delete(token)
         this.host.state.assignmentEngine.removeApiCapability(token)
         throw new AssignmentApiRequestError(401, 'Worker capability has expired')

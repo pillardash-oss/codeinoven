@@ -2,7 +2,7 @@ import { createHash, randomInt } from 'crypto'
 import type { Database } from '../../main/database/database'
 import { AssignmentRepo } from '../../main/database/repositories/assignment-repo'
 import type { AssignmentApiCapabilityRow } from '../../main/database/repositories/assignment-repo'
-import { ThreadRepo } from '../../main/database/repositories/thread-repo'
+import { threadUpsertStatement } from '../../main/database/repositories/thread-repo'
 import type { StorageEngine } from '../../main/storage/storage-engine'
 import type {
   AssignmentPlan,
@@ -171,11 +171,14 @@ export class AssignmentEngine {
           'A linked specification requires its version'
         )
       }
-      const spec = this.db.get<{ project_id: string; thread_id: string }>(
+      const result = await this.db.queryViaWorker(
         'SELECT project_id, thread_id FROM spec_versions WHERE spec_id=? AND version=?',
-        input.specId,
-        input.specVersion
+        [input.specId, input.specVersion],
+        1
       )
+      if (!result.ok) throw new Error(result.error ?? 'Could not read the linked specification')
+      const rawSpec = result.rows[0]
+      const spec = rawSpec as { project_id?: unknown; thread_id?: unknown } | undefined
       if (
         !spec ||
         spec.project_id !== input.projectId ||
@@ -214,11 +217,11 @@ export class AssignmentEngine {
     await this.persist(assignment)
     return assignment
   }
-  getActive(projectId: string, coordinatorThreadId: string): AssignmentPlan | null {
+  async getActive(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan | null> {
     return this.repo.getActive(projectId, coordinatorThreadId)
   }
 
-  listVersions(assignmentId: string): AssignmentPlan[] {
+  async listVersions(assignmentId: string): Promise<AssignmentPlan[]> {
     return this.repo.listVersions(assignmentId)
   }
 
@@ -268,7 +271,7 @@ export class AssignmentEngine {
 
   /** Atomically claim the current durable coordinator state for one automatic prompt. */
   async claimCoordinatorSnapshot(assignmentId: string): Promise<string | null> {
-    const plan = this.requireById(assignmentId)
+    const plan = await this.requireById(assignmentId)
     if (plan.status === 'stopped') return null
     const snapshotJson = buildCoordinatorSnapshotJson(
       plan,
@@ -294,7 +297,7 @@ export class AssignmentEngine {
     this.repo.saveApiPort(port)
   }
 
-  loadApiPort(): number | null {
+  async loadApiPort(): Promise<number | null> {
     return this.repo.loadApiPort()
   }
 
@@ -304,7 +307,7 @@ export class AssignmentEngine {
   }
 
   /** Restore every persisted capability token after a restart. */
-  loadApiCapabilities(): Map<string, AssignmentApiCapabilityRow> {
+  async loadApiCapabilities(): Promise<Map<string, AssignmentApiCapabilityRow>> {
     return this.repo.loadApiCapabilities()
   }
 
@@ -338,7 +341,7 @@ export class AssignmentEngine {
     content: AssignmentPlanContent,
     provenance: NewAssignmentProvenance
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status !== 'draft') {
       throw new AssignmentEngineError('immutable', 'Approved assignments cannot be edited')
     }
@@ -373,15 +376,18 @@ export class AssignmentEngine {
     content: AssignmentPlanContent,
     provenance: NewAssignmentProvenance
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status !== 'draft') {
       throw new AssignmentEngineError('immutable', 'Approved assignments cannot be edited')
     }
-    const spec = this.db.get<{ project_id: string; thread_id: string }>(
+    const result = await this.db.queryViaWorker(
       'SELECT project_id, thread_id FROM spec_versions WHERE spec_id=? AND version=?',
-      specId,
-      specVersion
+      [specId, specVersion],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the linked specification')
+    const rawSpec = result.rows[0]
+    const spec = rawSpec as { project_id?: unknown; thread_id?: unknown } | undefined
     if (!spec || spec.project_id !== projectId || spec.thread_id !== coordinatorThreadId) {
       throw new AssignmentEngineError(
         'unauthorized',
@@ -414,7 +420,7 @@ export class AssignmentEngine {
   }
 
   async activate(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status !== 'draft') return active
     const validation = validateAssignment(active.content)
     if (!validation.valid) {
@@ -449,22 +455,20 @@ export class AssignmentEngine {
     }
 
     await this.artifacts.writeMarkdown(approved)
-    this.db.transaction(() => {
-      this.repo.save(approved, approved.version)
-      new ThreadRepo(this.db).upsert({
-        ...coordinator,
-        assignmentId: active.id,
-        assignmentRole: 'coordinator',
-        // Normalized to the default only when unset; an existing custom or
-        // managed-worktree scope is preserved untouched.
-        scopeBucketId: coordinator.scopeBucketId ?? DEFAULT_SCOPE_BUCKET_ID,
-        userInputLocked: false,
-        // Pinning is the user's call alone: a coordinator parked for review is
-        // already protected from automatic eviction by its `spec` status, so
-        // engaging Assignment never pins the thread behind their back.
-        updatedAt: now
-      })
-    })
+    const coordinatorThread = {
+      ...coordinator,
+      assignmentId: active.id,
+      assignmentRole: 'coordinator' as const,
+      // Normalized to the default only when unset; an existing custom or
+      // managed-worktree scope is preserved untouched.
+      scopeBucketId: coordinator.scopeBucketId ?? DEFAULT_SCOPE_BUCKET_ID,
+      userInputLocked: false,
+      // Pinning is the user's call alone: a coordinator parked for review is
+      // already protected from automatic eviction by its `spec` status, so
+      // engaging Assignment never pins the thread behind their back.
+      updatedAt: now
+    }
+    await this.repo.save(approved, approved.version, [threadUpsertStatement(coordinatorThread)])
     return approved
   }
 
@@ -474,7 +478,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     loopModeBeforeStop = false
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status === 'stopped') return active
     if (active.status === 'draft') {
       throw new AssignmentEngineError(
@@ -512,7 +516,7 @@ export class AssignmentEngine {
       stoppedAt: now,
       updatedAt: now
     }
-    this.repo.save(stopped, active.version)
+    await this.repo.save(stopped, active.version)
     this.removeApiCapabilitiesForAssignment(stopped.id)
     await this.artifacts.writeMarkdown(stopped)
     return stopped
@@ -520,7 +524,7 @@ export class AssignmentEngine {
 
   /** Restore a stopped Assignment to a safe, explicitly user-requested continuation state. */
   async resume(projectId: string, coordinatorThreadId: string): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status !== 'stopped') {
       throw new AssignmentEngineError('invalid_transition', 'The Assignment is not stopped')
     }
@@ -550,7 +554,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     specEngine: SpecEngine
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.specId !== undefined && active.specVersion !== undefined) {
       const spec = await specEngine.getVersion(
         projectId,
@@ -579,7 +583,7 @@ export class AssignmentEngine {
     taskId: string,
     model: AssignmentModelSelection
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (!['approved', 'running', 'attention', 'stopped', 'failed'].includes(active.status)) {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -615,7 +619,7 @@ export class AssignmentEngine {
     phaseId: string,
     model: AssignmentModelSelection
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (!['approved', 'running', 'attention', 'stopped', 'failed'].includes(active.status)) {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -663,7 +667,7 @@ export class AssignmentEngine {
     taskId: string,
     scope: ScopeChoice
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (!['approved', 'running', 'attention'].includes(active.status)) {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -701,7 +705,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     scope: ScopeChoice
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (!['approved', 'running', 'attention'].includes(active.status)) {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -722,7 +726,7 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     settings: ThreadSettings
   ): Promise<Thread> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status !== 'completed') {
       throw new AssignmentEngineError(
         'invalid_transition',
@@ -769,7 +773,7 @@ export class AssignmentEngine {
       auditorThreadId: auditor.id,
       updatedAt: this.now()
     }
-    this.repo.save(updated, active.version)
+    await this.repo.save(updated, active.version)
     await this.artifacts.writeMarkdown(updated)
     return auditor
   }
@@ -805,7 +809,7 @@ export class AssignmentEngine {
     content: AssignmentPlanContent,
     provenance: NewAssignmentProvenance
   ): Promise<AssignmentPlan> {
-    const active = this.requireActive(projectId, coordinatorThreadId)
+    const active = await this.requireActive(projectId, coordinatorThreadId)
     if (active.status === 'draft' && active.auditCycle?.status === 'awaiting_rework_approval') {
       return active
     }
@@ -920,7 +924,9 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     taskId: string
   ): Promise<AssignmentPlan> {
-    const active = await this.requireAuditRework(this.requireActive(projectId, coordinatorThreadId))
+    const active = await this.requireReopenable(
+      await this.requireActive(projectId, coordinatorThreadId)
+    )
     const task = this.requireTask(active, taskId)
     if (task.status !== 'completed') {
       throw new AssignmentEngineError(
@@ -949,7 +955,9 @@ export class AssignmentEngine {
     coordinatorThreadId: string,
     input: AssignmentFollowUpTaskInput
   ): Promise<AssignmentPlan> {
-    const active = await this.requireAuditRework(this.requireActive(projectId, coordinatorThreadId))
+    const active = await this.requireReopenable(
+      await this.requireActive(projectId, coordinatorThreadId)
+    )
     const reworkCycle = active.auditCycle?.reworkCycle ?? 1
     const task = buildFollowUpTask(input, reworkCycle, active.version)
     const validation = validateAssignment({
@@ -978,10 +986,10 @@ export class AssignmentEngine {
     taskId: string,
     operationId: string
   ): Promise<AssignmentToolResult> {
-    const existingOperation = this.repo.getOperation(operationId, assignmentId, 'assign_task')
+    const existingOperation = await this.repo.getOperation(operationId, assignmentId, 'assign_task')
     if (existingOperation) return { ...existingOperation, idempotent: true }
 
-    const active = this.requireById(assignmentId)
+    const active = await this.requireById(assignmentId)
     const task = this.requireTask(active, taskId)
     const retryingStoppedTask = task.status === 'attention' && task.report === undefined
     if (!['ready', 'rework', 'failed'].includes(task.status) && !retryingStoppedTask) {
@@ -999,28 +1007,46 @@ export class AssignmentEngine {
       throw new AssignmentEngineError('invalid_transition', 'Assignment operation is in progress')
     }
 
-    // A failed task (worker crash / rejected deliverable) is re-dispatchable:
-    // clear its stale report, review, worker name, and thread so a fresh worker
-    // thread is created for the retry   never reuse the crashed worker's thread.
-    // The abandoned thread is unlinked from the Assignment so a late harness
-    // session error on it cannot report as this task's current worker.
-    const replacingWorker = task.status === 'failed' || retryingStoppedTask
-    const staleThreadId = replacingWorker ? task.threadId : undefined
-    const dispatchBase = replacingWorker
-      ? {
+    // A failed or stopped task is re-dispatchable. Keep the original durable
+    // worker thread and its full context whenever it still exists, even if the
+    // work finished long ago: only an evicted/missing thread (or one no longer
+    // linked to this task) is dropped and replaced with a fresh worker. A late
+    // harness error on a thread that really is gone must not report as this
+    // task's current worker.
+    const retryingWorker = task.status === 'failed' || retryingStoppedTask
+    let staleThreadId: string | undefined
+    let dispatchBase: AssignmentTask
+    if (retryingWorker || task.status === 'rework') {
+      const existingThread = task.threadId
+        ? await this.threads.getThread(active.projectId, task.threadId)
+        : null
+      const reusableThread =
+        existingThread !== null &&
+        existingThread.assignmentId === active.id &&
+        existingThread.assignmentRole === 'worker' &&
+        existingThread.coordinatorThreadId === active.coordinatorThreadId
+      if (reusableThread) {
+        dispatchBase = { ...task, report: undefined, review: undefined }
+      } else {
+        staleThreadId = task.threadId
+        dispatchBase = {
           ...task,
           report: undefined,
           review: undefined,
           workerName: undefined,
           threadId: undefined
         }
-      : task.status === 'rework'
-        ? { ...task, report: undefined, review: undefined }
-        : task
+      }
+    } else {
+      dispatchBase = task
+    }
     if (staleThreadId && staleThreadId !== active.coordinatorThreadId) {
       this.removeApiCapabilitiesForThread(active.id, staleThreadId)
-      await this.threads.unlinkAssignmentThread(active.projectId, staleThreadId)
-      await this.retireReplacedWorker(active.projectId, staleThreadId)
+      // The thread may already be evicted; only unlink and retire what exists.
+      if (await this.threads.getThread(active.projectId, staleThreadId)) {
+        await this.threads.unlinkAssignmentThread(active.projectId, staleThreadId)
+        await this.retireReplacedWorker(active.projectId, staleThreadId)
+      }
     }
 
     let assignedTask: AssignmentTask
@@ -1085,10 +1111,14 @@ export class AssignmentEngine {
     report: AssignmentTaskReport,
     operationId: string
   ): Promise<AssignmentToolResult> {
-    const active = this.requireById(assignmentId)
+    const active = await this.requireById(assignmentId)
     const task = this.requireTask(active, taskId)
     const operationKey = this.operationKey(operationId, task)
-    const existingOperation = this.repo.getOperation(operationKey, assignmentId, 'report_task')
+    const existingOperation = await this.repo.getOperation(
+      operationKey,
+      assignmentId,
+      'report_task'
+    )
     if (existingOperation) return { ...existingOperation, idempotent: true }
     if (task.threadId !== workerThreadId) {
       throw new AssignmentEngineError('unauthorized', 'Worker thread does not own this task')
@@ -1150,10 +1180,10 @@ export class AssignmentEngine {
     content: string,
     operationId: string
   ): Promise<AssignmentToolResult> {
-    const active = this.requireById(assignmentId)
+    const active = await this.requireById(assignmentId)
     const task = this.requireTask(active, taskId)
     const operationKey = this.operationKey(operationId, task)
-    const existingOperation = this.repo.getOperation(
+    const existingOperation = await this.repo.getOperation(
       operationKey,
       assignmentId,
       'submit_test_evidence'
@@ -1210,13 +1240,17 @@ export class AssignmentEngine {
     review: AssignmentTaskReview,
     operationId: string
   ): Promise<AssignmentToolResult> {
-    const active = this.requireById(assignmentId)
+    const active = await this.requireById(assignmentId)
     if (active.coordinatorThreadId !== coordinatorThreadId) {
       throw new AssignmentEngineError('unauthorized', 'Only the Sr. Engineer can review tasks')
     }
     const task = this.requireTask(active, taskId)
     const operationKey = this.operationKey(operationId, task)
-    const existingOperation = this.repo.getOperation(operationKey, assignmentId, 'review_task')
+    const existingOperation = await this.repo.getOperation(
+      operationKey,
+      assignmentId,
+      'review_task'
+    )
     if (existingOperation) return { ...existingOperation, idempotent: true }
     if (!['reported', 'attention', 'failed'].includes(task.status)) {
       throw new AssignmentEngineError('invalid_transition', `Task ${taskId} has not reported`)
@@ -1274,7 +1308,7 @@ export class AssignmentEngine {
   }
 
   async stopWorker(assignmentId: string, workerThreadId: string): Promise<AssignmentPlan> {
-    const active = this.requireById(assignmentId)
+    const active = await this.requireById(assignmentId)
     const task = active.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
     )
@@ -1300,7 +1334,7 @@ export class AssignmentEngine {
   }
 
   async markWorkerSteered(assignmentId: string, workerThreadId: string): Promise<AssignmentPlan> {
-    const active = this.requireById(assignmentId)
+    const active = await this.requireById(assignmentId)
     const task = active.content.tasks.find(
       (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
     )
@@ -1391,11 +1425,14 @@ export class AssignmentEngine {
     return `${operationId}#${task.id}@${task.startedAt ?? 0}`
   }
 
-  private requireActive(projectId: string, coordinatorThreadId: string): AssignmentPlan {
+  private async requireActive(
+    projectId: string,
+    coordinatorThreadId: string
+  ): Promise<AssignmentPlan> {
     return requireActivePlan(this.repo, projectId, coordinatorThreadId)
   }
 
-  private requireById(assignmentId: string): AssignmentPlan {
+  private async requireById(assignmentId: string): Promise<AssignmentPlan> {
     return requirePlanById(this.repo, assignmentId)
   }
 
@@ -1405,6 +1442,24 @@ export class AssignmentEngine {
 
   private async requireAuditRework(plan: AssignmentPlan): Promise<AssignmentPlan> {
     return this.auditCycle.requireRework(plan)
+  }
+
+  /**
+   * Completed work can be reopened during audit rework or from a plain
+   * coordinator follow-up. The latter keeps the same signed Assignment and
+   * its existing worker threads instead of forcing a replacement Assignment.
+   */
+  private async requireReopenable(plan: AssignmentPlan): Promise<AssignmentPlan> {
+    if (plan.auditCycle?.status === 'planning_rework' || plan.auditCycle?.status === 'reworking') {
+      return this.requireAuditRework(plan)
+    }
+    if (plan.status !== 'completed' && plan.status !== 'running') {
+      throw new AssignmentEngineError(
+        'invalid_transition',
+        `Task work cannot be reopened on a ${plan.status} Assignment`
+      )
+    }
+    return plan
   }
 
   private async replaceTask(
@@ -1437,7 +1492,7 @@ export class AssignmentEngine {
     approvedVersion?: number
   ): Promise<AssignmentPlan> {
     const settled = settleAuditOffer(plan)
-    this.repo.save(settled, approvedVersion)
+    await this.repo.save(settled, approvedVersion)
     // The plan now exists, so the coordinator thread owns an Assignment and the
     // view must read it: the marker is what lets the Assignment card and the
     // header's Studio control appear for an Assignment an agent created from a

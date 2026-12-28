@@ -10,11 +10,13 @@ import {
   PI_STATUS_IDLE,
   PI_STATUS_WORKING
 } from '../../../src/main/drivers/pi-status-extension'
+import { CIO_BACKGROUND_SHELL_STATUS_KEY } from '../../../src/lib/core-tools'
 import type {
   CliLineParseContext,
   PersistentCliSession
 } from '../../../src/main/drivers/persistent-cli-driver'
 import type { SessionAgentEvent } from '../../../src/lib/types'
+import { piCoreToolsExtensionPath } from '../../../src/main/drivers/pi/pi-extension-paths'
 
 const rpcMock = vi.hoisted(() => {
   const clients: Array<{
@@ -519,11 +521,9 @@ describe('PiDriver', () => {
     const driver = new PiDriver(source)
     const sessionId = await driver.createSession(projectPath(), 'Pi')
     await driver.sendPrompt(projectPath(), { sessionId, settings, text: 'go', attachments: [] })
-    const moduleSource = String(
-      await source.readRaw(join('runtime', 'cio-core-tools', sessionId, 'cio-core-tools.ts'))
-    )
+    const moduleSource = String(await source.readRaw(piCoreToolsExtensionPath()))
     expect(moduleSource).toContain("pi.on('context'")
-    expect(moduleSource).toContain('oversized-recovery.json')
+    expect(moduleSource).toContain('CIO_OVERSIZED_FLAG_PATH')
   })
 
   it('surfaces the failure after the oversized-recovery cap is exhausted', async () => {
@@ -1040,7 +1040,7 @@ describe('PiDriver', () => {
     })
   })
 
-  it('waits for pi to finish compacting instead of restarting the session', async () => {
+  it('turns Pi threshold status into a checkpoint request instead of compacting', async () => {
     const driver = new PiDriver(await storage())
     const events: SessionAgentEvent[] = []
     driver.onEvent((event) => events.push(event as SessionAgentEvent))
@@ -1048,41 +1048,7 @@ describe('PiDriver', () => {
     await driver.sendPrompt(projectPath(), { sessionId, settings, text: 'go', attachments: [] })
     const client = rpcMock.client
     expect(client).toBeDefined()
-
-    // pi reports the compaction finished only after two reads, and the first
-    // continuation prompt lands inside that window the way a real session
-    // refuses it.
-    let compacting = false
-    let settleReads = 0
-    client.compact.mockImplementation(async () => {
-      compacting = true
-    })
-    client.getState.mockImplementation(async () => {
-      if (compacting) {
-        settleReads += 1
-        if (settleReads >= 2) compacting = false
-      }
-      return {
-        sessionId: 'native-1',
-        model: null,
-        thinkingLevel: 'medium',
-        isCompacting: compacting,
-        isStreaming: false,
-        pendingMessageCount: 0
-      }
-    })
-    // Only the checkpoint continuation is refused; the turn's own dispatch
-    // prompt already went out.
     client.prompt.mockClear()
-    let promptCalls = 0
-    client.prompt.mockImplementation(async () => {
-      promptCalls += 1
-      if (promptCalls === 1) {
-        throw new Error(
-          'Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.'
-        )
-      }
-    })
 
     client.emitStatus({
       type: 'extension_ui_request',
@@ -1091,14 +1057,20 @@ describe('PiDriver', () => {
       statusText: JSON.stringify({ type: 'threshold', resume: true })
     })
 
-    await vi.waitFor(() => expect(client.prompt).toHaveBeenCalledTimes(2), { timeout: 10_000 })
-    // The session was never thrown away: a fresh process would abort the
-    // compaction the user had already paid for and start the cycle again.
+    await vi.waitFor(() => {
+      expect(events).toContainEqual({
+        type: 'session.checkpoint_request',
+        sessionId,
+        reason: 'Session reached the context checkpoint line'
+      })
+    })
+    expect(client.compact).not.toHaveBeenCalled()
+    expect(client.prompt).not.toHaveBeenCalled()
     expect(client.dispose).not.toHaveBeenCalled()
     expect(events.some((event) => event.type === 'session.error')).toBe(false)
   }, 20_000)
 
-  it('ends the turn when checkpoints keep compacting without answering', async () => {
+  it('never invokes the Pi summarizer on repeated threshold statuses', async () => {
     const driver = new PiDriver(await storage())
     const events: SessionAgentEvent[] = []
     driver.onEvent((event) => events.push(event as SessionAgentEvent))
@@ -1106,7 +1078,7 @@ describe('PiDriver', () => {
     await driver.sendPrompt(projectPath(), { sessionId, settings, text: 'go', attachments: [] })
     const client = rpcMock.client
     expect(client).toBeDefined()
-    client.compact.mockImplementation(async () => undefined)
+    client.prompt.mockClear()
 
     const requestCheckpoint = (): void => {
       client.emitStatus({
@@ -1116,25 +1088,18 @@ describe('PiDriver', () => {
         statusText: JSON.stringify({ type: 'threshold', resume: true })
       })
     }
-
     requestCheckpoint()
-    await vi.waitFor(() => expect(client.compact).toHaveBeenCalledTimes(1))
-    await vi.waitFor(() => expect(client.prompt).toHaveBeenCalledTimes(2))
-    requestCheckpoint()
-    await vi.waitFor(() => expect(client.compact).toHaveBeenCalledTimes(2))
     requestCheckpoint()
 
     await vi.waitFor(() => {
-      expect(events).toContainEqual(
-        expect.objectContaining({
-          type: 'session.error',
-          sessionId,
-          error: expect.stringContaining('kept checkpointing') as unknown as string
-        })
-      )
+      expect(
+        events.filter(
+          (event) => event.type === 'session.checkpoint_request' && event.sessionId === sessionId
+        )
+      ).toHaveLength(2)
     })
-    // The third checkpoint never ran: the turn ended instead of paying for it.
-    expect(client.compact).toHaveBeenCalledTimes(2)
+    expect(client.compact).not.toHaveBeenCalled()
+    expect(events.some((event) => event.type === 'session.error')).toBe(false)
   }, 20_000)
 
   it('cannot trim history natively without a native transcript', async () => {
@@ -1163,5 +1128,68 @@ describe('PiDriver', () => {
     expect(result?.events ?? []).toEqual([])
     // And it must not be mistaken for a user message.
     expect(context.session.messages).toHaveLength(0)
+  })
+
+  it('tracks background shells and starts a wake turn for extension-initiated work', async () => {
+    const driver = new PiDriver(await storage())
+    const sessionId = await driver.createSession(projectPath(), 'Pi')
+    const events: Array<{ type: string; status?: { state?: string } }> = []
+    driver.onEvent((event) => events.push(event as { type: string; status?: { state?: string } }))
+    await driver.sendPrompt(projectPath(), {
+      sessionId,
+      settings,
+      text: 'go',
+      attachments: []
+    })
+    const client = rpcMock.client
+    expect(client).toBeDefined()
+    client.emit({ type: 'agent_settled' })
+    await vi.waitFor(() => expect(driver.hasActiveTurn(sessionId)).toBe(false))
+
+    client.emitStatus({
+      type: 'extension_ui_request',
+      id: 'bg-status-1',
+      method: 'setStatus',
+      statusKey: CIO_BACKGROUND_SHELL_STATUS_KEY,
+      statusText: JSON.stringify({
+        shells: [
+          {
+            shellId: 'bg_1',
+            pid: 4321,
+            command: 'bun test',
+            cwd: projectPath(),
+            startedAt: Date.now()
+          }
+        ]
+      })
+    })
+    expect(driver.backgroundWorkSessions()).toContain(sessionId)
+
+    client.emitStatus({
+      type: 'extension_ui_request',
+      id: 'bg-wake',
+      method: 'setStatus',
+      statusKey: PI_STATUS_EXTENSION_KEY,
+      statusText: PI_STATUS_WORKING
+    })
+    await vi.waitFor(() => {
+      expect(events).toContainEqual({
+        type: 'session.status',
+        sessionId,
+        status: { state: 'working' }
+      })
+    })
+    expect(driver.hasActiveTurn(sessionId)).toBe(true)
+
+    client.emitStatus({
+      type: 'extension_ui_request',
+      id: 'bg-status-2',
+      method: 'setStatus',
+      statusKey: CIO_BACKGROUND_SHELL_STATUS_KEY,
+      statusText: JSON.stringify({ shells: [] })
+    })
+    expect(driver.backgroundWorkSessions()).toEqual([])
+    client.emit({ type: 'agent_settled' })
+    await vi.waitFor(() => expect(driver.hasActiveTurn(sessionId)).toBe(false))
   })
 })

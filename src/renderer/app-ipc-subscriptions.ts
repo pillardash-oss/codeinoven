@@ -8,6 +8,7 @@ import { assistants } from '$lib/stores/assistants.svelte'
 import { deletedThreadLanding } from '$shared/thread-deletion-landing'
 import { isThreadExecutionActiveStatus } from '$shared/thread-status-policy'
 import {
+  appErrorState,
   captureError,
   errorHeadline,
   showToastError,
@@ -237,6 +238,14 @@ function showAgentNotification(
  * cleanup that unsubscribes them all.
  */
 export function installAppIpcSubscriptions(deps: AppIpcSubscriptionDeps): () => void {
+  // Main records its own exceptions and keeps a bounded snapshot, so a failure
+  // raised before this renderer attached still lands in the Exceptions tab.
+  const unsubscribeAppError = subscribeGuarded('app:error', (entry) => {
+    appErrorState.ingest(entry)
+  })
+  void invoke('app:errors')
+    .then((entries) => appErrorState.ingestMany(entries))
+    .catch(() => undefined)
   const unsubscribeClick = subscribeGuarded('notification:threadClicked', (payload) => {
     void openNotificationThread(payload, deps)
   })
@@ -557,6 +566,7 @@ export function installAppIpcSubscriptions(deps: AppIpcSubscriptionDeps): () => 
   // the store keeps itself in sync via `followUps:changed`.
   followUpsState.init()
   return () => {
+    unsubscribeAppError()
     unsubscribeClick()
     unsubscribeShow()
     unsubscribeNotificationPermission()

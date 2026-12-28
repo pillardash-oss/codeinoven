@@ -8,8 +8,12 @@ import {
   type TurnCheckpoint
 } from '../../src/main/storage/checkpoint-manager'
 import type { Database } from '../../src/main/database/database'
-import type { FileChangeSource } from '../../src/lib/types'
+import { ChatEngineUtilitiesTools } from '../../src/main/chat/chat-engine/chat-engine-utilities-tools'
+import type { ChatEngine } from '../../src/main/chat/chat-engine'
+import type { SessionInfo } from '../../src/main/chat/chat-engine/chat-engine-types'
+import type { AgentPart, FileChangeSource } from '../../src/lib/types'
 import { getConfigRoot } from '../../src/lib/utils'
+import { threadTurnJournalPath } from '../../src/lib/thread-storage-paths'
 import { createTestDb, destroyTestDb } from './database/test-helper'
 
 const temporaryPaths: string[] = []
@@ -96,6 +100,217 @@ describe('CheckpointManager', () => {
       code: 'ENOENT'
     })
     await expect(readFile(join(projectRoot, 'existing.txt'), 'utf-8')).resolves.toBe('before')
+  })
+
+  it('drives the file changes card, review, and undo from the per-thread turn journal', async () => {
+    const projectRoot = await temporaryDirectory('codeinoven-project-')
+    const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const projectId = `journal-project-${suffix}`
+    const threadId = `journal-thread-${suffix}`
+    temporaryPaths.push(join(getConfigRoot(), 'projects', projectId))
+    const manager = await testCheckpointManager()
+    await writeFile(join(projectRoot, 'existing.txt'), 'before', 'utf-8')
+    await writeFile(join(projectRoot, 'untouched.txt'), 'same', 'utf-8')
+
+    const turn = await manager.beginTurn(
+      projectId,
+      threadId,
+      projectRoot,
+      'Journal turn',
+      false,
+      undefined,
+      true
+    )
+    const before = await manager.captureToolPathStates(projectId, projectRoot, [
+      'existing.txt',
+      'created.txt',
+      'untouched.txt'
+    ])
+    await writeFile(join(projectRoot, 'existing.txt'), 'after', 'utf-8')
+    await writeFile(join(projectRoot, 'created.txt'), 'created', 'utf-8')
+    await writeFile(join(projectRoot, 'foreign.txt'), 'not this tool', 'utf-8')
+
+    const source = claimedSource('journal')
+    const recorded = await manager.recordToolCallJournalChange({
+      projectId,
+      threadId,
+      turnId: turn.id,
+      projectPath: projectRoot,
+      toolPartId: source.toolPartId,
+      paths: ['existing.txt', 'created.txt', 'untouched.txt'],
+      before,
+      source
+    })
+    expect(recorded.sort()).toEqual(['created.txt', 'existing.txt'])
+
+    const journal = JSON.parse(await readFile(threadTurnJournalPath(projectId, threadId), 'utf-8'))
+    expect(journal.turns[turn.id]).toHaveLength(2)
+
+    const completed = await manager.completeTurn(
+      projectId,
+      threadId,
+      turn.id,
+      projectRoot,
+      'completed'
+    )
+    expect(completed.journalDriven).toBe(true)
+    expect(completed.changes.map((change) => `${change.kind}:${change.path}`)).toEqual([
+      'created:created.txt',
+      'modified:existing.txt'
+    ])
+    const [summary] = await manager.listSummaries(projectId, threadId)
+    expect(summary?.changes.every((change) => (change.sources?.length ?? 0) > 0)).toBe(true)
+    await expect(
+      manager.getFileDiff(projectId, threadId, turn.id, 'existing.txt')
+    ).resolves.toMatchObject({ before: 'before', after: 'after' })
+
+    await manager.rollback(projectId, threadId, turn.id)
+    await expect(readFile(join(projectRoot, 'existing.txt'), 'utf-8')).resolves.toBe('before')
+    await expect(readFile(join(projectRoot, 'created.txt'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
+    await expect(readFile(join(projectRoot, 'foreign.txt'), 'utf-8')).resolves.toBe('not this tool')
+  })
+
+  it('falls back to the journal baseline when a tool event reads disk after the write', async () => {
+    const projectRoot = await temporaryDirectory('codeinoven-project-')
+    const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const projectId = `journal-race-project-${suffix}`
+    const threadId = `journal-race-thread-${suffix}`
+    temporaryPaths.push(join(getConfigRoot(), 'projects', projectId))
+    const manager = await testCheckpointManager()
+    await writeFile(join(projectRoot, 'page.svelte'), 'before', 'utf-8')
+    const turn = await manager.beginTurn(
+      projectId,
+      threadId,
+      projectRoot,
+      'Race turn',
+      false,
+      undefined,
+      true
+    )
+    await writeFile(join(projectRoot, 'page.svelte'), 'after', 'utf-8')
+    // The harness emitted running + completed together after the write, so the
+    // "before" capture already sees the new bytes.
+    const racedBefore = await manager.captureToolPathStates(projectId, projectRoot, ['page.svelte'])
+    const source = claimedSource('raced')
+    await manager.recordToolCallJournalChange({
+      projectId,
+      threadId,
+      turnId: turn.id,
+      projectPath: projectRoot,
+      toolPartId: source.toolPartId,
+      paths: ['page.svelte'],
+      before: racedBefore,
+      source
+    })
+    const completed = await manager.completeTurn(
+      projectId,
+      threadId,
+      turn.id,
+      projectRoot,
+      'completed'
+    )
+    expect(completed.changes.map((change) => `${change.kind}:${change.path}`)).toEqual([
+      'modified:page.svelte'
+    ])
+    await expect(
+      manager.getFileDiff(projectId, threadId, turn.id, 'page.svelte')
+    ).resolves.toMatchObject({ before: 'before', after: 'after' })
+  })
+
+  it('journals a batch JSON script write that static shell parsing cannot see', async () => {
+    const projectRoot = await temporaryDirectory('codeinoven-project-')
+    const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const projectId = `journal-batch-project-${suffix}`
+    const threadId = `journal-batch-thread-${suffix}`
+    temporaryPaths.push(join(getConfigRoot(), 'projects', projectId))
+    const manager = await testCheckpointManager()
+    const messages = join(projectRoot, 'packages', 'shared', 'src', 'i18n', 'messages')
+    await mkdir(messages, { recursive: true })
+    await writeFile(join(messages, 'en.json'), '{"editor_text":"Text"}\n', 'utf-8')
+    await writeFile(join(messages, 'es.json'), '{"editor_text":"Texto"}\n', 'utf-8')
+
+    const turn = await manager.beginTurn(
+      projectId,
+      threadId,
+      projectRoot,
+      'Batch JSON edit',
+      false,
+      undefined,
+      true
+    )
+    const input = {
+      command:
+        'bun tools/i18n/add-messages.ts packages/shared/src/i18n/messages .cio/tmp/batch.json'
+    }
+    const running: Extract<AgentPart, { type: 'tool' }> = {
+      type: 'tool',
+      id: 'part-batch-json',
+      messageID: 'message-batch-json',
+      callID: 'call-batch-json',
+      tool: 'bash',
+      state: { status: 'running', input }
+    }
+    const completedPart: Extract<AgentPart, { type: 'tool' }> = {
+      ...running,
+      state: { status: 'completed', input }
+    }
+    const session = {
+      sessionId: `session-batch-${suffix}`,
+      projectId,
+      threadId,
+      projectPath: projectRoot,
+      activeTurnId: turn.id,
+      openUnboundedTools: new Set<string>(),
+      pendingWindowScans: new Set<Promise<void>>(),
+      pendingJournalWrites: new Set<Promise<void>>()
+    } as unknown as SessionInfo
+    const host = {
+      checkpointManager: manager,
+      units: {
+        processes: {
+          matchingUserTerminalWindows: () => []
+        }
+      },
+      broadcast: () => undefined
+    } as unknown as ChatEngine
+    const tools = new ChatEngineUtilitiesTools(host)
+
+    tools.trackUnboundedToolWindow(session, running)
+    await session.unboundedWindowStart
+    await writeFile(
+      join(messages, 'en.json'),
+      '{"editor_text":"Text","editor_save":"Save"}\n',
+      'utf-8'
+    )
+    await writeFile(
+      join(messages, 'es.json'),
+      '{"editor_text":"Texto","editor_save":"Guardar"}\n',
+      'utf-8'
+    )
+    tools.trackUnboundedToolWindow(session, completedPart)
+    tools.trackToolCallJournal(session, completedPart)
+    await Promise.all([...(session.pendingWindowScans ?? [])])
+    await Promise.all([...(session.pendingJournalWrites ?? [])])
+
+    const completed = await manager.completeTurn(
+      projectId,
+      threadId,
+      turn.id,
+      projectRoot,
+      'completed'
+    )
+    expect(completed.changes.map((change) => `${change.kind}:${change.path}`)).toEqual([
+      'modified:packages/shared/src/i18n/messages/en.json',
+      'modified:packages/shared/src/i18n/messages/es.json'
+    ])
+    expect(
+      completed.changeSourceRefs?.['packages/shared/src/i18n/messages/en.json']?.[0]
+    ).toMatchObject({
+      toolPartId: 'part-batch-json',
+      verification: 'shell-window-and-content'
+    })
   })
 
   it('shows an edit located past the diff window head instead of an empty diff', async () => {

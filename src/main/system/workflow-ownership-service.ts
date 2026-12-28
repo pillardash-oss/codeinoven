@@ -53,13 +53,15 @@ export class WorkflowOwnershipService {
    * as its own.
    */
   async ownerPid(projectId: string, coordinatorThreadId: string): Promise<number | null> {
-    const row = this.db.get<{ owner_pid: number | null }>(
+    const result = await this.db.queryViaWorker(
       'SELECT owner_pid FROM workflow_owners WHERE project_id = ? AND coordinator_thread_id = ?',
-      projectId,
-      coordinatorThreadId
+      [projectId, coordinatorThreadId],
+      1
     )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read workflow ownership')
+    const row = result.rows[0]
     if (!row) return null
-    const owner = Number(row.owner_pid)
+    const owner = Number(row['owner_pid'])
     return Number.isInteger(owner) && owner > 0 ? owner : null
   }
 

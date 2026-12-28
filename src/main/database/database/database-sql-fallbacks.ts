@@ -53,11 +53,24 @@ export function runLocalBoundedQuery(
     if (boundedQuery.limitParam !== undefined) {
       boundParams.push(boundedQuery.limitParam)
     }
-    const rows = db.all<Record<string, unknown>>(boundedQuery.sql, ...boundParams)
+    const rows = runLocalAll(db, boundedQuery.sql, boundParams)
     const bounded = Math.max(0, Math.floor(maxRows))
     const truncated = bounded > 0 && rows.length > bounded
     return { ok: true, rows: truncated ? rows.slice(0, bounded) : rows, truncated }
   } catch (error) {
     return { ok: false, rows: [], truncated: false, error: String(error) }
   }
+}
+
+/**
+ * Primary-connection fallback for an unbounded local read. Every caller in the
+ * app goes through this one function so the synchronous surface has a single
+ * declared site instead of one per caller.
+ */
+export function runLocalAll(
+  db: SynchronousQueryHost,
+  sql: string,
+  params: unknown[]
+): Record<string, unknown>[] {
+  return db.all<Record<string, unknown>>(sql, ...params)
 }

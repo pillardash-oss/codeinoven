@@ -63,8 +63,8 @@ interface EngineInternals {
     threadId: string,
     thread: Thread | null | undefined
   ): Promise<string | undefined>
-  assistantRunHiddenContext(thread: Thread | null | undefined): string | undefined
-  assistantPersonaLayers(thread: Thread | null | undefined): string | undefined
+  assistantRunHiddenContext(thread: Thread | null | undefined): Promise<string | undefined>
+  assistantPersonaLayers(thread: Thread | null | undefined): Promise<string | undefined>
   createAssistantRunThread(input: { task: Thread; title: string }): Promise<Thread>
 }
 
@@ -164,8 +164,8 @@ describe('assistant run threads', () => {
     expect(run.assistantTaskId).toBe(thread.id)
     // The persona layers ride ahead of the knowledge, so the run still reads
     // the instruction set it was given.
-    expect(internals(engine).assistantPersonaLayers(run)).toContain(knowledge)
-    const contract = internals(engine).assistantRunHiddenContext(run)
+    expect(await internals(engine).assistantPersonaLayers(run)).toContain(knowledge)
+    const contract = await internals(engine).assistantRunHiddenContext(run)
     expect(contract).toContain('Slack latest info')
     expect(contract).toContain('Its knowledge is your instruction set')
     expect(contract?.includes(ASSISTANT_BRIEF_REPLY_INSTRUCTION)).toBe(true)
@@ -225,7 +225,7 @@ describe('assistantAuthoringInstruction', () => {
     // An assistant's Getting started thread is where the user comes back to change
     // the knowledge. Handing it the run contract made the agent answer a tweak
     // ("more Nigerian news, less politics") by running the assistant's job.
-    expect(internals(engine).assistantRunHiddenContext(thread)).toBeUndefined()
+    expect(await internals(engine).assistantRunHiddenContext(thread)).toBeUndefined()
 
     const instruction = await internals(engine).assistantAuthoringInstruction(
       ASSISTANT_SPACE_ID,

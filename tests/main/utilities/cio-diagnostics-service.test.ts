@@ -66,7 +66,7 @@ async function createServiceWithDb(): Promise<{
     workingDirectory: '/tmp/project1'
   })
   const messageRepo = new AgentMessageRepo(db)
-  messageRepo.upsert(
+  await messageRepo.upsert(
     {
       id: 'msg-1',
       role: 'user',
@@ -75,7 +75,7 @@ async function createServiceWithDb(): Promise<{
     },
     'thread-1'
   )
-  messageRepo.upsert(
+  await messageRepo.upsert(
     {
       id: 'msg-2',
       role: 'assistant',
@@ -95,7 +95,7 @@ async function createServiceWithDb(): Promise<{
     'thread-1'
   )
   const names = new Map([['project1', 'Test project']])
-  return { service: new CioDiagnosticsService(db, () => names), db }
+  return { service: new CioDiagnosticsService(db, async () => names), db }
 }
 
 async function createService(): Promise<CioDiagnosticsService> {
@@ -165,7 +165,7 @@ describe('CioDiagnosticsService', () => {
     const { service, db } = await createServiceWithDb()
     const messageRepo = new AgentMessageRepo(db)
     for (let index = 3; index <= 8; index += 1) {
-      messageRepo.upsert(
+      await messageRepo.upsert(
         {
           id: `msg-${index}`,
           role: 'user',
@@ -206,7 +206,7 @@ describe('CioDiagnosticsService', () => {
 
   it('reports what a turn did, with bounded and redacted tool evidence', async () => {
     const { service, db } = await createServiceWithDb()
-    new AgentMessageRepo(db).upsert(
+    await new AgentMessageRepo(db).upsert(
       {
         id: 'msg-3',
         role: 'assistant',
@@ -258,7 +258,7 @@ describe('CioDiagnosticsService', () => {
     const { service, db } = await createServiceWithDb()
     const messageRepo = new AgentMessageRepo(db)
     for (let index = 3; index <= 32; index += 1) {
-      messageRepo.upsert(
+      await messageRepo.upsert(
         {
           id: `msg-${index}`,
           role: 'assistant',
@@ -290,7 +290,7 @@ describe('CioDiagnosticsService', () => {
     const { service, db } = await createServiceWithDb()
     const messageRepo = new AgentMessageRepo(db)
     for (let index = 3; index <= 6; index += 1) {
-      messageRepo.upsert(
+      await messageRepo.upsert(
         {
           id: `msg-${index}`,
           role: 'user',

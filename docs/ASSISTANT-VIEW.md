@@ -1193,15 +1193,19 @@ active, rather than the panel snapping back to **All**.
 - **All** — pause or resume the assistant, plus one summary row per tab with
   the state in one line and a way into that tab. An amber icon marks each section
   that still needs setup. Above the rows sit **Last run**, **Last success**,
-  **Next run** and **Run now**, which dispatches the assistant's tasks
-  immediately regardless of its schedule and pause state, so an assistant can be
-  tested before its next fire. Last run is the last
+  **Next run** and **Run now**. Last run is the last
   dispatch (`lastDispatchedAt`), kept apart from the scheduler's internal slot
   claim (`lastRunAt`, which a missed slot also writes) so a slot that never ran
   cannot read as a run; last success is stamped when a run's turn actually
   settles (`AssistantSchedulerService.settleRun` records `lastSuccessAt` only for a
   task the scheduler dispatched a run on, so a user's own chat never counts as a
   run). Both timestamps are read across the assistant's tasks.
+- **Run now** dispatches the assistant's clock targets immediately regardless of
+  its schedule and pause state, so an assistant can be tested before its next
+  fire. A clock target is a scheduled task, or the assistant's own roundup on its
+  Getting started thread when it has no scheduled task. An on-demand task
+  (`Thread.scheduled === false`) is the user's own conversation and is never run
+  by **Run now**: the assistant's own clock still belongs to its roundup.
 - **Behaviour** — the saved knowledge, parsed into foldable sections by
   `assistantKnowledgeSections` over `parseKnowledgeSections`. It recognises
   markdown headings and the ALL-CAPS title

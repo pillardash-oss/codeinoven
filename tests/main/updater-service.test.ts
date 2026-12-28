@@ -269,7 +269,7 @@ function makeCaptureSource(tabs: CloseConfirmationTab[]): {
 } {
   let current = tabs
   return {
-    source: { capturingTabs: () => current },
+    source: { capturingTabs: async () => current },
     set: (next) => {
       current = next
     }
@@ -540,7 +540,7 @@ describe('UpdaterService session-safe install', () => {
 
     await emitDownloaded()
 
-    const blockers = service.blockers()
+    const blockers = await service.blockers()
     expect(blockers.downloads.map((download) => download.id)).toEqual(['download-1'])
     expect(blockers.activeCount).toBe(1)
     expect(blockers.version).toBe('9.9.9')
@@ -573,7 +573,7 @@ describe('UpdaterService session-safe install', () => {
 
     await emitDownloaded()
 
-    const blockers = service.blockers()
+    const blockers = await service.blockers()
     expect(blockers.tabs.map((tab) => tab.tabId)).toEqual(['browser:one'])
     expect(blockers.activeCount).toBe(1)
   })

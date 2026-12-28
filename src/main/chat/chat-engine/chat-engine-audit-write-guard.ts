@@ -1,26 +1,20 @@
 import { Logger } from '../../system/logger'
-import type { ProjectFingerprint } from '../../git/change-tracking-service'
+import type { ProjectCheckpoint } from '../../git/change-tracking-service'
 import type { ChatEngine } from '../chat-engine'
 
-/** A project's stat fingerprint, captured before an audit turn ran. */
+/** A project's content snapshot, captured before an audit turn ran. */
 export interface AuditFingerprint {
   projectId: string
   projectPath: string
-  fingerprint: ProjectFingerprint
+  snapshot: ProjectCheckpoint
 }
 
 /** How many changed paths an issue line names before it summarizes the rest. */
 const ISSUE_PATH_LIMIT = 12
 
 /**
- * The evidence issue that marks a report written by an auditor that changed the
- * tree it was reading.
- *
- * The report is kept, not discarded: the tokens are already spent, and the
- * findings still describe the code before the auditor's own edits, which is what
- * the user asked it to judge. What the report cannot claim is that its evidence is
- * clean, so it is persisted the same way an unverified report is: as a partial
- * report the studio flags, with this line saying exactly why.
+ * Legacy evidence text from before audits became strictly read-only. Kept so
+ * any older report that already carries this issue still reads the same way.
  */
 export function auditWorktreeIssues(paths: readonly string[]): string[] {
   if (paths.length === 0) return []
@@ -31,24 +25,33 @@ export function auditWorktreeIssues(paths: readonly string[]): string[] {
   ]
 }
 
+/** The hard failure an auditor gets when it wrote to the project it was only reading. */
+export function auditReadOnlyViolation(paths: readonly string[]): string {
+  const shown = paths.slice(0, ISSUE_PATH_LIMIT)
+  const more = paths.length > shown.length ? ` and ${paths.length - shown.length} more` : ''
+  return `The Auditor tried to modify ${paths.length} project ${paths.length === 1 ? 'file' : 'files'} while auditing: ${shown.join(', ')}${more}. Auditors are strictly read-only and may only write their audit report and checkpoint paths. The changes were reverted and no report was saved.`
+}
+
 /**
- * The after-the-run worktree check that keeps an audit honest without throwing
- * its work away.
+ * The after-the-run worktree guard that enforces the auditor's read-only task.
  *
- * The prompt tells the auditor not to modify files and, where a harness supports
- * one, the turn carries a read-only sandbox. A harness that ignores it still has a
- * shell, so the project's stat fingerprint is taken before the run and compared
- * after each turn; whatever changed is reported as an evidence issue on the
- * report itself rather than killing the run.
+ * The prompt forbids edits, the permission gate refuses them, and the harness
+ * runs with a read-only sandbox where supported. A harness that still finds a
+ * way to write through its shell must never leave the tree altered, so the
+ * project is snapshotted before the run and any changed source path is restored
+ * and the run aborted.
  */
 export class ChatEngineAuditWriteGuard {
   constructor(private readonly host: ChatEngine) {}
 
-  /** The project's fingerprint, taken before an audit turn runs. */
+  /** Capture the project's content snapshot before an audit turn runs. */
   async capture(projectId: string, projectPath: string): Promise<AuditFingerprint | null> {
     try {
-      const fingerprint = await this.host.checkpointManager.fingerprint(projectId, projectPath)
-      return { projectId, projectPath, fingerprint }
+      const snapshot = await this.host.checkpointManager.captureWorkspaceSnapshot(
+        projectId,
+        projectPath
+      )
+      return { projectId, projectPath, snapshot }
     } catch (error) {
       // A project without a readable worktree cannot be fingerprinted; the audit
       // still runs, because refusing here would fail work the app cannot see.
@@ -57,26 +60,36 @@ export class ChatEngineAuditWriteGuard {
     }
   }
 
-  /**
-   * Project-relative paths the auditor changed since the run started.
-   *
-   * Never throws: a fingerprint that cannot be compared leaves the report
-   * unmarked instead of failing an audit that already ran.
-   */
+  /** Project-relative paths the auditor changed since the run started. */
   async changedPaths(captured: AuditFingerprint | null): Promise<string[]> {
     if (!captured) return []
     try {
-      const after = await this.host.checkpointManager.fingerprint(
+      return await this.host.checkpointManager.changedWorkspacePathsSince(
         captured.projectId,
-        captured.projectPath
-      )
-      return this.host.checkpointManager.diffFingerprints(
-        captured.projectId,
-        captured.fingerprint,
-        after
+        captured.projectPath,
+        captured.snapshot
       )
     } catch (error) {
       Logger.dev('Audit worktree verification failed:', error)
+      return []
+    }
+  }
+
+  /** Restore every source path the auditor touched and return those paths. */
+  async revertChanges(captured: AuditFingerprint | null): Promise<string[]> {
+    if (!captured) return []
+    try {
+      return await this.host.checkpointManager.restoreWorkspaceSnapshot(
+        captured.projectId,
+        captured.projectPath,
+        captured.snapshot
+      )
+    } catch (error) {
+      Logger.error('Audit worktree restore failed', {
+        projectId: captured.projectId,
+        projectPath: captured.projectPath,
+        error: error instanceof Error ? error.message : String(error)
+      })
       return []
     }
   }

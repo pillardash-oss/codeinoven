@@ -48,8 +48,8 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
     threadId: string,
     selectionInput: EngineeringLifecycleSelectionInput
   ): Promise<ReturnType<typeof engineeringLifecycleEngine.select>> {
-    const previous = engineeringLifecycleEngine.get(projectId, threadId)
-    const next = engineeringLifecycleEngine.select(projectId, threadId, selectionInput)
+    const previous = await engineeringLifecycleEngine.get(projectId, threadId)
+    const next = await engineeringLifecycleEngine.select(projectId, threadId, selectionInput)
     if (next.selectedStages.length > 0) {
       await threadManager.updateThread(projectId, threadId, { engineering: true })
     }
@@ -69,7 +69,7 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
     await threadCreation.awaitReady(safeThreadId)
     const thread = await threadManager.getThread(safeProjectId, safeThreadId)
     if (!thread) return null
-    return engineeringLifecycleEngine.get(safeProjectId, safeThreadId)
+    return await engineeringLifecycleEngine.get(safeProjectId, safeThreadId)
   })
   ipcMain.handle(
     'engineeringLifecycle:select',
@@ -124,7 +124,10 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
       const hasOverride = selection !== undefined && selection !== null
       const staged = hasOverride ? validateEngineeringLifecycleSelectionInput(selection) : null
       const stagedActive = staged !== null && staged.stages.length > 0
-      const sourceLifecycle = engineeringLifecycleEngine.get(source.projectId, source.threadId)
+      const sourceLifecycle = await engineeringLifecycleEngine.get(
+        source.projectId,
+        source.threadId
+      )
       const persistedSelection: EngineeringLifecycleSelectionInput | null =
         sourceLifecycle && sourceLifecycle.selection !== 'none'
           ? { stages: sourceLifecycle.selectedStages ?? [] }
@@ -146,7 +149,7 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
       // The switches travel as a fresh run; a parked source (every switch off)
       // also hands over its permanent started marker so the sibling's Toolbox
       // stays filled exactly as the source's does.
-      engineeringLifecycleEngine.inherit(destination.projectId, destination.threadId, {
+      await engineeringLifecycleEngine.inherit(destination.projectId, destination.threadId, {
         stages: effective?.stages ?? [],
         startedAt: hasActiveSelection ? undefined : sourceLifecycle?.startedAt
       })
@@ -168,7 +171,7 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
     'engineeringLifecycle:start',
     async (_, projectId: unknown, threadId: unknown, stage: unknown) => {
       const ids = await waitForThreadReady(projectId, threadId)
-      const started = engineeringLifecycleEngine.start(
+      const started = await engineeringLifecycleEngine.start(
         ids.projectId,
         ids.threadId,
         stage === undefined || stage === null ? undefined : validateEngineeringLifecycleStage(stage)
@@ -183,7 +186,7 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
     'engineeringLifecycle:complete',
     async (_, projectId: unknown, threadId: unknown, stage: unknown) => {
       const ids = await waitForThreadReady(projectId, threadId)
-      return engineeringLifecycleEngine.completeStage(
+      return await engineeringLifecycleEngine.completeStage(
         ids.projectId,
         ids.threadId,
         validateEngineeringLifecycleStage(stage)
@@ -194,7 +197,7 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
     'engineeringLifecycle:resume',
     async (_, projectId: unknown, threadId: unknown, resumeToken: unknown, decision: unknown) => {
       const ids = await waitForThreadReady(projectId, threadId)
-      return engineeringLifecycleEngine.resume(
+      return await engineeringLifecycleEngine.resume(
         ids.projectId,
         ids.threadId,
         validateEngineeringLifecycleResumeToken(resumeToken),
@@ -206,7 +209,7 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
     'engineeringLifecycle:retry',
     async (_, projectId: unknown, threadId: unknown, resumeToken: unknown) => {
       const ids = await waitForThreadReady(projectId, threadId)
-      return engineeringLifecycleEngine.retry(
+      return await engineeringLifecycleEngine.retry(
         ids.projectId,
         ids.threadId,
         validateEngineeringLifecycleResumeToken(resumeToken)
@@ -219,8 +222,8 @@ export function registerEngineeringLifecycleHandlers(ctx: IpcHandlerContext): vo
       if (confirmed !== true)
         throw new TypeError('Engineering lifecycle cancellation requires confirmation')
       const ids = await waitForThreadReady(projectId, threadId)
-      const before = engineeringLifecycleEngine.get(ids.projectId, ids.threadId)
-      const result = engineeringLifecycleEngine.cancel(ids.projectId, ids.threadId)
+      const before = await engineeringLifecycleEngine.get(ids.projectId, ids.threadId)
+      const result = await engineeringLifecycleEngine.cancel(ids.projectId, ids.threadId)
       // A user-initiated stop must halt the in-flight generation turn too,
       // otherwise the thread stays planning/executing and is re-surfaced on
       // view switch or resumed by restart recovery. abort() tears down the

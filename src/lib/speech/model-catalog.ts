@@ -23,6 +23,7 @@ const ARCHITECTURES = new Set<SpeechArchitecture>(['arm64', 'x64'])
 const FAMILY_IDS = new Set<SpeechModelFamilyId>([
   'whisper',
   'parakeet',
+  'cohere-transcribe',
   'kokoro',
   'qwen-cleanup',
   's1-cleanup',

@@ -868,7 +868,7 @@ export class ChatEngineMediaVisual {
         : request.threadId
     const assignment =
       owningThread?.assignmentRole === 'worker' && owningThread.coordinatorThreadId
-        ? this.host.state.assignmentEngine.getActive(
+        ? await this.host.state.assignmentEngine.getActive(
             request.projectId,
             owningThread.coordinatorThreadId
           )

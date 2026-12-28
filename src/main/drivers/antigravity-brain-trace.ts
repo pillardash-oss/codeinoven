@@ -17,15 +17,38 @@
  * "no thinking available" and callers keep the timed-only entries.
  */
 
+import { isQuestionToolName, parseRecord } from '../../lib/agent-interactions'
+
 /** agy release whose transcript shape this parser was verified against. */
 export const VERIFIED_AGY_VERSION = '1.1.26'
+
+/** One question tool call persisted on a brain transcript step. */
+export interface BrainTraceQuestion {
+  tool: string
+  input: Record<string, unknown>
+}
 
 /** One joinable brain transcript entry. */
 export interface BrainTraceEntry {
   /** Streamed step this entry belongs to (matches `step_update.step_index`). */
   stepIndex: number
   /** Raw model thinking text for the step. */
-  thinking: string
+  thinking?: string
+  /** Structured question tool call for the step, when agy persisted one. */
+  question?: BrainTraceQuestion
+}
+
+function questionToolCall(entry: Record<string, unknown>): BrainTraceQuestion | undefined {
+  const calls = entry['tool_calls']
+  if (!Array.isArray(calls)) return undefined
+  for (const rawCall of calls) {
+    const call = parseRecord(rawCall)
+    if (!call) continue
+    const tool = typeof call['name'] === 'string' ? call['name'] : undefined
+    if (!tool || !isQuestionToolName(tool)) continue
+    return { tool, input: parseRecord(call['args']) ?? {} }
+  }
+  return undefined
 }
 
 /**
@@ -44,13 +67,21 @@ export function parseBrainTraceLine(line: string): BrainTraceEntry | null {
   }
   if (value === null || typeof value !== 'object') return null
   const entry = value as Record<string, unknown>
-  // Thinking text lives on PLANNER_RESPONSE entries; entries of any other
-  // shape simply have no usable `thinking` string and are skipped.
-  const thinking = entry['thinking']
-  if (typeof thinking !== 'string' || thinking.length === 0) return null
   const stepIndex = entry['step_index']
   if (typeof stepIndex !== 'number' || !Number.isSafeInteger(stepIndex) || stepIndex < 0) {
     return null
   }
-  return { stepIndex, thinking }
+  const rawThinking = entry['thinking']
+  const thinking =
+    typeof rawThinking === 'string' && rawThinking.length > 0 ? rawThinking : undefined
+  // Headless agy answers its own `ask_question` tool call immediately, so the
+  // brain transcript is the only place the question survives. Capture it on
+  // the same step entry that carries the model's thinking for that step.
+  const question = questionToolCall(entry)
+  if (!thinking && !question) return null
+  return {
+    stepIndex,
+    ...(thinking ? { thinking } : {}),
+    ...(question ? { question } : {})
+  }
 }

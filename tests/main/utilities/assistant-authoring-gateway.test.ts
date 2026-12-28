@@ -285,6 +285,22 @@ describe('credentials collected during assistant setup', () => {
       )
     ).toBe('fixture-new-value')
   })
+
+  it('stores a collected secret under the app-derived variable name', async () => {
+    const registry = new UtilityRegistryService(storage)
+    const secrets = new AgentSecretService(SecretsService.for(storage), registry, storage)
+    const stored = await secrets.store({
+      secretId: 'derived-secret',
+      environmentVariable: 'CIO_A1B2C3D4_POSTHOG_PROJECT_ID',
+      value: 'project-1234',
+      label: 'PostHog project ID',
+      threadId: 'thread-derived'
+    })
+    expect(stored.environmentVariable).toBe('CIO_A1B2C3D4_POSTHOG_PROJECT_ID')
+    expect(await secrets.secretEnvironment('thread-derived')).toEqual({
+      CIO_A1B2C3D4_POSTHOG_PROJECT_ID: 'project-1234'
+    })
+  })
 })
 
 describe('connection verification failures', () => {

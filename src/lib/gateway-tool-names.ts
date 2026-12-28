@@ -40,6 +40,12 @@ export const UTILITY_DOCS_TOOL_NAME = 'cio_util_docs_lookup'
  * agent only the names it interpolates them under. One app tool for every
  * harness: the value goes to the encrypted vault, and the model never sees it.
  */
+/**
+ * Asks the user structured questions through the app's full question card,
+ * including option descriptions, copyable instructions and visual direction
+ * samples. One rich question tool for every gateway-capable harness.
+ */
+export const ASK_USER_TOOL_NAME = 'cio_ask_user'
 export const ASK_SECRET_TOOL_NAME = 'cio_ask_secret'
 /**
  * Gateway route an in-process transport (Pi) calls at the start of every agent

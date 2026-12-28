@@ -173,6 +173,20 @@ export const THREAD_STATE_MARKS = {
     railLight: 'climbing',
     glyph: false
   },
+  'formulating-assignment': {
+    icon: CioTools,
+    label: 'Formulating Assignment',
+    tone: 'spec',
+    colour: 'var(--color-thread-spec)',
+    // The working spine in the specification's colour: the draft is being
+    // written right now, but it belongs to the Engineering spec flow rather than
+    // an ordinary conversation turn. It keeps the climbing dashes so the row
+    // says work is happening, and drops the glyph for the same reason working
+    // does: the moving rail is the whole mark.
+    dash: 'dashed',
+    railLight: 'climbing',
+    glyph: false
+  },
   'waiting-subagents': {
     icon: CioSubagent,
     label: 'Waiting on sub-agents',

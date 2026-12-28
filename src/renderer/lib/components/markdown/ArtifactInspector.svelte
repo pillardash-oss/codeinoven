@@ -4,7 +4,6 @@
   import ResponseAnnotationComment from '../chats/ResponseAnnotationComment.svelte'
   import AnnotationIndicator from '../shared/AnnotationIndicator.svelte'
   import { artifactThemeStyles } from './artifact-theme'
-  import { flushSvgViewBox } from './artifact-flush-svg'
   import { sanitizedHtmlArtifactDocument, sanitizedSvgArtifact } from './artifact'
   import { ARTIFACT_STAGE_CLASS, ARTIFACT_STAGE_ID, type ArtifactKind } from './artifact'
   import {
@@ -55,6 +54,10 @@
     threadId: string
     /** Picks already made on this artifact, in composer order. */
     picks: ResponseReferenceAnchor[]
+    /** Place of this artifact among the artifacts in its message, when known. */
+    artifactOrdinal?: number
+    /** How many artifacts the message rendered, when known. */
+    artifactTotal?: number
     /** A pick whose comment the user asked to edit from the composer. */
     editingId: string | null
     /** The comment editor closed, so the caller can clear its request. */
@@ -84,6 +87,8 @@
     projectId,
     threadId,
     picks,
+    artifactOrdinal,
+    artifactTotal,
     editingId,
     onEditClosed,
     onExit,
@@ -225,8 +230,11 @@
   function targetUnderPointer(event: Event): Element | null {
     // The stage is the document's own box rather than an element of the
     // artifact, so a pointer in its padding is pointing at the artifact itself
-    // and the pick falls back to the stage.
-    const stage = kind === 'html' ? stageRoot() : null
+    // and the pick falls back to the artifact root: the stage for an HTML
+    // document, the `<svg>` for a picture. Returning the stage itself for an
+    // SVG made a comment on the margin describe the synthetic wrapper instead
+    // of the picture the user was looking at.
+    const stage = stageRoot()
     for (const node of event.composedPath()) {
       if (node === host) return null
       if (node instanceof Element) return node === stage ? null : node
@@ -320,8 +328,12 @@
   }
 
   function ancestorNames(element: Element, root: Element): string[] {
+    // The root is the artifact's whole document. A pick on the root itself has
+    // no ancestors inside the artifact, and climbing past the root would leak
+    // the app's own wrapper elements (the synthetic stage and its host) into
+    // the descriptor as if they were part of the user's markup.
     const names: string[] = []
-    let current = element.parentElement
+    let current = element === root ? null : element.parentElement
     while (current && names.length < 6) {
       names.unshift(shortName(current))
       if (current === root) break
@@ -462,9 +474,16 @@
   async function addPick(target: ArtifactInspectorTarget): Promise<void> {
     const id = crypto.randomUUID()
     const current = responseReferencesState.forThread(projectId, threadId)
+    const position =
+      artifactOrdinal !== undefined && artifactTotal !== undefined
+        ? { ordinal: artifactOrdinal, total: artifactTotal }
+        : undefined
     responseReferencesState.setForThread(projectId, threadId, [
       ...current,
-      artifactElementReference(id, target, artifactKey, kind)
+      artifactElementReference(id, target, artifactKey, kind, {
+        source: code,
+        ...(position ? { position } : {})
+      })
     ])
     // The store caps how many references a thread holds, so a pick beyond the
     // cap never opens an editor for a reference that was not kept.
@@ -676,8 +695,6 @@ ${appInteractiveElementRules()}`
   let appliedSource: string | null = null
   /** Bumped when the artifact's own DOM is rebuilt, so the layout passes re-run. */
   let mountToken = $state(0)
-  /** The canvas the artifact declared, kept so the viewer can restore it. */
-  let svgSourceViewBox: string | null = null
   /**
    * Which sides of the viewer's own inset the artifact's page leaves bare.
    *
@@ -698,7 +715,6 @@ ${appInteractiveElementRules()}`
     if (kind === 'svg') {
       sourceSheet.textContent = ''
       stage.innerHTML = svgMarkup(code)
-      svgSourceViewBox = stage.querySelector('svg')?.getAttribute('viewBox') ?? null
       mountToken += 1
       return
     }
@@ -726,28 +742,6 @@ ${appInteractiveElementRules()}`
       bottom: side(style.paddingBottom),
       left: side(style.paddingLeft)
     }
-  })
-
-  // In the conversation the picture is flushed to its drawing. The message
-  // column already owns the gutter, so a canvas an artifact padded inside its own
-  // viewBox would read as a second inset, and the picture would sit narrower than
-  // every other message in the thread. The viewer is the artifact's page, so
-  // there the authored canvas comes back and the padding is the viewer's own.
-  $effect(() => {
-    const mounted = mountToken
-    const flush = !fill
-    const stage = stageEl
-    if (!stage || kind !== 'svg') return
-    // The canvas is re-measured once per mount, never once per zoom or resize:
-    // this effect is about which canvas is drawn, not where it has been scrolled.
-    void mounted
-    const svg = stage.querySelector('svg')
-    if (!(svg instanceof SVGSVGElement)) return
-    if (!flush) {
-      if (svgSourceViewBox !== null) svg.setAttribute('viewBox', svgSourceViewBox)
-      return
-    }
-    flushSvgViewBox(svg)
   })
 
   /**
@@ -779,15 +773,28 @@ ${appInteractiveElementRules()}`
     const filling = fill
     if (!stage || mounted === 0) return
     void filling
+    let active = true
+    const settle = (): void => {
+      if (!active) return
+      measureToken += 1
+    }
     // Deferred a tick rather than bumped here: reading the token to add one to it
     // inside this effect would make the effect depend on its own write, which
     // never settles.
-    void tick().then(() => (measureToken += 1))
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => (measureToken += 1))
-    observer.observe(stage)
-    for (const child of Array.from(stage.children)) observer.observe(child)
-    return () => observer.disconnect()
+    void tick().then(settle)
+    stage.addEventListener('load', settle, true)
+    void document.fonts?.ready.then(settle)
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(settle)
+      observer.observe(stage)
+      for (const child of Array.from(stage.children)) observer.observe(child)
+    }
+    return () => {
+      active = false
+      stage.removeEventListener('load', settle, true)
+      observer?.disconnect()
+    }
   })
 
   // A zoom or a pan moves every element the pins, the hover box and the open

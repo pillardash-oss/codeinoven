@@ -17,8 +17,11 @@ import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID } from '../../../lib/types'
 import { GLOBAL_BROWSER_PROJECT_ID } from '../../../lib/ipc/browser'
 import {
   PROJECT_DATA_DIRECTORY,
-  chatThreadWorkspaceDirectory
+  chatThreadWorkspaceDirectory,
+  ensureFeatureSlug,
+  featureArtifactDirectory
 } from '../../../lib/project-artifacts'
+import { auditReadOnlyRefusal } from '../../permissions/audit-readonly-policy'
 import { messageId as createMessageId } from '../../../lib/id'
 import {
   unmanagedBrowserShellReason,
@@ -31,7 +34,7 @@ import { chatSkillPaths } from './chat-engine-pure'
 import { agentCreationTargets } from '../../permissions/agent-created-files'
 import { posixDirname } from '../../../lib/paths'
 import type { AgentPart } from '../../../lib/types'
-import { isOvenMode, isUnrestrictedLevel } from '../../../lib/permission-level'
+import { isOvenMode, isReadOnlyLevel, isUnrestrictedLevel } from '../../../lib/permission-level'
 import { isRemoteOvenId } from '../../../lib/ovens'
 
 /**
@@ -451,11 +454,23 @@ export class ChatEnginePermissions {
     await this.settlePermissionReply(pending, 'reject', 'policy:timeout', instruction)
   }
 
-  /** Publish the deadline on the card so the UI can show the same countdown. */
+  /**
+   * Publish the deadline on the card so the UI shows the same countdown.
+   *
+   * The request reaches the renderer before its timer is armed, so every change
+   * of the deadline is also sent as an update: a whole window once the user goes
+   * idle, and cleared again while they are active. Nothing is sent when the
+   * value did not move, because the hold re-checks on an interval.
+   */
   private reflectDeadline(pending: PendingPermissionInfo): void {
-    const policy = pending.request.policy
-    if (!policy) return
-    pending.request.policy = { ...policy, expiresAt: pending.expiresAt }
+    if (pending.request.expiresAt === pending.expiresAt) return
+    pending.request.expiresAt = pending.expiresAt
+    this.host.broadcast({
+      type: 'permission.updated',
+      sessionId: pending.request.sessionId,
+      requestId: pending.request.id,
+      ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt })
+    })
   }
 
   /** The configured human-card timeout, shared with questions and secret cards. */
@@ -595,6 +610,7 @@ export class ChatEnginePermissions {
     scratchPaths: string[]
     workspaceRoots: string[]
     restrictToAllowed: boolean
+    readOnlyWriteRoots: string[]
   }> {
     const isChat =
       info.projectId === INBOX_PROJECT_ID || info.projectId === GLOBAL_BROWSER_PROJECT_ID
@@ -667,6 +683,18 @@ export class ChatEnginePermissions {
       cached ?? (await this.host.units['runtime-workflows'].collectChatAttachmentPaths(info))
     if (cached === undefined)
       this.host.state.chatAttachmentAllowlists.set(info.threadId, attachmentPaths)
+    const readOnlyWriteRoots =
+      isChat || isAssistant
+        ? [remoteSessionPath(info.projectPath)]
+        : ovenHosted
+          ? [
+              posix.join(info.projectPath, PROJECT_DATA_DIRECTORY, 'tmp'),
+              posix.join(info.projectPath, PROJECT_DATA_DIRECTORY, 'work')
+            ]
+          : [
+              resolve(info.projectPath, PROJECT_DATA_DIRECTORY, 'tmp'),
+              resolve(info.projectPath, PROJECT_DATA_DIRECTORY, 'work')
+            ]
     if (!isChat) {
       const skillPaths = this.host.units['temporary-chats'].temporaryChatForSession(info.sessionId)
         ? chatSkillPaths(info.driverId)
@@ -675,7 +703,8 @@ export class ChatEnginePermissions {
         allowedPaths: [...attachmentPaths, ...skillPaths],
         scratchPaths,
         workspaceRoots,
-        restrictToAllowed: false
+        restrictToAllowed: false,
+        readOnlyWriteRoots
       }
     }
 
@@ -687,7 +716,8 @@ export class ChatEnginePermissions {
       // System off it is restricted to the attached files, so the workspace
       // earns no exemption from the sensitive-file list either.
       workspaceRoots: fileSystemMode ? [remoteSessionPath(info.projectPath)] : [],
-      restrictToAllowed: !fileSystemMode
+      restrictToAllowed: !fileSystemMode,
+      readOnlyWriteRoots
     }
   }
 
@@ -837,7 +867,17 @@ export class ChatEnginePermissions {
       return
     }
 
-    const commands = permissionCommands(request.metadata)
+    const reportedCommands = permissionCommands(request.metadata)
+    // OpenCode V2 asks for a shell command with the action `shell` and puts
+    // the command(s) in `patterns` (its permission resources), not in the
+    // metadata `command` field other harnesses use. Without reading them from
+    // there the policy would treat a command line as a file path and could not
+    // prove workspace confinement or spot a destructive delete.
+    const shellRequest = ['shell', 'bash', 'shell-exec'].includes(
+      normalizePermissionName(request.permission)
+    )
+    const commands =
+      reportedCommands.length > 0 || !shellRequest ? reportedCommands : [...request.patterns]
     // The OS temp directory is an invariant, not a permission tier: the session
     // has its own scratch folder, and a temp path is where half-finished work
     // leaks out of a turn. Every harness that asks the app before it writes or
@@ -893,20 +933,24 @@ export class ChatEnginePermissions {
     const sensitiveFileProtectionEnabled =
       request.permission !== 'bundled-pi-sensitive-files' ||
       (await this.host.storage.getConfig()).bundledPiSensitiveFileProtectionEnabled !== false
-    const { allowedPaths, scratchPaths, workspaceRoots, restrictToAllowed } =
+    const { allowedPaths, scratchPaths, workspaceRoots, restrictToAllowed, readOnlyWriteRoots } =
       await this.chatPermissionScope(info)
     const agentCreatedPaths = [...(this.host.state.agentCreatedFiles.get(info.sessionId) ?? [])]
     let policy = new PermissionPolicy({
       projectRoot: info.projectPath,
       // Oven Mode is the one level that outranks the file-access restriction:
       // the whole point of it is that the machine is someone else's and the task
-      // needs everything on it, so the chat clamp must not demote it.
-      mode: !isOvenMode(level) && restrictToAllowed ? 'auto_review' : level,
+      // needs everything on it, so the chat clamp must not demote it. Read-only
+      // is equally never demoted upward: it is the floor, not a chat file-access
+      // unlock.
+      mode:
+        !isOvenMode(level) && !isReadOnlyLevel(level) && restrictToAllowed ? 'auto_review' : level,
       sensitiveFileProtectionEnabled,
       ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
       ...(scratchPaths.length > 0 ? { scratchPaths } : {}),
       ...(agentCreatedPaths.length > 0 ? { agentCreatedPaths } : {}),
       ...(workspaceRoots.length > 0 ? { workspaceRoots } : {}),
+      ...(readOnlyWriteRoots.length > 0 ? { readOnlyWriteRoots } : {}),
       // A request the app raised itself is not a harness surface the policy has
       // to guess about, and its paths are the whole question: leaving the
       // attachment restriction on would card every upload in a chat whose
@@ -920,7 +964,48 @@ export class ChatEnginePermissions {
         ? { unclassifiedTool: unclassifiedTool.trim() }
         : {})
     })
+    const readOnlyRefusal = isReadOnlyLevel(level) && !policy.approved ? policy.reason : null
     const thread = await this.host.threadManager.getThread(info.projectId, info.threadId)
+    // An Auditor is strictly read-only: it inspects and reports to the Sr.
+    // Engineer, and may write only its own audit report/checkpoint directory.
+    // Enforced here for every permission tier and before any card or timeout can
+    // approve a source write.
+    let auditorRefusal: string | null = null
+    if (thread?.achievementRole === 'auditor') {
+      const featureSlug =
+        thread.featureSlug ??
+        (await ensureFeatureSlug(
+          this.host.database,
+          info.projectId,
+          thread.coordinatorThreadId ?? thread.id
+        ))
+      const auditRoot = join(info.projectPath, featureArtifactDirectory(featureSlug), 'audit')
+      const tool =
+        typeof request.metadata['tool'] === 'string' ? request.metadata['tool'] : undefined
+      auditorRefusal = auditReadOnlyRefusal({
+        permission: request.permission,
+        paths: request.patterns,
+        commands,
+        ...(tool === undefined ? {} : { tool }),
+        projectPath: info.projectPath,
+        auditRoot
+      })
+      if (auditorRefusal === null && !policy.approved) {
+        policy = {
+          ...policy,
+          decision: 'auto_review',
+          approved: true,
+          reason: 'Auditor read-only policy: the operation reads or writes only audit output.',
+          approval: { ...policy.approval, required: false, expiresAt: undefined },
+          ledger: {
+            ...policy.ledger,
+            decision: 'auto_review',
+            reason: 'Auditor read-only policy: the operation reads or writes only audit output.',
+            expiresAt: undefined
+          }
+        }
+      }
+    }
     // A chat is told to go to the web: its own system prompt makes search and
     // fetch the first answer for anything it does not know, so a card for an
     // outbound request contradicts the contract the same session just received
@@ -1005,6 +1090,18 @@ export class ChatEnginePermissions {
     }
     this.host.state.pendingPermissions.set(request.id, pending)
     this.host.units['turns'].markHarnessActive(info.projectId, info.driverId)
+
+    if (auditorRefusal !== null) {
+      await this.replyPermissionRaw(pending, 'reject', 'policy:auditor-readonly', auditorRefusal)
+      return
+    }
+    // Read-only mode never raises a card for a project write: approving one
+    // would break the guarantee the level exists to give, so it is refused
+    // immediately with the policy's reason.
+    if (readOnlyRefusal !== null) {
+      await this.replyPermissionRaw(pending, 'reject', 'policy:read-only', readOnlyRefusal)
+      return
+    }
 
     // The refusal is answered before any tier logic below can approve it.
     const threadBrowserAvailable = !isRemoteOvenId(thread?.settings?.ovenId)

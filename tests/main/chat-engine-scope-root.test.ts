@@ -78,9 +78,9 @@ async function setup(options?: {
     updatedAt: Date.now()
   })
   const scopes = new ScopeManager(db)
-  const created = scopes.createBucket('p1', { name: 'Feature' })
+  const created = await scopes.createBucket('p1', { name: 'Feature' })
   const worktreePath = getScopeRootPath('p1', 'feature')
-  scopes.attachManagedRoot('p1', created.bucket.id, {
+  await scopes.attachManagedRoot('p1', created.bucket.id, {
     kind: 'worktree',
     directoryName: 'feature',
     branch: 'cio/feature',

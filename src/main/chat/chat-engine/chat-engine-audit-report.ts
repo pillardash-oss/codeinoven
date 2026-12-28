@@ -45,7 +45,7 @@ export class ChatEngineAuditReport {
       featureSlug,
       relativePath,
       `${input.rawOutput.trimEnd()}\n`,
-      requireLocalProject(this.host.database, input.projectId)
+      await requireLocalProject(this.host.database, input.projectId)
     )
     return { relativePath, artifactPath }
   }
@@ -60,7 +60,7 @@ export class ChatEngineAuditReport {
       projectId,
       featureSlug,
       relativePath,
-      requireLocalProject(this.host.database, projectId)
+      await requireLocalProject(this.host.database, projectId)
     )
     if (rawOutput === null) throw new Error('Persisted Assignment audit attempt was not found')
     return parseAuditReportContent(rawOutput, { requireVerification: true })
@@ -72,7 +72,7 @@ export class ChatEngineAuditReport {
       manifest.projectId,
       manifest.threadId
     )
-    const project = requireLocalProject(this.host.database, manifest.projectId)
+    const project = await requireLocalProject(this.host.database, manifest.projectId)
     const diagnosticPath = join(
       'audit',
       'runs',
@@ -121,7 +121,7 @@ export class ChatEngineAuditReport {
     const verification = input.content.verification
     if (!verification) return input.content
     const featureSlug = await ensureFeatureSlug(this.host.database, input.projectId, input.threadId)
-    const project = requireLocalProject(this.host.database, input.projectId)
+    const project = await requireLocalProject(this.host.database, input.projectId)
     const versions = new Map<AuditVerificationCheckKind, number>()
     const checks: AuditVerificationCheck[] = []
     for (const check of verification.checks) {

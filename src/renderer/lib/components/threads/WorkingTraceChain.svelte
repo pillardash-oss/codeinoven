@@ -14,7 +14,7 @@
     traceChainSpan,
     type TraceChain
   } from '$lib/working-trace-parts'
-  import type { AgentPart } from '$shared/types'
+  import type { AgentPart, TurnCheckpointChangeSummary } from '$shared/types'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import WorkingTraceRow from './WorkingTraceRow.svelte'
   import { traceStepExpansion } from '$lib/stores/trace-step-expansion.svelte'
@@ -38,6 +38,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     onOpenSubagent?: (part: Extract<AgentPart, { type: 'subagent' }>) => void
     /** Rewrites this chain's output before it is drawn, so a conversation that
      *  carries app machinery in its text can strip it here too. */
@@ -45,6 +46,10 @@
     /** True inside a group reply's bubble: the rows take the bubble's own surface
      *  instead of painting the darker app fill behind them. */
     flat?: boolean
+    /** False while an older page is being prepended, so the chain remount does not
+     *  play its fold slide and collapse the height the reader's place is measured
+     *  against. */
+    animate?: boolean
     /**
      * The chain scrolls inside its own box (a trace embedded in a reply) instead of
      * inside the transcript, so its header pins to that box's own top edge and needs
@@ -72,9 +77,11 @@
     threadId,
     checkpointId,
     checkpointPaths,
+    checkpointChanges,
     onOpenSubagent,
     formatOutput,
     flat = false,
+    animate = true,
     ownScroll = false,
     scope,
     onReaderInteraction
@@ -110,9 +117,11 @@
    * when the turn actually hands it over.
    */
   const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
-  const open = $derived(
-    (userChoice ?? (!outputVisible && (active || chain.output !== null))) || holdsExpandedStep
-  )
+  // A chain reads open whenever the trace itself is open: the rows are the work
+  // the reader came to scroll through. A reader who folds a chain keeps that
+  // choice until the chain is gone; paging an older page into it must not fold
+  // the rows they are watching.
+  const open = $derived((userChoice ?? true) || holdsExpandedStep)
 
   function keepOpenForReader(): void {
     if (userChoice === null) userChoice = true
@@ -155,7 +164,7 @@
 <div class="min-w-0">
   {#snippet stepList()}
     <div
-      transition:slide={foldSlide()}
+      transition:slide={animate ? foldSlide() : { duration: 0 }}
       class="flex min-w-0 flex-col gap-1.5"
       onclickcapture={keepOpenForReader}
       onkeydowncapture={keepOpenForReader}
@@ -172,6 +181,7 @@
           {threadId}
           {checkpointId}
           {checkpointPaths}
+          {checkpointChanges}
           {onOpenSubagent}
         />
       {/each}

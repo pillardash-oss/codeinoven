@@ -402,7 +402,11 @@
 
   $effect(() => {
     if (!open) return
-    return registerOverlayClose(() => (onCloseShortcut ?? onClose)(), modal, recordingTargets)
+    return registerOverlayClose(() => (onCloseShortcut ?? onClose)(), modal, recordingTargets, {
+      // Stepping aside minimizes (or dismisses) the surface without running the
+      // close chord, which a surface may point at the content it is showing.
+      dismiss: onClose
+    })
   })
 
   // ⌘/Ctrl+Enter runs this modal's primary action. This instance registers a

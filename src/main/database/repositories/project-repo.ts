@@ -106,8 +106,10 @@ export class ProjectRepo {
     )
   }
 
-  get(id: string): Project | null {
-    const row = this.db.get<ProjectRow>('SELECT * FROM projects WHERE id = ?', id)
+  async get(id: string): Promise<Project | null> {
+    const result = await this.db.queryViaWorker('SELECT * FROM projects WHERE id = ?', [id], 1)
+    if (!result.ok) throw new Error(result.error ?? 'Project read failed')
+    const row = (result.rows as unknown as ProjectRow[])[0]
     return row ? rowToProject(row) : null
   }
 
@@ -119,9 +121,10 @@ export class ProjectRepo {
     return row ? rowToProject(row) : null
   }
 
-  list(): Project[] {
-    const rows = this.db.all<ProjectRow>(LIST_SQL)
-    return rows.map(rowToProject)
+  async list(): Promise<Project[]> {
+    const result = await this.db.queryViaWorker(LIST_SQL, [], 0)
+    if (!result.ok) throw new Error(result.error ?? 'Project list failed')
+    return (result.rows as unknown as ProjectRow[]).map(rowToProject)
   }
 
   /**
@@ -170,21 +173,24 @@ export class ProjectRepo {
     this.db.run('DELETE FROM projects WHERE id = ?', id)
   }
 
-  search(query: string, limit = 20): Project[] {
-    const rows = this.db.all<ProjectRow>(
+  async search(query: string, limit = 20): Promise<Project[]> {
+    const result = await this.db.queryViaWorker(
       `SELECT p.* FROM projects p
        JOIN project_fts fts ON p.rowid = fts.rowid
        WHERE project_fts MATCH ? AND ${unarchivedEntitySql('project', 'p')}
        ORDER BY rank
        LIMIT ?`,
-      query,
+      [query, limit],
       limit
     )
-    return rows.map(rowToProject)
+    if (!result.ok) throw new Error(result.error ?? 'Project search failed')
+    return (result.rows as unknown as ProjectRow[]).map(rowToProject)
   }
 
-  findByPath(path: string): Project | null {
-    const row = this.db.get<ProjectRow>('SELECT * FROM projects WHERE path = ?', path)
+  async findByPath(path: string): Promise<Project | null> {
+    const result = await this.db.queryViaWorker('SELECT * FROM projects WHERE path = ?', [path], 1)
+    if (!result.ok) throw new Error(result.error ?? 'Project lookup failed')
+    const row = (result.rows as unknown as ProjectRow[])[0]
     return row ? rowToProject(row) : null
   }
 
@@ -203,13 +209,6 @@ export class ProjectRepo {
     if (!result.ok) return null
     const row = (result.rows as unknown as ProjectRow[])[0]
     return row ? rowToProject(row) : null
-  }
-
-  listPinned(): Project[] {
-    const rows = this.db.all<ProjectRow>(
-      `SELECT * FROM projects WHERE pinned = 1 AND ${unarchivedEntitySql('project', 'projects')} ORDER BY sort_order ASC`
-    )
-    return rows.map(rowToProject)
   }
 
   setPinned(id: string, pinned: boolean): void {

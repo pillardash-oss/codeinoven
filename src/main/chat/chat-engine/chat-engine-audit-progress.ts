@@ -148,7 +148,7 @@ export class ChatEngineAuditProgress {
         projectId,
         featureSlug,
         relativePath,
-        requireLocalProject(this.host.database, projectId)
+        await requireLocalProject(this.host.database, projectId)
       )
     } catch (error) {
       Logger.dev('Audit progress read failed:', error)
@@ -243,7 +243,7 @@ export class ChatEngineAuditProgress {
       featureSlug,
       auditProgressRelativePath(auditorThreadId),
       lines.join(''),
-      requireLocalProject(this.host.database, projectId)
+      await requireLocalProject(this.host.database, projectId)
     )
   }
 
@@ -257,7 +257,7 @@ export class ChatEngineAuditProgress {
       projectId,
       featureSlug,
       relativePath,
-      requireLocalProject(this.host.database, projectId)
+      await requireLocalProject(this.host.database, projectId)
     )
   }
 }

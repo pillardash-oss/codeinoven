@@ -3,6 +3,7 @@ import { isCodeModeToolName } from '$shared/agent-interactions'
 import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
 import { subagentStatusIsTerminal } from './subagent-presentation'
+import { isTodoToolPart } from '$lib/agent-todos'
 
 export type SubagentPart = Extract<AgentPart, { type: 'subagent' }>
 export type TraceTextPart = Extract<AgentPart, { type: 'text' }>
@@ -243,6 +244,134 @@ export function shouldMountWorkingTrace(turnPartsLength: number, traceIsLive: bo
 }
 
 /**
+ * Whether a live turn's trace may render the durable fold.
+ *
+ * The fold is a thread-wide log scoped to the newest turn-opening prompt, and a
+ * trace header states that fold's own totals: its step count, its span, whether
+ * it compacted. A body assembled without it therefore cannot match its own
+ * header, and that is the shape of the defect this rule exists to prevent: a run
+ * reporting ninety-two steps over the three rows a stale message mirror still
+ * carried.
+ *
+ * Two things can make the fold the wrong list to draw:
+ *
+ * - It belongs to an earlier turn than the one being assembled. Its entries
+ *   would render under a prompt that postdates them.
+ * - A prompt was delivered whose turn has not opened in the mirror yet, and the
+ *   fold's boundary is still behind that prompt   the same disagreement, one
+ *   poll apart. Once the boundary reaches the prompt, the fold is that prompt's
+ *   own work and is exactly what the header is counting.
+ */
+export function foldFeedsLiveTurn(input: {
+  /** True while a delivered prompt has no assistant row in the mirror yet. */
+  pendingLiveTurn: boolean
+  /** True when the fold's boundary sits at or after this turn's own prompt. */
+  foldBelongsToTurn: boolean
+  /** The boundary the fold was read against, when a read stated one. */
+  foldBoundaryTs: number | null
+  /** Creation time of the prompt that opened the turn being assembled. */
+  promptCreatedAt: number | undefined
+}): boolean {
+  if (!input.foldBelongsToTurn) return false
+  if (!input.pendingLiveTurn) return true
+  if (input.foldBoundaryTs === null) return false
+  if (input.promptCreatedAt === undefined) return true
+  return input.foldBoundaryTs >= input.promptCreatedAt
+}
+
+/**
+ * How the live poll's change read may reach the mounted fold.
+ *
+ * A poll asks the log what it touched since its cursor, so the answer is a delta
+ * and never a window: it holds the entries that moved, not the turn. Merged onto
+ * a fold that already holds its page, that is exactly right. Merged onto a fold
+ * that holds nothing   a boundary the fold was reset for, a cache the thread was
+ * away long enough to lose   it mounts whatever three entries happened to move
+ * since the previous poll as if they were the whole trace, under a header whose
+ * totals come from the full read: three rows stating ninety-two steps. The page
+ * read is what says how big the turn is, so an empty fold takes that instead.
+ */
+export function changeReadMount(option: {
+  foldPartCount: number
+  windowLoaded?: boolean
+}): 'merge' | 'reload' {
+  if (option.windowLoaded === false) return 'reload'
+  return option.foldPartCount === 0 ? 'reload' : 'merge'
+}
+
+/**
+ * How many trace parts the mounted fold holds, ignoring the task-list parts
+ * that ride beside a page and never render in the trace.
+ */
+export function mountedTracePartCount(parts: readonly AgentPart[]): number {
+  let count = 0
+  for (const part of parts) {
+    if (!isTodoToolPart(part)) count += 1
+  }
+  return count
+}
+
+/**
+ * How many thinking and tool steps the mounted trace holds.
+ *
+ * Text parts are prose, not steps, and task-list entries ride out of band, so
+ * this is the count to compare against a turn's `totalSteps` when deciding
+ * whether older steps are still missing from the mounted window.
+ */
+export function mountedTraceStepCount(parts: readonly AgentPart[]): number {
+  let count = 0
+  for (const part of parts) {
+    if (part.type !== 'text' && !isTodoToolPart(part)) count += 1
+  }
+  return count
+}
+
+/** Whether a trace state may still have older steps to page in.
+ *
+ * `hasOlder` is the durable fold's direct flag, but a live trace can learn its
+ * total through a change read before any window flag is set. Comparing the
+ * mounted steps against the turn's total recovers that case instead of
+ * refusing every older-page request while the header states more steps than
+ * are on screen. */
+export function traceMayHaveOlderSteps(state: {
+  hasOlder: boolean
+  totalSteps: number
+  parts: readonly AgentPart[]
+}): boolean {
+  return state.hasOlder || state.totalSteps > mountedTraceStepCount(state.parts)
+}
+
+/**
+ * Whether the durable fold holds trace entries older than the mounted ones.
+ *
+ * A change read ships the fold's total but not a window, so it cannot say
+ * `hasOlder` directly. The client can still prove there are older entries from
+ * the total alone: every folded part has a unique id and the mounted fold is
+ * deduped by id, so a total larger than the mounted trace count means entries
+ * are missing. Without this a fold that grew from live events (or a trimmed
+ * cache) kept `hasOlder` false forever, which disabled the trace's lazy paging
+ * while its header reported the whole turn's step count.
+ */
+export function changeReadHasOlder(input: { total: number; parts: readonly AgentPart[] }): boolean {
+  return input.total > mountedTracePartCount(input.parts)
+}
+
+/**
+ * Whether a change read's fold total proves the mounted trace holds entries the
+ * log no longer does, which means the fold belongs to a rewritten log and the
+ * newest page must be remounted.
+ *
+ * Compared against the trace parts only: a task-list entry appended from the
+ * live event stream sits beside the trace and rides out of band in every durable
+ * read, so counting it made a complete fold look oversized and remounted the
+ * newest page on every poll, collapsing a long working trace back to its first
+ * rows before the reader could scroll into the older work.
+ */
+export function changeReadShrank(input: { total: number; parts: readonly AgentPart[] }): boolean {
+  return input.total < mountedTracePartCount(input.parts)
+}
+
+/**
  * Fold one sub-agent lifecycle snapshot onto the previous one. A worker streams
  * partial activity (it starts before its model is known, its description is
  * refined, its output arrives at the end), so every later snapshot only fills
@@ -363,4 +492,24 @@ export function mergeWorkingParts(
     if (part) merged.push(part)
   }
   return merged
+}
+
+/**
+ * Combine a turn's leading context, its durable fold window and its mirrored
+ * assistant parts into one chronological body.
+ *
+ * Either side may carry the longer timeline: a live owner mirrors every
+ * streamed part while the durable fold holds only its newest page, and a
+ * foreign window can hold the newest durable page while its mirror still waits
+ * for an assistant row. Order from the longer list and overlay the other, so a
+ * newest-window suffix never lands above the older steps that followed it.
+ */
+export function mergeTurnTraceParts(
+  leading: readonly AgentPart[],
+  durable: readonly AgentPart[],
+  working: readonly AgentPart[]
+): AgentPart[] {
+  const base = durable.length >= working.length ? durable : working
+  const overlay = base === durable ? working : durable
+  return [...leading, ...mergeWorkingParts(base, overlay)]
 }

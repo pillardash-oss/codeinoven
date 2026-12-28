@@ -21,7 +21,7 @@ export interface ProjectDeletionDeps {
     ): Promise<ThreadSweepSummary>
   }
   scopeManager: {
-    getBoard(projectId: string): { buckets: readonly { root: { kind: string } }[] }
+    getBoard(projectId: string): Promise<{ buckets: readonly { root: { kind: string } }[] }>
     forgetProject(projectId: string): void
   }
   projectFilesService: { disposeProject(projectId: string): void }
@@ -132,7 +132,7 @@ export async function deleteProjectCascade(
   // Never orphan a registered managed worktree silently: refuse deletion until
   // every managed association is detached or removed through the guarded
   // lifecycle (dirty and unpushed work is protected).
-  const board = deps.scopeManager.getBoard(projectId)
+  const board = await deps.scopeManager.getBoard(projectId)
   const managedBuckets = board.buckets.filter((bucket) => bucket.root.kind === 'worktree')
   if (managedBuckets.length > 0) {
     throw new Error(

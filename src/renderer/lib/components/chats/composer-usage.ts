@@ -21,6 +21,8 @@ export interface ComposerUsage {
   generationDetails?: import('$lib/generation-details').GenerationDetails
   efficiencyKpis?: UsageEfficiencyKpis
   harnessUsage?: AgentHarnessUsage[]
+  /** Display label of the account the usage readings belong to. */
+  accountLabel?: string
   accountLimit?: AgentRateLimitWindow
   canCompact?: boolean
   compacting?: boolean

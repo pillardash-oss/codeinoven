@@ -260,6 +260,8 @@ export interface PreparedUtilityRuntime {
  * newest version instead of the one captured at turn start.
  */
 export interface CompactionFallbackContext {
+  /** Owning thread, so a deterministic checkpoint hands its id to the successor. */
+  threadId?: string | null
   plan: string | null
   progress: string | null
   planPath: string | null
@@ -525,6 +527,13 @@ export interface HarnessDriver {
 
   /** Permanently discard a provider session when the transport supports it. */
   deleteSession?(projectPath: string, sessionId: string): Promise<void>
+
+  /** Discard every durable session record this driver holds for one thread. */
+  deleteThreadSessions?(
+    projectPath: string,
+    threadId: string,
+    knownSessionIds?: readonly string[]
+  ): Promise<void>
 
   /**
    * Generate a title in an isolated disposable session. Implementations choose

@@ -187,9 +187,9 @@ export class ThreadForkService {
     const { projectId, parent, title, checkpointId, messageId, targetProjectId } = input
     const threadId = parent.id
     const destinationProjectId = targetProjectId ?? projectId
-    if (destinationProjectId !== projectId) {
-      const destination = this.projectRepo.get(destinationProjectId)
-      if (!destination) throw new Error(`Project not found: ${destinationProjectId}`)
+    const destinationProject = await this.projectRepo.get(destinationProjectId)
+    if (destinationProjectId !== projectId && !destinationProject) {
+      throw new Error(`Project not found: ${destinationProjectId}`)
     }
     // Resolve the fork point before creating a destination: an unknown or stale
     // boundary has to fail while no fork exists yet. Only the boundary's id and
@@ -249,7 +249,7 @@ export class ThreadForkService {
     const boundaryMessageId = typeof cutoff?.['id'] === 'string' ? cutoff['id'] : undefined
     const boundaryCreatedAt =
       typeof cutoff?.['created_at'] === 'number' ? cutoff['created_at'] : undefined
-    const destinationPath = this.projectRepo.get(destinationProjectId)?.path ?? ''
+    const destinationPath = destinationProject?.path ?? ''
     const forkScopeBucketId = destinationProjectId === projectId ? parent.scopeBucketId : undefined
     /**
      * A fork made inside Assistant View stays inside its assistant.
@@ -297,7 +297,7 @@ export class ThreadForkService {
     const sourceLifecycle =
       parent.independentAudit === true || isOrchestrationChildThread(parent)
         ? null
-        : this.lifecycle.get(projectId, threadId)
+        : await this.lifecycle.get(projectId, threadId)
     const sourceIsEngineering =
       parent.engineering === true ||
       sourceLifecycle?.startedAt !== undefined ||
@@ -374,7 +374,7 @@ export class ThreadForkService {
       (sourceLifecycle.selection !== 'none' || sourceLifecycle.startedAt !== undefined)
     ) {
       try {
-        this.lifecycle.inherit(destinationProjectId, forked.id, {
+        await this.lifecycle.inherit(destinationProjectId, forked.id, {
           stages: sourceLifecycle.selectedStages ?? [],
           startedAt: sourceLifecycle.startedAt
         })

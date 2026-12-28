@@ -44,7 +44,7 @@ function makeSource(tabs: Record<string, FakeTab>, projectNames: Record<string, 
         }
     },
     projects: {
-      get: (projectId) => (projectNames[projectId] ? { name: projectNames[projectId] } : null)
+      get: async (projectId) => (projectNames[projectId] ? { name: projectNames[projectId] } : null)
     }
   }
   return source
@@ -53,7 +53,7 @@ function makeSource(tabs: Record<string, FakeTab>, projectNames: Record<string, 
 const idle = { microphoneActive: false, cameraActive: false, screenActive: false }
 
 describe('getCapturingTabsReport', () => {
-  it('lists only the tabs holding a live capture, with their devices', () => {
+  it('lists only the tabs holding a live capture, with their devices', async () => {
     const source = makeSource(
       {
         'tab-call': {
@@ -72,7 +72,7 @@ describe('getCapturingTabsReport', () => {
       { 'project-1': 'In-house' }
     )
 
-    expect(getCapturingTabsReport(source)).toEqual([
+    expect(await getCapturingTabsReport(source)).toEqual([
       {
         tabId: 'tab-call',
         title: 'Weekly sync',
@@ -85,7 +85,7 @@ describe('getCapturingTabsReport', () => {
     ])
   })
 
-  it('lists a screen share too, because closing ends it the same way', () => {
+  it('lists a screen share too, because closing ends it the same way', async () => {
     const source = makeSource({
       'tab-share': {
         projectId: 'project-1',
@@ -95,12 +95,12 @@ describe('getCapturingTabsReport', () => {
       }
     })
 
-    const [tab] = getCapturingTabsReport(source)
+    const [tab] = await getCapturingTabsReport(source)
     expect(tab.screen).toBe(true)
     expect(tab.microphone).toBe(false)
   })
 
-  it('falls back to the address while a page has no title yet', () => {
+  it('falls back to the address while a page has no title yet', async () => {
     const source = makeSource({
       'tab-call': {
         projectId: 'project-1',
@@ -110,10 +110,10 @@ describe('getCapturingTabsReport', () => {
       }
     })
 
-    expect(getCapturingTabsReport(source)[0].title).toBe('https://meet.example.test/room')
+    expect((await getCapturingTabsReport(source))[0].title).toBe('https://meet.example.test/room')
   })
 
-  it('names the project id when the project is gone, so the tab is never dropped', () => {
+  it('names the project id when the project is gone, so the tab is never dropped', async () => {
     const source = makeSource({
       'tab-call': {
         projectId: 'deleted-project',
@@ -123,17 +123,17 @@ describe('getCapturingTabsReport', () => {
       }
     })
 
-    expect(getCapturingTabsReport(source)[0].projectName).toBe('deleted-project')
+    expect((await getCapturingTabsReport(source))[0].projectName).toBe('deleted-project')
   })
 
-  it('reports nothing before the browser exists and nothing it could not read', () => {
-    expect(getCapturingTabsReport(null)).toEqual([])
+  it('reports nothing before the browser exists and nothing it could not read', async () => {
+    expect(await getCapturingTabsReport(null)).toEqual([])
     const broken = makeSource({})
     Object.defineProperty(broken, 'capture', {
       get() {
         throw new Error('browser is gone')
       }
     })
-    expect(getCapturingTabsReport(broken)).toEqual([])
+    expect(await getCapturingTabsReport(broken)).toEqual([])
   })
 })

@@ -12,7 +12,7 @@ export class PlanEngine {
 
   async savePlan(projectId: string, threadId: string, content: string): Promise<Plan> {
     const featureSlug = await ensureFeatureSlug(this.db, projectId, threadId)
-    const project = requireLocalProject(this.db, projectId)
+    const project = await requireLocalProject(this.db, projectId)
     await this.storage.writeProjectSpecRaw(projectId, featureSlug, 'plan.md', content, project)
 
     const plan: Plan = {
@@ -31,15 +31,22 @@ export class PlanEngine {
     return plan
   }
 
-  getPlan(projectId: string, threadId: string): Plan | null {
-    const row = this.db.get<{
+  async getPlan(projectId: string, threadId: string): Promise<Plan | null> {
+    const result = await this.db.queryViaWorker(
+      'SELECT * FROM plans WHERE thread_id=?',
+      [threadId],
+      1
+    )
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the plan')
+    const raw = result.rows[0]
+    if (!raw) return null
+    const row = raw as {
       thread_id: string
       content: string
       approved: number
       created_at: number
       approved_at: number | null
-    }>('SELECT * FROM plans WHERE thread_id=?', threadId)
-    if (!row) return null
+    }
     return {
       threadId: row.thread_id,
       content: row.content,
@@ -50,14 +57,14 @@ export class PlanEngine {
   }
 
   async approvePlan(projectId: string, threadId: string): Promise<Plan | null> {
-    const plan = this.getPlan(projectId, threadId)
+    const plan = await this.getPlan(projectId, threadId)
     if (!plan) return null
 
     const now = Date.now()
     const approved: Plan = { ...plan, approved: true, approvedAt: now }
     this.db.run('UPDATE plans SET approved=1, approved_at=? WHERE thread_id=?', now, threadId)
 
-    const checklist = this.getChecklist(projectId, threadId)
+    const checklist = await this.getChecklist(projectId, threadId)
     if (checklist) {
       const frozen = { ...checklist, immutable: true }
       this.db.run(
@@ -105,12 +112,15 @@ export class PlanEngine {
     return checklist
   }
 
-  getChecklist(projectId: string, threadId: string): Checklist | null {
-    const row = this.db.get<{ data: string }>(
+  async getChecklist(projectId: string, threadId: string): Promise<Checklist | null> {
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM checklists WHERE thread_id=?',
-      threadId
+      [threadId],
+      1
     )
-    return row ? (JSON.parse(row.data) as Checklist) : null
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the checklist')
+    const data = result.rows[0]?.['data']
+    return typeof data === 'string' ? (JSON.parse(data) as Checklist) : null
   }
 
   async updateChecklistItem(
@@ -120,12 +130,15 @@ export class PlanEngine {
     status: ChecklistItem['status'],
     evidence?: string
   ): Promise<Checklist | null> {
-    const row = this.db.get<{ data: string }>(
+    const result = await this.db.queryViaWorker(
       'SELECT data FROM checklists WHERE thread_id=?',
-      threadId
+      [threadId],
+      1
     )
-    if (!row) return null
-    const checklist = JSON.parse(row.data) as Checklist
+    if (!result.ok) throw new Error(result.error ?? 'Could not read the checklist')
+    const data = result.rows[0]?.['data']
+    if (typeof data !== 'string') return null
+    const checklist = JSON.parse(data) as Checklist
 
     const items = checklist.items.map((item) =>
       item.id === itemId ? { ...item, status, evidence: evidence ?? item.evidence } : item
@@ -148,7 +161,7 @@ export class PlanEngine {
     checklist: Checklist
   ): Promise<void> {
     const featureSlug = await ensureFeatureSlug(this.db, projectId, threadId)
-    const project = requireLocalProject(this.db, projectId)
+    const project = await requireLocalProject(this.db, projectId)
     const lines = ['# Progress', '']
     for (const item of checklist.items) {
       const marker = item.status === 'complete' ? 'x' : ' '

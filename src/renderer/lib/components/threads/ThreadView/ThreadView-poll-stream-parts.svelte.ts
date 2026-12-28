@@ -1,4 +1,13 @@
-import { latestWorkingTraceParts, mergeWorkingParts } from '$lib/working-trace-parts'
+import {
+  latestWorkingTraceParts,
+  changeReadHasOlder,
+  changeReadMount,
+  changeReadShrank,
+  foldFeedsLiveTurn,
+  mergeTurnTraceParts,
+  mergeWorkingParts,
+  traceMayHaveOlderSteps
+} from '$lib/working-trace-parts'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import { invoke } from '$lib/ipc.svelte'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
@@ -33,6 +42,7 @@ import {
   splitTurnTraceParts,
   streamWorkingPartsForTurn,
   turnEndsOnQuestion,
+  turnPromptCreatedAt,
   type TraceSegmentLayout,
   type TranscriptIndex
 } from '../thread-turn-parts'
@@ -65,6 +75,7 @@ function withoutRegeneratedMarks(
     (attachment) => attachment.filename === undefined || !regenerated.has(attachment.filename)
   )
 }
+
 /** One concern of the ThreadView board. */
 export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   constructor(root: ThreadView) {
@@ -205,7 +216,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
 
   conversationBusy = $derived(
     (this.root.props.controller?.busy ?? false) ||
-      agentRuns.isConversationBusy(
+      agentRuns.isConversationVisiblyBusy(
         this.root.handleAgentEvent.thread.projectId,
         this.root.handleAgentEvent.thread.id
       )
@@ -807,8 +818,25 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
   foldBelongsToTurn(startIndex: number): boolean {
     const boundary = this.streamTrace.turnStartTs
     if (boundary === null) return true
-    const turnStart = this.root.buildSpecActionPrompt.structureMessages[startIndex]
-    return turnStart === undefined || boundary >= turnStart.createdAt
+    const openedAt = this.turnPromptCreatedAt(startIndex)
+    return openedAt === undefined || boundary >= openedAt
+  }
+
+  /**
+   * Creation time of the user prompt that opened the turn starting at
+   * `startIndex`.
+   *
+   * A rendered turn begins at its first assistant row, which the harness writes
+   * after the prompt. The durable fold is bounded by the prompt's timestamp, so
+   * comparing the fold boundary against the assistant row read every live or
+   * restored turn as belonging to an earlier run and dropped its durable work.
+   */
+  turnPromptCreatedAt(startIndex: number): number | undefined {
+    return turnPromptCreatedAt(
+      this.root.buildSpecActionPrompt.structureMessages,
+      startIndex,
+      this.isTransparentTurnMessage
+    )
   }
 
   /**
@@ -834,21 +862,15 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       holdsClosingText,
       this.isTransparentTurnMessage
     )
-    const durable =
-      this.root.buildSpecActionPrompt.pendingLiveTurn || !this.foldBelongsToTurn(startIndex)
-        ? []
-        : streamWorkingPartsForTurn(
-            this.streamTrace.parts,
-            this.transcriptIndex,
-            startIndex,
-            holdsClosingText
-          )
+    const durable = !this.foldBelongsToTurn(startIndex)
+      ? []
+      : this.turnDurableParts(startIndex, holdsClosingText)
     const collected =
       this.streamTrace.parts.length > 0 && collectsDurable
         ? // The durable log is the turn's stream order, so it orders the body;
           // entries that streamed before this view mounted only exist there. The
           // leading context is not in the durable fold, so it stays in front.
-          mergeWorkingParts([...working.leading, ...durable], working.body)
+          mergeTurnTraceParts(working.leading, durable, working.body)
         : this.root.unmirroredTraceStartTime.withoutPendingLiveParts([
             ...working.leading,
             ...working.body
@@ -860,6 +882,40 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       return collected.filter((part) => part.type !== 'text' || part.phase === 'commentary')
     }
     return closingTextId ? collected.filter((part) => part.id !== closingTextId) : collected
+  }
+
+  /**
+   * The durable fold's share of one turn's trace, or nothing when the fold
+   * belongs to a turn this one is not.
+   *
+   * A delivered prompt whose turn has not opened in the mirror yet used to drop
+   * the fold outright, and that is what made a long run show three rows under a
+   * header stating ninety-two steps: the header keeps the fold's own totals
+   * (`totalSteps`, `turnSpan`, `turnCompacted`, which ride beside every page), so
+   * a body assembled from the stale mirror alone can never match them. The rule
+   * that actually protects the prompt is narrower than a pending turn: the fold
+   * must not render under a prompt it predates, and that is what
+   * `streamWorkingPartsForPendingTurn` tests by comparing the fold's boundary
+   * against the prompt that opened the turn. A fold that already belongs to this
+   * turn is this turn's work, pending or not, and dropping it emptied the trace
+   * of the very entries its header was counting.
+   */
+  turnDurableParts(startIndex: number, holdsClosingText: boolean): AgentPart[] {
+    const pending = this.root.buildSpecActionPrompt.pendingLiveTurn
+    const feeds = foldFeedsLiveTurn({
+      pendingLiveTurn: Boolean(pending),
+      foldBelongsToTurn: this.foldBelongsToTurn(startIndex),
+      foldBoundaryTs: this.streamTrace.turnStartTs,
+      promptCreatedAt: this.turnPromptCreatedAt(startIndex)
+    })
+    if (!feeds) return []
+    if (pending) return this.streamWorkingPartsForPendingTurn()
+    return streamWorkingPartsForTurn(
+      this.streamTrace.parts,
+      this.transcriptIndex,
+      startIndex,
+      holdsClosingText
+    )
   }
 
   /**
@@ -934,8 +990,14 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  with whatever appears after it. */
   async pollStreamParts(): Promise<void> {
     const { projectId, id } = this.root.handleAgentEvent.thread
-    const generation = ++this.streamPartsLoadGeneration
     const cursor = this.streamTrace.cursor
+    const changePoll = cursor !== null
+    // A change poll is additive and must not cancel the mount's window read.
+    // Only a read that replaces the window (or a reset) advances this token.
+    const generation = changePoll
+      ? this.streamPartsLoadGeneration
+      : ++this.streamPartsLoadGeneration
+    const foldVersion = this.streamFoldVersion
     try {
       const page = await invoke(
         'thread:loadStreamParts',
@@ -943,11 +1005,16 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         id,
         cursor === null ? { limit: WORKING_TRACE_PAGE_SIZE } : { changedSince: cursor }
       )
-      if (!this.root.loadOlderMessages.alive || generation !== this.streamPartsLoadGeneration)
+      if (!this.root.loadOlderMessages.alive) return
+      if (changePoll) {
+        if (foldVersion !== this.streamFoldVersion) return
+      } else if (generation !== this.streamPartsLoadGeneration) {
         return
+      }
       if (page.kind === 'window') {
         if (this.foldBoundaryMoved(page)) {
-          await this.handleFoldBoundaryMove(page.turnStartTs as number, generation)
+          const nextGeneration = ++this.streamPartsLoadGeneration
+          await this.handleFoldBoundaryMove(page.turnStartTs as number, nextGeneration)
           return
         }
         // No cursor yet (a mount read that has not landed): adopt the window.
@@ -958,13 +1025,15 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
         this.olderReadCursor = null
         this.applyTurnSnapshot(page)
         this.streamTrace.cursor = page.cursor
+        this.streamTrace.windowLoaded = true
         return
       }
       // A completed-turn read is a different request shape; the poll never asks
       // for one, so anything but a window or a change is not this reader's.
       if (page.kind === 'completedTurns') return
       if (this.foldBoundaryMoved(page)) {
-        await this.handleFoldBoundaryMove(page.turnStartTs as number, generation)
+        const nextGeneration = ++this.streamPartsLoadGeneration
+        await this.handleFoldBoundaryMove(page.turnStartTs as number, nextGeneration)
         return
       }
       this.streamTrace.turnStartTs = page.turnStartTs ?? this.streamTrace.turnStartTs
@@ -975,12 +1044,31 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
       // A fold that shrank under us with the same boundary belongs to a log
       // rewritten after the fact: remount the newest page instead of keeping
       // entries that no longer belong here.
-      if (page.total < this.streamTrace.parts.length) {
-        await this.remountNewestStreamParts(generation)
+      if (changeReadShrank({ total: page.total, parts: this.streamTrace.parts })) {
+        await this.remountNewestStreamParts(++this.streamPartsLoadGeneration)
+        return
+      }
+      // A change read is the delta since the last cursor, never a window: it
+      // carries what the log touched, not the newest page of the turn, so it may
+      // only be merged onto a fold that already holds one. A fold grown only by
+      // live events has no window behind it and must mount the newest page.
+      if (
+        changeReadMount({
+          foldPartCount: this.streamTrace.parts.length,
+          windowLoaded: this.streamTrace.windowLoaded
+        }) === 'reload'
+      ) {
+        await this.remountNewestStreamParts(++this.streamPartsLoadGeneration)
         return
       }
       if (page.parts.length > 0)
         this.streamTrace.setParts(mergeWorkingParts(this.streamTrace.parts, page.parts))
+      // The change read knows the fold's total. If the mounted fold holds fewer
+      // entries than that, older pages exist and the trace must be allowed to
+      // scroll them in; without this a partial fold never re-enabled paging.
+      if (changeReadHasOlder({ total: page.total, parts: this.streamTrace.parts })) {
+        this.streamTrace.hasOlder = true
+      }
     } catch {
       // Transient read failure   keep what we have and try again next tick.
     }
@@ -1054,6 +1142,7 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
     this.olderReadCursor = null
     this.applyTurnSnapshot(page)
     this.streamTrace.cursor = page.cursor
+    this.streamTrace.windowLoaded = true
   }
 
   /** Pull the next older durable page for the trace's own inner-scroll paging,
@@ -1068,14 +1157,16 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
    *  page, so the reader lands on a trace with room to scroll back instead of a
    *  short run that never reaches the scroll that pages more in. */
   topUpOpenedTrace(open: boolean): void {
-    if (!open || !this.streamTrace.hasOlder) return
+    if (!open) return
+    if (!traceMayHaveOlderSteps(this.streamTrace)) return
     if (this.streamTrace.parts.length > WORKING_TRACE_PAGE_SIZE) return
     void this.loadOlderStreamParts()
   }
 
   async loadOlderStreamParts(): Promise<void> {
     const oldest = this.olderReadCursor ?? this.streamTrace.parts[0]?.id
-    if (!oldest || !this.streamTrace.hasOlder) return
+    if (!oldest) return
+    if (!traceMayHaveOlderSteps(this.streamTrace)) return
     const foldVersion = this.streamFoldVersion
     const page = await invoke(
       'thread:loadStreamParts',

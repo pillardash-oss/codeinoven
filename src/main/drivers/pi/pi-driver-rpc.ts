@@ -124,6 +124,11 @@ export interface PiRpcSessionsHost {
     bundledRuntime: boolean,
     sessionCwd: string
   ): Promise<string | null>
+  extensionEnvironment(
+    sessionId: string,
+    bundledRuntime: boolean,
+    sessionCwd: string
+  ): Promise<Record<string, string>>
   materializeProvidersExtension(sessionId: string): Promise<string | null>
   providerExtensionEnv(sessionId: string): Record<string, string> | undefined
   forgetCioSession(sessionId: string): void
@@ -143,6 +148,7 @@ export interface PiRpcSessionsHost {
   /** Settle every child transcript of a session whose process died. */
   failChildStreams(sessionId: string): void
   hasLiveChildSession(sessionId: string): boolean
+  hasLiveBackgroundShell(sessionId: string): boolean
   hasPendingUiRequest(sessionId: string): boolean
   forgetUsage(sessionId: string): void
   finishTurn(session: PersistentCliSession): Promise<void>
@@ -399,6 +405,17 @@ export class PiRpcSessions {
       )
     }
     const extensionArgs = ['--extension', cioCoreToolsExtensionPath]
+    // The shared extension reads this session's handoff paths and flags from its
+    // environment, so one module per app version serves every session.
+    const extensionEnv = await this.timedStep(
+      steps,
+      'extensionEnvironment',
+      this.host.extensionEnvironment(
+        sessionId,
+        resolvedRuntime.target.kind === 'bundled',
+        projectPath
+      )
+    )
     // Custom providers (app-store entries plus, inside managed containers, the
     // harness-global models.json providers) must be registered in THIS process
     // too, or `set_model` rejects models the model picker offered.
@@ -420,6 +437,7 @@ export class PiRpcSessions {
             ...process.env,
             ...this.host.accountEnvironment
           })),
+          ...extensionEnv,
           ...(this.host.providerExtensionEnv(sessionId) ?? {}),
           ...runtimeEnv,
           ...(await this.host.workspaceTemporaryEnvironment(projectPath)),
@@ -434,12 +452,17 @@ export class PiRpcSessions {
     // Account environments can resolve a different executable than discovery.
     // Use the prepared invocation as the authority before starting the process.
     if (invocation.runtime.target.kind !== resolvedRuntime.target.kind) {
+      const bundled = invocation.runtime.target.kind === 'bundled'
       const rematerialized = await this.host.materializeCoreToolsExtension(
         sessionId,
-        invocation.runtime.target.kind === 'bundled',
+        bundled,
         projectPath
       )
       if (!rematerialized) throw new Error('Cannot start Pi without its file-access policy')
+      Object.assign(
+        invocation.env,
+        await this.host.extensionEnvironment(sessionId, bundled, projectPath)
+      )
     }
     // The bundled harness runs on the app's own CIO Pi host: one long-lived
     // process for every thread, instead of a `pi --mode rpc` child per session.
@@ -700,6 +723,7 @@ export class PiRpcSessions {
     if (!this.rpcClients.has(sessionId)) return false
     if (this.host.hasActiveTurn(sessionId)) return false
     if (this.host.hasLiveChildSession(sessionId)) return false
+    if (this.host.hasLiveBackgroundShell(sessionId)) return false
     if (this.host.hasPendingUiRequest(sessionId)) return false
     this.disposeClient(sessionId)
     return true
@@ -710,6 +734,7 @@ export class PiRpcSessions {
     for (const [sessionId, clientProject] of this.sessionProjects) {
       if (clientProject !== projectPath) continue
       if (this.host.hasActiveTurn(sessionId)) continue
+      if (this.host.hasLiveBackgroundShell(sessionId)) continue
       this.disposeClient(sessionId)
     }
   }
@@ -796,6 +821,7 @@ export class PiRpcSessions {
     for (const [sessionId] of this.rpcClients) {
       if (this.host.hasActiveTurn(sessionId)) continue
       if (this.host.hasLiveChildSession(sessionId)) continue
+      if (this.host.hasLiveBackgroundShell(sessionId)) continue
       if (this.host.hasPendingUiRequest(sessionId)) continue
       const idleSince = this.sessionActivityAt.get(sessionId) ?? now
       if (now - idleSince < PI_SESSION_IDLE_DISPOSE_MS) continue

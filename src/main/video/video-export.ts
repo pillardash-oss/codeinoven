@@ -19,6 +19,7 @@ import {
   type VideoExportCheck
 } from './video-export-check'
 import { videoFile, readVideoStudio, videoExportFolder } from './video-paths'
+import { reconcileVideoEditAudio } from '../../lib/video/legacy-audio'
 import { loadCompositionManifest } from './video-manifest'
 import { startVideoProcess } from './video-process'
 import type { VideoJobContext } from './video-jobs'
@@ -128,7 +129,7 @@ export async function exportVideo(
   const manifest = await loadCompositionManifest(folder, relative(root, folder))
   if (manifest.width * manifest.height > 3840 * 2160)
     throw new Error('Export supports up to 4K pixel count')
-  const studio = await readVideoStudio(folder)
+  const studio = reconcileVideoEditAudio(await readVideoStudio(folder), manifest)
   // Named from the composition rather than minted fresh, so this export stays
   // findable by anything that holds the composition, in this run or a later one.
   const directory = await videoExportFolder(root, relative(root, folder))

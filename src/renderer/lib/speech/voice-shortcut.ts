@@ -1,6 +1,6 @@
 import { invoke } from '$lib/ipc.svelte'
 import { isMacPlatform } from '$lib/keymap/keymap'
-import { donListening } from '$lib/don-listening.svelte'
+import { voicePanel } from '$lib/voice-panel.svelte'
 import { ModifierTapSequenceDetector } from '$lib/focus/modifier-tap-sequence'
 import {
   DEFAULT_VOICE_RECORDING_SHORTCUT,
@@ -22,19 +22,20 @@ const DOUBLE_TAP_WINDOW_MS = 500
 /**
  * How long a completed pair waits for a third press before the take starts.
  *
- * The dictation pair and the Don Listening gesture share their first two presses,
- * so the take cannot start on the second one: a third press inside this window
- * makes it Don instead. The window is therefore felt as lag on every ordinary
- * double tap, which is why it is deliberately short. A triple press is a fast
- * roll of the fingers, not a considered pause, and a take that starts a fifth of a
- * second late is worse than a slow third press falling back to plain dictation.
+ * The dictation pair and the free voice panel gesture share their first two
+ * presses, so the take cannot start on the second one: a third press inside this
+ * window opens free voice transcription instead. The window is therefore felt as
+ * lag on every ordinary double tap, which is why it is deliberately short. A
+ * triple press is a fast roll of the fingers, not a considered pause, and a take
+ * that starts a fifth of a second late is worse than a slow third press falling
+ * back to plain dictation.
  */
-const DON_LISTENING_GRACE_MS = 150
+const VOICE_PANEL_GRACE_MS = 150
 
-/** Taps of the dictation modifier that raise the Don Listening panel instead of
+/** Taps of the dictation modifier that raise the free voice panel instead of
  *  starting another recording: the pair that starts/stops dictation, plus one
  *  more press inside the same window. */
-const DON_LISTENING_TAP_COUNT = 3
+const VOICE_PANEL_TAP_COUNT = 3
 
 let currentBinding: VoiceRecordingShortcut = DEFAULT_VOICE_RECORDING_SHORTCUT
 
@@ -43,15 +44,15 @@ let currentBinding: VoiceRecordingShortcut = DEFAULT_VOICE_RECORDING_SHORTCUT
  *
  * It runs beside `lastTapAt`/`tapSequenceDirty` rather than replacing them: two
  * presses keep their existing meaning (start, then stop, dictation), and the
- * third press inside the window is the longer gesture, so it opens Don Listening
- * and clears the pair it just completed. That order is what keeps a third press
- * from firing dictation a second time.
+ * third press inside the window is the longer gesture, so it opens the free
+ * voice panel and clears the pair it just completed. That order is what keeps a
+ * third press from firing dictation a second time.
  */
 let tapSequence = createTapSequence()
 
 function createTapSequence(): ModifierTapSequenceDetector {
   return new ModifierTapSequenceDetector({
-    count: DON_LISTENING_TAP_COUNT
+    count: VOICE_PANEL_TAP_COUNT
   })
 }
 
@@ -105,7 +106,7 @@ let lastTapAt = 0
 /** Set when any other key is pressed between two taps of a bare modifier. */
 let tapSequenceDirty = false
 /** The dictation a completed pair is waiting to start, or null while the window
- *  is still open for the triple press that would make it Don instead. */
+ *  is still open for the triple press that would open the voice panel instead. */
 let pendingDictation: ReturnType<typeof setTimeout> | null = null
 
 /** Which KeyboardEvent flag each modifier code sets for its own keydown. A
@@ -164,23 +165,24 @@ const handleKeydown = (event: KeyboardEvent): void => {
     event.preventDefault()
     // A take is already running, so this gesture can only stop it: no second
     // recording can start while one is live, which means there is no longer
-    // gesture behind it and Don Listening is never reachable from here. The
-    // detector is dropped rather than fed, so a third press cannot open the panel
-    // over a running take.
+    // gesture behind it and the free voice panel is never reachable from here.
+    // The detector is dropped rather than fed, so a third press cannot open the
+    // panel over a running take.
     const takeActive = isVoiceTakeActive()
     if (takeActive) tapSequence.reset()
     // The detector answers the third press of the same gesture. It is fed every
     // press the pair logic sees, so the two count exactly the same taps.
-    const opensDonListening = takeActive ? false : tapSequence.handleKeydown(event, binding)
+    const opensVoicePanel = takeActive ? false : tapSequence.handleKeydown(event, binding)
     const now = performance.now()
-    if (opensDonListening) {
-      // The third press means Don, not dictation. Nothing has been armed by the
-      // first two presses, so the pair that would have started another take is
-      // dropped and the panel starts its own microphone instead.
+    if (opensVoicePanel) {
+      // The third press means free voice transcription, not dictation. Nothing
+      // has been armed by the first two presses, so the pair that would have
+      // started another take is dropped and the panel starts its own microphone
+      // instead.
       cancelPendingDictation()
       lastTapAt = 0
       tapSequenceDirty = false
-      donListening.open({ listen: true })
+      voicePanel.open({ record: true })
       return
     }
     if (!tapSequenceDirty && now - lastTapAt <= DOUBLE_TAP_WINDOW_MS) {
@@ -188,13 +190,15 @@ const handleKeydown = (event: KeyboardEvent): void => {
       tapSequenceDirty = false
       if (takeActive) {
         // The pair is a stop, and it is unambiguous, so it lands now instead of
-        // waiting out a window that only exists to tell a new take from Don.
+        // waiting out a window that only exists to tell a new take from the
+        // free voice panel gesture.
         cancelPendingDictation()
         triggerPreferredVoiceHost()
         return
       }
-      // Idle, and the pair may still become the Don gesture: the take is asked
-      // for once the short grace, not the whole tap window, has passed.
+      // Idle, and the pair may still become the free voice panel gesture: the
+      // take is asked for once the short grace, not the whole tap window, has
+      // passed.
       scheduleDictation()
       return
     }
@@ -215,11 +219,11 @@ const handleKeydown = (event: KeyboardEvent): void => {
 /**
  * Ask for dictation once the grace passes with no third press.
  *
- * The dictation gesture and the Don Listening gesture share their first two
+ * The dictation gesture and the free voice panel gesture share their first two
  * presses, so the pair cannot act on the second tap: doing so started a recording
- * before the user had finished asking Don to listen. The take is therefore held
- * for {@link DON_LISTENING_GRACE_MS} only, which is short enough that an ordinary
- * double tap still feels immediate.
+ * before the user had finished asking for free voice transcription. The take is
+ * therefore held for {@link VOICE_PANEL_GRACE_MS} only, which is short enough
+ * that an ordinary double tap still feels immediate.
  */
 function scheduleDictation(): void {
   cancelPendingDictation()
@@ -228,11 +232,11 @@ function scheduleDictation(): void {
     lastTapAt = 0
     tapSequenceDirty = false
     // The grace is spent, so the pair is dictation and the sequence that would
-    // have made it Don is over: a later press starts a new gesture instead of
-    // completing one the take already answered.
+    // have opened the voice panel is over: a later press starts a new gesture
+    // instead of completing one the take already answered.
     tapSequence.reset()
     triggerPreferredVoiceHost()
-  }, DON_LISTENING_GRACE_MS)
+  }, VOICE_PANEL_GRACE_MS)
 }
 
 /** Drop a dictation that a third press, a stray key, or a pointer press cancelled. */

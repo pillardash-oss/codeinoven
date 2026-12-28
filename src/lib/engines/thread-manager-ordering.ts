@@ -19,13 +19,15 @@ export class ThreadOrderingService {
    */
   constructor(
     private readonly threadRepo: ThreadRepo,
-    private readonly requireOwned: (projectId: string, threadId: string) => Thread,
+    private readonly requireOwned: (projectId: string, threadId: string) => Promise<Thread>,
     private readonly onChange: (thread: Thread) => void
   ) {}
 
   async reorderThreads(projectId: string, orderedIds: string[]): Promise<Thread[]> {
     this.threadRepo.batchUpdateSortOrder(orderedIds)
-    const ordered = orderedIds.map((threadId) => this.requireOwned(projectId, threadId))
+    const ordered = await Promise.all(
+      orderedIds.map((threadId) => this.requireOwned(projectId, threadId))
+    )
 
     // Pinned threads keep a single pin-time order across every surface: rewrite
     // pinned_at so the first pinned thread in the new list is most-recent.
@@ -59,7 +61,7 @@ export class ThreadOrderingService {
    * touches only the dragged thread and never wipes other threads' anchors.
    */
   async setSortOrder(projectId: string, threadId: string, sortOrder: number): Promise<Thread> {
-    const existing = this.requireOwned(projectId, threadId)
+    const existing = await this.requireOwned(projectId, threadId)
     const now = Date.now()
     this.threadRepo.setSortOrder(threadId, sortOrder, now)
     const updated: Thread = { ...existing, sortOrder, lastActivity: now, updatedAt: now }
@@ -77,7 +79,9 @@ export class ThreadOrderingService {
     if (new Set(orderedPinnedIds).size !== orderedPinnedIds.length) {
       throw new Error('Pinned order must contain unique IDs')
     }
-    const owned = orderedPinnedIds.map((threadId) => this.requireOwned(projectId, threadId))
+    const owned = await Promise.all(
+      orderedPinnedIds.map((threadId) => this.requireOwned(projectId, threadId))
+    )
     if (owned.some((thread) => !thread.pinned)) {
       throw new Error('Pinned reorder list must contain only pinned threads')
     }
@@ -105,13 +109,14 @@ export class ThreadOrderingService {
     if (new Set(orderedPinnedIds).size !== orderedPinnedIds.length) {
       throw new Error('Pinned order must contain unique IDs')
     }
-    const owned = orderedPinnedIds.map((threadId) => {
-      const thread = this.threadRepo.get(threadId)
+    const owned: Thread[] = []
+    for (const threadId of orderedPinnedIds) {
+      const thread = await this.threadRepo.get(threadId)
       if (!thread) {
         throw new Error(`Thread not found: ${threadId}`)
       }
-      return thread
-    })
+      owned.push(thread)
+    }
     if (owned.some((thread) => !thread.pinned)) {
       throw new Error('Pinned reorder list must contain only pinned threads')
     }

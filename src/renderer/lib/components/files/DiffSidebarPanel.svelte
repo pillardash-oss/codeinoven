@@ -569,11 +569,22 @@
       }
     }
 
+    visibleDiffs = $derived(
+      Object.keys(this.expandedDiffs).length === 0 && this.fileDiffs.length
+        ? { [this.fileDiffs[0].path]: true }
+        : this.expandedDiffs
+    )
+
+    allExpanded = $derived(this.fileDiffs.every(({ path }) => this.visibleDiffs[path] === true))
+
+    toggleAllDiffs(): void {
+      const expand = !this.allExpanded
+      this.expandedDiffs = Object.fromEntries(this.fileDiffs.map(({ path }) => [path, expand]))
+      this.writeback()
+    }
+
     toggleDiff(path: string): void {
-      const expanded =
-        this.expandedDiffs[path] ??
-        (Object.keys(this.expandedDiffs).length === 0 && this.fileDiffs[0]?.path === path)
-      this.expandedDiffs = { [path]: !expanded }
+      this.expandedDiffs = { ...this.visibleDiffs, [path]: this.visibleDiffs[path] !== true }
       this.writeback()
     }
 
@@ -920,6 +931,31 @@
         </div>
       {/if}
     {/if}
+    {#if controller.mode === 'diffs' && controller.fileDiffs.length > 1}
+      {@const label = controller.allExpanded ? 'Collapse all file diffs' : 'Expand all file diffs'}
+      <button
+        type="button"
+        class="flex h-7 w-7 items-center justify-center text-dimmed transition-colors hover:bg-elevated hover:text-foreground"
+        title={label}
+        aria-label={label}
+        aria-expanded={controller.allExpanded}
+        onclick={() => controller.toggleAllDiffs()}
+      >
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <path
+            d={controller.allExpanded ? 'M4 2l4 4 4-4M4 14l4-4 4 4' : 'M4 6l4-4 4 4M4 10l4 4 4-4'}
+          />
+        </svg>
+      </button>
+    {/if}
     <DiffLayoutToggle title={diffLayoutToggleLabel(diffLayoutState.layout)} size={13} />
     <button
       type="button"
@@ -978,10 +1014,7 @@
               {#each controller.fileDiffs as fileDiff (fileDiff.path)}
                 {@const details = controller.diffDetails[fileDiff.path] ?? null}
                 {@const stats = details}
-                {@const expanded =
-                  controller.expandedDiffs[fileDiff.path] ??
-                  (Object.keys(controller.expandedDiffs).length === 0 &&
-                    controller.fileDiffs[0]?.path === fileDiff.path)}
+                {@const expanded = controller.visibleDiffs[fileDiff.path] === true}
                 {@const undone = checkpoint.rolledBackPaths?.includes(fileDiff.path) ?? false}
                 <section
                   data-reveal-path={fileDiff.path}

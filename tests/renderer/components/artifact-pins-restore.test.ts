@@ -26,6 +26,9 @@ const projectId = 'project-1'
 const threadId = 'thread-1'
 const code = '<div class="card"><button class="cta">Buy</button></div>'
 const artifactKey = artifactKeyFor('html', code)
+const svgCode =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'
+const svgArtifactKey = artifactKeyFor('svg', svgCode)
 
 function pick(selector: string, id: string): ResponseReferenceAnchor {
   return {
@@ -40,7 +43,10 @@ function pick(selector: string, id: string): ResponseReferenceAnchor {
 
 const instances: ReturnType<typeof mount>[] = []
 
-function render(picks: ResponseReferenceAnchor[]): void {
+function render(
+  picks: ResponseReferenceAnchor[],
+  options: { code?: string; kind?: 'html' | 'svg'; enabled?: boolean; key?: string } = {}
+): HTMLElement {
   const target = document.createElement('div')
   document.body.append(target)
   flushSync()
@@ -48,10 +54,12 @@ function render(picks: ResponseReferenceAnchor[]): void {
     mount(ArtifactInspector, {
       target,
       props: {
-        code,
-        kind: 'html',
-        enabled: false,
-        artifactKey,
+        code: options.code ?? code,
+        kind: options.kind ?? 'html',
+        enabled: options.enabled ?? false,
+        artifactKey: options.key ?? artifactKey,
+        artifactOrdinal: 2,
+        artifactTotal: 2,
         projectId,
         threadId,
         picks,
@@ -64,6 +72,7 @@ function render(picks: ResponseReferenceAnchor[]): void {
     })
   )
   flushSync()
+  return target
 }
 
 /** The pins the surface drew back on the artifact it mounted. */
@@ -105,5 +114,42 @@ describe('an artifact reopens carrying the comments already made on it', () => {
     await tick()
     flushSync()
     expect(pins()).toHaveLength(0)
+  })
+})
+
+describe('an SVG artifact margin is not picked as the synthetic stage', () => {
+  it('turns a stage click into a pick on the SVG root and names the artifact', async () => {
+    const container = render([], {
+      code: svgCode,
+      kind: 'svg',
+      enabled: true,
+      key: svgArtifactKey
+    })
+    const surface = container.querySelector<HTMLElement>('[data-artifact-inspector]')
+    const stage = surface?.shadowRoot?.querySelector<HTMLElement>('.cio-stage')
+    expect(surface).not.toBeNull()
+    expect(stage).not.toBeNull()
+    for (const type of ['pointerdown', 'pointerup']) {
+      stage!.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          composed: true,
+          button: 0,
+          isPrimary: true,
+          clientX: 5,
+          clientY: 5
+        })
+      )
+    }
+    await tick()
+    flushSync()
+
+    const [reference] = responseReferencesState.forThread(projectId, threadId)
+    expect(reference?.selector).toBe('svg')
+    expect(reference?.label).toBe('Artifact element 1')
+    expect(reference?.text).toContain('SVG artifact element: svg')
+    expect(reference?.text).not.toContain('cio-artifact-stage')
+    expect(reference?.text).toContain(`key ${svgArtifactKey} (2 of 2 in its message)`)
+    expect(reference?.text).toContain('artifact source:')
   })
 })

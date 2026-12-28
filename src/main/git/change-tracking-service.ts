@@ -484,7 +484,13 @@ export class ChangeTrackingService {
     }
     const paths: string[] = []
     const visit = async (directory: string): Promise<void> => {
-      const entries = await readdir(directory, { withFileTypes: true })
+      const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
+        // A private subtree (e.g. a database volume) must not block the whole checkpoint.
+        if (directory !== projectRoot && error instanceof Error && 'code' in error) {
+          if (error.code === 'EACCES' || error.code === 'EPERM') return []
+        }
+        throw error
+      })
       for (const entry of entries) {
         if (entry.isDirectory()) {
           if (!this.excludedDirectoryNames.has(entry.name)) {

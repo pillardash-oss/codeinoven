@@ -189,7 +189,8 @@ export class ChatEngineTurnsSteer {
     promptReferences?: PromptReference[],
     projectReferences?: PromptProjectReference[],
     presentation?: UserMessagePresentation,
-    taskReferences?: PromptAssignmentTaskReference[]
+    taskReferences?: PromptAssignmentTaskReference[],
+    planMode = false
   ): Promise<AgentMessage> {
     this.host.units['messages'].touchUserActivity()
     projectId = validateEntityId(projectId, 'Project ID')
@@ -206,6 +207,17 @@ export class ChatEngineTurnsSteer {
       throw new TypeError('Prompt must be a string between 1 and 200000 characters')
     }
     const messageId = validateEntityId(userMessageId, 'Message ID', 256)
+    // A steer can arrive while the thread is still starting its turn (first
+    // send, harness/account switch, planning rotation). Wait for that start to
+    // bind its session before reading the thread, so the message either joins
+    // the now-live turn or becomes the next turn instead of failing because no
+    // session id was persisted yet.
+    const startKey = `${projectId}:${threadId}`
+    for (;;) {
+      const pendingStarts = this.host.state.pendingThreadSendStarts.get(startKey)
+      if (!pendingStarts || pendingStarts.size === 0) break
+      await Promise.allSettled([...pendingStarts])
+    }
     const thread = await this.host.threadManager.getThread(projectId, threadId)
     if (!thread) throw new Error(`Thread not found: ${threadId}`)
     if (this.host.state.ovenChat.remote(thread)) {
@@ -229,7 +241,6 @@ export class ChatEngineTurnsSteer {
     const brainstormKey = `${projectId}:${threadId}`
     const activeBrainstorm = this.host.state.activeBrainstormSessions.get(brainstormKey)
     const activeSessionId = activeBrainstorm?.sessionId ?? thread.sessionId
-    if (!activeSessionId) throw new Error('This thread has no active harness session to steer')
     // Assignment workers remain locked against starting independent user turns,
     // but an already-running worker may be steered from its own conversation.
     // The active-session check below keeps this narrowly scoped to a live turn;
@@ -246,7 +257,9 @@ export class ChatEngineTurnsSteer {
     // there claims the turn "finished" when it is merely retrying, so accept
     // `waiting` too when the driver still reports a registered native turn;
     // the actual delivery then proves liveness and falls back to nothing.
-    const steerSessionState = this.host.sessionStatuses.get(activeSessionId)?.state
+    const steerSessionState = activeSessionId
+      ? this.host.sessionStatuses.get(activeSessionId)?.state
+      : undefined
     const steerSettings =
       thread.settings ??
       ({
@@ -259,16 +272,17 @@ export class ChatEngineTurnsSteer {
         assignmentMode: false,
         loopMode: false
       } satisfies ThreadSettings)
-    // A steer is a user message first: when the engine's cached status says
-    // the turn is no longer live, the message must still reach the harness
-    //   delivered as a regular send (a fresh turn) instead of being rejected.
+    // A steer is a user message first: when the thread has no harness session
+    // yet, or the engine's cached status says the turn is no longer live, the
+    // message must still reach the harness   delivered as a regular send (a
+    // fresh turn, creating the session when needed) instead of being rejected.
     // Brainstorm-isolated steers keep their guard: their target session is
     // owned by the brainstorm operation, not the thread's regular session.
     const deliverAsRegularSend = (): Promise<AgentMessage> =>
       this.host.sendPrompt(
         projectId,
         threadId,
-        steerSettings,
+        planMode ? { ...steerSettings, planMode } : steerSettings,
         text,
         attachments,
         undefined,
@@ -280,11 +294,28 @@ export class ChatEngineTurnsSteer {
         presentation,
         taskReferences
       )
+    if (!activeSessionId) {
+      if (activeBrainstorm) {
+        throw new Error('The harness turn finished before the steer message could be delivered')
+      }
+      return deliverAsRegularSend()
+    }
     if (steerSessionState !== 'working' && steerSessionState !== 'waiting') {
       if (activeBrainstorm) {
         throw new Error('The harness turn finished before the steer message could be delivered')
       }
       return deliverAsRegularSend()
+    }
+    // A steer inherits the running turn's permissions. Reject a mode mismatch
+    // before any delivery reaches a live turn.
+    const activeTurnPlanMode =
+      this.host.sessionRegistry.get(activeSessionId)?.activeTurnPlanMode === true
+    if (activeTurnPlanMode !== planMode) {
+      throw new Error(
+        planMode
+          ? 'Queue the Read-only message or wait for the current Write turn to finish.'
+          : 'Queue the Write message or wait for the current Read-only turn to finish.'
+      )
     }
     // Steering targets the ACTIVE session, which belongs to the harness that
     // created it   after a mid-run harness switch the active session still

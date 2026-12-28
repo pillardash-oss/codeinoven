@@ -90,7 +90,7 @@ export function wireChatEngine(
       async (thread) => {
         engine.state.chatAttachmentAllowlists.delete(thread.id)
         engine.state.announcedCompletionPrompts.delete(thread.id)
-        await engine.deleteThreadSession(thread.projectId, thread.id)
+        await engine.deleteThreadSession(thread.projectId, thread.id, thread)
         await engine.state.memoryService.deleteThreadMemory(thread.projectId, thread.id)
         await engine.storage.remove(coordinatorHandoffQueuePath(thread.projectId, thread.id))
       },
@@ -223,10 +223,16 @@ export function wireChatEngine(
     engine.state.utilityOrchestration.setSecretRequestExecutor((input, context) =>
       engine.requestUtilitySecrets(input, context)
     )
+    // The app-owned structured question tool is a gateway tool too: its call
+    // blocks on the full question card, so the engine supplies the pending-card
+    // machinery and settles the promise with the user's answers.
+    engine.state.utilityOrchestration.setAgentQuestionExecutor((questions, context) =>
+      engine.requestAgentQuestion(questions, context)
+    )
     // Pi keeps one process across turns, so its launch environment cannot carry
     // project ENV edited later: the extension asks for it at every agent run.
     engine.state.utilityOrchestration.setSessionEnvironmentExecutor((context) =>
-      engine.state.agentSecrets.turnEnvironment(context)
+      engine.units['assignment-run'].turnEnvironment(context)
     )
     // The app owns process lifecycle, so an agent that starts a long-running
     // process ends it through the app rather than a shell kill it cannot prove.

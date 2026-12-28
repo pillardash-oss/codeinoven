@@ -30,7 +30,7 @@ export function syncPeerGit(git: {
 
 export interface SyncPeerServiceDeps {
   /** Scope board lookup, so every managed checkout is offered under its own name. */
-  scopes: { getBoard(projectId: string): { buckets: SyncPeerScopeBucket[] } }
+  scopes: { getBoard(projectId: string): Promise<{ buckets: SyncPeerScopeBucket[] }> }
   allowMissingProjectRoot?: boolean
   /**
    * Resolve one scope's checkout, failing closed with its health. The scope root
@@ -105,7 +105,7 @@ export class SyncPeerService {
     }
 
     const worktreeOptions: GitSyncPeerOption[] = []
-    for (const bucket of this.deps.scopes.getBoard(projectId).buckets) {
+    for (const bucket of (await this.deps.scopes.getBoard(projectId)).buckets) {
       if (bucket.id === DEFAULT_SCOPE_BUCKET_ID) continue
       if (bucket.root.kind !== 'worktree') continue
       if (bucket.archivedAt !== undefined) continue
@@ -149,7 +149,7 @@ export class SyncPeerService {
     const named =
       checkout.scopeBucketId === DEFAULT_SCOPE_BUCKET_ID
         ? null
-        : this.bucket(projectId, checkout.scopeBucketId)
+        : await this.bucket(projectId, checkout.scopeBucketId)
     if (checkout.path === null)
       throw new Error(
         'The Default scope has no checkout on this Oven yet. Open it once, then sync again.'
@@ -226,11 +226,14 @@ export class SyncPeerService {
     return resolution.root
   }
 
-  private bucket(projectId: string, scopeBucketId: string): SyncPeerScopeBucket | null {
+  private async bucket(
+    projectId: string,
+    scopeBucketId: string
+  ): Promise<SyncPeerScopeBucket | null> {
     return (
-      this.deps.scopes
-        .getBoard(projectId)
-        .buckets.find((candidate) => candidate.id === scopeBucketId) ?? null
+      (await this.deps.scopes.getBoard(projectId)).buckets.find(
+        (candidate) => candidate.id === scopeBucketId
+      ) ?? null
     )
   }
 }

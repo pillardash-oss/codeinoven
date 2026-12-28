@@ -7,6 +7,7 @@ import type {
   SpeechBackend,
   SpeechBackendArtifact,
   SpeechSynthesisInput,
+  SpeechTimedTranscript,
   SpeechTranscribeInput
 } from '../speech-backend'
 import { resolveFfmpegPath } from '../ffmpeg-path'
@@ -16,13 +17,54 @@ interface CoreMlRequest {
   operation: 'warmup' | 'transcribe'
   model: string
   audio?: string
+  /**
+   * Language code, or `auto` to let the model detect it. Cohere Transcribe
+   * carries the language in its decoder prompt; the Parakeet bundles ignore it.
+   */
+  language?: string
+  /**
+   * Cohere Transcribe 2.0 transcribes `verbatim` (fillers kept) or `clean`
+   * (fillers and false starts dropped). Dictation wants clean text, so that is
+   * the only mode this backend asks for.
+   */
+  transcriptMode?: 'verbatim' | 'clean'
+}
+
+interface CoreMlWord {
+  text: string
+  start: number
+  end: number
 }
 
 interface CoreMlResponse {
   id: string
   ok: boolean
   text?: string
+  /** Word timings from Cohere Transcribe 2.0's alignment heads, when installed. */
+  words?: CoreMlWord[]
   error?: string
+}
+
+/**
+ * Word timings as the caller consumes them, from the payload the worker sent.
+ * The worker only reports words it aligned, so a malformed entry is dropped
+ * rather than rejected: the transcript itself is still the answer.
+ */
+function timedWords(value: unknown): { text: string; start: number; end: number }[] {
+  if (!Array.isArray(value)) return []
+  const words: { text: string; start: number; end: number }[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const word = entry as Record<string, unknown>
+    const text = word['text']
+    const start = word['start']
+    const end = word['end']
+    if (typeof text !== 'string' || text.length === 0) continue
+    if (typeof start !== 'number' || typeof end !== 'number') continue
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue
+    words.push({ text, start, end })
+  }
+  return words
 }
 
 interface PendingRequest {
@@ -59,6 +101,13 @@ export class CoreMlSpeechBackend implements SpeechBackend {
   }
 
   async transcribe(input: SpeechTranscribeInput, signal: AbortSignal): Promise<string> {
+    return (await this.transcribeTimed(input, signal)).text
+  }
+
+  async transcribeTimed(
+    input: SpeechTranscribeInput,
+    signal: AbortSignal
+  ): Promise<SpeechTimedTranscript> {
     const decodedPath = await this.decodeToWav(input.audioPath, signal)
     try {
       const response = await this.request(
@@ -66,14 +115,17 @@ export class CoreMlSpeechBackend implements SpeechBackend {
           id: randomUUID(),
           operation: 'transcribe',
           model: input.artifact.directory,
-          audio: decodedPath
+          audio: decodedPath,
+          language: input.language,
+          transcriptMode: 'clean'
         },
         signal
       )
       if (!response.ok || typeof response.text !== 'string') {
         throw new Error(response.error ?? 'Core ML speech worker returned no transcript.')
       }
-      return response.text
+      const words = timedWords(response.words)
+      return words.length > 0 ? { text: response.text, words } : { text: response.text }
     } finally {
       await rm(decodedPath, { force: true }).catch(() => undefined)
     }

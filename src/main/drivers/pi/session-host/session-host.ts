@@ -29,6 +29,7 @@ import type { AgentSession } from '@earendil-works/pi-coding-agent'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { createHostUiContext } from './ui-context'
 import { OWNED_SESSION_MARKER } from '../../../system/process-ownership'
+import { PI_EXTENSION_ENV_NAMES } from '../pi-extension-env'
 import type { AgentSessionServices } from '@earendil-works/pi-coding-agent'
 import type {
   HostCreateSessionCommand,
@@ -105,6 +106,8 @@ interface HostedSession {
 
 export class PiSessionHost {
   private readonly sessions = new Map<string, HostedSession>()
+  /** Session creation loads extensions from process.env, so creations never overlap. */
+  private creationTail: Promise<unknown> = Promise.resolve()
 
   /** Dialogs a session is blocked on, by request id, until the app answers. */
   private readonly pendingUi = new Map<
@@ -154,7 +157,12 @@ export class PiSessionHost {
     const command = request.command
     switch (command.type) {
       case 'create_session': {
-        respond(await this.createSession(request.sessionId, command))
+        const run = this.creationTail.then(
+          () => this.createSession(request.sessionId, command),
+          () => this.createSession(request.sessionId, command)
+        )
+        this.creationTail = run.catch(() => undefined)
+        respond(await run)
         return
       }
       case 'prompt': {
@@ -323,16 +331,30 @@ export class PiSessionHost {
     // Provider keys ride the session rather than a child environment. They are
     // applied to the host process before services are built, because that is
     // the moment the model runtime and the providers extension read them.
+    const previousExtensionEnv = new Map<string, string | undefined>()
     if (command.sessionEnv !== undefined) {
-      for (const [name, value] of Object.entries(command.sessionEnv)) process.env[name] = value
+      for (const [name, value] of Object.entries(command.sessionEnv)) {
+        if (PI_EXTENSION_ENV_NAMES.includes(name)) previousExtensionEnv.set(name, process.env[name])
+        process.env[name] = value
+      }
     }
-    const services = await createAgentSessionServices({
-      cwd: command.cwd,
-      agentDir,
-      ...(command.extensionPaths === undefined || command.extensionPaths.length === 0
-        ? {}
-        : { resourceLoaderOptions: { additionalExtensionPaths: [...command.extensionPaths] } })
-    })
+    let services: AgentSessionServices
+    try {
+      services = await createAgentSessionServices({
+        cwd: command.cwd,
+        agentDir,
+        ...(command.extensionPaths === undefined || command.extensionPaths.length === 0
+          ? {}
+          : { resourceLoaderOptions: { additionalExtensionPaths: [...command.extensionPaths] } })
+      })
+    } finally {
+      // The shared extension captured these values into its per-session factory
+      // closure while it loaded; another session's creation must not see them.
+      for (const [name, value] of previousExtensionEnv) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
     // An extension that failed to load is never silent: the app-owned ones carry
     // the checkpoint policy and the tool surface, so a hosted session without
     // them looks alive and is not. The app sees the reason and stops the turn.

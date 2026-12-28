@@ -9,7 +9,10 @@ import { isCodeInOvenCustomProviderId } from '../../lib/custom-provider-id'
 import { escapeRegExp, isGeneratedAccountLabelFor } from '../../lib/account-label'
 import { harnessSupportsMultipleAccounts } from '../agents/harness-registry'
 import { isAcpAgentId } from '../drivers/acp/acp-agents-store'
-import { ensureIsolatedLoginKeychain } from '../drivers/antigravity/antigravity-keychain'
+import {
+  ensureIsolatedLoginKeychain,
+  pruneContainerKeychainsFromUserSearchList
+} from '../drivers/antigravity/antigravity-keychain'
 import type { StorageEngine } from '../storage/storage-engine'
 
 const REGISTRY_PATH = 'provider-accounts/accounts.json'
@@ -53,6 +56,8 @@ export class HarnessAccountRegistry {
   private readonly pending = new Map<string, PendingHarnessAccount>()
   /** Containers whose keychain link this process has already made or verified. */
   private readonly repairedContainerHomes = new Set<string>()
+  /** Whether this process has already pruned its own keychains from the user's list. */
+  private prunedUserKeychainList = false
 
   constructor(private readonly storage: StorageEngine) {}
 
@@ -400,6 +405,13 @@ export class HarnessAccountRegistry {
    */
   private async repairContainerHomes(accounts: readonly HarnessAccount[]): Promise<void> {
     if (process.platform !== 'darwin') return
+    // The user's own search list is repaired whether or not an Antigravity
+    // account survives: builds before the account keychain rename wrote their
+    // container keychains into it, and deleting those accounts never cleaned up.
+    if (!this.prunedUserKeychainList) {
+      this.prunedUserKeychainList = true
+      await pruneContainerKeychainsFromUserSearchList(this.storage.resolve(CONTAINER_ROOT))
+    }
     for (const account of accounts) {
       if (account.harnessId !== 'antigravity' || account.containerKind !== 'managed') continue
       if (this.repairedContainerHomes.has(account.id)) continue

@@ -223,7 +223,7 @@ function ovenSyncPeers(
     .map((peer) => ({ id: peer.id, name: peer.name, root: { kind: 'worktree' as const } }))
   return new SyncPeerService({
     allowMissingProjectRoot: true,
-    scopes: { getBoard: () => ({ buckets }) },
+    scopes: { getBoard: async () => ({ buckets }) },
     resolveRoot: async (_projectId, scope) => {
       if (scope === 'default') return { ok: true, root: await realpath(defaultRoot) }
       const peer = known.find((candidate) => candidate.id === scope)

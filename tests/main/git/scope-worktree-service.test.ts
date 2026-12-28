@@ -64,14 +64,14 @@ async function setup(
   repoPath = await createRepo()
   const scopes = new ScopeManager(db)
   if (options.setupCommands) {
-    scopes.setWorktreeDefaults('p1', {
+    await scopes.setWorktreeDefaults('p1', {
       setupCommands: options.setupCommands,
       runSetupByDefault: true,
       environmentMode: 'copy'
     })
   }
-  const a = scopes.createBucket('p1', { name: 'A' })
-  const b = scopes.createBucket('p1', { name: 'B' })
+  const a = await scopes.createBucket('p1', { name: 'A' })
+  const b = await scopes.createBucket('p1', { name: 'B' })
   const projectStub = {
     getProject: async (id: string) =>
       id === 'p1'
@@ -104,7 +104,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
     expect(descriptor.baseBranch).toBe('main')
     expect(descriptor.baseCommit).toMatch(/^[0-9a-f]+$/)
 
-    const bucket = scopes.getBoard('p1').buckets.find((candidate) => candidate.id === bucketA)
+    const bucket = (await scopes.getBoard('p1')).buckets.find(
+      (candidate) => candidate.id === bucketA
+    )
     expect(bucket?.root.kind).toBe('worktree')
 
     const worktreePath = getScopeRootPath('p1', descriptor.directoryName)
@@ -131,7 +133,7 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
     expect(second.directoryName).toBe('feature-2')
     expect(second.branch).toBe('cio/feature-2')
 
-    const c = scopes.createBucket('p1', { name: 'C' })
+    const c = await scopes.createBucket('p1', { name: 'C' })
     const third = await service.createManagedWorktree(
       { projectId: 'p1', scopeBucketId: c.bucket.id },
       { title: 'Feature', runSetup: false, environmentMode: 'copy' }
@@ -226,7 +228,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
     const { lstat } = await import('fs/promises')
     const meta = await lstat(join(worktreePath, '.env'))
     expect(meta.isSymbolicLink()).toBe(true)
-    const bucket = scopes.getBoard('p1').buckets.find((candidate) => candidate.id === bucketA)
+    const bucket = (await scopes.getBoard('p1')).buckets.find(
+      (candidate) => candidate.id === bucketA
+    )
     if (bucket?.root.kind === 'worktree') expect(bucket.root.environmentMode).toBe('symlink')
   }, 60_000)
 
@@ -244,7 +248,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       )
     ).rejects.toThrow(/Setup command 2 failed/)
 
-    const bucket = scopes.getBoard('p1').buckets.find((candidate) => candidate.id === bucketA)
+    const bucket = (await scopes.getBoard('p1')).buckets.find(
+      (candidate) => candidate.id === bucketA
+    )
     expect(bucket?.root.kind).toBe('worktree')
     if (bucket?.root.kind !== 'worktree') return
     expect(bucket.root.setup.state).toBe('failed')
@@ -307,7 +313,7 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
     expect(preflight.branchOwnedByWorktree).toBe(true)
 
     // A commit on the managed branch itself does count.
-    const board = scopes.getBoard('p1')
+    const board = await scopes.getBoard('p1')
     const managed = board.buckets.find((candidate) => candidate.id === bucketA)
     if (managed?.root.kind !== 'worktree') throw new Error('managed root missing')
     const worktreeGit = simpleGit(getScopeRootPath('p1', managed.root.directoryName))
@@ -370,7 +376,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
     const expectedPath = getScopeRootPath('p1', descriptor.directoryName)
     expect(existsSync(expectedPath)).toBe(true)
     expect(existsSync(external)).toBe(false)
-    expect(scopes.getBoard('p1').buckets.find((b) => b.id === bucketA)?.root.kind).toBe('worktree')
+    expect((await scopes.getBoard('p1')).buckets.find((b) => b.id === bucketA)?.root.kind).toBe(
+      'worktree'
+    )
     expect(await service.health({ projectId: 'p1', scopeBucketId: bucketA })).toMatchObject({
       category: 'healthy'
     })
@@ -418,7 +426,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       forced.confirmationId,
       true
     )
-    expect(scopes.getBoard('p1').buckets.some((candidate) => candidate.id === bucketA)).toBe(false)
+    expect(
+      (await scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === bucketA)
+    ).toBe(false)
     expect(existsSync(worktreePath)).toBe(false)
   }, 60_000)
 
@@ -446,7 +456,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       true
     )
 
-    expect(scopes.getBoard('p1').buckets.some((candidate) => candidate.id === bucketA)).toBe(false)
+    expect(
+      (await scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === bucketA)
+    ).toBe(false)
     expect(existsSync(worktreePath)).toBe(false)
     await expect(simpleGit(repoPath).branch(['--list', descriptor.branch])).resolves.not.toContain(
       descriptor.branch
@@ -471,7 +483,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       false
     )
 
-    expect(scopes.getBoard('p1').buckets.some((candidate) => candidate.id === bucketA)).toBe(false)
+    expect(
+      (await scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === bucketA)
+    ).toBe(false)
     expect(existsSync(worktreePath)).toBe(false)
     const branches = await simpleGit(repoPath).branch()
     expect(branches.all).toContain(descriptor.branch)
@@ -531,9 +545,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       const mainGit = simpleGit(repoPath)
       expect(await mainGit.revparse(['--abbrev-ref', 'HEAD'])).toBe('main')
       expect((await mainGit.log(['-1'])).latest?.message).toBe('feature work')
-      expect(f.scopes.getBoard('p1').buckets.some((candidate) => candidate.id === f.bucketA)).toBe(
-        true
-      )
+      expect(
+        (await f.scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === f.bucketA)
+      ).toBe(true)
       expect(existsSync(f.directory)).toBe(true)
     }, 60_000)
 
@@ -575,9 +589,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
 
       const mainGit = simpleGit(repoPath)
       expect((await mainGit.log(['-1'])).latest?.message).toBe('feature work')
-      expect(f.scopes.getBoard('p1').buckets.some((candidate) => candidate.id === f.bucketA)).toBe(
-        false
-      )
+      expect(
+        (await f.scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === f.bucketA)
+      ).toBe(false)
       expect(existsSync(f.directory)).toBe(false)
       const branches = await mainGit.branch()
       expect(branches.all).not.toContain(f.branch)
@@ -609,9 +623,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       )
       expect(outcome.merged).toBe(true)
       expect(calls).toEqual(['move'])
-      expect(f.scopes.getBoard('p1').buckets.some((candidate) => candidate.id === f.bucketA)).toBe(
-        false
-      )
+      expect(
+        (await f.scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === f.bucketA)
+      ).toBe(false)
     }, 60_000)
 
     it('reports conflicts and deletes nothing', async () => {
@@ -638,9 +652,9 @@ describe.skipIf(process.platform === 'win32')('ScopeWorktreeService', () => {
       expect(outcome.conflicted.length).toBeGreaterThan(0)
 
       // Nothing was deleted.
-      expect(f.scopes.getBoard('p1').buckets.some((candidate) => candidate.id === f.bucketA)).toBe(
-        true
-      )
+      expect(
+        (await f.scopes.getBoard('p1')).buckets.some((candidate) => candidate.id === f.bucketA)
+      ).toBe(true)
       expect(existsSync(f.directory)).toBe(true)
     }, 60_000)
 

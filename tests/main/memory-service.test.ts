@@ -123,6 +123,52 @@ describe('MemoryService', () => {
     )
   })
 
+  it('strengthens standing rules, promotes manual high priority, and builds a reminder', () => {
+    const service = new MemoryService(new StorageEngine('/nonexistent'))
+    const config: MemoryConfig = {
+      enabled: true,
+      chatEnabled: true,
+      entries: [
+        entryOn(['projects'], {
+          id: 'manual-high',
+          label: 'Always announce OTA',
+          content: 'Say whether OTA is enough.',
+          source: 'manual',
+          priority: 'high'
+        }),
+        entryOn(['projects'], {
+          id: 'auto-high',
+          label: 'Auto rule',
+          content: 'Auto-detected rule.',
+          source: 'auto-detected',
+          priority: 'high'
+        }),
+        entryOn(['projects'], {
+          id: 'auto-medium',
+          label: 'Medium rule',
+          content: 'Medium-priority rule.',
+          source: 'auto-detected',
+          priority: 'medium'
+        })
+      ]
+    }
+    const formatted = service.format(config, 'project-1')
+    expect(formatted).toContain('standing user rules')
+    expect(formatted).toContain('Before responding, re-check your answer')
+    expect(formatted).not.toContain('Treat these as user preferences')
+    const criticalAt = formatted.indexOf('CRITICAL (always enforce):')
+    const manualAt = formatted.indexOf('- Always announce OTA: Say whether OTA is enough.')
+    const highAt = formatted.indexOf('HIGH PRIORITY (always apply):')
+    expect(criticalAt).toBeGreaterThanOrEqual(0)
+    expect(manualAt).toBeGreaterThan(criticalAt)
+    expect(manualAt).toBeLessThan(highAt)
+    expect(formatted).toContain('MEDIUM PRIORITY')
+    const reminder = service.reminder(config, 'project-1')
+    expect(reminder).toContain('<standing_user_rules_reminder>')
+    expect(reminder).toContain('Always announce OTA')
+    expect(reminder).toContain('Auto rule')
+  })
+
   it.each([
     'api_key=super-secret-value',
     'Authorization: Bearer abcdefghijklmnop',

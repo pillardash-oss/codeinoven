@@ -13,8 +13,26 @@ import type { AuxiliaryRoute } from './chat-engine-types'
 import { scopeHarnessCommands } from './chat-engine-pure'
 import type { ChatEngine } from '../chat-engine'
 
+/** How long a harness's discovered command list is reused for one project path. */
+const COMMAND_CACHE_TTL_MS = 60_000
+/** Most distinct (harness, project path) command lists kept cached. */
+const COMMAND_CACHE_LIMIT = 64
+
 /** ChatEngine runtime-agents: one concern, moved verbatim from the composition root. */
 export class ChatEngineRuntimeAgents {
+  /**
+   * Scoped command lists by harness and project path. Discovery spawns or
+   * queries the harness for commands and skills, and the slash menu asks on
+   * every thread open, so repeated opens share one answer instead of paying
+   * that round trip each time.
+   */
+  private readonly commandCache = new Map<
+    string,
+    { commands: ScopedHarnessCommand[]; at: number }
+  >()
+  /** Discovery in flight per key, shared by concurrent callers. */
+  private readonly commandReads = new Map<string, Promise<ScopedHarnessCommand[]>>()
+
   constructor(private readonly host: ChatEngine) {}
 
   /**
@@ -143,19 +161,34 @@ export class ChatEngineRuntimeAgents {
     if (!scope) return []
     const { driver, projectPath } = scope
     if (!driver.capabilities?.commands) return []
-
-    try {
-      return scopeHarnessCommands(
-        driver.id,
-        await this.host.units['providers-harness'].discoverHarnessCommands(driver, projectPath)
-      )
-    } catch (error) {
-      Logger.info('Harness command discovery skipped', {
-        driverId: driver.id,
-        error: error instanceof Error ? error.message : String(error)
-      })
-      return []
-    }
+    const key = `${driver.id}\u0000${projectPath}`
+    const cached = this.commandCache.get(key)
+    if (cached && Date.now() - cached.at < COMMAND_CACHE_TTL_MS) return cached.commands
+    const pending = this.commandReads.get(key)
+    if (pending) return pending
+    const read = (async (): Promise<ScopedHarnessCommand[]> => {
+      try {
+        const discovered = await this.host.units['providers-harness'].discoverHarnessCommands(
+          driver,
+          projectPath
+        )
+        const commands = scopeHarnessCommands(driver.id, discovered)
+        if (this.commandCache.size >= COMMAND_CACHE_LIMIT) {
+          const oldest = this.commandCache.keys().next().value
+          if (oldest !== undefined) this.commandCache.delete(oldest)
+        }
+        this.commandCache.set(key, { commands, at: Date.now() })
+        return commands
+      } catch (error) {
+        Logger.info('Harness command discovery skipped', {
+          driverId: driver.id,
+          error: error instanceof Error ? error.message : String(error)
+        })
+        return []
+      }
+    })().finally(() => this.commandReads.delete(key))
+    this.commandReads.set(key, read)
+    return read
   }
 
   /** Execute a harness slash command in the thread's session. */

@@ -176,11 +176,10 @@
               </button>
             {/if}
           {/if}
-
-          <div class="mx-2 my-1 border-t"></div>
         {/if}
 
         {#if !readOnlyMode || allowAttachments}
+          <div class="mx-2 my-1 border-t"></div>
           <!-- Attach file -->
           <button
             type="button"

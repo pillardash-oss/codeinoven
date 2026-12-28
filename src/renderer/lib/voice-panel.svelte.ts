@@ -1,5 +1,5 @@
 /**
- * The Don Listening panel's open state, owned by the app rather than by the
+ * The free voice panel's open state, owned by the app rather than by the
  * gesture that opens it.
  *
  * The panel is raised by tapping the dictation modifier three times in a row,
@@ -12,28 +12,28 @@
  * rather than a toggle, because a fourth tap of the modifier is the start of a
  * fresh sequence, not a second "open" that should close what it just opened.
  */
-class DonListeningState {
+class VoicePanelState {
   /** Whether the panel exists at all. False drops it, and its dock chip with it. */
   isOpen = $state(false)
 
   /**
-   * How many times the gesture has asked the panel to start listening as it
+   * How many times the gesture has asked the panel to start recording as it
    * opens. The gesture runs in the window and the panel mounts afterwards, so
    * the request has to outlive the call that made it; the panel consumes it once
    * its own mic is registered.
    */
-  listenRequest = $state(0)
+  recordRequest = $state(0)
 
   /**
    * Show the panel, expanded, wherever the user is in the app.
    *
-   * `listen` is the triple-press gesture: the user pressed the dictation
-   * modifier three times to start talking to Don, so the take begins as soon as
-   * the panel's own mic exists. A panel opened any other way waits for the user.
+   * `record` is the triple-press gesture: the user pressed the dictation
+   * modifier three times to record freely, so the take begins as soon as the
+   * panel's own mic exists. A panel opened any other way waits for the user.
    */
-  open(options: { listen?: boolean } = {}): void {
+  open(options: { record?: boolean } = {}): void {
     this.isOpen = true
-    if (options.listen) this.listenRequest += 1
+    if (options.record) this.recordRequest += 1
   }
 
   /** Drop the panel. Whatever it holds is discarded, so the next open is empty. */
@@ -47,4 +47,4 @@ class DonListeningState {
   }
 }
 
-export const donListening = new DonListeningState()
+export const voicePanel = new VoicePanelState()

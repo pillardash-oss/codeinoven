@@ -6,6 +6,7 @@ import type {
   UtilityDefinition,
   UtilityDefinitionFor,
   PermissionLevel,
+  AgentQuestion,
   AgentUtilitySuggestionEntry,
   AgentMcpSignInTarget,
   ThreadSearchResult
@@ -26,6 +27,7 @@ import { type McpClient } from '../agents/mcp-stdio-client'
 import { type ImageDescriptorExecutor } from '../providers/image-descriptor-provider'
 import { type UtilityGatewayEndpoint } from '../../lib/gateway-timeout'
 import type { AgentSecretResolution } from './agent-secret-service'
+import type { AgentQuestionGatewayResolution } from '../../lib/agent-question-request'
 import type { ScopeToolContext } from '../workspaces/scope-tool-service'
 import { UtilityScopeFootprintService } from './utility-scope-footprint'
 import { type ThreadBankEntry } from './utility-orchestration/utility-turn-state'
@@ -349,6 +351,25 @@ export type SecretRequestExecutor = (
 ) => Promise<AgentSecretResolution>
 
 /**
+ * Runs one app-owned `cio_ask_user` gateway request for the turn that made it:
+ * it surfaces the full CodeInOven question card, waits for the user, and
+ * returns the answers so the blocked tool call can continue in the same turn.
+ */
+export type AgentQuestionRequestExecutor = (
+  questions: AgentQuestion[],
+  context: AgentQuestionRequestContext
+) => Promise<AgentQuestionGatewayResolution>
+
+/** Which turn is asking, so the card is bound to the right thread and session. */
+export interface AgentQuestionRequestContext {
+  projectId: string
+  threadId: string
+  projectPath: string
+  sessionId: string
+  harnessId: string
+}
+
+/**
  * Resolves the environment an in-process gateway transport (Pi) applies to its
  * own session: the project's ENV files and the thread's collected secrets, which
  * a harness the app spawns per turn receives through its launch environment.
@@ -648,6 +669,8 @@ export class UtilityOrchestrationService {
   cuaActivityListener: ((event: CuaOperationEvent) => void) | null = null
   /** Delivery-capable tools are discovered once per connection, including older drivers. */
   readonly backgroundInputTools = new WeakMap<McpClient, ReadonlySet<string>>()
+  /** Tools whose advertised input schema accepts the app's session label. */
+  readonly sessionInputTools = new WeakMap<McpClient, ReadonlySet<string>>()
   imageDescriptorExecutor: ImageDescriptorExecutor | null = null
   artifactExecutor: DesignCapabilityExecutor | null = null
   browserExecutor: BrowserUtilityExecutor | null = null
@@ -659,6 +682,7 @@ export class UtilityOrchestrationService {
   videoCaptureExecutor: VideoCapabilityExecutor | null = null
   scopeToolExecutor: ScopeToolExecutor | null = null
   secretRequestExecutor: SecretRequestExecutor | null = null
+  agentQuestionExecutor: AgentQuestionRequestExecutor | null = null
   sessionEnvironmentExecutor: SessionEnvironmentExecutor | null = null
   /** The app-owned process tools: list, start and stop a thread's processes. */
   agentProcessExecutor: AgentProcessExecutor | null = null
@@ -753,6 +777,9 @@ export class UtilityOrchestrationService {
   }
   setSecretRequestExecutor(executor: SecretRequestExecutor | null): void {
     return this.units['executors'].setSecretRequestExecutor(executor)
+  }
+  setAgentQuestionExecutor(executor: AgentQuestionRequestExecutor | null): void {
+    return this.units['executors'].setAgentQuestionExecutor(executor)
   }
   /** Register the resolver behind the in-process session environment route. */
   setSessionEnvironmentExecutor(executor: SessionEnvironmentExecutor | null): void {

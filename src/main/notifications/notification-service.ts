@@ -627,12 +627,12 @@ export class NotificationService {
    * still running, a `completed` turn is an intermediate step (dispatch,
    * review) that must not notify.
    */
-  private isPrematureCoordinatorCompletion(thread: Thread): boolean {
+  private async isPrematureCoordinatorCompletion(thread: Thread): Promise<boolean> {
     if (thread.status !== 'completed' || !this.isCoordinatorThread(thread)) return false
     if (thread.settings?.loopMode === true) return true
     if (thread.assignmentId) {
       try {
-        const assignment = this.assignmentRepo.getActive(thread.projectId, thread.id)
+        const assignment = await this.assignmentRepo.getActive(thread.projectId, thread.id)
         if (assignment && ['approved', 'running', 'attention'].includes(assignment.status)) {
           return true
         }
@@ -720,7 +720,7 @@ export class NotificationService {
           (isDurableFailure || NOTIFIABLE_STATUSES.has(thread.status)) &&
           !thread.read &&
           !this.isSuppressedOrchestration(thread) &&
-          !this.isPrematureCoordinatorCompletion(thread)
+          !(await this.isPrematureCoordinatorCompletion(thread))
         ) {
           validKeys.add(`${thread.projectId}:${thread.id}`)
         }
@@ -814,7 +814,7 @@ export class NotificationService {
     // Notifying here as well would put the same moment in front of them twice,
     // once from work they never started by hand.
     if (thread.dispatchOrigin?.initiatorThreadId) return
-    if (this.isPrematureCoordinatorCompletion(thread)) return
+    if (await this.isPrematureCoordinatorCompletion(thread)) return
     // A ready independent-audit report parks its thread on `spec` and is announced
     // by the audit card, which names the auditor's finding; the generic "spec is
     // ready" card for the same write would report one moment twice.

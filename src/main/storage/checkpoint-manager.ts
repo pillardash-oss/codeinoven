@@ -13,6 +13,11 @@ import type {
 } from '../../lib/types'
 import type { Database } from '../database/database'
 import type { WorkerLane } from '../database/database-worker'
+import {
+  compactCheckpoint,
+  queryCheckpointRows,
+  writeCheckpointRow
+} from './checkpoint/checkpoint-persistence'
 import { CrossProcessMutex } from '../system/cross-process-mutex'
 import { Logger } from '../system/logger'
 import { perfSpan } from '../system/perf-trace'
@@ -52,6 +57,12 @@ import {
   type CheckpointMaintenanceHost
 } from './checkpoint/checkpoint-maintenance'
 import { repairCheckpointChanges, toTurnCheckpointSummary } from './checkpoint/checkpoint-summary'
+import {
+  applyJournalTurnCompletion,
+  captureToolPathStates,
+  recordToolCallJournalChange
+} from './checkpoint/checkpoint-journal'
+import { beginTurnJournal, readTurnJournalEntries } from './checkpoint/turn-journal'
 import {
   TRANSCRIPT_EVIDENCE_MESSAGE_LIMIT,
   alignEvidencePaths,
@@ -115,6 +126,8 @@ export interface TurnCheckpoint {
   >
   /** Whether completion deliberately restricted the snapshot diff to reported tool paths. */
   changeFilterApplied?: boolean
+  /** True when the turn's change list is recorded from the per-thread tool journal. */
+  journalDriven?: boolean
   /** When a maintenance pass last read this card's transcript for provenance. */
   provenanceCheckedAt?: number
   lineStats?: Record<string, CheckpointLineStats>
@@ -170,6 +183,18 @@ export interface TurnCompletionOptions {
    * reported every file a concurrent turn was writing at the time.
    */
   contestedDiff?: boolean
+}
+
+/** One completed tool call report, validated against content before journaling. */
+export interface ToolJournalReport {
+  projectId: string
+  threadId: string
+  turnId: string
+  projectPath: string
+  toolPartId: string
+  paths: readonly string[]
+  before?: ReadonlyMap<string, CheckpointFile | null>
+  source: FileChangeSource
 }
 
 /** Cap on foreign-thread checkpoints scanned while reconciling concurrent edits. */
@@ -274,7 +299,8 @@ export class CheckpointManager {
     projectPath: string,
     label: string,
     includeGitMetadata: boolean,
-    sourceMessageId?: string
+    sourceMessageId?: string,
+    journalDriven = false
   ): Promise<TurnCheckpoint> {
     assertId(projectId)
     assertId(threadId)
@@ -302,7 +328,8 @@ export class CheckpointManager {
             stopReason: undefined,
             failure: undefined,
             rolledBackAt: undefined,
-            rolledBackPaths: undefined
+            rolledBackPaths: undefined,
+            ...(journalDriven || resumed.journalDriven ? { journalDriven: true } : {})
           }
         : {
             id: generateId(),
@@ -313,8 +340,10 @@ export class CheckpointManager {
             status: 'active',
             before: await tracker.snapshot(projectPath, { includeGitMetadata }),
             changes: [],
-            createdAt: Date.now()
+            createdAt: Date.now(),
+            ...(journalDriven ? { journalDriven: true } : {})
           }
+      if (checkpoint.journalDriven) await beginTurnJournal(projectId, threadId, checkpoint.id)
       await this.save(checkpoint)
       await this.writeRow(
         'INSERT OR REPLACE INTO active_turns(project_id, thread_id, turn_id, owner_pid) VALUES(?, ?, ?, ?)',
@@ -361,6 +390,47 @@ export class CheckpointManager {
    *  Used to attribute shell-command mutations that arrived as a late claim
    *  after their turn already settled   the workspace baseline is the turn's
    *  own before-snapshot, so only this turn's real mutations are returned. */
+  /**
+   * Capture a content-backed snapshot for a read-only run (an audit).
+   *
+   * The audit write guard compares against this snapshot and restores any
+   * source file the Auditor touched, so an auditor can never leave edits behind
+   * even when a harness shell bypasses its read-only sandbox.
+   */
+  async captureWorkspaceSnapshot(
+    projectId: string,
+    projectPath: string
+  ): Promise<ProjectCheckpoint> {
+    assertId(projectId)
+    return this.tracker(projectId).snapshot(projectPath, { includeGitMetadata: false })
+  }
+
+  /** Project-relative paths that differ from a captured workspace snapshot. */
+  async changedWorkspacePathsSince(
+    projectId: string,
+    projectPath: string,
+    before: ProjectCheckpoint
+  ): Promise<string[]> {
+    return this.changedPathsSince(projectId, projectPath, before)
+  }
+
+  /** Restore every non-excluded path changed since a workspace snapshot. */
+  async restoreWorkspaceSnapshot(
+    projectId: string,
+    projectPath: string,
+    before: ProjectCheckpoint
+  ): Promise<string[]> {
+    assertId(projectId)
+    const tracker = this.tracker(projectId)
+    const after = await tracker.snapshot(projectPath, { includeGitMetadata: false })
+    const changes = tracker
+      .calculateChanges(before, after)
+      .filter((change) => !isExcludedRelativePath(change.path))
+    const selected = new Set(changes.map((change) => change.path))
+    if (selected.size > 0) await tracker.restoreBefore(before, after, selected)
+    return [...selected].sort()
+  }
+
   async changedPathsSince(
     projectId: string,
     projectPath: string,
@@ -428,6 +498,40 @@ export class CheckpointManager {
     return this.tracker(projectId).diffFingerprints(before, after)
   }
 
+  /** Capture current checkpoint file states for tool-call journal candidates. */
+  async captureToolPathStates(
+    projectId: string,
+    projectPath: string,
+    paths: readonly string[]
+  ): Promise<Map<string, CheckpointFile | null>> {
+    assertId(projectId)
+    return captureToolPathStates(this.tracker(projectId), projectPath, paths)
+  }
+
+  /**
+   * Record one successful tool call's real file changes in the thread's turn
+   * journal. This is the checkpoint tool's sole journal write path: the content
+   * diff is measured around the call, and a no-op call records nothing.
+   */
+  async recordToolCallJournalChange(report: ToolJournalReport): Promise<string[]> {
+    assertId(report.projectId)
+    assertId(report.threadId)
+    assertId(report.turnId)
+    return recordToolCallJournalChange({
+      tracker: this.tracker(report.projectId),
+      active: await this.getActive(report.projectId, report.threadId),
+      report
+    })
+  }
+
+  /** Read this turn's journal entries, used by the settled checkpoint build. */
+  async readTurnJournal(projectId: string, threadId: string, turnId: string) {
+    assertId(projectId)
+    assertId(threadId)
+    assertId(turnId)
+    return readTurnJournalEntries(projectId, threadId, turnId)
+  }
+
   async completeTurn(
     projectId: string,
     threadId: string,
@@ -448,6 +552,24 @@ export class CheckpointManager {
       const after = await tracker.snapshot(projectPath, {
         includeGitMetadata: checkpoint.before.git !== undefined
       })
+      if (checkpoint.journalDriven) {
+        const entries = await readTurnJournalEntries(projectId, threadId, turnId)
+        const updated = await applyJournalTurnCompletion({
+          checkpoint,
+          after,
+          entries,
+          status,
+          failure,
+          stopReason,
+          tracker
+        })
+        await this.save(updated)
+        await this.writeRow('DELETE FROM active_turns WHERE project_id = ? AND thread_id = ?', [
+          projectId,
+          threadId
+        ])
+        return updated
+      }
       const allChanges = tracker.calculateChanges(checkpoint.before, after)
       // Write evidence is parsed from a command that starts at the project root,
       // while a long-lived harness shell sits wherever its last `cd` left it. A
@@ -807,11 +929,12 @@ export class CheckpointManager {
     assertId(projectId)
     assertId(threadId)
     assertId(sourceMessageId)
-    const active = this.db.get<{ turn_id: string | null }>(
+    const activeRows = await this.queryRows<{ turn_id: string | null }>(
       'SELECT turn_id FROM active_turns WHERE project_id = ? AND thread_id = ?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    const active = activeRows[0]
     if (!active?.turn_id) return
     const checkpoint = await this.get(projectId, threadId, active.turn_id)
     if (!checkpoint || checkpoint.status !== 'active') return
@@ -895,11 +1018,12 @@ export class CheckpointManager {
   async activeTurnOwnerPid(projectId: string, threadId: string): Promise<number | null> {
     assertId(projectId)
     assertId(threadId)
-    const active = this.db.get<{ owner_pid: number | null }>(
+    const activeRows = await this.queryRows<{ owner_pid: number | null }>(
       'SELECT owner_pid FROM active_turns WHERE project_id = ? AND thread_id = ?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    const active = activeRows[0]
     if (!active) return null
     const owner = Number(active.owner_pid)
     return Number.isInteger(owner) && owner > 0 ? owner : null
@@ -933,11 +1057,12 @@ export class CheckpointManager {
   }
 
   async markActiveInterrupted(projectId: string, threadId: string): Promise<TurnCheckpoint | null> {
-    const active = this.db.get<{ turn_id: string | null }>(
+    const activeRows = await this.queryRows<{ turn_id: string | null }>(
       'SELECT turn_id FROM active_turns WHERE project_id = ? AND thread_id = ?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    const active = activeRows[0]
     if (!active?.turn_id) return null
     const checkpoint = await this.get(projectId, threadId, active.turn_id)
     if (!checkpoint || checkpoint.status !== 'active') return checkpoint
@@ -1046,11 +1171,12 @@ export class CheckpointManager {
    * never had.
    */
   async markActiveStopped(projectId: string, threadId: string): Promise<TurnCheckpoint | null> {
-    const active = this.db.get<{ turn_id: string | null }>(
+    const activeRows = await this.queryRows<{ turn_id: string | null }>(
       'SELECT turn_id FROM active_turns WHERE project_id = ? AND thread_id = ?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    const active = activeRows[0]
     if (!active?.turn_id) return null
     const checkpoint = await this.get(projectId, threadId, active.turn_id)
     if (!checkpoint || checkpoint.status !== 'active') return checkpoint
@@ -1162,11 +1288,12 @@ export class CheckpointManager {
    * premature partial snapshot   the full `before` → current disk diff is kept.
    */
   async markActiveCompleted(projectId: string, threadId: string): Promise<TurnCheckpoint | null> {
-    const active = this.db.get<{ turn_id: string | null }>(
+    const activeRows = await this.queryRows<{ turn_id: string | null }>(
       'SELECT turn_id FROM active_turns WHERE project_id = ? AND thread_id = ?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    const active = activeRows[0]
     if (!active?.turn_id) return null
     const checkpoint = await this.get(projectId, threadId, active.turn_id)
     if (!checkpoint || checkpoint.status !== 'active') return checkpoint
@@ -1608,11 +1735,12 @@ export class CheckpointManager {
   async getActive(projectId: string, threadId: string): Promise<TurnCheckpoint | null> {
     assertId(projectId)
     assertId(threadId)
-    const active = this.db.get<{ turn_id: string | null }>(
+    const activeRows = await this.queryRows<{ turn_id: string | null }>(
       'SELECT turn_id FROM active_turns WHERE project_id = ? AND thread_id = ?',
-      projectId,
-      threadId
+      [projectId, threadId],
+      1
     )
+    const active = activeRows[0]
     if (!active?.turn_id) return null
     const checkpoint = await this.get(projectId, threadId, active.turn_id)
     return checkpoint && checkpoint.status === 'active' ? checkpoint : null
@@ -1802,44 +1930,7 @@ export class CheckpointManager {
    * the one state where the maps are the only evidence of what went missing.
    */
   private compactCheckpoint(checkpoint: TurnCheckpoint, keepProjectMaps = false): TurnCheckpoint {
-    if (keepProjectMaps) return checkpoint
-    if (checkpoint.changes.length === 0 && checkpoint.changeFilterApplied !== true) {
-      return checkpoint
-    }
-    const paths = new Set(checkpoint.changes.map((change) => change.path))
-    const trimFiles = (snapshot: ProjectCheckpoint): ProjectCheckpoint => {
-      const files: Record<string, CheckpointFile> = {}
-      for (const path of paths) {
-        const file = snapshot.files[path]
-        if (file) files[path] = file
-      }
-      return { ...snapshot, files }
-    }
-    // A change rescued from this turn's own write evidence (a path the
-    // project-wide snapshot never listed, such as a file inside an excluded
-    // directory) carries a file entry the snapshot maps do not. Blob pruning
-    // and rollback both read the maps, so every change-referenced entry has to
-    // be written back into them or the content is collected while the change
-    // still claims it.
-    const withChangeFiles = (
-      snapshot: ProjectCheckpoint,
-      side: 'before' | 'after'
-    ): ProjectCheckpoint => {
-      const files = { ...snapshot.files }
-      let added = false
-      for (const change of checkpoint.changes) {
-        const file = change[side]
-        if (!file || files[change.path]) continue
-        files[change.path] = file
-        added = true
-      }
-      return added ? { ...snapshot, files } : snapshot
-    }
-    return {
-      ...checkpoint,
-      before: withChangeFiles(trimFiles(checkpoint.before), 'before'),
-      ...(checkpoint.after ? { after: withChangeFiles(trimFiles(checkpoint.after), 'after') } : {})
-    }
+    return compactCheckpoint(checkpoint, keepProjectMaps)
   }
 
   /**
@@ -1856,24 +1947,11 @@ export class CheckpointManager {
     maxRows: number,
     options: { lane?: WorkerLane } = {}
   ): Promise<Row[]> {
-    // `allowPrimaryFallback: false` because `queryViaWorker` otherwise answers a
-    // failed worker read from the primary connection itself, and the retry below
-    // would then run the identical statement on the main thread a second time.
-    const result = await this.db.queryViaWorker(sql, params, maxRows, {
-      allowPrimaryFallback: false,
-      ...(options.lane ? { lane: options.lane } : {})
-    })
-    if (!result.ok) {
-      return this.db.all<Row>(sql, ...params)
-    }
-    return (result.rows ?? []) as Row[]
+    return queryCheckpointRows<Row>(this.db, sql, params, maxRows, options)
   }
 
   /** Single write statement on the maintenance worker's connection (primary fallback). */
   private async writeRow(sql: string, params: unknown[]): Promise<void> {
-    const result = await this.db.executeViaWorker(sql, params)
-    if (!result.ok) {
-      throw new Error(result.error ?? 'checkpoint write failed')
-    }
+    return writeCheckpointRow(this.db, sql, params)
   }
 }

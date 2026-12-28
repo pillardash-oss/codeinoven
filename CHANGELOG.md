@@ -24,6 +24,19 @@ All notable changes to CodeInOven are documented here. This project follows
 
 ### Changed
 
+- **The runtime moved to Electron 45.7.0, a backport-only release on the same
+  track.** Chromium stays at 156.0.8078.129, the bundled Node stays at 24.23.0 and
+  the module ABI stays at 150, so `better-sqlite3`, `node-pty`, `sharp` and
+  `sherpa-onnx-node` load as they did and were not rebuilt. Upstream backports
+  cover ANGLE, Chromium, Dawn, icu, Skia, V8 and WebRTC, and no API this app uses
+  changed. The embedded browser's extension surface was re-measured on the new
+  runtime rather than assumed: `chrome.permissions` still ships its own
+  `contains`/`request`/`remove`/`getAll` and still answers `false` for a permission
+  an extension declares as optional, `chrome.runtime.connectNative` is still only
+  present when `nativeMessaging` is a required permission, and the preamble's own
+  answers (`contains` and `request` true from the manifest, a live port from
+  `connectNative`) are unchanged.
+
 - **The app no longer installs a GPU matting stack at runtime, or ships one.**
   `remove-background` reached `@remotion/video-matting`,
   `@huggingface/transformers`, `mediabunny` and `@mediabunny/server` through a
@@ -90,6 +103,29 @@ All notable changes to CodeInOven are documented here. This project follows
   same ABI and were not rebuilt for this move.
 
 ### Fixed
+
+- **A password manager's biometric unlock works again, because `chrome.permissions`
+  now answers from the extension's own manifest.** Bitwarden gates every biometric
+  call on `chrome.permissions.contains({permissions:['nativeMessaging']})`, and it
+  declares that permission as _optional_. This runtime had no `chrome.permissions`
+  when the compatibility preamble was written, so the preamble supplied one and
+  answered from the manifest; Electron now ships the namespace itself (`contains`,
+  `request`, `remove`, `getAll`, measured on 45.7.0), and the add-only `ensure` rule
+  left the runtime's answers in place: `contains` said `false` for an optional
+  permission nobody had granted, and `request` could never grant it ("This function
+  must be called during a user gesture", with no prompt behind it). Bitwarden
+  settled on `NativeMessagingPermissionMissing` and stopped opening a port at all,
+  while the desktop bridge and its host manifest were healthy. `chrome.permissions`
+  is now installed through a new `overrideNamespace` (`compat/preamble/context.ts`,
+  `namespaces.ts`), and the extension-page shim (`compat/cio-page-permissions.ts`)
+  replaces the runtime's namespace instead of bailing out when it finds one. The
+  declared manifest stays the source of truth for what the extension may use, and a
+  native host's own `allowed_origins` remains the gate for native messaging. Proven
+  against the real preamble in the shipped runtime (`.cio/tmp/nm-probe2`): with
+  `nativeMessaging` declared optional only, `contains` and `request` answered
+  false/rejected before and answer true in the worker and on an extension page
+  after, with `__cioCompat.overridden` naming the replaced members and no preamble
+  errors.
 
 - **A working turn always shows the thinking orb, never the settled wrench.**
   The trace header picked its icon from the live-session flag, so a turn the run

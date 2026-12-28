@@ -19,7 +19,7 @@ export interface ScopeWorktreeHealthDeps {
   projects: Pick<ProjectManager, 'getProject'>
   scopes: ScopeManager
   /** The scope's managed root, or null when it has none (see {@link notManaged}). */
-  managedRoot(target: ScopeTarget): ManagedWorktreeDescriptor | null
+  managedRoot(target: ScopeTarget): Promise<ManagedWorktreeDescriptor | null>
   listWorktrees(repoPath: string): Promise<WorktreeRegistration[]>
   propagateEnvironment(
     projectId: string,
@@ -37,10 +37,10 @@ export interface ScopeWorktreeHealthDeps {
  * health probe describes them instead of throwing, which is what keeps a
  * removal racing the window from surfacing as an error nobody can act on.
  */
-function notManaged(target: ScopeTarget, scopes: ScopeManager): ScopeWorktreeHealth {
-  const bucket = scopes
-    .getBoard(target.projectId)
-    .buckets.find((candidate) => candidate.id === target.scopeBucketId)
+async function notManaged(target: ScopeTarget, scopes: ScopeManager): Promise<ScopeWorktreeHealth> {
+  const bucket = (await scopes.getBoard(target.projectId)).buckets.find(
+    (candidate) => candidate.id === target.scopeBucketId
+  )
   return {
     category: 'not-managed',
     detail: bucket
@@ -60,8 +60,8 @@ export class ScopeWorktreeHealthInspector {
 
   /** Compute health for a managed scope's worktree. */
   async health(target: ScopeTarget): Promise<ScopeWorktreeHealth> {
-    const descriptor = this.deps.managedRoot(target)
-    if (!descriptor) return notManaged(target, this.deps.scopes)
+    const descriptor = await this.deps.managedRoot(target)
+    if (!descriptor) return await notManaged(target, this.deps.scopes)
     const project = await this.deps.projects.getProject(target.projectId)
     if (!project || project.source !== 'local' || !project.path) {
       return { category: 'repository-unavailable', detail: 'Project repository is unavailable' }
@@ -113,11 +113,11 @@ export class ScopeWorktreeHealthInspector {
    * no longer has. Returns the fresh health state.
    */
   async repair(target: ScopeTarget): Promise<ScopeWorktreeHealth> {
-    const descriptor = this.deps.managedRoot(target)
+    const descriptor = await this.deps.managedRoot(target)
     // Nothing to repair on a scope that has no managed worktree, so the guided
     // action answers with the same verdict the probe does instead of failing on
     // a scope the board is about to drop.
-    if (!descriptor) return notManaged(target, this.deps.scopes)
+    if (!descriptor) return await notManaged(target, this.deps.scopes)
     const expectedPath = getScopeRootPath(target.projectId, descriptor.directoryName)
     const project = await this.deps.projects.getProject(target.projectId)
     const repoPath = project?.source === 'local' && project.path ? project.path : undefined
@@ -229,7 +229,7 @@ export class ScopeWorktreeHealthInspector {
         ? {}
         : { finishedAt: descriptor.setup.finishedAt })
     }
-    this.deps.scopes.attachManagedRoot(target.projectId, target.scopeBucketId, {
+    await this.deps.scopes.attachManagedRoot(target.projectId, target.scopeBucketId, {
       ...descriptor,
       setup
     })

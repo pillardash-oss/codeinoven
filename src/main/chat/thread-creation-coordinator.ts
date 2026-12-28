@@ -33,7 +33,6 @@ export class ThreadCreationCoordinator {
   private finalizing = new Map<string, Promise<void>>()
   private reservations = new Map<string, { promise: Promise<void>; release: () => void }>()
   private failed = new Set<string>()
-  private tail: Promise<void> = Promise.resolve()
 
   /**
    * Open a thread's readiness gate before any awaited work in its create runs.
@@ -67,25 +66,24 @@ export class ThreadCreationCoordinator {
   }
 
   /**
-   * Schedule `work` to run serialized with every other finalization. This is
-   * the readiness-gated lane: `awaitReady` resolves only after these tasks for
-   * a thread have settled, and every consumer (send path, `thread:get`, and
-   * thread-scoped engine reads) waits on it. Keep this lane deliberately small  
-   * persist the row and broadcast. Anything slow or optional (git branch
-   * detection) must move to `beginDetached` so it can never gate a read.
+   * Schedule `work` to run for this thread. This is the readiness-gated lane:
+   * `awaitReady` resolves only after this task for the thread has settled, and
+   * every consumer (send path, `thread:get`, and thread-scoped engine reads)
+   * waits on it. Keep this lane deliberately small   persist the row and
+   * broadcast. Anything slow or optional (git branch detection) must move to
+   * `beginDetached` so it can never gate a read.
+   *
+   * Finalizations are deliberately NOT serialized behind other threads: a
+   * reader waiting on this thread's readiness gates its open digest, command
+   * list, and first typed message, so chaining it behind another thread's
+   * persistence let one slow create stall every new thread's keystrokes.
    */
   begin(threadId: string, work: () => Promise<void>, onError?: (error: unknown) => void): void {
     // Yield a full event-loop turn before starting even the worker-backed
     // preparation. This lets Electron deliver the optimistic IPC response
     // before finalization competes for main-process scheduling time.
-    const run = this.tail
-      .then(() => new Promise<void>((resolve) => setImmediate(resolve)))
-      .then(work)
+    const run = new Promise<void>((resolve) => setImmediate(resolve)).then(work)
     this.failed.delete(threadId)
-    this.tail = run.then(
-      () => undefined,
-      () => undefined
-    )
     // A reader that captured the reserved gate before this call must still wait
     // for the real persistence, so the gate settles with the finalization.
     const reservation = this.reservations.get(threadId)
@@ -111,11 +109,16 @@ export class ThreadCreationCoordinator {
 
   /**
    * Schedule optional post-readiness work (e.g. resolving a git branch) after
-   * a thread's finalization, in the same serialized lane. Unlike `begin`, this
-   * task is never awaited by `awaitReady`: it runs strictly after the gated
-   * work for the thread but resolves its result purely via a later broadcast.
+   * this thread's finalization. Unlike `begin`, this task is never awaited by
+   * `awaitReady`: it runs strictly after the gated work for its own thread and
+   * resolves its result purely via a later broadcast.
    * `work` receives `aborted`   true when the thread's gated finalization
    * failed, so callers can skip work that assumes a persisted row.
+   *
+   * It chains off this thread's own finalization only, never a shared lane:
+   * git branch resolution can take tens of seconds (a lock or slow checkout),
+   * and appending it to the readiness chain stalled every later thread create
+   * behind it   the exact tens-of-seconds freeze new-thread typing hit.
    */
   beginDetached(
     threadId: string,
@@ -124,25 +127,20 @@ export class ThreadCreationCoordinator {
   ): void {
     // Capture the readiness outcome for the gated task. `this.finalizing` is
     // populated by `begin` synchronously, so by the time this is called the
-    // gated task for the same thread is already scheduled ahead in `this.tail`.
+    // gated task for the same thread is already scheduled.
     const gated = this.finalizing.get(threadId)
-    const run = this.tail.then(() => {
-      return (
-        gated !== undefined
-          ? gated.then(
-              () => work(false),
-              () => work(true)
-            )
-          : work(false)
-      ).catch((error) => {
-        Logger.error('Detached thread finalization failed', { threadId, error: String(error) })
-        onError?.(error)
-      })
+    const run = (
+      gated !== undefined
+        ? gated.then(
+            () => work(false),
+            () => work(true)
+          )
+        : work(false)
+    ).catch((error) => {
+      Logger.error('Detached thread finalization failed', { threadId, error: String(error) })
+      onError?.(error)
     })
-    this.tail = run.then(
-      () => undefined,
-      () => undefined
-    )
+    void run
   }
 
   /** Resolve once the thread's finalization has settled (succeeded or failed). */

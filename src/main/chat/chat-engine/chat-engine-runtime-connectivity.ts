@@ -140,7 +140,7 @@ export class ChatEngineRuntimeConnectivity {
    * what they skip or how they resume.
    */
   async resumePendingWorkflow(thread: Thread, threads: Thread[]): Promise<boolean> {
-    let assignment = this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
+    let assignment = await this.host.state.assignmentEngine.getActive(thread.projectId, thread.id)
     if (assignment?.status === 'draft') return false
     if (assignment && ['approved', 'running', 'attention'].includes(assignment.status)) {
       if (
@@ -187,7 +187,7 @@ export class ChatEngineRuntimeConnectivity {
     if (activeSpec?.status !== 'approved' && !goalDriven) return false
     if (
       !goalDriven &&
-      this.host.units['turns'].engineeringLifecycleActive(thread.projectId, thread.id)
+      (await this.host.units['turns'].engineeringLifecycleActive(thread.projectId, thread.id))
     ) {
       return false
     }

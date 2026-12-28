@@ -6,7 +6,7 @@
   import { logRendererError } from '$lib/system/renderer-logger'
   import MemoryToastComponent from './MemoryToast.svelte'
   import { memoryProposalState } from '$lib/stores/memory-proposals.svelte'
-  import { reportErrorWithDetails } from '$lib/stores/app-errors.svelte'
+  import { showToastError } from '$lib/stores/app-errors.svelte'
   interface ToastAction {
     label: string
     projectId: string
@@ -85,13 +85,14 @@
           ...(payload.id ? { id: payload.id } : {})
         })
       } else {
-        reportErrorWithDetails(message, {
-          details: payload.details,
-          thread:
-            payload.projectId && payload.threadId
-              ? { projectId: payload.projectId, threadId: payload.threadId }
-              : undefined
-        })
+        // Main already filed this error in the Exceptions panel and its bounded
+        // snapshot before sending the toast, so show the toast without filing
+        // the same failure a second time.
+        showToastError(
+          message,
+          payload.details ? { description: payload.details } : undefined,
+          payload.details
+        )
       }
     })
     const offDismiss = subscribe('app:toast:dismiss', (id) => {

@@ -9,6 +9,8 @@ export interface ComposerSlashActionsOptions {
   /** True when this composer targets an external Oven, the only case where Oven
    *  Mode is offered. */
   getRemoteOven: () => boolean
+  /** True when this composer belongs to a real project thread. */
+  getProjectThread: () => boolean
   getModelSettingsVisible: () => boolean
   getSupportsThinking: () => boolean
   getAccountPickerVisible: () => boolean
@@ -163,7 +165,10 @@ export function createComposerSlashActions(options: ComposerSlashActionsOptions)
           ] satisfies ActionDefinition[])
         : []),
       ...(chatFileSystemEnabled && !hostPublishesPermissionLevels
-        ? permissionLevelActions(composerActionSource, { oven: options.getRemoteOven() })
+        ? permissionLevelActions(composerActionSource, {
+            oven: options.getRemoteOven(),
+            project: options.getProjectThread()
+          })
         : []),
       ...options
         .getActions()

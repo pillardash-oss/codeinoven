@@ -47,6 +47,7 @@ export function registerThreadHandlers(ctx: IpcHandlerContext): void {
     // harness   thread creation never waits on the database, and neither does
     // typing, reading, or switching threads.
     const { thread, finalize } = threadManager.prepareCreateThread(validated, {
+      deferEviction: true,
       onEviction: (outcome) => {
         // Room was made, but a thread that could not be deleted is always worth
         // auditing: it is the difference between the bucket sitting at its bound
@@ -316,6 +317,12 @@ export function registerThreadHandlers(ctx: IpcHandlerContext): void {
       const safeProjectId = validateEntityId(projectId, 'Project ID')
       const safeThreadId = validateEntityId(threadId, 'Thread ID')
       return threadManager.loadUserMessages(safeProjectId, safeThreadId)
+    })
+    // Every attachment across the whole thread, for fullscreen next/prev.
+    ipcMain.handle('thread:listAttachments', async (_, projectId: unknown, threadId: unknown) => {
+      const safeProjectId = validateEntityId(projectId, 'Project ID')
+      const safeThreadId = validateEntityId(threadId, 'Thread ID')
+      return threadManager.listAttachments(safeProjectId, safeThreadId)
     })
   }
   // Export the conversation transcript as Markdown, off the main thread.

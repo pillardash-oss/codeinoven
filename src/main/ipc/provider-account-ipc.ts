@@ -95,8 +95,12 @@ export function registerProviderAccountIpc(
               await accounts.adoptManagedCredential(account.id, storedProvider, storedProvider)
             }
           }
-          lastAccountSync.set(harnessId, Date.now())
         }
+        // A harness with no auth definition or without the CLI installed has
+        // nothing to sync, so there is no probe answer to remember: record the
+        // attempt either way so the next read is throttled instead of probing
+        // again until the CLI happens to exist.
+        lastAccountSync.set(harnessId, Date.now())
         return accounts.list(harnessId)
       })().finally(() => accountLists.delete(harnessId))
       accountLists.set(harnessId, request)

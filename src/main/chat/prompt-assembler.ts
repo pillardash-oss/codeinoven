@@ -134,6 +134,23 @@ export class PromptAssembler {
   ): Promise<BehaviorLayer[]> {
     const layers: BehaviorLayer[] = []
 
+    // Standing user rules lead the prompt so long context never buries them.
+    const memory = await this.memoryService.formatCurrent(
+      projectId,
+      threadId,
+      modelKey,
+      assistantId,
+      scopeBucketId
+    )
+    layers.push(
+      withLayerAccounting({
+        title: 'Memory',
+        content: memory || 'No memory entries configured.',
+        editable: false,
+        defaultOpen: false
+      })
+    )
+
     if (workspaceScope !== 'omitted') {
       const harnessContent =
         workspaceScope === 'assistant'
@@ -184,22 +201,6 @@ export class PromptAssembler {
       withLayerAccounting({
         title: `Application: CodeInOven (${modeLabel(mode)} mode)`,
         content: appContent,
-        editable: false,
-        defaultOpen: false
-      })
-    )
-
-    const memory = await this.memoryService.formatCurrent(
-      projectId,
-      threadId,
-      modelKey,
-      assistantId,
-      scopeBucketId
-    )
-    layers.push(
-      withLayerAccounting({
-        title: 'Memory',
-        content: memory || 'No memory entries configured.',
         editable: false,
         defaultOpen: false
       })

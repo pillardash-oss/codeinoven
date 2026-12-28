@@ -76,7 +76,7 @@ export async function updateWorkDetails(input: {
   projectScope?: boolean
   list: () => Promise<DesignEntry[]>
   relocate: (from: string, to: string) => Promise<void>
-  onRelocated?: (moves: Array<{ from: string; to: string }>) => void
+  onRelocated?: (moves: Array<{ from: string; to: string }>) => void | Promise<void>
 }): Promise<UpdateWorkDetailsResult> {
   const previous = pending.get(input.projectId) ?? Promise.resolve()
   const operation = previous.catch(() => undefined).then(() => moveDetails(input))
@@ -215,7 +215,7 @@ async function moveDetails(
     }
     throw error
   }
-  if (plans.length > 0) input.onRelocated?.(plans)
+  if (plans.length > 0) await input.onRelocated?.(plans)
   return {
     directory: plans.find((plan) => plan.from === details.directory)?.to ?? details.directory,
     moved: plans.length

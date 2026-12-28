@@ -30,14 +30,6 @@ import { describe, expect, it } from 'vitest'
  * data it walks.
  */
 
-/** A read a repository exposes on the synchronous API, reached only through the
- *  worker-backed variant on interaction paths. */
-const REPOSITORY_READ =
-  'repository read on the synchronous API; interaction paths use the ...ViaWorker variant'
-
-/** A read of one of the lifecycle engines, whose callers are turn actions. */
-const ENGINE_READ = 'lifecycle engine read on the synchronous API'
-
 interface SyncReadAllowance {
   file: string
   /** Synchronous `db.get` / `db.all` call sites the file is allowed to own. */
@@ -50,86 +42,13 @@ const SYNC_READ_ALLOWANCES: readonly SyncReadAllowance[] = [
     file: 'src/main/database/database/database-sql-fallbacks.ts',
     maxSites: 1,
     reason:
-      'the primary-connection fallback a worker-backed bounded read takes when no worker exists'
-  },
-  {
-    file: 'src/main/database/repositories/agent-message-repo.ts',
-    // The 15th site is `inheritsHistory`: one indexed seek on
-    // `thread_checkpoints` that decides whether a read pays the fork lineage
-    // shape. It replaces a full scan of the messages table on the same path.
-    maxSites: 15,
-    reason: REPOSITORY_READ
-  },
-  {
-    file: 'src/main/database/repositories/assignment-repo.ts',
-    maxSites: 6,
-    reason: REPOSITORY_READ
-  },
-  {
-    file: 'src/main/database/repositories/attachment-grant-repo.ts',
-    maxSites: 1,
-    reason: REPOSITORY_READ
-  },
-  {
-    file: 'src/main/database/repositories/assistant-knowledge-revision-repo.ts',
-    maxSites: 2,
-    reason:
-      'the next sequence and the current count, both read inside the write transaction that appends and prunes a version; listing and reading history go through queryViaWorker'
-  },
-  {
-    file: 'src/main/database/repositories/design-repo.ts',
-    maxSites: 1,
-    reason:
-      'the indexed single-row relocation redirect lookup that resolves a folder on the preview path immediately before the synchronous upsert writes'
-  },
-  {
-    file: 'src/main/database/repositories/harness-usage-repo.ts',
-    maxSites: 5,
-    reason: REPOSITORY_READ
-  },
-  { file: 'src/main/database/repositories/history-repo.ts', maxSites: 7, reason: REPOSITORY_READ },
-  { file: 'src/main/database/repositories/note-repo.ts', maxSites: 4, reason: REPOSITORY_READ },
-  { file: 'src/main/database/repositories/project-repo.ts', maxSites: 5, reason: REPOSITORY_READ },
-  {
-    file: 'src/main/database/repositories/assistant-repo.ts',
-    maxSites: 1,
-    reason: REPOSITORY_READ
-  },
-  { file: 'src/main/database/repositories/thread-repo.ts', maxSites: 8, reason: REPOSITORY_READ },
-  {
-    file: 'src/main/database/repositories/work-group-repo.ts',
-    maxSites: 8,
-    reason:
-      'the authored-work board reads on synchronous action paths: group and member lists, the board view stamp, the next position, the duplicate-name probe, the group existence probe, and the renumber scan. Each one is the read half of a single board action that writes in the same call, so it cannot leave the call without racing its own write'
-  },
-  { file: 'src/lib/engines/assignment-engine.ts', maxSites: 2, reason: ENGINE_READ },
-  { file: 'src/lib/engines/audit-engine.ts', maxSites: 4, reason: ENGINE_READ },
-  { file: 'src/lib/engines/brainstorm-engine.ts', maxSites: 2, reason: ENGINE_READ },
-  { file: 'src/lib/engines/engineering-lifecycle-engine.ts', maxSites: 2, reason: ENGINE_READ },
-  { file: 'src/lib/engines/plan-engine.ts', maxSites: 3, reason: ENGINE_READ },
-  { file: 'src/lib/engines/prd-engine.ts', maxSites: 5, reason: ENGINE_READ },
-  {
-    file: 'src/lib/engines/scope-manager.ts',
-    maxSites: 3,
-    reason:
-      'lifecycle engine read on the synchronous API, plus the primary-connection fallback for the worker-backed board-id read'
-  },
-  { file: 'src/lib/engines/spec-engine.ts', maxSites: 2, reason: ENGINE_READ },
-  {
-    file: 'src/main/storage/checkpoint-manager.ts',
-    maxSites: 7,
-    reason: 'turn-checkpoint bookkeeping reads, including the active-turn owner probe'
-  },
-  {
-    file: 'src/main/system/workflow-ownership-service.ts',
-    maxSites: 1,
-    reason: 'workflow ownership probe read'
+      'the primary-connection fallback a worker-backed read takes when no worker exists (in-memory tests and a stopped worker); every other read goes through the database worker'
   }
 ]
 
 /** A synchronous read of the main connection: `db.get` / `db.all` with a type
  *  argument or a call, and nothing else `db.*`. */
-const SYNC_READ_CALL = /\bdb\.(get|all)\s*[<(]/gu
+const SYNC_READ_CALL = /\bdb\s*\.\s*(get|all)\s*[<(]/gu
 
 function sourceFiles(root: string): string[] {
   const found: string[] = []

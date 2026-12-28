@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentPart } from '../../../src/lib/types'
 import {
+  changeReadHasOlder,
+  changeReadMount,
+  changeReadShrank,
+  foldFeedsLiveTurn,
   groupTraceIntoChains,
   latestWorkingTraceParts,
   mergeTurnSubagents,
+  mergeTurnTraceParts,
+  mountedTracePartCount,
+  mountedTraceStepCount,
   shouldMountWorkingTrace,
+  traceMayHaveOlderSteps,
   type SubagentPart
 } from '../../../src/renderer/lib/working-trace-parts'
 
@@ -150,6 +158,201 @@ describe('shouldMountWorkingTrace', () => {
   })
 })
 
+describe('changeReadMount', () => {
+  it('mounts a poll delta onto a fold that already holds its page', () => {
+    expect(changeReadMount({ foldPartCount: 15, windowLoaded: true })).toBe('merge')
+  })
+
+  it('reloads the newest page into a fold that holds nothing', () => {
+    // Regression: a change read is `what the log touched since the cursor`,
+    // so merging one into an empty fold mounted the three entries that moved as
+    // if they were the whole trace, while the header kept stating the full
+    // read's totals.
+    expect(changeReadMount({ foldPartCount: 0, windowLoaded: false })).toBe('reload')
+  })
+
+  it('reloads a fold grown only by live events, with no window behind it', () => {
+    // Regression: live part events filled the cache with the five parts that
+    // streamed after a return, and the poll merged its delta onto those rows
+    // forever because the fold was not empty.
+    expect(changeReadMount({ foldPartCount: 5, windowLoaded: false })).toBe('reload')
+  })
+})
+
+describe('changeReadHasOlder', () => {
+  it('re-enables paging when the fold holds fewer trace parts than the turn', () => {
+    // Regression: a change read carried the total (52) but not `hasOlder`, so
+    // a five-row fold with a 52-step header never asked for older pages.
+    const parts = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed'),
+      toolPart('part-4', 'completed'),
+      toolPart('part-5', 'completed')
+    ]
+    expect(changeReadHasOlder({ total: 52, parts })).toBe(true)
+  })
+
+  it('reports no older work once the fold holds every trace part', () => {
+    const parts = [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+    expect(changeReadHasOlder({ total: 2, parts })).toBe(false)
+  })
+
+  it('ignores task-list parts checked in beside the trace', () => {
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'message-1',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'todowrite',
+      state: { status: 'completed', input: {} }
+    }
+    const parts = [toolPart('part-1', 'completed'), todo]
+    expect(mountedTracePartCount(parts)).toBe(1)
+    expect(changeReadHasOlder({ total: 2, parts })).toBe(true)
+  })
+})
+
+describe('changeReadShrank', () => {
+  it('does not treat a live-appended task-list part as entries the log dropped', () => {
+    // Regression: a 164-step fold that had fully loaded looked larger than the
+    // change read's total because a task-list part appended from the live event
+    // stream was counted. Every poll remounted the newest 15 rows, so the trace
+    // collapsed back to a handful of steps instead of staying scrollable.
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'message-1',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    const parts = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed'),
+      todo
+    ]
+    expect(changeReadShrank({ total: 3, parts })).toBe(false)
+  })
+
+  it('reports a fold that truly holds entries the log dropped', () => {
+    const parts = [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+    expect(changeReadShrank({ total: 1, parts })).toBe(true)
+  })
+})
+
+describe('traceMayHaveOlderSteps', () => {
+  it('allows paging while the header states more steps than are mounted', () => {
+    // Regression: a live trace whose `hasOlder` flag stayed false still showed
+    // a 164-step total above a 15-step page, and every scroll request was
+    // rejected by the store. The step total is a second witness that older
+    // work exists.
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 164,
+        parts: [toolPart('part-1', 'completed')]
+      })
+    ).toBe(true)
+  })
+
+  it('stops once every step is mounted', () => {
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 2,
+        parts: [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+      })
+    ).toBe(false)
+  })
+
+  it('does not count prose or task-list entries as missing steps', () => {
+    const text: AgentPart = { id: 'text-1', messageID: 'm', type: 'text', text: 'done' }
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'm',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    expect(mountedTraceStepCount([toolPart('part-1', 'completed'), text, todo])).toBe(1)
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 1,
+        parts: [toolPart('part-1', 'completed'), text, todo]
+      })
+    ).toBe(false)
+  })
+})
+
+describe('foldFeedsLiveTurn', () => {
+  /** The prompt that opened the turn, so a fold at or after it is this turn's. */
+  const promptCreatedAt = 1_700_000_000_000
+
+  it('draws the durable fold of a turn whose work is still unmirrored', () => {
+    // Regression: a delivered prompt with no assistant row yet used to drop the
+    // durable fold outright, so the trace drew whatever few rows the stale
+    // mirror held   three rows under a header stating ninety-two steps. The
+    // header totals ride beside every fold page (`totalSteps`, `turnSpan`,
+    // `turnCompacted`), so a body built without the fold can never match them.
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: true,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: promptCreatedAt,
+        promptCreatedAt
+      })
+    ).toBe(true)
+  })
+
+  it('draws the fold of a turn that already has an assistant row', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: false,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: promptCreatedAt,
+        promptCreatedAt
+      })
+    ).toBe(true)
+  })
+
+  it('holds the fold back while it still belongs to the turn before the prompt', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: true,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: promptCreatedAt - 60_000,
+        promptCreatedAt
+      })
+    ).toBe(false)
+  })
+
+  it('holds the fold back while no read has stated a boundary', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: true,
+        foldBelongsToTurn: true,
+        foldBoundaryTs: null,
+        promptCreatedAt
+      })
+    ).toBe(false)
+  })
+
+  it('never draws a fold scoped to an earlier turn, pending or not', () => {
+    expect(
+      foldFeedsLiveTurn({
+        pendingLiveTurn: false,
+        foldBelongsToTurn: false,
+        foldBoundaryTs: promptCreatedAt + 1,
+        promptCreatedAt
+      })
+    ).toBe(false)
+  })
+})
+
 describe('mergeTurnSubagents', () => {
   function subagent(id: string, status: 'pending' | 'running' | 'completed'): SubagentPart {
     return {
@@ -194,5 +397,77 @@ describe('mergeTurnSubagents', () => {
       [subagent('worker', 'running')]
     )
     expect(merged.map((part) => part.activity.status)).toEqual(['completed'])
+  })
+})
+
+describe('traceMayHaveOlderSteps', () => {
+  it('allows paging while the header states more steps than are mounted', () => {
+    // Regression: a live trace whose `hasOlder` flag stayed false still showed
+    // a large total above a small page, and every scroll request was rejected.
+    // The step total is a second witness that older work exists.
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 164,
+        parts: [toolPart('part-1', 'completed')]
+      })
+    ).toBe(true)
+  })
+
+  it('stops once every step is mounted', () => {
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 2,
+        parts: [toolPart('part-1', 'completed'), toolPart('part-2', 'completed')]
+      })
+    ).toBe(false)
+  })
+
+  it('does not count prose or task-list entries as missing steps', () => {
+    const text: AgentPart = { id: 'text-1', messageID: 'm', type: 'text', text: 'done' }
+    const todo: AgentPart = {
+      id: 'todo-1',
+      messageID: 'm',
+      type: 'tool',
+      callID: 'todo-1',
+      tool: 'cio_todo_write',
+      state: { status: 'completed', input: {} }
+    }
+    expect(mountedTraceStepCount([toolPart('part-1', 'completed'), text, todo])).toBe(1)
+    expect(
+      traceMayHaveOlderSteps({
+        hasOlder: false,
+        totalSteps: 1,
+        parts: [toolPart('part-1', 'completed'), text, todo]
+      })
+    ).toBe(false)
+  })
+})
+
+describe('mergeTurnTraceParts', () => {
+  it('keeps a long mirrored turn chronological when the durable fold only has its newest page', () => {
+    // Regression: a foreign window mirrored the whole run while the durable
+    // fold held only its newest page; prepending that suffix put the newest
+    // steps above the older ones that followed them.
+    const mirrored = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed')
+    ]
+    const durableSuffix = [toolPart('part-3', 'completed'), toolPart('part-4', 'completed')]
+    const merged = mergeTurnTraceParts([], durableSuffix, mirrored)
+    expect(merged.map((part) => part.id)).toEqual(['part-1', 'part-2', 'part-3', 'part-4'])
+  })
+
+  it('uses a longer durable page when the mirror holds only recent steps', () => {
+    const durable = [
+      toolPart('part-1', 'completed'),
+      toolPart('part-2', 'completed'),
+      toolPart('part-3', 'completed')
+    ]
+    const mirrored = [toolPart('part-3', 'completed')]
+    const merged = mergeTurnTraceParts([], durable, mirrored)
+    expect(merged.map((part) => part.id)).toEqual(['part-1', 'part-2', 'part-3'])
   })
 })

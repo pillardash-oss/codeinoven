@@ -32,7 +32,8 @@ export interface Props {
     projectReferences?: PromptProjectReference[],
     taskReferences?: PromptAssignmentTaskReference[],
     startAfterThreads?: StartAfterSelection[],
-    threadReferences?: ThreadContextReference[]
+    threadReferences?: ThreadContextReference[],
+    planMode?: boolean
   ) => void
   disabled?: boolean
   /** The conversation this composer is answering, when the user attached one.

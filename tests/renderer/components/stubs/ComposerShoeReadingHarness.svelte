@@ -3,7 +3,11 @@
   import type { ComposerShoeData } from '$lib/components/chats/ComposerShoe.svelte'
   import type { ComposerReadingSurface } from '$lib/components/chats/chat-composer-slash.svelte'
 
-  let { onReveal, onHide }: { onReveal?: () => void; onHide?: () => void } = $props()
+  let {
+    onReveal,
+    onHide,
+    accountLabel
+  }: { onReveal?: () => void; onHide?: () => void; accountLabel?: string } = $props()
 
   const shoe: ComposerShoeData = { identity: { kind: 'chat' } }
   let shoeComponent: ComposerShoe | undefined = $state(undefined)
@@ -18,6 +22,6 @@
   <ComposerShoe
     bind:this={shoeComponent}
     {shoe}
-    usage={{ usage: undefined, generationRate: 42, onReveal, onHide }}
+    usage={{ usage: undefined, generationRate: 42, accountLabel, onReveal, onHide }}
   />
 </div>

@@ -88,9 +88,9 @@ async function createApp(): Promise<{
 describe('transcript page shape', () => {
   it('reads an ordinary thread from the messages timeline index, without the fork clause', async () => {
     const { messages, db } = await createApp()
-    messages.upsert(message('m1', 100, 'user'), 'thread-1')
+    await messages.upsert(message('m1', 100, 'user'), 'thread-1')
 
-    const page = messages.loadPageByThread('thread-1', undefined, 10, false)
+    const page = await messages.loadPageByThread('thread-1', undefined, 10, false)
     expect(page.messages.map((row) => row.id)).toEqual(['m1'])
     // The plan is the point: the page must be served from the thread timeline
     // index instead of a scan of every message in the database.
@@ -105,9 +105,9 @@ describe('transcript page shape', () => {
 
   it('still shows a fork the history it inherits', async () => {
     const { messages, checkpoints } = await createApp()
-    messages.upsert(message('parent-1', 100, 'user'), 'thread-1')
-    messages.upsert(message('parent-2', 200, 'assistant'), 'thread-1')
-    messages.upsert(message('fork-1', 300, 'user'), 'thread-2')
+    await messages.upsert(message('parent-1', 100, 'user'), 'thread-1')
+    await messages.upsert(message('parent-2', 200, 'assistant'), 'thread-1')
+    await messages.upsert(message('fork-1', 300, 'user'), 'thread-2')
     checkpoints.create({
       threadId: 'thread-2',
       kind: 'fork',
@@ -119,14 +119,14 @@ describe('transcript page shape', () => {
       createdAt: 300
     })
 
-    const page = messages.loadPageByThread('thread-2', undefined, 10, true)
+    const page = await messages.loadPageByThread('thread-2', undefined, 10, true)
     expect(page.messages.map((row) => row.id)).toEqual(['parent-1', 'parent-2', 'fork-1'])
   })
 
   it('serves a fork page from the messages timeline index too', async () => {
     const { messages, checkpoints, db } = await createApp()
-    messages.upsert(message('parent-1', 100, 'user'), 'thread-1')
-    messages.upsert(message('fork-1', 300, 'user'), 'thread-2')
+    await messages.upsert(message('parent-1', 100, 'user'), 'thread-1')
+    await messages.upsert(message('fork-1', 300, 'user'), 'thread-2')
     checkpoints.create({
       threadId: 'thread-2',
       kind: 'fork',
@@ -149,9 +149,9 @@ describe('transcript page shape', () => {
 
   it('reads an inherited thread once when two fork paths reach it', async () => {
     const { messages, checkpoints } = await createApp()
-    messages.upsert(message('parent-1', 100, 'user'), 'thread-1')
-    messages.upsert(message('parent-2', 200, 'assistant'), 'thread-1')
-    messages.upsert(message('grandchild-1', 400, 'user'), 'thread-3')
+    await messages.upsert(message('parent-1', 100, 'user'), 'thread-1')
+    await messages.upsert(message('parent-2', 200, 'assistant'), 'thread-1')
+    await messages.upsert(message('grandchild-1', 400, 'user'), 'thread-3')
     // thread-2 forks thread-1 twice, at 150 and at 200: the two paths make
     // thread-1 appear twice in the recursive lineage with different cutoffs.
     for (const boundary of [150, 200]) {
@@ -177,7 +177,7 @@ describe('transcript page shape', () => {
       createdAt: 400
     })
 
-    const page = messages.loadPageByThread('thread-3', undefined, 10, true)
+    const page = await messages.loadPageByThread('thread-3', undefined, 10, true)
     // The widest cutoff wins and each row appears once: a fork page that lists a
     // message twice is the duplicate the scope collapse exists to prevent.
     expect(page.messages.map((row) => row.id)).toEqual(['parent-1', 'parent-2', 'grandchild-1'])
@@ -186,15 +186,17 @@ describe('transcript page shape', () => {
   it('orders and pages a cursor the same way with and without the fork clause', async () => {
     const { messages } = await createApp()
     for (const index of [100, 200, 300, 400]) {
-      messages.upsert(message(`m${index}`, index, 'user'), 'thread-1')
+      await messages.upsert(message(`m${index}`, index, 'user'), 'thread-1')
     }
     expect(
-      messages.loadPageByThread('thread-1', undefined, 2, false).messages.map((row) => row.id)
+      (await messages.loadPageByThread('thread-1', undefined, 2, false)).messages.map(
+        (row) => row.id
+      )
     ).toEqual(['m300', 'm400'])
     expect(
-      messages
-        .loadPageByThread('thread-1', { createdAt: 300, id: 'm300' }, 2, false)
-        .messages.map((row) => row.id)
+      (
+        await messages.loadPageByThread('thread-1', { createdAt: 300, id: 'm300' }, 2, false)
+      ).messages.map((row) => row.id)
     ).toEqual(['m100', 'm200'])
   })
 })

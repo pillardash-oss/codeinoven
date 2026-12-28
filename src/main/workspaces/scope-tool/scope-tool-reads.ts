@@ -12,7 +12,7 @@ import { conflictNextStep } from './scope-tool-destructive'
 import type { ScopeSummary } from './scope-tool-types'
 
 export interface ScopeReadDeps {
-  scopes: { getBoard(projectId: string): ScopeBoard }
+  scopes: { getBoard(projectId: string): Promise<ScopeBoard> }
   worktrees: {
     health(target: { projectId: string; scopeBucketId: string }): Promise<ScopeWorktreeHealth>
   }

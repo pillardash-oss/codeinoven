@@ -14,7 +14,7 @@ import { APP_NAME } from '../../lib/brand'
  * full built-in opencode experience.
  */
 
-export type PermissionAction = 'allow' | 'deny'
+export type PermissionAction = 'allow' | 'deny' | 'ask'
 export type AgentPermissionValue = PermissionAction | Record<string, PermissionAction>
 
 export interface LeanOpenCodeAgent {
@@ -38,6 +38,7 @@ export type LeanAgentMode =
 
 const DENY: PermissionAction = 'deny'
 const ALLOW: PermissionAction = 'allow'
+const ASK: PermissionAction = 'ask'
 
 /** Base deny set every lean agent starts from; allow overrides are added per mode. */
 const baseDeny: Record<string, AgentPermissionValue> = {
@@ -62,11 +63,14 @@ const baseDeny: Record<string, AgentPermissionValue> = {
 const chatPermission: Record<string, AgentPermissionValue> = {
   ...baseDeny,
   read: ALLOW,
-  edit: ALLOW,
+  // Writes and shell commands ask the app instead of running pre-approved:
+  // CodeInOven's permission policy is what proves they stay in this chat's
+  // workspace and cards anything that leaves it.
+  edit: ASK,
   glob: ALLOW,
   grep: ALLOW,
   list: ALLOW,
-  bash: ALLOW,
+  bash: ASK,
   skill: ALLOW,
   webfetch: ALLOW,
   websearch: ALLOW,
@@ -129,11 +133,13 @@ const brainstormPermission: Record<string, AgentPermissionValue> = {
 const assistantPermission: Record<string, AgentPermissionValue> = {
   ...baseDeny,
   read: ALLOW,
-  edit: ALLOW,
+  // The app's permission policy governs assistant writes and shell commands,
+  // the same as every other surface that asks before mutating files.
+  edit: ASK,
   glob: ALLOW,
   grep: ALLOW,
   list: ALLOW,
-  bash: ALLOW,
+  bash: ASK,
   todowrite: ALLOW,
   webfetch: ALLOW,
   websearch: ALLOW,

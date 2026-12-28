@@ -106,16 +106,16 @@ describe('EngineeringLifecycleEngine', () => {
   it('does not mark history until the selected stage starts and never clears it', async () => {
     const { db, lifecycle } = await setup()
     expect(
-      lifecycle.select('project-1', 'thread-1', { stages: ['spec'] }).startedAt
+      (await lifecycle.select('project-1', 'thread-1', { stages: ['spec'] })).startedAt
     ).toBeUndefined()
-    const started = lifecycle.start('project-1', 'thread-1').state
+    const started = (await lifecycle.start('project-1', 'thread-1')).state
     expect(started).toMatchObject({
       selection: 'spec',
       selectedStages: ['spec'],
       activeStage: 'spec'
     })
     expect(started.startedAt).toBeTypeOf('number')
-    const terminal = lifecycle.advance('project-1', 'thread-1', {
+    const terminal = await lifecycle.advance('project-1', 'thread-1', {
       completedStage: 'spec',
       terminal: true
     })
@@ -125,7 +125,7 @@ describe('EngineeringLifecycleEngine', () => {
       completedStages: ['spec'],
       startedAt: started.startedAt
     })
-    expect(new EngineeringLifecycleEngine(db).get('project-1', 'thread-1')).toMatchObject({
+    expect(await new EngineeringLifecycleEngine(db).get('project-1', 'thread-1')).toMatchObject({
       selection: 'none',
       startedAt: started.startedAt
     })
@@ -133,16 +133,16 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('turns each completed manual circle off and ends terminally after the last stage', async () => {
     const { lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm', 'prd'] })
-    lifecycle.start('project-1', 'thread-1')
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'brainstorm')).toMatchObject({
+    await lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm', 'prd'] })
+    await lifecycle.start('project-1', 'thread-1')
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'brainstorm')).toMatchObject({
       selection: 'prd',
       selectedStages: ['prd'],
       activeStage: undefined,
       completedStages: ['brainstorm']
     })
-    lifecycle.start('project-1', 'thread-1')
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'prd')).toMatchObject({
+    await lifecycle.start('project-1', 'thread-1')
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'prd')).toMatchObject({
       selection: 'none',
       activeStage: undefined,
       completedStages: ['brainstorm', 'prd']
@@ -151,30 +151,32 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('starts the earliest selected stage and advances a full selection in order', async () => {
     const { lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', {
+    await lifecycle.select('project-1', 'thread-1', {
       stages: ['brainstorm', 'prd', 'spec', 'assignment', 'achievement']
     })
-    expect(lifecycle.get('project-1', 'thread-1')).toMatchObject({
+    expect(await lifecycle.get('project-1', 'thread-1')).toMatchObject({
       selection: 'brainstorm',
       selectedStages: ['brainstorm', 'prd', 'spec', 'assignment', 'achievement']
     })
-    lifecycle.start('project-1', 'thread-1')
-    expect(lifecycle.get('project-1', 'thread-1')).toMatchObject({ activeStage: 'brainstorm' })
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'brainstorm')).toMatchObject({
+    await lifecycle.start('project-1', 'thread-1')
+    expect(await lifecycle.get('project-1', 'thread-1')).toMatchObject({
+      activeStage: 'brainstorm'
+    })
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'brainstorm')).toMatchObject({
       activeStage: 'prd',
       completedStages: ['brainstorm']
     })
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'prd')).toMatchObject({
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'prd')).toMatchObject({
       activeStage: 'spec',
       completedStages: ['brainstorm', 'prd']
     })
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'spec')).toMatchObject({
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'spec')).toMatchObject({
       activeStage: 'assignment'
     })
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'assignment')).toMatchObject({
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'assignment')).toMatchObject({
       activeStage: 'achievement'
     })
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'achievement')).toMatchObject({
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'achievement')).toMatchObject({
       selection: 'none',
       activeStage: undefined
     })
@@ -182,9 +184,9 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('preserves startedAt after confirmed cancellation', async () => {
     const { lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', { stages: ['assignment'] })
-    const started = lifecycle.start('project-1', 'thread-1').state
-    const cancelled = lifecycle.cancel('project-1', 'thread-1')
+    await lifecycle.select('project-1', 'thread-1', { stages: ['assignment'] })
+    const started = (await lifecycle.start('project-1', 'thread-1')).state
+    const cancelled = await lifecycle.cancel('project-1', 'thread-1')
     expect(cancelled).toMatchObject({
       selection: 'none',
       selectedStages: [],
@@ -194,9 +196,9 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('resumes a persisted gate and treats replayed tokens as idempotent', async () => {
     const { db, lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm', 'prd'] })
-    lifecycle.start('project-1', 'thread-1')
-    const gated = lifecycle.advance('project-1', 'thread-1', {
+    await lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm', 'prd'] })
+    await lifecycle.start('project-1', 'thread-1')
+    const gated = await lifecycle.advance('project-1', 'thread-1', {
       completedStage: 'brainstorm',
       gate: 'brainstorm_finalization'
     })
@@ -207,18 +209,22 @@ describe('EngineeringLifecycleEngine', () => {
       resumeToken: 'resume-1'
     })
     const reopened = new EngineeringLifecycleEngine(db)
-    expect(reopened.get('project-1', 'thread-1')).toMatchObject({
+    expect(await reopened.get('project-1', 'thread-1')).toMatchObject({
       selection: 'brainstorm',
       completedStages: ['brainstorm'],
       humanGate: 'brainstorm_finalization',
       resumeToken: 'resume-1',
       startedAt: gated.startedAt
     })
-    expect(reopened.resume('project-1', 'thread-1', 'resume-1', 'continue', 'prd')).toMatchObject({
+    expect(
+      await reopened.resume('project-1', 'thread-1', 'resume-1', 'continue', 'prd')
+    ).toMatchObject({
       idempotent: false,
       state: { activeStage: 'prd' }
     })
-    expect(reopened.resume('project-1', 'thread-1', 'resume-1', 'continue', 'prd')).toMatchObject({
+    expect(
+      await reopened.resume('project-1', 'thread-1', 'resume-1', 'continue', 'prd')
+    ).toMatchObject({
       idempotent: true,
       state: { activeStage: 'prd' }
     })
@@ -226,9 +232,9 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('keeps the failed stage selected and resumes it without duplicating history', async () => {
     const { db, lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm'] })
-    const started = lifecycle.start('project-1', 'thread-1').state
-    const failed = lifecycle.fail('project-1', 'thread-1', 'Provider unavailable')
+    await lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm'] })
+    const started = (await lifecycle.start('project-1', 'thread-1')).state
+    const failed = await lifecycle.fail('project-1', 'thread-1', 'Provider unavailable')
 
     expect(failed).toMatchObject({
       selection: 'brainstorm',
@@ -240,7 +246,7 @@ describe('EngineeringLifecycleEngine', () => {
     })
 
     const reopened = new EngineeringLifecycleEngine(db)
-    const retried = reopened.retry('project-1', 'thread-1', 'resume-1')
+    const retried = await reopened.retry('project-1', 'thread-1', 'resume-1')
     expect(retried).toMatchObject({
       selection: 'brainstorm',
       activeStage: 'brainstorm',
@@ -258,7 +264,7 @@ describe('EngineeringLifecycleEngine', () => {
         'INSERT INTO engineering_lifecycle(project_id, thread_id, selection, selected_stages_json, autopilot, completed_stages_json, updated_at) VALUES(?,?,?,?,?,?,?)'
       )
       .run('project-1', 'thread-1', 'prd', '[]', 0, '[]', 5)
-    expect(lifecycle.get('project-1', 'thread-1')).toMatchObject({
+    expect(await lifecycle.get('project-1', 'thread-1')).toMatchObject({
       selection: 'prd',
       selectedStages: ['prd']
     })
@@ -271,7 +277,7 @@ describe('EngineeringLifecycleEngine', () => {
         'INSERT INTO engineering_lifecycle(project_id, thread_id, selection, selected_stages_json, autopilot, completed_stages_json, updated_at) VALUES(?,?,?,?,?,?,?)'
       )
       .run('project-1', 'thread-1', 'run_all', '[]', 1, '[]', 5)
-    expect(lifecycle.get('project-1', 'thread-1')).toMatchObject({
+    expect(await lifecycle.get('project-1', 'thread-1')).toMatchObject({
       selection: 'brainstorm',
       selectedStages: ['brainstorm', 'prd', 'spec', 'assignment', 'achievement']
     })
@@ -279,21 +285,21 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('restores the gated stage on a manual continue so the next step can complete it', async () => {
     const { lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', { stages: ['spec'] })
-    lifecycle.start('project-1', 'thread-1')
-    const gated = lifecycle.advance('project-1', 'thread-1', {
+    await lifecycle.select('project-1', 'thread-1', { stages: ['spec'] })
+    await lifecycle.start('project-1', 'thread-1')
+    const gated = await lifecycle.advance('project-1', 'thread-1', {
       completedStage: 'spec',
       gate: 'spec_approval'
     })
     expect(gated.humanGate).toBe('spec_approval')
-    const resumed = lifecycle.resume('project-1', 'thread-1', gated.resumeToken!, 'continue')
+    const resumed = await lifecycle.resume('project-1', 'thread-1', gated.resumeToken!, 'continue')
     // Manual continue re-enters the paused stage, so the renderer's next
     // completeStage can drive the circle to completion.
     expect(resumed).toMatchObject({
       idempotent: false,
       state: { activeStage: 'spec', humanGate: undefined }
     })
-    expect(lifecycle.completeStage('project-1', 'thread-1', 'spec')).toMatchObject({
+    expect(await lifecycle.completeStage('project-1', 'thread-1', 'spec')).toMatchObject({
       selection: 'none',
       activeStage: undefined,
       completedStages: ['spec']
@@ -302,17 +308,17 @@ describe('EngineeringLifecycleEngine', () => {
 
   it('clears the permanent startedAt marker when a new selection replaces the old one', async () => {
     const { db, lifecycle } = await setup()
-    lifecycle.select('project-1', 'thread-1', { stages: ['spec'] })
-    lifecycle.start('project-1', 'thread-1')
+    await lifecycle.select('project-1', 'thread-1', { stages: ['spec'] })
+    await lifecycle.start('project-1', 'thread-1')
     const timestamps: number[] = []
-    timestamps.push(lifecycle.get('project-1', 'thread-1')?.startedAt as number)
-    lifecycle.completeStage('project-1', 'thread-1', 'spec')
-    timestamps.push(lifecycle.get('project-1', 'thread-1')?.startedAt as number)
+    timestamps.push((await lifecycle.get('project-1', 'thread-1'))?.startedAt as number)
+    await lifecycle.completeStage('project-1', 'thread-1', 'spec')
+    timestamps.push((await lifecycle.get('project-1', 'thread-1'))?.startedAt as number)
     expect(timestamps[0]).toBeTypeOf('number')
     expect(timestamps[1]).toBe(timestamps[0])
-    lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm', 'spec'] })
-    expect(lifecycle.get('project-1', 'thread-1')?.startedAt).toBeUndefined()
+    await lifecycle.select('project-1', 'thread-1', { stages: ['brainstorm', 'spec'] })
+    expect((await lifecycle.get('project-1', 'thread-1'))?.startedAt).toBeUndefined()
     const reopened = new EngineeringLifecycleEngine(db)
-    expect(reopened.get('project-1', 'thread-1')?.startedAt).toBeUndefined()
+    expect((await reopened.get('project-1', 'thread-1'))?.startedAt).toBeUndefined()
   })
 })

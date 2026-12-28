@@ -715,8 +715,10 @@
 
   /**
    * Run the assistant immediately, ignoring its schedule and pause state, so the
-   * user can test what they built without waiting for the next fire. Every task
-   * runs on a fresh thread, so the first run is opened to show it happening.
+   * user can test what they built without waiting for the next fire. Every
+   * scheduled function runs on a fresh thread (its roundup on the knowledge
+   * thread when it has no scheduled task), so the first run is opened to show it
+   * happening.
    */
   async function runNow(): Promise<void> {
     if (!assistant || !scheduled || running) return

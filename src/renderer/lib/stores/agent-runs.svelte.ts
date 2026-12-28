@@ -5,6 +5,8 @@
  * state keyed by thread, so switching away and back does not lose the trace.
  */
 
+import { SvelteMap } from 'svelte/reactivity'
+
 export type AgentRunActivity = 'session' | 'brainstorm_report'
 
 /** Extra context for a background activity, e.g. which Brainstorm document
@@ -76,12 +78,27 @@ interface AgentRunEntry {
  *  window: a real harness start confirms in well under this. */
 const DISPATCH_CONFIRM_WINDOW_MS = 120_000
 
+/**
+ * How long a run-state change must hold before the presentation follows it.
+ *
+ * Some harnesses report a working blip and settle within the same tick while
+ * they start, retry, or rotate a checkpoint. Rendering every blip moved the row
+ * between headings, mounted and unmounted the working trace, and shifted the
+ * conversation on each edge. Both edges wait out this short debounce, so only
+ * work that is still running after it is drawn as working, and a real finish
+ * still clears promptly.
+ */
+export const RUN_PRESENTATION_DEBOUNCE_MS = 250
+
 function threadKey(projectId: string, threadId: string): string {
   return `${projectId}:${threadId}`
 }
 
 class AgentRunsStore {
   #runs = new Map<string, AgentRunEntry>()
+  /** Presentation-only busy flags, debounced on both edges. */
+  #visibleBusy = new SvelteMap<string, boolean>()
+  #busyTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** Reactive cache keyed by `projectId:threadId`. */
   runs = $state(new Map<string, AgentRunEntry>())
@@ -139,6 +156,30 @@ class AgentRunsStore {
     return this.runs.get(threadKey(projectId, threadId))?.busy ?? false
   }
 
+  /**
+   * Busy state as UI surfaces should draw it: a run-state change has to survive
+   * {@link RUN_PRESENTATION_DEBOUNCE_MS} before the row, header or trace follows.
+   * Logic that decides whether to send, steer or settle keeps reading the raw
+   * {@link isBusy} above.
+   */
+  isVisiblyBusy(projectId: string, threadId: string): boolean {
+    return this.#visibleBusy.get(threadKey(projectId, threadId)) ?? false
+  }
+
+  /** The active operation as UI surfaces should draw it, under the same debounce. */
+  visibleActivity(projectId: string, threadId: string): AgentRunActivity | null {
+    const key = threadKey(projectId, threadId)
+    if (!this.#visibleBusy.get(key)) return null
+    return this.runs.get(key)?.activity ?? null
+  }
+
+  /** Detail for the active background operation, under the same debounce. */
+  visibleActivityDetail(projectId: string, threadId: string): AgentRunActivityDetail | null {
+    const key = threadKey(projectId, threadId)
+    if (!this.#visibleBusy.get(key)) return null
+    return this.runs.get(key)?.activityDetail ?? null
+  }
+
   /** The active operation, used when the conversation needs a more specific indicator. */
   activity(projectId: string, threadId: string): AgentRunActivity | null {
     const entry = this.runs.get(threadKey(projectId, threadId))
@@ -176,6 +217,11 @@ class AgentRunsStore {
   isConversationBusy(projectId: string, threadId: string): boolean {
     const entry = this.runs.get(threadKey(projectId, threadId))
     return entry?.busy === true && entry.activity === 'session'
+  }
+
+  /** Conversation busy as UI surfaces draw it, under the presentation debounce. */
+  isConversationVisiblyBusy(projectId: string, threadId: string): boolean {
+    return this.isVisiblyBusy(projectId, threadId) && this.isConversationBusy(projectId, threadId)
   }
 
   /** Whether this thread's run state has been settled by a live session check
@@ -547,11 +593,45 @@ class AgentRunsStore {
   clear(projectId: string, threadId: string): void {
     const key = threadKey(projectId, threadId)
     this.#runs.delete(key)
+    this.#cancelBusyTimer(key)
+    this.#visibleBusy.delete(key)
     this.#notify()
   }
 
   #notify(): void {
+    this.#syncVisibleBusy()
     this.runs = new Map(this.#runs)
+  }
+
+  #cancelBusyTimer(key: string): void {
+    const timer = this.#busyTimers.get(key)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    this.#busyTimers.delete(key)
+  }
+
+  #syncVisibleBusy(): void {
+    for (const [key, entry] of this.#runs) {
+      const shown = this.#visibleBusy.get(key) ?? false
+      if (entry.busy === shown) {
+        this.#cancelBusyTimer(key)
+        continue
+      }
+      if (this.#busyTimers.has(key)) continue
+      const timer = setTimeout(() => {
+        this.#busyTimers.delete(key)
+        const latest = this.#runs.get(key)?.busy ?? false
+        const current = this.#visibleBusy.get(key) ?? false
+        if (latest === current) return
+        this.#visibleBusy.set(key, latest)
+      }, RUN_PRESENTATION_DEBOUNCE_MS)
+      this.#busyTimers.set(key, timer)
+    }
+    for (const key of [...this.#visibleBusy.keys()]) {
+      if (this.#runs.has(key)) continue
+      this.#cancelBusyTimer(key)
+      this.#visibleBusy.delete(key)
+    }
   }
 }
 

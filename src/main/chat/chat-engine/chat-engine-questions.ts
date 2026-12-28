@@ -319,7 +319,7 @@ export class ChatEngineQuestions {
       if (!this.host.pendingQuestions.has(pending.request.requestId)) {
         return
       }
-      if (!driver && !pending.transferred) {
+      if (!driver && !pending.transferred && !pending.settleAgentQuestion) {
         return
       }
 
@@ -375,6 +375,18 @@ export class ChatEngineQuestions {
         entries: this.host.units['misc'].autoAnswerEntries(pending.request.questions, answers),
         at: Date.now()
       })
+      if (pending.settleAgentQuestion) {
+        pending.resumeAgentQuestionAfterSettlement = true
+        void this.resolvePendingQuestion(pending, 'timed_out', answers, async () => {
+          pending.settleAgentQuestion?.({
+            status: 'timed_out',
+            answers: answers.map((values) => [...values])
+          })
+        }).catch((error: unknown) => {
+          Logger.error('Automatic gateway question resolution failed:', error)
+        })
+        return
+      }
       // A transferred card answers into the persisted session, not into a dialog:
       // the timer that settles it is the same one that would settle a question
       // whose provider process exited under it.
@@ -500,6 +512,13 @@ export class ChatEngineQuestions {
     if (!pending) return
     if (pending.timer) clearTimeout(pending.timer)
     this.host.pendingQuestions.delete(requestId)
+    // A gateway `cio_ask_user` call is still awaiting this card. Nothing else
+    // can answer it once the request is gone, so settle it as dismissed and let
+    // the harness turn continue instead of hanging.
+    pending.settleAgentQuestion?.({
+      status: 'dismissed',
+      answers: pending.request.questions.map(() => [])
+    })
     // A gateway `cio_ask_secret` call is still awaiting this card. Nothing else
     // can answer it once the request is gone, so settle it as dismissed and let
     // the harness turn continue instead of hanging on an unreachable question.

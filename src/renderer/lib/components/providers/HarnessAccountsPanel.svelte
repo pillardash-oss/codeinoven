@@ -10,6 +10,7 @@
   import CioUnplug from '@pdslng/cio-icon/CioUnplug.svelte'
   import { onMount } from 'svelte'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+  import { mapInBatches } from '$shared/bounded-work'
   import { invoke } from '$lib/ipc.svelte'
   import { harnessAccountCache } from '$lib/stores/harness-accounts'
   import { harnessAccountUsageCache } from '$lib/stores/harness-account-usage.svelte'
@@ -333,25 +334,26 @@
       })
       .map(({ provider }) => provider)
     refreshTotal = harnesses.length
-    const refreshErrors: Array<{ harnessName: string; message: string }> = []
     try {
-      // Main-process auth probes are serialized. Updating one harness at a time
-      // keeps work bounded and makes each completed result visible immediately.
-      for (const provider of harnesses) {
+      // Main probes one harness at a time per harness and a few harnesses at
+      // once. Checking four concurrently keeps a refresh from waiting out a
+      // slow or timed-out CLI probe before the next harness is even asked,
+      // while each completed result still appears as soon as it lands.
+      const failures = await mapInBatches(harnesses, 4, async (provider) => {
+        let message = ''
         try {
           grouped.set(provider.id, await invoke('providerAccounts:list', provider.id, true))
           harnessAccountCache.invalidate(provider.id)
           applyAccountGroups(grouped)
         } catch (refreshError) {
-          refreshErrors.push({
-            harnessName: provider.name,
-            message:
-              refreshError instanceof Error ? refreshError.message : 'The account check failed.'
-          })
+          message =
+            refreshError instanceof Error ? refreshError.message : 'The account check failed.'
         } finally {
           refreshCompleted += 1
         }
-      }
+        return { harnessName: provider.name, message }
+      })
+      const refreshErrors = failures.filter((failure) => failure.message !== '')
       if (refreshErrors.length > 0) {
         const names = refreshErrors.map((failure) => failure.harnessName)
         const harnessNames =

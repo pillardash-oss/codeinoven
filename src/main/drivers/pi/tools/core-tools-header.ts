@@ -26,10 +26,7 @@ import {
   PERMANENT_BUNDLED_PI_FILE_PATTERNS
 } from '../../../../lib/bundled-pi-file-protection'
 
-export function piCoreToolsHeaderSource(
-  sensitiveFilePolicyPath?: string,
-  sensitiveSecretRoot?: string
-): string {
+export function piCoreToolsHeaderSource(): string {
   return `import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, rm, stat } from 'node:fs/promises'
@@ -45,25 +42,28 @@ import {
   createEditToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
+  getShellConfig,
+  SHELL_COMMAND_ENV_VAR,
   SessionManager
 } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
 const CIO_PERMISSION_MARKER = 'cio-permission:'
 const CIO_QUESTION_MARKER = 'cio-question:'
-const CIO_SYSTEM_PROMPT_PATH = '__CIO_SYSTEM_PROMPT_PATH__'
-const CIO_HISTORY_RECAP_PATH = '__CIO_HISTORY_RECAP_PATH__'
-const CIO_ALLOWED_TOOLS_PATH = '__CIO_ALLOWED_TOOLS_PATH__'
+const CIO_SYSTEM_PROMPT_PATH = process.env.CIO_SYSTEM_PROMPT_PATH || ''
+const CIO_HISTORY_RECAP_PATH = process.env.CIO_HISTORY_RECAP_PATH || ''
+const CIO_ALLOWED_TOOLS_PATH = process.env.CIO_ALLOWED_TOOLS_PATH || ''
+const CIO_READ_ONLY_PATH = process.env.CIO_READ_ONLY_PATH || ''
 
-// This path is injected only after the driver resolves the app-bundled runtime.
+// This path is supplied only after the driver resolves the app-bundled runtime.
 // External Pi installations retain their existing permission behavior.
-const CIO_SENSITIVE_FILE_POLICY_PATH = ${JSON.stringify(sensitiveFilePolicyPath ?? '')}
+const CIO_SENSITIVE_FILE_POLICY_PATH = process.env.CIO_SENSITIVE_FILE_POLICY_PATH || ''
 const CIO_DEFAULT_SENSITIVE_FILE_PATTERNS = ${JSON.stringify(DEFAULT_BUNDLED_PI_FILE_PATTERNS)}
-const CIO_PERMANENT_SENSITIVE_FILE_PATTERNS = ${JSON.stringify(
-    sensitiveSecretRoot
-      ? [`${sensitiveSecretRoot.replaceAll('\\', '/')}/**`, ...PERMANENT_BUNDLED_PI_FILE_PATTERNS]
-      : PERMANENT_BUNDLED_PI_FILE_PATTERNS
-  )}
+const CIO_PERMANENT_SENSITIVE_FILE_PATTERNS = (() => {
+  const base = ${JSON.stringify(PERMANENT_BUNDLED_PI_FILE_PATTERNS)}
+  const root = (process.env.CIO_SENSITIVE_SECRET_ROOT || '').split(${JSON.stringify('\\')}).join('/')
+  return root ? [root + '/**', ...base] : base
+})()
 
 const sensitiveFileTargets = ${sensitiveFileTargets.toString()}
 
@@ -346,7 +346,7 @@ const CIO_SUBAGENT_TOOL_NAMES = new Set([
 // exact lines from its base prompt before the model ever sees them.
 const CIO_SUBAGENT_PROMPT_GUIDELINES = [
   'By default, delegate parallelizable tasks to sub-agents instead of doing them inline: exploring a topic while you keep working, handing off work so you can continue without polluting your context, or running post-work checks (lint, typecheck, tests) for the files you touched.',
-  'When the user asks to split work across workers and wants to prompt those workers themselves, use ${CREATE_ASSIGNMENT_TOOL_NAME} instead of ${CIO_SPAWN_AGENT_TOOL_NAME}: both can be monitored, but only Assignment workers can be prompted independently. Ask with cio_ask_user which the user wants when they have not already said, and do not ask again once they have.',
+  'When the user asks to split work across workers and wants to prompt those workers themselves, use ${CREATE_ASSIGNMENT_TOOL_NAME} instead of ${CIO_SPAWN_AGENT_TOOL_NAME}: both can be monitored, but only Assignment workers can be prompted independently. Ask with cio_ask_user which the user wants when they have not already said, and do not ask again once they have. When the user asks to use a swarm, treat it as creating an Assignment, signing it off and continuing to implement it: call ${CREATE_ASSIGNMENT_TOOL_NAME} with implement: true directly, without asking the worker-preference or draft-preview question. Before calling ${CREATE_ASSIGNMENT_TOOL_NAME} otherwise, also ask whether to preview the draft first (Recommended, implement false) or sign off and implement immediately (implement true), unless the user clearly asked to implement immediately.',
   'Every worker inherits the project rules you follow: scope its instructions to the files it owns and tell it to verify only those files (a project-wide check is forbidden for a worker).',
   'Give each sub-agent complete, self-contained instructions; spawn separate sub-agents for independent work. Never end your turn while sub-agents are still running: wait with ${CIO_AGENT_STATUS_TOOL_NAME} (wait: true), then read every finished worker with ${CIO_AGENT_OUTPUT_TOOL_NAME}   successful or failed.',
   'At most four sub-agents run at the same time and the fifth is refused, so keep the fan-out inside that and queue the remaining work behind it. Reach for a pawn agent (${PAWN_AGENT_TOOL_NAME}) only when the work genuinely needs five or more worker runs in flight at once and waiting for a free sub-agent slot would stall it, or when the user explicitly asks for pawns   then spread the overflow across pawns: four working at a time on one account is the recommended batch, not a cap, so a larger plan spawns its first four, reads their reports, and starts the next four. Never use a pawn to dodge the cap when the same work can simply run in sequence.',
@@ -424,6 +424,17 @@ function loadCioAllowedTools() {
     })
   } catch {
     return []
+  }
+}
+
+// The driver publishes whether this turn is strictly read-only (an Auditor
+// turn). Read on every tool call so a reused session drops the restriction when
+// it is no longer auditing.
+function loadCioReadOnly() {
+  try {
+    return readFileSync(CIO_READ_ONLY_PATH, 'utf8').trim() === 'true'
+  } catch {
+    return false
   }
 }
 

@@ -95,54 +95,55 @@ export class AssistantKnowledgeRevisionRepo {
   /**
    * Append one version and prune the oldest beyond the cap.
    *
-   * The sequence is read and the row written inside one transaction, so two
-   * saves that land together cannot claim the same position in the history. This
-   * is a write path, which is why its two reads stay on the primary connection;
-   * reading history for the panel goes through the worker.
+   * The sequence is allocated and the row written inside one worker transaction,
+   * so two saves that land together cannot claim the same position in the
+   * history, and no read is ever issued on the main thread.
    */
-  append(input: NewAssistantKnowledgeRevision): AssistantKnowledgeRevision {
+  async append(input: NewAssistantKnowledgeRevision): Promise<AssistantKnowledgeRevision> {
     const summary = summarizeKnowledgeDocument(input.knowledge)
-    return this.db.transaction(() => {
-      const next = this.db.get<{ sequence: number | null }>(
-        'SELECT MAX(sequence) AS sequence FROM assistant_knowledge_revisions WHERE assistant_id = ?',
-        input.assistantId
-      )
-      const sequence = (next?.sequence ?? 0) + 1
-      this.db.run(
-        `INSERT INTO assistant_knowledge_revisions(
+    const result = await this.db.transactionViaWorker([
+      {
+        sql: `INSERT INTO assistant_knowledge_revisions(
            id, assistant_id, sequence, cause, label, knowledge, characters, lines, excerpt,
            created_at
-         ) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-        input.id,
-        input.assistantId,
-        sequence,
-        input.cause,
-        input.label ?? null,
-        input.knowledge,
-        summary.characters,
-        summary.lines,
-        summary.excerpt,
-        input.createdAt
-      )
-      this.db.run(
-        `DELETE FROM assistant_knowledge_revisions WHERE id IN (
+         ) SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, ?, ?, ?, ?, ?
+             FROM assistant_knowledge_revisions
+            WHERE assistant_id = ?`,
+        params: [
+          input.id,
+          input.assistantId,
+          input.cause,
+          input.label ?? null,
+          input.knowledge,
+          summary.characters,
+          summary.lines,
+          summary.excerpt,
+          input.createdAt,
+          input.assistantId
+        ]
+      },
+      {
+        sql: `DELETE FROM assistant_knowledge_revisions WHERE id IN (
            SELECT id FROM assistant_knowledge_revisions
             WHERE assistant_id = ?
-            ORDER BY sequence ASC LIMIT ?
+            ORDER BY sequence ASC
+            LIMIT MAX(0, (SELECT COUNT(*) FROM assistant_knowledge_revisions WHERE assistant_id = ?) - ?)
          )`,
-        input.assistantId,
-        Math.max(0, this.countRows(input.assistantId) - ASSISTANT_KNOWLEDGE_REVISION_LIMIT)
-      )
-      return {
-        id: input.id,
-        assistantId: input.assistantId,
-        sequence,
-        cause: input.cause,
-        label: input.label,
-        ...summary,
-        createdAt: input.createdAt
+        params: [input.assistantId, input.assistantId, ASSISTANT_KNOWLEDGE_REVISION_LIMIT]
       }
-    })
+    ])
+    if (!result.ok) throw new Error(result.error ?? 'The instruction history could not be saved')
+    const saved = await this.db.queryViaWorker(
+      `SELECT id, assistant_id, sequence, cause, label, characters, lines, excerpt, created_at
+         FROM assistant_knowledge_revisions
+        WHERE id = ?`,
+      [input.id],
+      1
+    )
+    if (!saved.ok) throw new Error('The instruction history could not be read')
+    const row = saved.rows[0] as unknown as RevisionRow | undefined
+    if (!row) throw new Error('The instruction history could not be saved')
+    return toRevision(row)
   }
 
   /** Every version of an assistant's instructions, newest first. */
@@ -179,19 +180,16 @@ export class AssistantKnowledgeRevisionRepo {
 
   /**
    * How many versions this assistant has, so a caller knows whether any exist.
-   *
-   * Synchronous on purpose: the only caller is the save that appends a version,
-   * and it asks this inside that save's own transaction.
+   * Read on the worker's connection like every other interaction-path read.
    */
-  count(assistantId: string): number {
-    return this.countRows(assistantId)
-  }
-
-  private countRows(assistantId: string): number {
-    const row = this.db.get<{ total: number }>(
+  async count(assistantId: string): Promise<number> {
+    const result = await this.db.queryViaWorker(
       'SELECT COUNT(*) AS total FROM assistant_knowledge_revisions WHERE assistant_id = ?',
-      assistantId
+      [assistantId],
+      1
     )
+    if (!result.ok) throw new Error('The instruction history could not be read')
+    const row = result.rows[0] as unknown as { total: number } | undefined
     return row?.total ?? 0
   }
 }

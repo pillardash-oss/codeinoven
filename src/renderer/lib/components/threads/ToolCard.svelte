@@ -23,12 +23,13 @@
     toolActionLabel,
     toolTitleLabelsCall
   } from '$shared/tool-action-label'
-  import type { AgentPart } from '$shared/types'
+  import type { AgentPart, TurnCheckpointChangeSummary } from '$shared/types'
   import { ElapsedTimer } from '$lib/elapsed.svelte'
   import { formatDurationMs } from '$lib/format/duration'
   import { traceStepExpansion } from '$lib/stores/trace-step-expansion.svelte'
   import LongTextBlock from '../markdown/LongTextBlock.svelte'
   import InlineToolDiff from './InlineToolDiff.svelte'
+  import { inlineEdits } from './inline-edits.svelte'
   import {
     checkpointPathsForTool,
     checkpointToolDiff,
@@ -45,6 +46,7 @@
     threadId?: string
     checkpointId?: string | null
     checkpointPaths?: string[]
+    checkpointChanges?: TurnCheckpointChangeSummary[]
     /** The conversation this call belongs to, so the reader's expansion follows
      *  the call across the folds and re-mounts a live trace causes. */
     scope: string
@@ -57,6 +59,7 @@
     threadId,
     checkpointId = null,
     checkpointPaths = [],
+    checkpointChanges = [],
     scope
   }: Props = $props()
 
@@ -70,9 +73,18 @@
    * steps arriving   and local state died with the row, which is how the call
    * being inspected snapped shut on the agent's next step.
    */
-  const open = $derived(traceStepExpansion.isOpen(scope, part.id))
+  const fileDiffs = $derived(toolFileDiffs(part))
+  const attributedPaths = $derived(checkpointPathsForTool(part, [], checkpointChanges))
+  // Checkpoints span a whole turn. Only auto-expand this action's own changes.
+  const inline = $derived(
+    inlineEdits.enabled &&
+      part.state.status === 'completed' &&
+      (fileDiffs.length > 0 || attributedPaths.length > 0)
+  )
+  const foldKey = $derived(inline ? `inline-fold:${part.id}` : part.id)
+  const open = $derived(traceStepExpansion.isOpen(scope, foldKey) !== inline)
   function toggle(): void {
-    traceStepExpansion.setOpen(scope, part.id, !open)
+    traceStepExpansion.setOpen(scope, foldKey, inline ? open : !open)
   }
   const clock = new ElapsedTimer()
   let checkpointDiffs = $state<ToolFileDiff[]>([])
@@ -81,14 +93,14 @@
   let start = $derived(part.state.time?.start)
   let end = $derived(part.state.time?.end)
   let isRunning = $derived(part.state.status === 'running')
-  const fileDiffs = $derived(toolFileDiffs(part))
+  const ongoing = $derived(part.state.status === 'running' || part.state.status === 'pending')
   const displayDiffs = $derived(fileDiffs.length > 0 ? fileDiffs : checkpointDiffs)
 
   $effect(() => {
     // Nothing is read until the reader opens the card: a trace can mount
     // hundreds of folded rows, and each diff read is an IPC round trip.
     if (!open) return
-    const paths = checkpointPathsForTool(part, checkpointPaths)
+    const paths = checkpointPathsForTool(part, checkpointPaths, checkpointChanges)
     const currentProjectId = projectId
     const currentThreadId = threadId
     const currentCheckpointId = checkpointId
@@ -419,7 +431,7 @@
         </p>
       {/if}
       {#if displayDiffs.length > 0}
-        <InlineToolDiff diffs={displayDiffs} />
+        <InlineToolDiff diffs={displayDiffs} {ongoing} />
       {:else if giantInput !== null}
         <div>
           <p class="mb-1 text-[0.625rem] font-semibold uppercase tracking-wide text-dimmed">

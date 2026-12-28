@@ -145,6 +145,8 @@ import { BrowserServiceStatusOverlay } from './browser-service/browser-service-s
 import { BrowserServiceJars } from './browser-service/browser-service-jars'
 import { BrowserServiceConversationPages } from './browser-service/browser-service-conversation-pages'
 import type { BrowserAgentTabInfo } from './browser-service/browser-service-conversation-pages'
+import { threadScratchDirectory } from '../../lib/thread-storage-paths'
+import type { BrowserDownload } from '../../lib/ipc-contract'
 
 export type { BrowserAgentTabInfo }
 import type {
@@ -819,7 +821,7 @@ export class BrowserService {
     to: string,
     assistantId?: string | null
   ): void {
-    this.lifecycleUnit.relocateWorkFolder(projectId, from, to, assistantId)
+    void this.lifecycleUnit.relocateWorkFolder(projectId, from, to, assistantId)
   }
 
   // ---------------------------------------------------------------------------
@@ -1275,8 +1277,42 @@ export class BrowserService {
     return this.tabsUnit.tabForContents(contentsId)
   }
 
-  private ownerTabForContents(contentsId: number): BrowserDownloadOwner | null {
-    return this.tabsUnit.ownerTabForContents(contentsId)
+  private async ownerTabForContents(contentsId: number): Promise<BrowserDownloadOwner | null> {
+    const owner = this.tabsUnit.tabForContents(contentsId)
+    if (!owner) return null
+    return {
+      projectId: owner.tab.projectId,
+      boxId: owner.tab.boxId,
+      agentDownloadDirectory: await this.agentDownloadDirectoryFor(owner.id, owner.tab)
+    }
+  }
+
+  /**
+   * The scratch pad of the conversation driving one page, when an agent is the one
+   * working on it.
+   *
+   * A download started from a page an agent opened, a page bound to a browser
+   * assistant's conversation, or a page an agent is reading is part of the agent's
+   * work: it is saved silently into that conversation's `.cio/tmp/downloads`
+   * instead of putting a save dialog on the user's screen. A download from a tab
+   * the agent has not touched is the user's own and keeps the dialog.
+   */
+  private async agentDownloadDirectoryFor(tabId: string, tab: BrowserTab): Promise<string | null> {
+    const agentDriven =
+      [...this.agentTabIds.values()].includes(tabId) ||
+      [...this.assistantPageTabIds.values()].includes(tabId) ||
+      this.agentTabClaimOwners.has(tabId) ||
+      this.agentTabLastUsed.has(tabId)
+    if (!agentDriven) return null
+    const [thread, project] = await Promise.all([
+      this.threads.get(tab.threadId),
+      this.projects.get(tab.projectId)
+    ])
+    return threadScratchDirectory(project, {
+      projectId: tab.projectId,
+      threadId: tab.threadId,
+      assistantId: thread?.assistantId ?? null
+    })
   }
 
   requireTab(tabId: string): BrowserTab {
@@ -1535,7 +1571,7 @@ export class BrowserService {
   }
 
   injectDialogContext(tabId: string, frame?: WebFrameMain): void {
-    this.permissionsUnit.injectDialogContext(tabId, frame)
+    void this.permissionsUnit.injectDialogContext(tabId, frame)
   }
 
   // ---------------------------------------------------------------------------
@@ -1804,7 +1840,7 @@ export class BrowserService {
     contextKey: string
     page: BrowserUtilityPage | null
     tabId?: string | null
-  }): { tabId: string; tab: BrowserTab; attached: boolean } | null {
+  }): Promise<{ tabId: string; tab: BrowserTab; attached: boolean } | null> {
     return this.conversationPagesUnit.utilityTarget(input)
   }
 
@@ -1819,20 +1855,45 @@ export class BrowserService {
     projectId: string
     threadId: string
     contextKey: string
-  }): BrowserAgentTabInfo[] {
+  }): Promise<BrowserAgentTabInfo[]> {
     return this.conversationPagesUnit.agentTabList(input)
   }
 
-  conversationBoxFor(projectId: string, threadId: string): string | null {
+  /** The tab ids whose downloads belong to one conversation. */
+  conversationTabIds(input: {
+    projectId: string
+    threadId: string
+    contextKey: string
+  }): Promise<string[]> {
+    return this.conversationPagesUnit.conversationTabIds(input)
+  }
+
+  /**
+   * The downloads this conversation's pages started, newest last.
+   *
+   * An agent's download is saved silently into the conversation's scratch pad
+   * instead of opening a save dialog, so this is how the agent learns the path the
+   * file landed on and whether the transfer finished.
+   */
+  downloadsForConversation(projectId: string, tabIds: readonly string[]): BrowserDownload[] {
+    const scope = new Set(tabIds)
+    return this.downloads.list(projectId).filter((download) => scope.has(download.tabId))
+  }
+
+  conversationBoxFor(projectId: string, threadId: string): Promise<string | null> {
     return this.conversationPagesUnit.conversationBoxFor(projectId, threadId)
   }
 
-  bindConversationPage(projectId: string, threadId: string, page: BrowserThreadBrowserPage): void {
-    this.conversationPagesUnit.bindConversationPage(projectId, threadId, page)
+  async bindConversationPage(
+    projectId: string,
+    threadId: string,
+    page: BrowserThreadBrowserPage
+  ): Promise<void> {
+    await this.conversationPagesUnit.bindConversationPage(projectId, threadId, page)
   }
 
-  unbindConversationPage(projectId: string, threadId: string): void {
-    this.conversationPagesUnit.unbindConversationPage(projectId, threadId)
+  async unbindConversationPage(projectId: string, threadId: string): Promise<void> {
+    await this.conversationPagesUnit.unbindConversationPage(projectId, threadId)
   }
 
   agentTabClaims(): BrowserAgentTabClaim[] {
@@ -1848,7 +1909,7 @@ export class BrowserService {
     threadId: string,
     answeredTabId: string | null,
     contextKey: string
-  ): {
+  ): Promise<{
     threadBrowser?: {
       tabId: string
       url: string
@@ -1857,7 +1918,7 @@ export class BrowserService {
       detail: string
     }
     userPage?: { tabId: string; url: string; title: string }
-  } {
+  }> {
     return this.conversationPagesUnit.threadBrowserHint(
       projectId,
       threadId,
@@ -1866,7 +1927,7 @@ export class BrowserService {
     )
   }
 
-  conversationScope(projectId: string, threadId: string): string {
+  conversationScope(projectId: string, threadId: string): Promise<string> {
     return this.conversationPagesUnit.conversationScope(projectId, threadId)
   }
 }
