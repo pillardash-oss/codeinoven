@@ -174,7 +174,7 @@ describe('localRpcTransport', () => {
 
   it('closes once: ends stdin, then kills a child still running', async () => {
     const child = new FakeChild()
-    const transport = localRpcTransport(child)
+    const transport = localRpcTransport(child, { shutdownGraceMs: 10 })
     const finished = new Promise<void>((resolve) => child.stdin.once('finish', resolve))
 
     const first = transport.close()
@@ -189,7 +189,7 @@ describe('localRpcTransport', () => {
 
   it('leaves a child that ends during the grace period alone', async () => {
     const child = new FakeChild()
-    const transport = localRpcTransport(child)
+    const transport = localRpcTransport(child, { shutdownGraceMs: 10 })
     transport.onExit(() => undefined)
 
     const closing = transport.close()

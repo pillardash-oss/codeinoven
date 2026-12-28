@@ -16,6 +16,7 @@
  */
 import { PassThrough } from 'node:stream'
 import { registerPiAiOAuthFlows } from '../../../providers/pi-ai-oauth-flows'
+import { PI_PROCESS_SHUTDOWN_GRACE_MS } from '../pi-shutdown'
 import { runSessionHost } from './run'
 
 // This process owns its own bundled pi-ai copy, so it registers the OAuth flows
@@ -31,7 +32,7 @@ interface HostParentPort {
 
 interface HostRuntime {
   stop(): void
-  host: { dispose(): void }
+  host: { dispose(): Promise<void> }
 }
 
 function overParentPort(port: HostParentPort): HostRuntime {
@@ -49,22 +50,33 @@ function overParentPort(port: HostParentPort): HostRuntime {
 
 function overStdio(): HostRuntime {
   const runtime = runSessionHost(process.stdin, process.stdout)
-  process.stdin.on('end', shutdown)
-  process.stdin.on('close', shutdown)
+  process.stdin.on('end', () => void shutdown())
+  process.stdin.on('close', () => void shutdown())
   return { stop: () => runtime.stop(), host: runtime.host }
 }
 
 const parentPort = (process as NodeJS.Process & { parentPort?: HostParentPort }).parentPort
 const runtime = parentPort === undefined ? overStdio() : overParentPort(parentPort)
 
-let closing = false
-function shutdown(): void {
-  if (closing) return
-  closing = true
-  runtime.host.dispose()
-  runtime.stop()
-  process.exit(0)
+let shutdownPromise: Promise<void> | null = null
+function shutdown(): Promise<void> {
+  if (shutdownPromise !== null) return shutdownPromise
+  shutdownPromise = (async () => {
+    try {
+      await Promise.race([
+        runtime.host.dispose(),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, PI_PROCESS_SHUTDOWN_GRACE_MS)
+          timer.unref?.()
+        })
+      ])
+    } finally {
+      runtime.stop()
+      process.exit(0)
+    }
+  })()
+  return shutdownPromise
 }
 
-process.on('SIGTERM', shutdown)
-process.on('SIGINT', shutdown)
+process.on('SIGTERM', () => void shutdown())
+process.on('SIGINT', () => void shutdown())

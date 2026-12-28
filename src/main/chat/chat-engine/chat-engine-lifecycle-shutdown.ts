@@ -1,4 +1,5 @@
 import { Logger } from '../../system/logger'
+import { stopPiHostGracefully } from '../../agents/pi-host-runtime'
 import { instanceRegistry } from '../../system/instance-registry'
 import { APP_NAME } from '../../../lib/brand'
 import type { SessionInfo } from './chat-engine-types'
@@ -90,15 +91,24 @@ export class ChatEngineLifecycleShutdown {
       this.host.state.assignmentApiServer = null
       this.host.state.assignmentApiBaseUrl = ''
     }
+    // Ask harnesses to shut down gracefully before any kill: a Pi process
+    // stopped mid OAuth refresh must persist its new single-use token first.
+    await Promise.allSettled(
+      [...this.host.units['turns'].allDrivers()].map(async (driver) => {
+        try {
+          await driver.prepareForProcessCleanup?.()
+        } catch (error) {
+          Logger.error(`${driver.name} process cleanup preparation failed:`, error)
+        }
+      })
+    )
+    try {
+      await stopPiHostGracefully()
+    } catch (error) {
+      Logger.error('Pi host graceful shutdown failed:', error)
+    }
     // Kill agent-owned descendants before any slower session/runtime cleanup so
     // the shutdown failsafe cannot leave a development server behind.
-    for (const driver of this.host.units['turns'].allDrivers()) {
-      try {
-        driver.prepareForProcessCleanup?.()
-      } catch (error) {
-        Logger.error(`${driver.name} process cleanup preparation failed:`, error)
-      }
-    }
     await this.host.state.agentProcesses.killAll()
     await Promise.allSettled(
       [...this.host.state.temporaryChats.keys()].map((temporaryChatId) =>

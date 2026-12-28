@@ -1120,7 +1120,7 @@ export interface HarnessDriver {
   onEvent(callback: AgentEventCallback): void
 
   /** Mark owned subprocesses as intentionally stopping before the process registry kills them. */
-  prepareForProcessCleanup?(): void
+  prepareForProcessCleanup?(): void | Promise<void>
 
   /** Tear down all pooled resources (called on app quit). */
   dispose(): void

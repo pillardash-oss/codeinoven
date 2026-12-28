@@ -30,6 +30,7 @@ import {
   type AdmissionDecision
 } from '../../lib/resource-admission'
 import { Logger } from '../system/logger'
+import { PI_PROCESS_SHUTDOWN_GRACE_MS } from '../drivers/pi/pi-shutdown'
 import type {
   HostCommand,
   HostCreateSessionCommand,
@@ -471,10 +472,40 @@ export class PiHostSupervisor {
     return entries
   }
 
-  /** Stop every host. Sessions end; their transcripts stay on disk. */
+  /** Stop every host immediately. Sessions end; their transcripts stay on disk. */
   stop(): void {
     this.#disarmRebalance()
     for (const hostId of [...this.#hosts.keys()]) this.#stopHost(hostId)
+  }
+
+  /**
+   * Ask every host to dispose its sessions and settle credential writes, waiting
+   * before the process is killed. A killed host during an OAuth refresh leaves
+   * the spent single-use refresh token in auth.json.
+   */
+  async stopGracefully(): Promise<void> {
+    this.#disarmRebalance()
+    const hostIds = [...this.#hosts.keys()]
+    await Promise.all(
+      hostIds.map(async (hostId) => {
+        const host = this.#hosts.get(hostId)
+        if (host === undefined) return
+        try {
+          await this.#request(
+            host,
+            null,
+            { type: 'shutdown' },
+            PI_PROCESS_SHUTDOWN_GRACE_MS + 5_000
+          )
+        } catch (error) {
+          Logger.dev('Graceful Pi host shutdown failed; stopping the host', {
+            hostId,
+            error: error instanceof Error ? error.message : String(error)
+          })
+        }
+        if (this.#hosts.has(hostId)) this.#stopHost(hostId)
+      })
+    )
   }
 
   /**
@@ -881,7 +912,8 @@ export class PiHostSupervisor {
   #request(
     host: LiveHost,
     sessionId: string | null,
-    command: HostCommand
+    command: HostCommand,
+    timeoutMs = this.#timeoutMs
   ): Promise<HostResponseEnvelope> {
     this.#sequence += 1
     const id = `req-${this.#sequence}`
@@ -895,8 +927,8 @@ export class PiHostSupervisor {
       const compaction = command.type === 'compact'
       const timer = setTimeout(() => {
         host.waiting.delete(id)
-        reject(new Error(`Host did not answer ${command.type} in ${this.#timeoutMs} ms`))
-      }, this.#timeoutMs)
+        reject(new Error(`Host did not answer ${command.type} in ${timeoutMs} ms`))
+      }, timeoutMs)
       timer.unref?.()
       host.waiting.set(id, {
         sessionId,

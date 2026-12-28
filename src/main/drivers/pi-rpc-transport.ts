@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
+import { PI_PROCESS_SHUTDOWN_GRACE_MS } from './pi/pi-shutdown'
 
 /**
  * Where Pi's JSONL RPC protocol travels.
@@ -28,14 +29,21 @@ export interface RpcTransport {
   close(): Promise<void>
 }
 
-/** Time a local child gets to end on its own before it is killed. */
-const CLOSE_GRACE_MS = 250
+/** Options for the local transport's close handshake. */
+export interface LocalRpcTransportOptions {
+  /** Time the child gets to exit on its own after stdin closes. */
+  shutdownGraceMs?: number
+}
 
 /**
  * The transport for a child this process spawned: it owns the newline framing
  * and forwards the child's own stdio, so the client never touches a stream.
  */
-export function localRpcTransport(child: ChildProcess): RpcTransport {
+export function localRpcTransport(
+  child: ChildProcess,
+  options: LocalRpcTransportOptions = {}
+): RpcTransport {
+  const shutdownGraceMs = options.shutdownGraceMs ?? PI_PROCESS_SHUTDOWN_GRACE_MS
   const lineHandlers: ((line: string) => void)[] = []
   const stderrHandlers: ((text: string) => void)[] = []
   const exitHandlers: ((code: number | null) => void)[] = []
@@ -88,6 +96,8 @@ export function localRpcTransport(child: ChildProcess): RpcTransport {
         resolve()
       }
       const timer = setTimeout(finish, ms)
+      // A closing transport must not hold the app's event loop open.
+      timer.unref?.()
       exitWaiters.push(finish)
     })
 
@@ -99,7 +109,7 @@ export function localRpcTransport(child: ChildProcess): RpcTransport {
         // The stream was already gone; the grace period still decides whether
         // the child itself needs a signal.
       }
-      if (!exited) await waitForExit(CLOSE_GRACE_MS)
+      if (!exited) await waitForExit(shutdownGraceMs)
     }
     if (exited || child.exitCode !== null || child.signalCode !== null) return
     try {

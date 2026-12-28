@@ -1349,6 +1349,10 @@ export class PiDriver extends PersistentCliDriver {
     return this.backgroundShells.sessionsWithWork()
   }
 
+  async prepareForProcessCleanup(): Promise<void> {
+    await this.rpcSessions.prepareForProcessCleanup()
+  }
+
   dispose(): void {
     this.rpcSessions.clear()
     this.turns.clearAll()

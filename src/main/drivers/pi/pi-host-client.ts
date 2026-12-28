@@ -271,13 +271,17 @@ export class PiHostClient implements PiSessionClient {
   }
 
   dispose(): void {
+    void this.disposeAndWait()
+  }
+
+  async disposeAndWait(): Promise<void> {
     if (this.#disposed) return
     this.#disposed = true
     this.#unsubscribeUi()
     this.#unsubscribeEvents()
     this.#unsubscribeLost()
     this.#unsubscribeNotice()
-    void this.#options.supervisor.disposeSession(this.#options.sessionId).catch(() => undefined)
+    await this.#options.supervisor.disposeSession(this.#options.sessionId).catch(() => undefined)
   }
 
   /** Report the host's death once, even if a caller also notices it is gone. */

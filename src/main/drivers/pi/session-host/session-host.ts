@@ -106,6 +106,8 @@ interface HostedSession {
 
 export class PiSessionHost {
   private readonly sessions = new Map<string, HostedSession>()
+  /** Credential writes still being persisted by disposed sessions. */
+  private readonly settlingCredentialWrites = new Set<Promise<void>>()
   /** Session creation loads extensions from process.env, so creations never overlap. */
   private creationTail: Promise<unknown> = Promise.resolve()
 
@@ -144,9 +146,17 @@ export class PiSessionHost {
     }
   }
 
-  /** Dispose every hosted session (host shutdown). */
-  dispose(): void {
+  /**
+   * Dispose every hosted session and wait for their credential writes to land.
+   *
+   * An OAuth refresh that already sent its token request has spent the
+   * single-use refresh token; exiting before the new credential is written
+   * leaves the spent token in auth.json and every later request fails with
+   * `invalid_grant`.
+   */
+  async dispose(): Promise<void> {
     for (const key of [...this.sessions.keys()]) this.disposeSession(key)
+    await Promise.all([...this.settlingCredentialWrites])
   }
 
   private async dispatch(
@@ -286,7 +296,12 @@ export class PiSessionHost {
         return
       }
       case 'dispose_session': {
-        this.disposeSession(this.requireSessionKey(request.sessionId))
+        await this.disposeSession(this.requireSessionKey(request.sessionId))
+        respond()
+        return
+      }
+      case 'shutdown': {
+        await this.dispose()
         respond()
         return
       }
@@ -482,9 +497,9 @@ export class PiSessionHost {
     })
   }
 
-  private disposeSession(key: string): void {
+  private disposeSession(key: string): Promise<void> {
     const hosted = this.sessions.get(key)
-    if (hosted === undefined) return
+    if (hosted === undefined) return Promise.resolve()
     this.sessions.delete(key)
     // A dialog nobody can answer any more is a cancelled dialog, never a hang.
     for (const [requestId, pending] of this.pendingUi) {
@@ -494,6 +509,11 @@ export class PiSessionHost {
     }
     hosted.unsubscribe()
     hosted.session.dispose()
+    const settling = hosted.services.modelRuntime.settleCredentialWrites().finally(() => {
+      this.settlingCredentialWrites.delete(settling)
+    })
+    this.settlingCredentialWrites.add(settling)
+    return settling
   }
 
   private listSessions(): HostSessionListEntry[] {
