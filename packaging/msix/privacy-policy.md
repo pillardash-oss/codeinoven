@@ -181,10 +181,10 @@ This is the only data that reaches us, and it is small. It is implemented in
   stored in `analytics/usage.json`. It is not derived from your hardware, your
   name, your GitHub account or any other identifier.
 - **What is deliberately excluded**: prompts, messages, file names, repository
-  names, project names, thread titles, settings, provider keys, the operating
-  system user name and your location. The request explicitly disables person
-  profiles, GeoIP lookup and IP capture at the analytics provider
-  (`$geoip_disable`, `$ip: null`, `$process_person_profile: false`).
+  names, project names, thread titles, settings, provider keys and the
+  operating system user name. The request explicitly disables person profiles
+  (`$process_person_profile: false`). PostHog derives approximate country-level
+  location from the request IP; the IP is not stored as a person property.
 - **Where it goes**: PostHog, at `https://us.i.posthog.com/batch/`. No other
   analytics, crash-reporting or advertising SDK is present in the codebase.
 - **When it is sent**: it is on by default in a released build. The switch is
@@ -232,8 +232,9 @@ site.
   subscriptions and no advertising, and there is no advertising identifier.
 - No prompts, messages, code, repository contents, file names or project names
   are sent to us.
-- No location data, contacts, calendar, health data or data from other
-  applications.
+- No contacts, calendar, health data or data from other applications, and no
+  precise location data; analytics only derives approximate country-level
+  location from the request IP.
 - We do not sell data, we do not share it with advertisers, and we do not use it
   for cross-app or cross-site tracking. There is no data broker in the path,
   because there is no server of ours in the path.
