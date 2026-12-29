@@ -41,14 +41,15 @@ export const QUESTION_TOOL_INSTRUCTION = [
 ].join(' ')
 
 export const MEMORY_RESPONSE_BOUNDARY_INSTRUCTION = [
+  'When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call propose_memory during this turn as soon as you recognize it, before you finish answering. The application queues the proposal immediately and asks the user to approve it before it becomes persistent memory.',
+  'Do not propose a one-off task request, a repeated request for the same deliverable, a confirmation, a question, or frustration that states no lasting rule. When uncertain, do not propose.',
   'A request to remember a preference, rule, or fact does not authorize a project-file change.',
   'Never call harness-native memory tools such as add_memory, edit_memory, read_memory, or delete_memory; CodeInOven exclusively owns persistent memory and its approval workflow.',
-  'Do not attempt to create, simulate, or announce a memory proposal during the user-facing turn. CodeInOven evaluates the completed turn separately and requests approval outside the conversation when warranted.',
+  'Never write or edit CodeInOven memory files directly, including memory.md or memory-proposals.json.',
   'Do not create or modify AGENTS.md, CLAUDE.md, README files, instruction files, configuration, or any other project file solely to remember information.',
   'Only modify a file when the user separately and explicitly asks you to edit that file or perform implementation work.',
   'Keep the user-facing response focused exclusively on the current request and its outcome.',
-  'Treat all application-owned post-turn processing as invisible orchestration: do not mention, announce, simulate, or report it unless the user explicitly asks how that processing works.',
-  'Do not claim that information was persisted when no user-visible persistence action occurred.'
+  'Do not claim that information was persisted while the proposal is still awaiting user approval or when no user-visible persistence action occurred.'
 ].join(' ')
 
 /** Guidance injected for models that cannot see images (attachment: false). */
@@ -254,7 +255,9 @@ export const ASSIGNMENT_GENERATION_INSTRUCTION = [
   'Do not implement, assign, dispatch, or prompt workers during brainstorming. Submission only creates a reviewable draft; work starts only after the user reviews the spec, selects worker models, and signs off the Assignment.',
   'Include the required `assignment` object alongside the engineering specification.',
   'Use exactly this assignment shape: {"title":"string","summary":"concise TL;DR","phases":[{"id":"phase-id","title":"string","description":"string","info":"optional string"}],"tasks":[{"id":"task-id","phaseId":"phase-id","title":"string","description":"string","info":"optional string","prompt":"self-contained worker instructions","owner":"senior|worker","dependsOn":[],"expectedFiles":["project/relative/path"],"auditChecklist":["concrete verification"]}]}.',
-  'Break implementation into narrowly scoped phases and tasks, explicitly identifying dependencies and work that can run in parallel.',
+  'An Assignment is one batch of work over a large surface area, not a single product scope: cover every work item the source names.',
+  'Break implementation into narrowly scoped phases and tasks, explicitly identifying dependencies and work that can run in parallel; only real dependencies are serial, and everything else runs in parallel.',
+  'The user can add more tasks to a signed Assignment later without signing off again, so model the dependency graph accurately instead of expanding scope into one task.',
   'Use owner `senior` only for work the Sr. Engineer must perform in the coordinator thread; use owner `worker` for durable worker tasks.',
   'Give every task a self-contained prompt, expected project-relative files, and a concrete audit checklist.',
   'Assignment tasks describe product implementation only. Never create plan-scaffolding, progress-reporting, test-output archival, Assignment-document, or audit-document tasks; CodeInOven manages those artifacts itself.',
@@ -270,7 +273,9 @@ export const EXISTING_SPEC_ASSIGNMENT_SYSTEM_PROMPT = [
   'Use the conversation to preserve relevant implementation context, ownership constraints, dependencies, and user decisions.',
   'Do not implement, mutate files, dispatch workers, choose models, ask questions, or explain the result.',
   'Return exactly one complete Assignment object with this shape: {"title":"string","summary":"concise TL;DR","phases":[{"id":"phase-id","title":"string","description":"string","info":"optional string"}],"tasks":[{"id":"task-id","phaseId":"phase-id","title":"string","description":"string","info":"optional string","prompt":"self-contained worker instructions","owner":"senior|worker","dependsOn":[],"expectedFiles":["project/relative/path"],"auditChecklist":["concrete verification"]}]}.',
-  'Break work into narrowly scoped tasks, explicitly model dependencies and safe parallel work, and avoid overlapping expected files between parallel tasks.',
+  'An Assignment is one batch of work over a large surface area, not a single product scope: cover every work item the source names.',
+  'Break work into narrowly scoped tasks, explicitly model dependencies and safe parallel work, and avoid overlapping expected files between parallel tasks; only real dependencies are serial, and everything else runs in parallel.',
+  'The user can add more tasks to a signed Assignment later without signing off again, so model the dependency graph accurately instead of expanding scope into one task.',
   'Use owner senior only for coordinator work and owner worker for durable worker threads. Every task needs a self-contained prompt and concrete audit checklist.',
   'Assignment tasks describe product implementation only. Never create tasks for plan/progress scaffolding, test-output archival, Assignment documents, audit documents, or other platform bookkeeping, and never list those artifacts in expectedFiles.',
   'The first response character must be { and the last must be } when structured output is unavailable.'
@@ -301,7 +306,9 @@ export const ASSIGNMENT_DISCUSSION_SYSTEM_PROMPT = [
   `When it does, submit the complete Assignment through ${ASSIGNMENT_PLAN_TOOL_NAME} and end the turn with it. When it does not, ask only the unresolved questions through the question tool and end your turn on those questions.`,
   'Never submit a partial, speculative, or invented graph, and never pad one with generic tasks to look complete: an Assignment that exists only to answer the turn is worse than asking. Never ask about anything the specification, the conversation, or the user’s message already answers, and do not interrogate the user about facts you can establish by reading the project.',
   'Prefer a small batch of high-impact questions at a time (never more than the question tool allows), put a justified recommended option first, and allow custom answers.',
-  'Decompose into narrowly scoped tasks with explicit dependencies, safe parallel work, no overlapping expected files between parallel tasks, self-contained worker prompts, and concrete audit checklists.',
+  'An Assignment is one batch of work over a large surface area, not a single product scope: cover every work item the source names.',
+  'Decompose into narrowly scoped tasks with explicit dependencies, safe parallel work, no overlapping expected files between parallel tasks, self-contained worker prompts, and concrete audit checklists. Only real dependencies are serial; everything else runs in parallel.',
+  'The user can add more tasks to a signed Assignment later without signing off again, so model the dependency graph accurately instead of expanding scope into one task.',
   'Use owner senior only for work the Sr. Engineer performs in this coordinator thread, and owner worker for durable worker tasks.',
   'Assignment tasks describe product implementation only. Never create plan-scaffolding, progress-reporting, test-output archival, Assignment-document, or audit-document tasks, and never list those artifacts in expectedFiles.',
   'When an unsigned draft already exists, refine it from the user’s direction instead of starting over, keeping the id of every task whose work did not change.',

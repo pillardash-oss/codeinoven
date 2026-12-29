@@ -950,16 +950,31 @@ export class AssignmentEngine {
     return this.persistPlan(updated, active.version)
   }
 
+  /**
+   * Add a task to the signed Assignment without a new sign-off. An Assignment is
+   * a batch of work over a large surface area, and the user can add new work at
+   * any point while it is active or finished. The graph decides what waits: a
+   * task whose dependencies are already complete becomes ready, otherwise it is
+   * blocked until they complete, and independent tasks run in parallel.
+   */
   async appendFollowUpTask(
     projectId: string,
     coordinatorThreadId: string,
     input: AssignmentFollowUpTaskInput
   ): Promise<AssignmentPlan> {
-    const active = await this.requireReopenable(
-      await this.requireActive(projectId, coordinatorThreadId)
-    )
-    const reworkCycle = active.auditCycle?.reworkCycle ?? 1
-    const task = buildFollowUpTask(input, reworkCycle, active.version)
+    let active = await this.requireActive(projectId, coordinatorThreadId)
+    const auditRework =
+      active.auditCycle?.status === 'planning_rework' || active.auditCycle?.status === 'reworking'
+    if (auditRework) {
+      active = await this.requireAuditRework(active)
+    } else if (!['approved', 'running', 'attention', 'completed'].includes(active.status)) {
+      throw new AssignmentEngineError(
+        'invalid_transition',
+        `Tasks cannot be added to a ${active.status} Assignment`
+      )
+    }
+    const reworkCycle = auditRework ? (active.auditCycle?.reworkCycle ?? 1) : undefined
+    const task = buildFollowUpTask(input, active.version, reworkCycle)
     const validation = validateAssignment({
       ...active.content,
       tasks: [...active.content.tasks, task]
@@ -973,7 +988,7 @@ export class AssignmentEngine {
     const status = dependencyStatus(task.dependsOn, completedTaskIds(active.content.tasks))
     const updated: AssignmentPlan = {
       ...active,
-      status: 'running',
+      status: active.status === 'attention' ? 'attention' : 'running',
       completedAt: undefined,
       content: { ...active.content, tasks: [...active.content.tasks, { ...task, status }] },
       updatedAt: this.now()
