@@ -3,6 +3,7 @@ import type {
   McpOAuthConfig,
   McpOAuthConnectionState,
   McpOAuthEventPayload,
+  McpOAuthPreparedAuthorization,
   McpOAuthStatus,
   UtilityDefinitionFor
 } from '../../../lib/types'
@@ -97,6 +98,13 @@ export class McpOAuthService {
    * second one failing on a flow that is already doing the work.
    */
   private readonly authorizing = new Map<string, Promise<McpOAuthStatus>>()
+  /** The authorization page a running flow has produced, once it exists. */
+  private readonly authUrls = new Map<string, string>()
+  /** Callers waiting for a running flow to produce its authorization page. */
+  private readonly authUrlWaiters = new Map<
+    string,
+    Array<{ resolve: (authUrl: string) => void; reject: (error: Error) => void }>
+  >()
   private readonly challenges = new Map<string, ObservedChallenge>()
   private readonly lastErrors = new Map<string, string>()
 
@@ -158,19 +166,98 @@ export class McpOAuthService {
   ): Promise<McpOAuthStatus> {
     const running = this.authorizing.get(utilityId)
     if (running) return await running
-    const flow = this.runAuthorization(utilityId, request)
+    return await this.startAuthorization(utilityId, request, true)
+  }
+
+  /**
+   * Start (or join) one authorization and resolve with its browser link without
+   * opening anything.
+   *
+   * A surface that offers the link before the user commits to signing in (the
+   * sign-in card's right-click menu) needs a real address while the card is up.
+   * The flow stays alive on its loopback callback until the user opens that link
+   * or the surface cancels it, and a later `authorize` call joins the same flow.
+   */
+  async prepare(
+    utilityId: string,
+    request: McpOAuthAuthorizeRequest = {}
+  ): Promise<McpOAuthPreparedAuthorization> {
+    const existing = this.authUrls.get(utilityId)
+    if (existing) return { authUrl: existing, owned: false }
+    const running = this.authorizing.get(utilityId)
+    const owned = running === undefined
+    const authUrl = this.waitForAuthUrl(utilityId)
+    if (!running) {
+      // The flow outlives this call; its completion is observed through the
+      // existing authorize promise and the broadcast events, not here.
+      void this.startAuthorization(utilityId, request, false).catch(() => undefined)
+    }
+    return { authUrl: await authUrl, owned }
+  }
+
+  private async startAuthorization(
+    utilityId: string,
+    request: McpOAuthAuthorizeRequest,
+    autoOpen: boolean
+  ): Promise<McpOAuthStatus> {
+    const flow = this.runAuthorization(utilityId, request, autoOpen)
     this.authorizing.set(utilityId, flow)
     try {
       return await flow
+    } catch (error) {
+      this.rejectAuthUrlWaiters(
+        utilityId,
+        error instanceof Error ? error : new Error(String(error))
+      )
+      throw error
     } finally {
-      if (this.authorizing.get(utilityId) === flow) this.authorizing.delete(utilityId)
+      if (this.authorizing.get(utilityId) === flow) {
+        this.authorizing.delete(utilityId)
+        this.authUrls.delete(utilityId)
+        this.rejectAuthUrlWaiters(
+          utilityId,
+          new Error('The authorization did not produce a browser link')
+        )
+      }
     }
+  }
+
+  private waitForAuthUrl(utilityId: string): Promise<string> {
+    const existing = this.authUrls.get(utilityId)
+    if (existing) return Promise.resolve(existing)
+    return new Promise((resolve, reject) => {
+      const waiters = this.authUrlWaiters.get(utilityId) ?? []
+      waiters.push({ resolve, reject })
+      this.authUrlWaiters.set(utilityId, waiters)
+    })
+  }
+
+  private recordAuthUrl(utilityId: string, authUrl: string, autoOpen: boolean): void {
+    this.authUrls.set(utilityId, authUrl)
+    const waiters = this.authUrlWaiters.get(utilityId)
+    if (waiters) {
+      this.authUrlWaiters.delete(utilityId)
+      for (const waiter of waiters) waiter.resolve(authUrl)
+    }
+    this.dependencies.broadcast(
+      autoOpen
+        ? { utilityId, kind: 'authorize', authUrl }
+        : { utilityId, kind: 'authorize', authUrl, autoOpen: false }
+    )
+  }
+
+  private rejectAuthUrlWaiters(utilityId: string, error: Error): void {
+    const waiters = this.authUrlWaiters.get(utilityId)
+    if (!waiters) return
+    this.authUrlWaiters.delete(utilityId)
+    for (const waiter of waiters) waiter.reject(error)
   }
 
   /** The body of one interactive authorization, shared by everyone waiting on it. */
   private async runAuthorization(
     utilityId: string,
-    request: McpOAuthAuthorizeRequest
+    request: McpOAuthAuthorizeRequest,
+    autoOpen: boolean
   ): Promise<McpOAuthStatus> {
     const utility = await this.utility(utilityId)
     if (utility.config.transport === 'stdio') {
@@ -201,7 +288,7 @@ export class McpOAuthService {
     let authorized = false
     try {
       const protocol = await loadMcpOAuthProtocol()
-      authorized = await this.runInteractiveFlow(protocol, utility, request, session)
+      authorized = await this.runInteractiveFlow(protocol, utility, request, session, autoOpen)
       if (authorized) await this.persistGrant(utility, request)
     } catch (error) {
       // A cancelled flow is not a failure: the user asked for it to stop, and the
@@ -395,7 +482,8 @@ export class McpOAuthService {
     protocol: McpOAuthProtocol,
     utility: UtilityDefinitionFor<'mcp'>,
     request: McpOAuthAuthorizeRequest,
-    session: AuthorizationSession
+    session: AuthorizationSession,
+    autoOpen: boolean
   ): Promise<boolean> {
     const url = utility.config.url
     if (!url) throw new Error('This MCP server has no URL to authorize')
@@ -407,11 +495,7 @@ export class McpOAuthService {
         request.clientSecret?.trim() ||
         (await this.dependencies.vault.resolveOrNull(mcpOAuthClientRef(utility.id))),
       onRedirect: (authorizationUrl) => {
-        this.dependencies.broadcast({
-          utilityId: utility.id,
-          kind: 'authorize',
-          authUrl: authorizationUrl.href
-        })
+        this.recordAuthUrl(utility.id, authorizationUrl.href, autoOpen)
       }
     })
     // Generated before the flow runs, so the callback can be awaited before the

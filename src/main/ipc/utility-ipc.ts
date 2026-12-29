@@ -270,6 +270,10 @@ export function registerUtilityIpc(
       )
     }
   )
+  ipcMain.handle('utilities:prepareMcpOAuth', async (_, utilityId: unknown, request?: unknown) => {
+    const safeId = validateEntityId(utilityId, 'Utility ID', 256)
+    return await requireMcpOAuth(mcpOAuth).prepare(safeId, parseMcpOAuthAuthorizeRequest(request))
+  })
   ipcMain.handle('utilities:cancelMcpOAuth', async (_, utilityId: unknown) => {
     const safeId = validateEntityId(utilityId, 'Utility ID', 256)
     return await requireMcpOAuth(mcpOAuth).cancel(safeId)
