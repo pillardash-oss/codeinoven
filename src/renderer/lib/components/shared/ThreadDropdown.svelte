@@ -5,6 +5,7 @@
   import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import { DropdownMenu } from 'bits-ui'
   import type { Component } from 'svelte'
+  import { createThreadMenuProjection } from './thread-dropdown-projection.svelte'
 
   export interface MenuItem {
     label: string
@@ -72,6 +73,34 @@
       item.disabled ? 'cursor-not-allowed opacity-40' : ''
     ].join(' ')
   }
+
+  /**
+   * Close the menu from a press the native projection caught, keeping the
+   * caller's `onClose` contract the same as a press in this document.
+   */
+  function dismissMenu(): void {
+    if (!open) return
+    open = false
+    onClose()
+  }
+
+  const contentProjection = createThreadMenuProjection('content', dismissMenu)
+  const subContentProjection = createThreadMenuProjection('subcontent', dismissMenu)
+
+  let contentEl = $state<HTMLElement | null>(null)
+  let subContentEl = $state<HTMLElement | null>(null)
+
+  $effect(() => {
+    const element = contentEl
+    if (!element) return
+    return contentProjection.mount(element)
+  })
+
+  $effect(() => {
+    const element = subContentEl
+    if (!element) return
+    return subContentProjection.mount(element)
+  })
 </script>
 
 <DropdownMenu.Root
@@ -106,11 +135,13 @@
 
   <DropdownMenu.Portal>
     <DropdownMenu.Content
+      bind:ref={contentEl}
       side="bottom"
       align="end"
       sideOffset={4}
       collisionPadding={8}
       class="z-50 w-40 overflow-hidden border bg-surface p-1 shadow-lg"
+      style={contentProjection.ready ? 'opacity: 0; pointer-events: none;' : undefined}
     >
       {#each items as item (item.label)}
         {#if item.divider}
@@ -133,9 +164,11 @@
             </DropdownMenu.SubTrigger>
             <DropdownMenu.Portal>
               <DropdownMenu.SubContent
+                bind:ref={subContentEl}
                 sideOffset={4}
                 collisionPadding={8}
                 class="z-50 w-40 border bg-surface p-1 shadow-lg"
+                style={subContentProjection.ready ? 'opacity: 0; pointer-events: none;' : undefined}
               >
                 {#each item.children as child (child.label)}
                   {#if child.divider}
