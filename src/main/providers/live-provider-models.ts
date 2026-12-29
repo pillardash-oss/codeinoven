@@ -1,15 +1,17 @@
 import type { ProviderCatalog, ProviderModel } from '../../lib/types'
 import { PI_THINKING_PRESETS } from '../../lib/pi-thinking-presets'
+import { isFreeModelCost } from '../../lib/model-cost'
 import { numberValue, record, stringValue } from '../drivers/pi/pi-values'
 
 /**
- * Provider endpoints that publish a model list fresher than Pi's own catalog.
+ * Provider endpoints that publish the authoritative model list for these
+ * providers.
  *
- * Pi ships a generated snapshot for these providers and only overlays it with
- * the catalog published on pi.dev, which can lag behind the provider's live
- * `/models` response (for example a renamed DeepSeek release). The model ids
- * stay the same, so updating the display metadata from the provider restores
- * the real release name without touching Pi's provider configuration.
+ * Both Pi and OpenCode ship their own snapshot (or persistent store) for these
+ * providers, and that snapshot can keep an expired free model or drop a newly
+ * released one. When the live endpoint answers, it decides which model ids the
+ * picker should offer, while the harnesses' catalogs still supply ids the app
+ * must configure in Pi/OpenCode before they can be used.
  */
 const LIVE_PROVIDER_MODELS_URLS: Readonly<Record<string, string>> = {
   opencode: 'https://opencode.ai/zen/v1/models',
@@ -26,6 +28,8 @@ interface LiveModelInfo {
   attachment?: boolean
   contextWindow?: number
   maxOutputTokens?: number
+  /** Present only when the endpoint published a usable price. */
+  free?: boolean
 }
 
 interface CacheEntry {
@@ -43,10 +47,12 @@ export function clearLiveProviderModelCache(): void {
 }
 
 /**
- * Return a copy of `catalogs` with matching models updated from the provider's
- * own live `/models` list. Models that only the live endpoint reports are not
- * added: Pi must know a model id before a turn can use it. A failed or empty
- * fetch leaves the discovered catalog untouched.
+ * Return a copy of `catalogs` reconciled with the provider's own live `/models`
+ * list. Matching models take the live metadata and price, and models the live
+ * endpoint no longer lists are dropped from the picker. Models that only the
+ * live endpoint reports are not added: the harness must know an id before a
+ * turn can use it. A failed or empty fetch leaves the discovered catalog
+ * untouched.
  */
 export async function overlayLiveProviderModels(
   catalogs: ProviderCatalog[],
@@ -68,7 +74,9 @@ export async function overlayLiveProviderModels(
   return catalogs.map((catalog) => {
     const live = liveByProvider.get(catalog.id)
     if (!live) return catalog
-    const models = catalog.models.map((model) => overlayModel(model, live.get(model.id)))
+    const models = catalog.models
+      .filter((model) => live.has(model.id))
+      .map((model) => overlayModel(model, live.get(model.id)))
     return { ...catalog, models }
   })
 }
@@ -87,6 +95,8 @@ function overlayModel(model: ProviderModel, live: LiveModelInfo | undefined): Pr
     ...(live.maxOutputTokens ? { maxOutputTokens: live.maxOutputTokens } : {})
   }
   if (!reasoning) delete next.thinkingPresets
+  if (live.free === true) next.free = true
+  else if (live.free === false) delete next.free
   return next
 }
 
@@ -151,16 +161,51 @@ function parseLiveModels(body: unknown): Map<string, LiveModelInfo> {
     const attachment = imageInputSupported(raw)
     const contextWindow = contextWindowOf(raw)
     const maxOutputTokens = maxOutputTokensOf(raw)
+    const free = freeStatusOf(raw)
     models.set(id, {
       id,
       ...(name ? { name } : {}),
       ...(reasoning === undefined ? {} : { reasoning }),
       ...(attachment === undefined ? {} : { attachment }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
-      ...(maxOutputTokens === undefined ? {} : { maxOutputTokens })
+      ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+      ...(free === undefined ? {} : { free })
     })
   }
   return models
+}
+
+/**
+ * Read the live endpoint's price as a free/paid flag.
+ *
+ * The live Zen/Go payload nests prices under `cost.text.input.price` and
+ * `cost.text.output.price`, while Pi/OpenCode shapes publish `input`/`output`
+ * directly on each tier. Both are normalised here so a model that left its free
+ * period loses the badge instead of keeping the catalog's old `free: true`.
+ */
+function freeStatusOf(model: Record<string, unknown>): boolean | undefined {
+  const cost = model['cost']
+  if (cost === undefined || cost === null) return undefined
+  if (isFreeModelCost(cost)) return true
+  const tiers = Array.isArray(cost) ? cost : [cost]
+  let sawPrice = false
+  for (const entry of tiers) {
+    const tier = record(entry)
+    if (!tier) continue
+    const text = record(tier['text'])
+    const input = priceValue(text?.['input'] ?? tier['input'])
+    const output = priceValue(text?.['output'] ?? tier['output'])
+    if (input === undefined || output === undefined) return undefined
+    sawPrice = true
+    if (input !== 0 || output !== 0) return false
+  }
+  return sawPrice ? true : undefined
+}
+
+function priceValue(value: unknown): number | undefined {
+  const direct = numberValue(value)
+  if (direct !== undefined) return direct
+  return numberValue(record(value)?.['price'])
 }
 
 function reasoningSupported(model: Record<string, unknown>): boolean | undefined {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import CioKey from '@pdslng/cio-icon/CioKey.svelte'
   import CioShieldCheck from '@pdslng/cio-icon/CioShieldCheck.svelte'
   import { onDestroy } from 'svelte'
@@ -111,6 +112,22 @@
 
   let filledCount = $derived(request.questions.filter((_, index) => entryAnswered(index)).length)
   let allFilled = $derived(filledCount === total)
+  // The card's one truthy action steps through a multi-secret request the same
+  // way the question card's does: next while there are secrets after this one,
+  // and submit on the last. Stepping is gated on the entry on screen being
+  // answered, while the footer arrows stay free navigation.
+  let lastSecret = $derived(currentIndex >= total - 1)
+  let stepsForward = $derived(total > 1 && !lastSecret)
+  let footActionLabel = $derived(
+    stepsForward ? 'Next secret' : total > 1 ? 'Submit secrets' : 'Submit'
+  )
+  let footActionTitle = $derived(
+    stepsForward ? 'Go to the next secret' : 'Store the secret and answer the agent'
+  )
+  let footActionIcon = $derived(stepsForward ? CioForward : CioShieldCheck)
+  let footActionDisabled = $derived(
+    working || (stepsForward ? !entryAnswered(currentIndex) : !allFilled)
+  )
   // The close in the head ends the whole request, never the entry on screen.
   let dismissTitle = $derived(total > 1 ? 'Dismiss all secrets' : 'Dismiss this request')
   // The send key resolved through the user's keymap overrides, so the stepper's
@@ -313,6 +330,16 @@
     if (event.isComposing || !keymapState.matches('chat-send', event)) return
     event.preventDefault()
     advance()
+  }
+
+  /** The foot's one truthy action: step forward while secrets remain, submit
+   *  the whole set on the last one. */
+  function handleFootAction(): void {
+    if (stepsForward) {
+      showEntry(currentIndex + 1)
+      return
+    }
+    void handleSubmit()
   }
 
   function toggleReveal(): void {
@@ -554,13 +581,13 @@
         onclick={toggleAlternativeMode}
       />
       <CardButton
-        label={working ? 'Storing…' : 'Submit'}
-        title="Store the secret and answer the agent"
-        icon={CioShieldCheck}
+        label={working ? 'Storing…' : footActionLabel}
+        title={footActionTitle}
+        icon={footActionIcon}
         variant="primary"
         loading={working}
-        disabled={working || !allFilled}
-        onclick={() => void handleSubmit()}
+        disabled={footActionDisabled}
+        onclick={handleFootAction}
       />
     {/snippet}
   </CardFoot>
