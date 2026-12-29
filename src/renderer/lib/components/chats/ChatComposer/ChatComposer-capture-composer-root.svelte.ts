@@ -209,7 +209,10 @@ export class ChatComposerCaptureComposerRoot extends BoardUnit<ChatComposer> {
    *  comment a conversation could send. */
   hasCommentReference = $derived(
     this.root.props.references.some(
-      (reference) => Boolean(reference.comment?.trim()) || reference.kind === 'image'
+      (reference) =>
+        Boolean(reference.comment?.trim()) ||
+        reference.kind === 'image' ||
+        reference.kind === 'audio'
     )
   )
 

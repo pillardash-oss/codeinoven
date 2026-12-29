@@ -84,8 +84,15 @@ export function artifactInspectorChatContext(
   ].join('\n\n')
 }
 
-/** A mark drawn on a picture the agent published in the conversation. */
-export function mediaMarkChatContext(marked: 'still picture' | 'video frame'): string {
+/** A mark drawn on a picture or recording the agent published in the conversation. */
+export function mediaMarkChatContext(
+  marked: 'still picture' | 'video frame' | 'audio recording'
+): string {
+  if (marked === 'audio recording') {
+    return [
+      `The user added a timestamped comment to an audio recording the agent published in this conversation. The attached selection is that comment's descriptor: which recording it belongs to and the timecode of the moment it names. The recording itself is already in this conversation above, so read it there rather than expecting a second copy here.`
+    ].join('\n\n')
+  }
   return [
     `The user drew a mark on a ${marked} the agent published in this conversation. The attached selection is the mark's descriptor: which part of the response it was drawn on, and for a frame the second it belongs to. The picture itself is already in this conversation above, so read it there rather than expecting a second copy here.`
   ].join('\n\n')

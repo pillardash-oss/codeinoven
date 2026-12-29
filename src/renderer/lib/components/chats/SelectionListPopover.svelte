@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CioAudioLines from '@pdslng/cio-icon/CioAudioLines.svelte'
   import CioClapper from '@pdslng/cio-icon/CioClapper.svelte'
   import CioClose from '@pdslng/cio-icon/CioClose.svelte'
   import CioFileText from '@pdslng/cio-icon/CioFileText.svelte'
@@ -67,6 +68,8 @@
         return `Show ${reference.label} in the browser and edit its comment`
       case 'video':
         return `Show ${reference.label} on the timeline and edit its comment`
+      case 'audio':
+        return `Show ${reference.label} on its recording and edit its comment`
       case 'image':
         return `Show ${reference.label} on its picture and edit its comment`
       case 'svg':
@@ -106,6 +109,7 @@
       {@const isArtifactElement = reference.kind === 'svg' || reference.kind === 'html'}
       {@const isAnnotation = reference.kind === 'file'}
       {@const isNote = reference.kind === 'video'}
+      {@const isAudioNote = reference.kind === 'audio'}
       {@const isMark = reference.kind === 'image'}
       <!-- A doc comment and an inspector comment name a document and an element
            this project holds, so both can be carried to another chat of it. A
@@ -136,6 +140,8 @@
                 <CioFileText size={10} class="shrink-0 text-accent" />
               {:else if isNote}
                 <CioClapper size={10} class="shrink-0 text-accent" />
+              {:else if isAudioNote}
+                <CioAudioLines size={10} class="shrink-0 text-accent" />
               {:else if isMark}
                 <CioPencil size={10} class="shrink-0 text-accent" />
               {/if}

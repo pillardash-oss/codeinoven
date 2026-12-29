@@ -316,9 +316,10 @@ export interface PromptReference {
    * project document's preview, whose `label` names that document's path;
    * `video` is a moment the user noted on a composition's timeline; `image` is a
    * freehand mark the user drew on a picture an inline artifact published, which
-   * is a still image or one frame of a video; `svg` is an element the user
-   * picked inside an inline SVG artifact, and `html` is an element the user
-   * picked inside an inline HTML artifact.
+   * is a still image or one frame of a video; `audio` is a timestamped note the
+   * user added to an audio artifact in the fullscreen viewer; `svg` is an
+   * element the user picked inside an inline SVG artifact, and `html` is an
+   * element the user picked inside an inline HTML artifact.
    *
    * `thread` is a whole conversation attached as context: its `label` is that
    * conversation's title and `threadId` names it, so the chip on the message
@@ -330,7 +331,17 @@ export interface PromptReference {
    * a `thread` reference, and keeps `kind` with the message, so every kind is
    * still drawn as the attachment it was when the message is reloaded.
    */
-  kind?: 'selection' | 'design' | 'page' | 'file' | 'video' | 'image' | 'svg' | 'html' | 'thread'
+  kind?:
+    | 'selection'
+    | 'design'
+    | 'page'
+    | 'file'
+    | 'video'
+    | 'audio'
+    | 'image'
+    | 'svg'
+    | 'html'
+    | 'thread'
   /** The attached conversation, for `kind: 'thread'`. */
   threadId?: string
   /** The project the attached conversation lives in, for `kind: 'thread'`. */

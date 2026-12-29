@@ -245,12 +245,14 @@ export class ThreadViewComposerScope extends BoardUnit<ThreadView> {
    *
    * A mark names the media part it belongs to by its URL, so a picture is pinned
    * only by the marks actually drawn on it and two artifacts in the same
-   * conversation can never share a mark. A video frame annotation is the same
-   * reference, so it is found the same way.
+   * conversation can never share a mark. Video frame annotations and audio
+   * timestamp notes are looked up the same way.
    */
   marksFor(mediaUrl: string): ResponseReferenceAnchor[] {
     return this.root.steerQueuedMessage.responseReferences.filter(
-      (reference) => reference.kind === 'image' && reference.mediaUrl === mediaUrl
+      (reference) =>
+        (reference.kind === 'image' || reference.kind === 'audio') &&
+        reference.mediaUrl === mediaUrl
     )
   }
 

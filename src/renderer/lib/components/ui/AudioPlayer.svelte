@@ -44,11 +44,27 @@
      * element rather than drawing a player of its own beside this one.
      */
     onElement?: (element: HTMLAudioElement) => void
+    /** The playhead, reported whenever the element's current time changes. */
+    onTime?: (seconds: number) => void
+    /** The recording length, reported as soon as metadata gives one. */
+    onDuration?: (seconds: number) => void
+    /** How eagerly the element fetches its media. Annotation timelines need metadata. */
+    preload?: 'none' | 'metadata' | 'auto'
     /** Layout classes from the caller: a column width, or a centered card. */
     class?: string
   }
 
-  let { src, label, onExpand, onError, onElement, class: layout = '' }: Props = $props()
+  let {
+    src,
+    label,
+    onExpand,
+    onError,
+    onElement,
+    onTime,
+    onDuration,
+    preload = 'none',
+    class: layout = ''
+  }: Props = $props()
 
   let audio = $state<HTMLAudioElement | null>(null)
   let playing = $state(false)
@@ -125,6 +141,7 @@
     if (!element) return
     element.currentTime = value
     currentTime = value
+    onTime?.(value)
   }
 
   function resetPlayback(): void {
@@ -134,6 +151,8 @@
     failed = false
     scrubbing = false
     scrubValue = 0
+    onTime?.(0)
+    onDuration?.(0)
   }
 
   /**
@@ -165,23 +184,29 @@
     }}
     class="hidden"
     {src}
-    preload="none"
+    {preload}
     onloadedmetadata={(event) => {
       duration = event.currentTarget.duration
+      onDuration?.(duration)
     }}
     ondurationchange={(event) => {
       const value = event.currentTarget.duration
-      if (Number.isFinite(value)) duration = value
+      if (Number.isFinite(value)) {
+        duration = value
+        onDuration?.(value)
+      }
     }}
     ontimeupdate={(event) => {
       if (scrubbing) return
       currentTime = event.currentTarget.currentTime
+      onTime?.(currentTime)
     }}
     onplay={() => (playing = true)}
     onpause={() => (playing = false)}
     onended={() => {
       playing = false
       currentTime = duration
+      onTime?.(duration)
     }}
     onerror={(event) => {
       failed = true

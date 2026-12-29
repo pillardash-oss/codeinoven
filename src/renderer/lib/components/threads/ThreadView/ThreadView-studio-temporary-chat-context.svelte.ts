@@ -1,7 +1,7 @@
 import { tick } from 'svelte'
 import { createComposerAttachmentPreview } from '../../chats/chat-composer-preview.svelte'
 import type { PreviewPagerState } from '../../ui/PreviewPager.svelte'
-import { attachmentPreviewKind, isImageMime, isVideoMime } from '$lib/mime'
+import { attachmentPreviewKind, isAudioMime, isImageMime, isVideoMime } from '$lib/mime'
 import {
   mergePreviewableFileParts,
   previewableFilePartsFromSummaries,
@@ -687,16 +687,16 @@ export class ThreadViewStudioTemporaryChatContext extends BoardUnit<ThreadView> 
   })
 
   /**
-   * The item the open lightbox is showing when it is material a mark can be
-   * drawn on: an artifact picture or an artifact video. Null for everything
-   * else, which is what keeps the plain lightbox plain.
+   * The item the open lightbox is showing when it is material that can be
+   * annotated: an artifact picture, video, or audio recording. Null for
+   * everything else, which is what keeps the plain lightbox plain.
    */
   viewerAnnotatableItem = $derived.by(() => {
     const viewer = this.messageViewer
     if (!viewer) return null
     const item = viewer.items[viewer.index]
     if (!item || !item.annotatable) return null
-    return isImageMime(item.mime) || isVideoMime(item.mime) ? item : null
+    return isImageMime(item.mime) || isVideoMime(item.mime) || isAudioMime(item.mime) ? item : null
   })
 
   async cancelSpecReadyTool(): Promise<void> {

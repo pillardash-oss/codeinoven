@@ -400,6 +400,7 @@ const PROMPT_REFERENCE_KINDS: ReadonlySet<string> = new Set([
   'page',
   'file',
   'video',
+  'audio',
   'image',
   'svg',
   'html',
