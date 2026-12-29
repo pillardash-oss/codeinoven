@@ -173,9 +173,9 @@
    * full wording exposed through its tooltip.
    */
   let alternativeNote = $derived(
-    `No value is stored for this secret. Whatever the device already holds for ${
+    `Reuses ${
       question.secretEnvironmentVariable ? `$${question.secretEnvironmentVariable}` : 'this secret'
-    } is reused from your encrypted vault and handed to the agent, and your instruction reaches it as written.`
+    } from your vault if already stored; no new value is kept.`
   )
 
   function alternativeSpeechTarget() {
@@ -458,7 +458,7 @@
                   bind:value={alternatives[currentIndex]}
                   autofocus
                   disabled={working}
-                  placeholder="Say what the agent should use instead, or name the variable you already provided…"
+                  placeholder="Say what the agent should use instead…"
                   onValueChange={handleAlternativeInput}
                   class="min-h-20 w-full resize-y overflow-y-auto  border bg-elevated px-3.5 pt-3 pb-2 text-sm leading-5 text-foreground outline-none transition-colors focus:border-primary disabled:opacity-50"
                   containerClass="min-w-0 flex-1"
@@ -473,7 +473,7 @@
                 />
               </div>
               <p class="line-clamp-2 text-xs text-dimmed" title={alternativeNote}>
-                No value is stored for this secret. Whatever the device already holds for
+                Reuses
                 {#if question.secretEnvironmentVariable}
                   <span class="font-mono text-foreground"
                     >${question.secretEnvironmentVariable}</span
@@ -481,8 +481,7 @@
                 {:else}
                   this secret
                 {/if}
-                is reused from your encrypted vault and handed to the agent, and your instruction reaches
-                it as written.
+                from your vault if already stored.
               </p>
             </div>
           {:else}

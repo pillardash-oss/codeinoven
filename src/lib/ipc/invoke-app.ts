@@ -58,7 +58,10 @@ export const invokeAppContract = {
   'community:getIssueUrl': {} as Contract<[], string>,
   'config:update': {} as Contract<[patch: AppConfigPatch], AppConfig>,
   /** The engine's binary, its version, and the installer that manages it here. */
-  'localAi:detect': {} as Contract<[runtime: LocalAiRuntimeId], LocalAiRuntimeStatus>,
+  'localAi:detect': {} as Contract<
+    [runtime: LocalAiRuntimeId, checkUpdate?: boolean],
+    LocalAiRuntimeStatus
+  >,
   'localAi:unloadNow': {} as Contract<[], LocalAiUnloadResult>,
   /** Ask a started server for its loaded model ids, which is what readiness means. */
   'localAi:probe': {} as Contract<

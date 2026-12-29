@@ -105,10 +105,23 @@ export interface McpOAuthStatus {
 /** Live progress of one interactive MCP authorization, pushed to the renderer. */
 export type McpOAuthEventPayload =
   | { utilityId: string; kind: 'progress'; message: string }
-  /** The URL the browser must open to continue; the renderer routes it like any link. */
-  | { utilityId: string; kind: 'authorize'; authUrl: string }
+  /**
+   * The URL the browser must open to continue; the renderer routes it like any link.
+   *
+   * `autoOpen` is false when the flow was prepared in advance for a surface that
+   * lets the user open the page themselves (the sign-in card's link menu), so a
+   * surface that receives it records the address without taking over the browser.
+   */
+  | { utilityId: string; kind: 'authorize'; authUrl: string; autoOpen?: boolean }
   | { utilityId: string; kind: 'complete'; status: McpOAuthStatus }
   | { utilityId: string; kind: 'failed'; error: string }
+
+/** A prepared authorization link waiting for the user to open it. */
+export interface McpOAuthPreparedAuthorization {
+  authUrl: string
+  /** Whether this call started the flow, so the caller may safely cancel it. */
+  owned: boolean
+}
 
 /** What one interactive authorization was asked to do. */
 export interface McpOAuthAuthorizeRequest {

@@ -265,7 +265,9 @@ function serviceUnderTest(): { service: McpOAuthService; events: McpOAuthEventPa
       // The renderer's job in production: open the URL the flow asks for. Here a
       // fetch follows the redirect back into the app's own loopback listener,
       // which is exactly what a browser would do.
-      if (payload.kind === 'authorize') void fetch(payload.authUrl).catch(() => undefined)
+      if (payload.kind === 'authorize' && payload.autoOpen !== false) {
+        void fetch(payload.authUrl).catch(() => undefined)
+      }
     }
   })
   services.push(service)
@@ -334,6 +336,37 @@ describe('McpOAuthService', () => {
     })
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(['noop'])
     await client.close()
+  })
+
+  it('prepares the authorization link without opening it, and authorize joins that flow', async () => {
+    const utility = await installRemoteUtility({ transport: 'http', url: fake.mcpUrl })
+    const { service, events } = serviceUnderTest()
+
+    const prepared = await service.prepare(utility.id)
+
+    expect(prepared.owned).toBe(true)
+    expect(prepared.authUrl).toContain(`${fake.origin}/authorize`)
+    const authorizeEvent = events.find(
+      (event): event is Extract<McpOAuthEventPayload, { kind: 'authorize' }> =>
+        event.kind === 'authorize'
+    )
+    expect(authorizeEvent?.autoOpen).toBe(false)
+    // The browser was not driven by the event, so the flow is alive waiting for
+    // the user to open the prepared link.
+    expect((await service.status(utility.id)).state).toBe('authorizing')
+
+    const joined = await service.prepare(utility.id)
+    expect(joined).toEqual({ authUrl: prepared.authUrl, owned: false })
+
+    // What a browser does with the prepared link: follow the server's redirect
+    // back to the app's loopback listener.
+    void fetch(prepared.authUrl).catch(() => undefined)
+    const status = await service.authorize(utility.id)
+
+    expect(status.state).toBe('connected')
+    // One registered client and one browser flow, not a second flow on join.
+    expect(fake.registrations).toBe(1)
+    expect(events.filter((event) => event.kind === 'authorize')).toHaveLength(1)
   })
 
   it('renews an expired access token from its refresh token without a browser', async () => {

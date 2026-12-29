@@ -21,13 +21,15 @@ import {
   type LlamaCppLogStream,
   type LlamaCppProbeResult,
   type LlamaCppServerEntry,
-  type LocalAiModelLocation
+  type LocalAiModelLocation,
+  type LocalAiRuntimeId
 } from '$shared/llama-cpp'
 
 export type LlamaCppServerStatus = 'stopped' | 'starting' | 'running' | 'failed'
 
 /** One Homebrew job the Local AI page runs in its docked terminal. */
 export interface BrewJob {
+  runtime: LocalAiRuntimeId
   kind: LlamaCppBrewJobKind
   terminalId: string
   command: string

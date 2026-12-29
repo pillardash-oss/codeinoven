@@ -102,6 +102,8 @@ interface HostedSession {
   /** Model and thinking the session was created with, restored after a switch. */
   readonly modelId: { provider: string; id: string } | null
   readonly thinkingLevel: string
+  /** Environment the session's extensions were loaded with, re-applied on reload. */
+  readonly sessionEnv: Record<string, string> | undefined
 }
 
 export class PiSessionHost {
@@ -346,30 +348,17 @@ export class PiSessionHost {
     // Provider keys ride the session rather than a child environment. They are
     // applied to the host process before services are built, because that is
     // the moment the model runtime and the providers extension read them.
-    const previousExtensionEnv = new Map<string, string | undefined>()
-    if (command.sessionEnv !== undefined) {
-      for (const [name, value] of Object.entries(command.sessionEnv)) {
-        if (PI_EXTENSION_ENV_NAMES.includes(name)) previousExtensionEnv.set(name, process.env[name])
-        process.env[name] = value
-      }
-    }
-    let services: AgentSessionServices
-    try {
-      services = await createAgentSessionServices({
-        cwd: command.cwd,
-        agentDir,
-        ...(command.extensionPaths === undefined || command.extensionPaths.length === 0
-          ? {}
-          : { resourceLoaderOptions: { additionalExtensionPaths: [...command.extensionPaths] } })
-      })
-    } finally {
-      // The shared extension captured these values into its per-session factory
-      // closure while it loaded; another session's creation must not see them.
-      for (const [name, value] of previousExtensionEnv) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
-      }
-    }
+    const services: AgentSessionServices = await this.withSessionEnvironment(
+      command.sessionEnv,
+      () =>
+        createAgentSessionServices({
+          cwd: command.cwd,
+          agentDir,
+          ...(command.extensionPaths === undefined || command.extensionPaths.length === 0
+            ? {}
+            : { resourceLoaderOptions: { additionalExtensionPaths: [...command.extensionPaths] } })
+        })
+    )
     // An extension that failed to load is never silent: the app-owned ones carry
     // the checkpoint policy and the tool surface, so a hosted session without
     // them looks alive and is not. The app sees the reason and stops the turn.
@@ -423,7 +412,8 @@ export class PiSessionHost {
       services,
       dialogs: command.dialogs === true,
       modelId: model === undefined ? null : { provider: model.provider, id: model.id },
-      thinkingLevel: created.session.thinkingLevel
+      thinkingLevel: created.session.thinkingLevel,
+      sessionEnv: command.sessionEnv
     })
     return this.stateOf(key)
   }
@@ -437,8 +427,33 @@ export class PiSessionHost {
    * makes a resume, a fork or a fresh start invisible above this line.
    */
   private async replaceSession(key: string, manager: SessionManager): Promise<void> {
+    // Replacement reloads the extensions, which reads the session environment,
+    // so it shares the creation queue with createSession.
+    const run = this.creationTail.then(
+      () => this.replaceSessionQueued(key, manager),
+      () => this.replaceSessionQueued(key, manager)
+    )
+    this.creationTail = run.catch(() => undefined)
+    await run
+  }
+
+  private async replaceSessionQueued(key: string, manager: SessionManager): Promise<void> {
     const hosted = this.sessions.get(key)
     if (hosted === undefined) throw new Error(`Unknown session: ${key}`)
+    hosted.unsubscribe()
+    hosted.session.dispose()
+    this.sessions.delete(key)
+    // The old session's dispose invalidated the extension runtime it was built
+    // with, and the replacement shares these services. Reloading the resource
+    // loader gives the new AgentSession its own extension instances and fresh
+    // runtime; reusing the invalidated ones left every captured `pi` API call
+    // (background shell and sub-agent wakes) throwing a silent stale error.
+    await this.withSessionEnvironment(hosted.sessionEnv, () =>
+      hosted.services.resourceLoader.reload()
+    )
+    for (const failure of hosted.services.resourceLoader.getExtensions().errors) {
+      this.notice(key, 'error', `Extension failed to load: ${failure.path}: ${failure.error}`)
+    }
     const created = await createAgentSessionFromServices({
       services: hosted.services,
       sessionManager: manager,
@@ -449,9 +464,6 @@ export class PiSessionHost {
           }),
       thinkingLevel: hosted.thinkingLevel as never
     })
-    hosted.unsubscribe()
-    hosted.session.dispose()
-    this.sessions.delete(key)
 
     const unsubscribe = created.session.subscribe((event) => {
       this.sink({ type: 'event', sessionId: key, event })
@@ -478,8 +490,36 @@ export class PiSessionHost {
       services: hosted.services,
       dialogs: hosted.dialogs,
       modelId: hosted.modelId,
-      thinkingLevel: created.session.thinkingLevel
+      thinkingLevel: created.session.thinkingLevel,
+      sessionEnv: hosted.sessionEnv
     })
+  }
+
+  /**
+   * Run work with one session's extension environment applied, restoring the
+   * previous values afterwards. The shared extensions capture these values into
+   * their per-session factory closures while they load, so another session's
+   * creation or reload must never see them.
+   */
+  private async withSessionEnvironment<T>(
+    sessionEnv: Record<string, string> | undefined,
+    work: () => Promise<T>
+  ): Promise<T> {
+    const previous = new Map<string, string | undefined>()
+    if (sessionEnv !== undefined) {
+      for (const [name, value] of Object.entries(sessionEnv)) {
+        if (PI_EXTENSION_ENV_NAMES.includes(name)) previous.set(name, process.env[name])
+        process.env[name] = value
+      }
+    }
+    try {
+      return await work()
+    } finally {
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
   }
 
   /** Forward one dialog to the app and resolve when the answer comes back. */

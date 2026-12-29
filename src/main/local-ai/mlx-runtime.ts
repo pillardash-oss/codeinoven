@@ -50,12 +50,14 @@ function runtimeDetail(path: string, installer: 'homebrew' | null): string {
   return 'mlx_lm.server is not installed, and Homebrew was not found. Install Homebrew first, then install mlx-lm.'
 }
 
-export async function detectMlxRuntime(): Promise<LocalAiRuntimeStatus> {
+export async function detectMlxRuntime(checkUpdate = false): Promise<LocalAiRuntimeStatus> {
   const [path, brew] = await Promise.all([findExecutable('mlx_lm.server'), findHomebrew()])
   const installer: 'homebrew' | null = brew ? 'homebrew' : null
   const [version, update] = await Promise.all([
     path ? readVersion(path) : Promise.resolve(''),
-    readAvailableUpdate(brew, localAiBrewFormula('mlx'))
+    checkUpdate
+      ? readAvailableUpdate(brew, localAiBrewFormula('mlx'))
+      : Promise.resolve({ updateAvailable: false, latestVersion: '' })
   ])
   return {
     runtime: 'mlx',

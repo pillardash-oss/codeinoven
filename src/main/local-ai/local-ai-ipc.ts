@@ -55,9 +55,15 @@ export function registerLocalAiIpc(
   const followers = new Map<string, () => void>()
 
   /** The engine's binary, its version, and the installer that manages it here. */
-  ipcMain.handle('localAi:detect', (_, rawRuntime: unknown): Promise<LocalAiRuntimeStatus> => {
-    return readRuntime(rawRuntime) === 'mlx' ? detectMlxRuntime() : detectLlamaCppRuntime()
-  })
+  ipcMain.handle(
+    'localAi:detect',
+    (_, rawRuntime: unknown, rawCheckUpdate: unknown): Promise<LocalAiRuntimeStatus> => {
+      const checkUpdate = rawCheckUpdate === true
+      return readRuntime(rawRuntime) === 'mlx'
+        ? detectMlxRuntime(checkUpdate)
+        : detectLlamaCppRuntime(checkUpdate)
+    }
+  )
 
   /** Whether one of our engines still holds this row's port, whatever its status. */
   ipcMain.handle('localAi:serverRunning', async (_, rawPort: unknown, rawRuntime: unknown) => {
