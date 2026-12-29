@@ -7,7 +7,6 @@
   import CioPencil from '@pdslng/cio-icon/CioPencil.svelte'
   import AnnotationIndicator from '../shared/AnnotationIndicator.svelte'
   import ResponseAnnotationComment from '../chats/ResponseAnnotationComment.svelte'
-  import { annotationIndicatorElement } from '$lib/annotation-indicator.svelte'
   import { audioNoteDescriptor } from '$lib/annotation-marks'
   import { mediaMarkChatContext, openAnnotationChat } from '$lib/annotation-chat'
   import { referenceLabelNumber } from '$lib/reference-labels'
@@ -70,22 +69,25 @@
   /** Whether the user has entered annotation mode from the toolbar. */
   let armed = $state(false)
   /** Bumped whenever the open comment must re-measure against the layout. */
-  let indicatorVersion = $state(0)
+  let measureToken = $state(0)
+  let railBox = $state<HTMLDivElement | undefined>()
   let surfaceBox: HTMLDivElement | undefined
   /** The note whose editor this surface opened by itself. */
   let localEditingId = $state<string | null>(null)
 
   const indicatorSurface = $derived(`mark:${threadId}`)
 
-  /** The badges register after render, so their arrival bumps the measurement. */
-  const badgeAttachment: Attachment<HTMLButtonElement> = () => {
-    indicatorVersion += 1
-  }
-
   const captureSurface: Attachment<HTMLDivElement> = (node) => {
     surfaceBox = node
     return () => {
       if (surfaceBox === node) surfaceBox = undefined
+    }
+  }
+
+  const captureRail: Attachment<HTMLDivElement> = (node) => {
+    railBox = node
+    return () => {
+      if (railBox === node) railBox = undefined
     }
   }
 
@@ -119,13 +121,16 @@
   })
 
   const editingAnchor = $derived.by(() => {
-    void indicatorVersion
+    void measureToken
     const mark = editingMark
-    if (!mark) return null
-    const badge = annotationIndicatorElement(indicatorSurface, mark.id)
-    if (!badge) return null
-    const rect = badge.getBoundingClientRect()
-    return { x: rect.left + rect.width / 2, y: rect.bottom }
+    const rail = railBox
+    if (!mark || !rail || !(duration > 0)) return null
+    const rect = rail.getBoundingClientRect()
+    const ratio = Math.min(100, Math.max(0, markPercent(mark))) / 100
+    return {
+      x: rect.left + rect.width * ratio,
+      y: rect.top + rect.height / 2 + 12
+    }
   })
 
   const progressPercent = $derived(
@@ -134,7 +139,7 @@
 
   function remeasure(): void {
     if (!activeEditingId) return
-    indicatorVersion += 1
+    measureToken += 1
   }
 
   /** `m:ss`, or `h:mm:ss` once a recording runs past an hour. */
@@ -393,6 +398,7 @@
 
         <div
           class="relative mt-2 h-20 w-full cursor-pointer border border-border bg-elevated"
+          {@attach captureRail}
           role="presentation"
           title="Click a timestamp to add a comment"
           onclick={handleRailClick}
@@ -422,7 +428,6 @@
                 active={activeEditingId === mark.id}
                 title={markTitle(mark, number)}
                 class="z-40"
-                attach={badgeAttachment}
                 onOpen={() => requestEdit(mark.id)}
               />
             {/if}
