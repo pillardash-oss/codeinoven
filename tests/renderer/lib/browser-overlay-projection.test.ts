@@ -87,7 +87,8 @@ describe('toast stack projection', () => {
       type: 'default',
       component: MemoryToastComponent,
       componentProps: {
-        message: 'CodeInOven found a preference worth remembering.',
+        message: 'CodeInOven proposes a memory to remember: Formatting',
+        details: 'Use the project formatter only on touched files.',
         projectId: 'project-1',
         threadId: 'thread-1'
       }
@@ -95,7 +96,8 @@ describe('toast stack projection', () => {
     expect(memory).toMatchObject({
       kind: 'default',
       icon: 'memory',
-      title: 'CodeInOven found a preference worth remembering.',
+      title: 'CodeInOven proposes a memory to remember: Formatting',
+      description: 'Use the project formatter only on touched files.',
       action: { label: 'Review Memory' }
     })
   })

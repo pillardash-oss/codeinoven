@@ -1457,10 +1457,16 @@ export async function probeSessionLiveness(
   }
 }
 
-export function broadcastMemoryProposal(projectId: string, threadId: string): void {
+export function broadcastMemoryProposal(
+  projectId: string,
+  threadId: string,
+  label: string,
+  content: string
+): void {
   for (const win of BrowserWindow.getAllWindows()) {
     sendToRenderer(win.webContents, 'app:toast', {
-      message: `${APP_NAME} found a preference worth remembering. Review it before saving.`,
+      message: `${APP_NAME} proposes a memory to remember: ${label}`,
+      details: content,
       type: 'info',
       action: { label: 'Review Memory', projectId, threadId }
     })

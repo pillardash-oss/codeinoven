@@ -226,7 +226,7 @@ export class ChatEngineMemory {
         assistantId
       }
     )
-    broadcastMemoryProposal(projectId, threadId)
+    broadcastMemoryProposal(projectId, threadId, proposal.label, proposal.content)
     return {
       status: 'pending_approval',
       proposalId: proposal.id,
