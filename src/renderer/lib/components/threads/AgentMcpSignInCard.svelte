@@ -431,15 +431,6 @@
           disabled={working || settling}
           onclick={() => void decline()}
         />
-        {#if !showingAlternative}
-          <CardButton
-            label="Provide alternative"
-            title="Provide an alternative instead"
-            variant="ghost"
-            disabled={working || settling}
-            onclick={showAlternative}
-          />
-        {/if}
       {/if}
     {/snippet}
     {#snippet right()}
@@ -460,6 +451,15 @@
           onclick={() => void submitAlternative()}
         />
       {:else}
+        {#if !waiting}
+          <CardButton
+            label="Provide alternative"
+            title="Provide an alternative instead"
+            variant="secondary"
+            disabled={working || settling}
+            onclick={showAlternative}
+          />
+        {/if}
         <CardButton
           label={waiting ? 'Waiting for browser…' : 'Sign in'}
           title={waiting
