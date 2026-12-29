@@ -15,9 +15,9 @@
  * So this makes one identity out of the two halves: the hints the request carries are
  * rewritten to the brand and version the user agent claims, the hints a real Chrome
  * always sends are supplied when the request has none, and the page's own
- * `navigator.userAgentData` answers the same way. Nothing is invented that a real
- * browser does not send   high-entropy hints stay the ones Chromium itself reports,
- * because only the brands were inconsistent in the first place.
+ * `navigator.userAgentData` answers the same way. High-entropy hints are supplied
+ * from the runtime's own facts to the origins that negotiate them with Accept-CH,
+ * because Chromium publishes no client-hint metadata behind the branded user agent.
  *
  * Supplying the missing hints is not optional bookkeeping. Measured on a running app
  * (`https://httpbin.org/headers`, `https://tls.peet.ws/api/all`), a browser jar sends
@@ -113,6 +113,52 @@ export function lowEntropyHintValues(
   }
 }
 
+/** The machine-side facts a real Chrome reports through its high-entropy hints. */
+export interface ClientHintIdentity {
+  chromeVersion: string
+  platform: NodeJS.Platform
+  platformVersion: string
+  architecture: string
+  bitness: string
+  model?: string
+  wow64?: boolean
+}
+
+/** The high-entropy hint names and the header each one is sent under. */
+const HIGH_ENTROPY_HINT_HEADERS: Record<string, string> = {
+  'sec-ch-ua-arch': 'Sec-CH-UA-Arch',
+  'sec-ch-ua-bitness': 'Sec-CH-UA-Bitness',
+  'sec-ch-ua-full-version': 'Sec-CH-UA-Full-Version',
+  'sec-ch-ua-full-version-list': 'Sec-CH-UA-Full-Version-List',
+  'sec-ch-ua-model': 'Sec-CH-UA-Model',
+  'sec-ch-ua-platform-version': 'Sec-CH-UA-Platform-Version',
+  'sec-ch-ua-wow64': 'Sec-CH-UA-WoW64'
+}
+
+/**
+ * The values a real Chrome publishes for every high-entropy hint.
+ *
+ * A branded user agent leaves Chromium with no client-hint metadata to publish
+ * at all, so unlike the low-entropy hints these are never something Chromium
+ * would add on its own here: the app has to answer them from the same machine
+ * facts Chromium would have used. A site that asks for them through `Accept-CH`
+ * (Cloudflare does, with `Critical-CH`, on its sign-in pages) sees only a subset
+ * of the hints a Chrome would send unless they are supplied, and a browser that
+ * names Chrome while omitting them is recognisable as an embedded client.
+ */
+export function highEntropyHintValues(identity: ClientHintIdentity): Record<string, string> {
+  const chromeVersion = identity.chromeVersion
+  return {
+    'sec-ch-ua-arch': `"${identity.architecture}"`,
+    'sec-ch-ua-bitness': `"${identity.bitness}"`,
+    'sec-ch-ua-full-version': `"${chromeVersion}"`,
+    'sec-ch-ua-full-version-list': serializeBrandList(chromeFullVersionList(chromeVersion)),
+    'sec-ch-ua-model': `"${identity.model ?? ''}"`,
+    'sec-ch-ua-platform-version': `"${identity.platformVersion}"`,
+    'sec-ch-ua-wow64': identity.wow64 === true ? '?1' : '?0'
+  }
+}
+
 /**
  * The same request headers with the brand hints naming the browser the user agent
  * names, or null when the request already says what a real Chrome would say.
@@ -121,16 +167,18 @@ export function lowEntropyHintValues(
  * `Sec-CH-UA-Platform` are left exactly as Chromium sent them, since they describe the
  * machine correctly; when Chromium sent none of the three, as it does with our branded
  * user agent, all three are supplied with the values a Chrome on this machine sends.
- * A full-version-list hint is only ever rewritten, never added: Chrome sends that one
- * to an origin that asked for it, and only to that origin.
+ * High-entropy hints are supplied too: with the branded user agent Chromium publishes
+ * no client-hint metadata at all, so the app has to carry the whole coherent identity
+ * rather than hope the runtime adds the hints a site negotiates. They describe this
+ * machine honestly, exactly as a native Chrome's own hints would.
  */
 export function coherentClientHintHeaders(
   headers: ClientHintHeaders,
-  chromeVersion: string,
-  platform: NodeJS.Platform
+  identity: ClientHintIdentity
 ): ClientHintHeaders | null {
+  const chromeVersion = identity.chromeVersion
+  const platform = identity.platform
   const brandList = serializeBrandList(chromeBrands(chromeVersion))
-  const fullVersionList = serializeBrandList(chromeFullVersionList(chromeVersion))
   const present = new Set<string>()
   let changed = false
   const rewritten: ClientHintHeaders = {}
@@ -142,12 +190,6 @@ export function coherentClientHintHeaders(
       if (value !== brandList) changed = true
       continue
     }
-    if (normalized === 'sec-ch-ua-full-version-list') {
-      rewritten[name] = fullVersionList
-      present.add(normalized)
-      if (value !== fullVersionList) changed = true
-      continue
-    }
     if (normalized in LOW_ENTROPY_HINT_NAMES) present.add(normalized)
     rewritten[name] = value
   }
@@ -155,6 +197,23 @@ export function coherentClientHintHeaders(
   for (const [normalized, name] of Object.entries(LOW_ENTROPY_HINT_NAMES)) {
     if (present.has(normalized)) continue
     rewritten[name] = supplied[normalized]
+    changed = true
+  }
+  const highEntropy = highEntropyHintValues(identity)
+  for (const hint of Object.keys(HIGH_ENTROPY_HINT_HEADERS)) {
+    const headerName = HIGH_ENTROPY_HINT_HEADERS[hint]
+    const value = highEntropy[hint]
+    if (!headerName || value === undefined) continue
+    if (present.has(hint)) {
+      const existingKey = Object.keys(rewritten).find((key) => key.toLowerCase() === hint)
+      if (existingKey && rewritten[existingKey] !== value) {
+        rewritten[existingKey] = value
+        changed = true
+      }
+      continue
+    }
+    rewritten[headerName] = value
+    present.add(hint)
     changed = true
   }
   return changed ? rewritten : null
@@ -192,21 +251,30 @@ const source = \`(() => {
   if (!descriptor || typeof descriptor.get !== 'function') return
   const original = descriptor.get.call(navigator)
   if (!original || typeof original.getHighEntropyValues !== 'function') return
-  const identity = {
-    brands,
-    mobile: original.mobile === true,
-    platform: typeof original.platform === 'string' ? original.platform : ${platform},
-    getHighEntropyValues(hints) {
-      return original.getHighEntropyValues(hints).then((values) => ({
-        ...values,
-        brands,
-        fullVersionList
-      }))
+  const identity = Object.create(Object.getPrototypeOf(original))
+  const mobile = original.mobile === true
+  const platformValue = typeof original.platform === 'string' ? original.platform : ${platform}
+  Object.defineProperties(identity, {
+    brands: { value: brands, enumerable: true, configurable: true },
+    mobile: { value: mobile, enumerable: true, configurable: true },
+    platform: { value: platformValue, enumerable: true, configurable: true },
+    getHighEntropyValues: {
+      configurable: true,
+      value(hints) {
+        return original.getHighEntropyValues(hints).then((values) => ({
+          ...values,
+          brands,
+          fullVersionList
+        }))
+      }
     },
-    toJSON() {
-      return { brands, mobile: identity.mobile, platform: identity.platform }
+    toJSON: {
+      configurable: true,
+      value() {
+        return { brands, mobile, platform: platformValue }
+      }
     }
-  }
+  })
   Object.defineProperty(Navigator.prototype, 'userAgentData', {
     configurable: true,
     get: () => identity

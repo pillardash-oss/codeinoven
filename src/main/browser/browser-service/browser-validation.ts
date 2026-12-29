@@ -177,7 +177,7 @@ export function boxIdFromPartition(partition: string): string | null {
   const boxId = partition.slice(BROWSER_BOX_PARTITION_PREFIX.length)
   return boxId.length > 0 ? boxId : null
 }
-export const MAX_BROWSER_URL_LENGTH = 8192
+export const MAX_BROWSER_URL_LENGTH = 32768
 export const MAX_CONSOLE_ENTRIES = 500
 export const MAX_TRACKED_DOWNLOADS = 50
 export const DOWNLOAD_EVENT_INTERVAL_MS = 150
@@ -1168,7 +1168,9 @@ export function validateOptionalBrowserUrl(value: unknown): string {
 
 export function validateBrowserUrl(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_BROWSER_URL_LENGTH) {
-    throw new TypeError('Browser URL must be a string of at most 8192 characters')
+    throw new TypeError(
+      `Browser URL must be a string of at most ${MAX_BROWSER_URL_LENGTH} characters`
+    )
   }
   let parsed: URL
   try {
