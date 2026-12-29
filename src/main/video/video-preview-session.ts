@@ -1,8 +1,12 @@
+import { access } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { BrowserService } from '../browser/browser-service'
 import { compositionBoardTabId } from '../browser/browser-service/composition-board-tab'
 import type { DirectoryPreviewService } from '../preview/directory-preview-service'
 import { resolveServedEntry, resolveServedFolder, servedFileUrl } from '../preview/served-folder'
+import { Logger } from '../system/logger'
 import { videoCaptureUrl } from '../../lib/video/project'
+import { installVideoRuntime } from './video-runtime-install'
 
 /**
  * One way to put a composition on screen.
@@ -130,6 +134,19 @@ export async function openVideoPreview(
       `The composition folder "${directory.display}" is not there yet. Write the composition into it first, or name a folder that exists. Underlying error: ${error instanceof Error ? error.message : String(error)}`
     )
   })
+  // Refresh an app-generated runtime whenever a composition is opened, so a
+  // playback fix reaches compositions authored before it without waiting for a
+  // timeline save. A folder without a manifest, or one whose runtime is
+  // hand-authored, is left exactly as it is.
+  const manifestFile = join(directory.absolute, 'composition.json')
+  const hasManifest = await access(manifestFile).then(
+    () => true,
+    () => false
+  )
+  if (hasManifest)
+    await installVideoRuntime(request.projectPath, directory.absolute).catch((error: unknown) => {
+      Logger.dev('Composition runtime was not refreshed before preview:', error)
+    })
   const entry = await resolveServedEntry(directory.absolute, request.entry)
   const playUrl = servedFileUrl(registration.url, entry)
   // The frozen form of the playing page is built here, so a capture and a poster
