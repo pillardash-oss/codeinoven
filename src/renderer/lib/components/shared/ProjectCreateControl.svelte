@@ -8,9 +8,9 @@
   import CioTabGit from '@pdslng/cio-icon/CioTabGit.svelte'
   import { DropdownMenu } from 'bits-ui'
   import Modal from '../ui/Modal.svelte'
-  import GitCloneModal from './GitCloneModal.svelte'
   import OvenProjectModal from './OvenProjectModal.svelte'
   import { invoke } from '$lib/ipc.svelte'
+  import { gitCloneStore } from '$lib/stores/git-clone.svelte'
   import { reportError } from '$lib/stores/app-errors.svelte'
   import { keymapState } from '$lib/keymap/keymap-state.svelte'
   import { encodeShortcutTokens } from '$lib/keymap/keymap'
@@ -80,7 +80,6 @@
     }
   })
   let showOvenModal = $state(false)
-  let showGitCloneModal = $state(false)
 
   let showTrackingModal = $state(false)
   let pendingProjectFolder = $state('')
@@ -88,7 +87,13 @@
   let trackingSetupBusy = $state(false)
   let trackingSetupError = $state('')
 
+  /** The spotlight chooser closes as soon as a way of adding a project is picked. */
+  function closeChooser(): void {
+    if (mode === 'spotlight') onClose()
+  }
+
   async function addLocalFolder(): Promise<void> {
+    closeChooser()
     const folder = await invoke('dialog:pickFolder')
     if (!folder) return
 
@@ -178,11 +183,13 @@
   }
 
   function addOvenProject(): void {
+    closeChooser()
     showOvenModal = true
   }
 
   function addGitCloneProject(): void {
-    showGitCloneModal = true
+    closeChooser()
+    gitCloneStore.show(onProjectCreated)
   }
 </script>
 
@@ -279,12 +286,6 @@
     </div>
   </Modal>
 {/if}
-
-<GitCloneModal
-  open={showGitCloneModal}
-  onClose={() => (showGitCloneModal = false)}
-  {onProjectCreated}
-/>
 
 <OvenProjectModal open={showOvenModal} onClose={() => (showOvenModal = false)} {onProjectCreated} />
 

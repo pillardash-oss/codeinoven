@@ -93,6 +93,8 @@ export class AppSpotlightPalette extends BoardUnit<App> {
   }
 
   newProjectSpotlightOpen = $state(false)
+  /** Once opened, the chooser stays mounted so its child project modals survive it closing. */
+  newProjectSpotlightMounted = $state(false)
 
   paletteFocusBookmark: ElementSelectionBookmark | null = $state(null)
 
@@ -766,6 +768,7 @@ export class AppSpotlightPalette extends BoardUnit<App> {
   }
 
   openNewProjectSpotlight(): void {
+    this.newProjectSpotlightMounted = true
     this.newProjectSpotlightOpen = true
   }
 

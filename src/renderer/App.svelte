@@ -38,6 +38,7 @@
   import { prLifecycleStore } from '$lib/stores/pr-lifecycle.svelte'
   import { prBatchJobs } from '$lib/stores/pr-batch-jobs.svelte'
   import { gitSyncJobs } from '$lib/stores/git-sync-jobs.svelte'
+  import { gitCloneStore } from '$lib/stores/git-clone.svelte'
   import { gitPullJobs } from '$lib/stores/git-pull-jobs.svelte'
   import { githubSignIn } from '$lib/stores/github-sign-in.svelte'
   import { questionWalkthrough } from '$lib/stores/question-walkthrough.svelte'
@@ -221,7 +222,7 @@
       <CommandPalette {...board.spotlightPalette.spotlightPalette} />
     {/await}
   {/if}
-  {#if board.spotlightPalette.newProjectSpotlightOpen}
+  {#if board.spotlightPalette.newProjectSpotlightMounted}
     {#await loadCachedPanelModule('module:lib/components/shared/ProjectCreateControl.svelte', () => import('$lib/components/shared/ProjectCreateControl.svelte')) then { default: ProjectCreateControl }}
       <ProjectCreateControl
         mode="spotlight"
@@ -367,6 +368,16 @@
         initialOvenId={ovenSetupStore.ovenId}
         onComplete={(ovenId) => ovenSetupStore.markComplete(ovenId)}
         onClose={() => ovenSetupStore.close()}
+      />
+    {/await}
+  {/if}
+
+  {#if gitCloneStore.initialized}
+    {#await loadCachedPanelModule('module:lib/components/shared/GitCloneModal.svelte', () => import('$lib/components/shared/GitCloneModal.svelte')) then { default: GitCloneModal }}
+      <GitCloneModal
+        open={gitCloneStore.open}
+        onClose={() => gitCloneStore.close()}
+        onProjectCreated={(project) => gitCloneStore.handleProjectCreated(project)}
       />
     {/await}
   {/if}
