@@ -217,7 +217,9 @@ const MAIN_VIEWS: readonly MainView[] = [
   'scope',
   'threads',
   'settings',
+  'settings-account',
   'settings-profile',
+  'settings-browser',
   'settings-memory',
   'settings-audits',
   'settings-design',
@@ -225,11 +227,14 @@ const MAIN_VIEWS: readonly MainView[] = [
   'settings-heartbeat',
   'settings-harnesses',
   'settings-utilities',
+  'settings-computer-use',
   'settings-sound',
   'settings-search',
   'settings-keymap',
   'settings-ide-mode',
+  'settings-cloud-deployments',
   'settings-archives',
+  'settings-secrets',
   'settings-about'
 ]
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [

@@ -972,7 +972,11 @@ export class CuaBridgeService {
   private async startDaemonTransiently(binaryPath: string): Promise<CuaDaemonReport | null> {
     const args = cuaDriverOpenArgs(appBundleRoot(binaryPath), ['serve'])
     try {
-      await execFileAsync('open', args, { timeout: 8_000, maxBuffer: 128_000 })
+      await execFileAsync('open', args, {
+        timeout: 8_000,
+        maxBuffer: 128_000,
+        env: DRIVER_CLI_ENV
+      })
     } catch {
       return null
     }
@@ -1310,7 +1314,11 @@ export class CuaBridgeService {
     const serveArgs = ['serve', '--permission-mode', mode, ...modeArgs(mode)]
     const args = cuaDriverOpenArgs(appBundleRoot(binaryPath), serveArgs)
     try {
-      await execFileAsync('open', args, { timeout: 8_000, maxBuffer: 128_000 })
+      await execFileAsync('open', args, {
+        timeout: 8_000,
+        maxBuffer: 128_000,
+        env: DRIVER_CLI_ENV
+      })
     } catch (error) {
       throw new Error('The Cua Driver daemon could not be started', { cause: error })
     }
