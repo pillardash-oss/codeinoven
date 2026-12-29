@@ -97,27 +97,22 @@
     const timer = window.setInterval(update, 1_000)
     return () => window.clearInterval(timer)
   })
+  // Paused is read from the server's own deadline, exactly like the question
+  // card: the main process holds the countdown while the user is active and
+  // hands back a fresh window once they stop.
+  let timerPaused = $derived(request.expiresAt === undefined)
   let remainingMs = $derived.by(() => {
-    if (request.expiresAt === undefined) return null
+    if (timerPaused || request.expiresAt === undefined) return null
     subscribeToClock()
     return Math.max(0, request.expiresAt - Date.now())
   })
-  // The card holds no deadline once the browser flow starts or the user touched
-  // it: the flow takes as long as the authorization server takes, and nothing
-  // counts down under someone who is signing in.
-  let timerPaused = $derived(remainingMs === null && request.interactedQuestionIndexes.length > 0)
-  let remainingLabel = $derived.by(() => {
-    if (remainingMs !== null) return formatRemaining(remainingMs)
-    return timerPaused ? 'Paused' : 'No deadline'
-  })
+  let remainingLabel = $derived(remainingMs === null ? 'Paused' : formatRemaining(remainingMs))
   let timerTone = $derived<'default' | 'paused' | 'urgent'>(
-    remainingMs === null ? 'paused' : remainingMs <= 60_000 ? 'urgent' : 'default'
+    timerPaused ? 'paused' : remainingMs !== null && remainingMs <= 60_000 ? 'urgent' : 'default'
   )
   let timerTitle = $derived(
-    remainingMs === null
-      ? timerPaused
-        ? 'The countdown is paused while you sign in'
-        : 'This request has no deadline'
+    timerPaused
+      ? 'The countdown is paused while you sign in or write an alternative'
       : 'The card closes when the time runs out; the agent will continue without this server'
   )
 
