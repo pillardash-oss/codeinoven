@@ -980,7 +980,14 @@ export class ChatEngine {
   backgroundWorkSessionIds(): string[] {
     const sessions = new Set<string>()
     for (const driver of this.drivers.values()) {
-      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) sessions.add(sessionId)
+      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) {
+        // A user Stopped session is not work the app still owes. The abort has
+        // already torn its turn down (and the driver releases its tracked
+        // background commands), so a snapshot not yet refreshed must not keep
+        // the update gate counting it as an executing thread.
+        if (this.state.userAbortedSessions.has(sessionId)) continue
+        sessions.add(sessionId)
+      }
     }
     return [...sessions]
   }
@@ -990,6 +997,7 @@ export class ChatEngine {
     const seen = new Set<string>()
     for (const driver of this.drivers.values()) {
       for (const sessionId of driver.backgroundWorkSessions?.() ?? []) {
+        if (this.state.userAbortedSessions.has(sessionId)) continue
         const info = this.sessionRegistry.get(sessionId)
         if (!info || info.ephemeral) continue
         const key = `${info.projectId}:${info.threadId}`

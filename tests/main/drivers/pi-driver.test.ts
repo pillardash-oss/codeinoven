@@ -1165,6 +1165,13 @@ describe('PiDriver', () => {
     })
     expect(driver.backgroundWorkSessions()).toContain(sessionId)
 
+    // A user Stop ends the background commands with the turn. The tracked
+    // snapshot must be released even though no final empty status arrives from
+    // the terminated session, or the update gate keeps counting this session
+    // as active work forever.
+    await driver.abort(projectPath(), sessionId)
+    expect(driver.backgroundWorkSessions()).toEqual([])
+
     client.emitStatus({
       type: 'extension_ui_request',
       id: 'bg-wake',
