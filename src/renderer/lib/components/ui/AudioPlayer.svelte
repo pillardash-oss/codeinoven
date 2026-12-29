@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments'
   import CioAlertCircle from '@pdslng/cio-icon/CioAlertCircle.svelte'
   import CioMaximize from '@pdslng/cio-icon/CioMaximize.svelte'
   import CioPause from '@pdslng/cio-icon/CioPause.svelte'
@@ -166,6 +167,22 @@
     audio?.pause()
     onExpand?.()
   }
+
+  /**
+   * Hand the element to the caller once, when it mounts.
+   *
+   * The attachment has to keep one identity: an inline attachment is rebuilt on
+   * every render of this component, and re-running the hand-over on each update
+   * makes a caller that mirrors the element into its own state re-render us back
+   * into the same pass forever.
+   */
+  const attachAudio: Attachment<HTMLAudioElement> = (element) => {
+    audio = element
+    onElement?.(element)
+    return () => {
+      audio = null
+    }
+  }
 </script>
 
 <div
@@ -173,15 +190,7 @@
   use:preloadNearViewport={{ media: () => audio }}
 >
   <audio
-    {@attach (element) => {
-      // The element is handed over the moment it mounts, before any metadata
-      // arrives, so a caller that means to start this player reaches it at once.
-      audio = element
-      onElement?.(element)
-      return () => {
-        audio = null
-      }
-    }}
+    {@attach attachAudio}
     class="hidden"
     {src}
     {preload}

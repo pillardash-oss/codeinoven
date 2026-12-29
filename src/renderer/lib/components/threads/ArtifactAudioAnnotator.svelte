@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments'
   import { loadCachedPanelModule } from '$lib/lazy-panel'
+  import { getAnnotationToolbarHost, hasAnnotationToolbarHost } from '$lib/annotation-toolbar'
+  import CioCheck from '@pdslng/cio-icon/CioCheck.svelte'
   import CioMessage from '@pdslng/cio-icon/CioMessage.svelte'
+  import CioPencil from '@pdslng/cio-icon/CioPencil.svelte'
   import AnnotationIndicator from '../shared/AnnotationIndicator.svelte'
   import ResponseAnnotationComment from '../chats/ResponseAnnotationComment.svelte'
   import { annotationIndicatorElement } from '$lib/annotation-indicator.svelte'
@@ -18,12 +21,13 @@
    * The timestamp annotation surface for one artifact audio recording.
    *
    * An audio recording has no picture to draw on, so the annotation is a note
-   * placed at the second the user picked. The player owns playback and its own
-   * seek bar; the rail under it owns the comments: clicking it, or the button
-   * that comments at the playhead, records that moment as an `audio` reference
-   * and opens the same comment bubble every other annotation uses. Every note is
-   * a numbered pin on the rail, so its comment can be reopened, moved in time by
-   * picking a new spot, or removed from the composer like any other reference.
+   * placed at the second the user picked. The player and its transport stay
+   * plain until the user enters annotation mode from the toolbar, just as image
+   * and video annotations wait for the pen: only then does the timestamp rail
+   * appear. Clicking the rail, or the button that comments at the playhead,
+   * records that moment as an `audio` reference and opens the same comment
+   * bubble every other annotation uses. Every note is a numbered pin on the
+   * rail, so its comment can be reopened or removed like any other reference.
    */
   interface Props {
     projectId: string
@@ -58,9 +62,13 @@
     onLoadError
   }: Props = $props()
 
+  const toolbarHost = hasAnnotationToolbarHost() ? getAnnotationToolbarHost() : undefined
+
   let audio = $state<HTMLAudioElement | null>(null)
   let currentTime = $state(0)
   let duration = $state(0)
+  /** Whether the user has entered annotation mode from the toolbar. */
+  let armed = $state(false)
   /** Bumped whenever the open comment must re-measure against the layout. */
   let indicatorVersion = $state(0)
   let surfaceBox: HTMLDivElement | undefined
@@ -81,11 +89,20 @@
     }
   }
 
+  const toolbarAttachment: Attachment<HTMLDivElement> = (node) => {
+    const target = toolbarHost?.target()
+    if (!target) return
+    target.appendChild(node)
+    return () => node.remove()
+  }
+
   /** The editor an external jump asked for wins over one opened here. */
   const activeEditingId = $derived(editingId ?? localEditingId)
   const editingMark = $derived(
     activeEditingId ? (marks.find((entry) => entry.id === activeEditingId) ?? null) : null
   )
+  /** A note opened from the composer needs the rail on screen to anchor to. */
+  const surfaceArmed = $derived(armed || activeEditingId !== null)
 
   /** The second of the note being edited, so the player can move there first. */
   const editingMarkSeconds = $derived.by(() => {
@@ -137,6 +154,25 @@
     if (!(duration > 0)) return 0
     const seconds = mark.markSeconds ?? 0
     return Math.min(100, Math.max(0, (seconds / duration) * 100))
+  }
+
+  function handleAudioElement(element: HTMLAudioElement): void {
+    audio = element
+    currentTime = 0
+    duration = 0
+    localEditingId = null
+  }
+
+  function handleAudioTime(seconds: number): void {
+    currentTime = seconds
+  }
+
+  function handleAudioDuration(seconds: number): void {
+    duration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  }
+
+  function handleAudioError(element: HTMLAudioElement): void {
+    onLoadError?.(element)
   }
 
   function seek(seconds: number): void {
@@ -247,104 +283,161 @@
       ? `Edit note ${number}${at}: ${mark.comment}`
       : `Comment on note ${number}${at}`
   }
+
+  function toggleArmed(): void {
+    if (surfaceArmed) {
+      armed = false
+      localEditingId = null
+      onEditClosed()
+      audio?.pause()
+      surfaceBox?.focus()
+      return
+    }
+    armed = true
+    audio?.pause()
+    surfaceBox?.focus()
+  }
+
+  function handleKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !surfaceArmed || activeEditingId) return
+    armed = false
+    surfaceBox?.focus()
+  }
 </script>
 
-<svelte:window onresize={remeasure} onscrollcapture={remeasure} />
+<svelte:window onkeydown={handleKeydown} onresize={remeasure} onscrollcapture={remeasure} />
+
+{#snippet toolbar()}
+  <div
+    class={['flex items-center gap-1', toolbarHost ? 'relative' : 'absolute top-3 right-4 z-40']}
+    {@attach toolbarAttachment}
+  >
+    {#if surfaceArmed}
+      <span
+        class="hidden bg-black/60 px-1.5 py-0.5 text-[0.625rem] font-medium text-white sm:inline"
+        aria-live="polite"
+      >
+        Click the timeline to comment · Esc to finish
+      </span>
+    {/if}
+    <button
+      type="button"
+      class={[
+        'flex h-7 w-7 items-center justify-center border border-black/10 bg-white/85 text-black shadow-sm transition-all hover:bg-white',
+        surfaceArmed ? 'opacity-100' : 'opacity-60 hover:opacity-100'
+      ]}
+      aria-pressed={surfaceArmed}
+      title={surfaceArmed ? 'Finish annotating' : 'Annotate: add a comment at a timestamp'}
+      aria-label={surfaceArmed ? 'Finish annotating' : 'Annotate this recording'}
+      onclick={toggleArmed}
+    >
+      {#if surfaceArmed}
+        <CioCheck size={13} />
+      {:else}
+        <CioPencil size={13} />
+      {/if}
+    </button>
+  </div>
+{/snippet}
 
 <div
-  class="flex h-full min-h-0 w-full items-center justify-center p-5 outline-none"
+  class="relative flex h-full min-h-0 w-full items-center justify-center p-5 outline-none"
   {@attach captureSurface}
   tabindex="-1"
 >
+  {@render toolbar()}
   <div class="w-full max-w-3xl">
-    <div class="border border-border bg-surface p-5 text-foreground shadow-xl">
-      {#await loadCachedPanelModule('module:lib/components/ui/AudioPlayer.svelte', () => import('../ui/AudioPlayer.svelte')) then { default: AudioPlayer }}
-        <AudioPlayer
-          {src}
-          label={filename}
-          preload="metadata"
-          class="w-full"
-          onElement={(element) => {
-            audio = element
-            currentTime = 0
-            duration = 0
-            localEditingId = null
-          }}
-          onTime={(seconds) => (currentTime = seconds)}
-          onDuration={(seconds) =>
-            (duration = Number.isFinite(seconds) && seconds > 0 ? seconds : 0)}
-          onError={(element) => onLoadError?.(element)}
-        />
-      {/await}
+    <div
+      class={[
+        'border border-border bg-surface p-5 text-foreground',
+        surfaceArmed ? 'shadow-xl' : 'mx-auto max-w-xl'
+      ]}
+    >
+      {#key src}
+        {#await loadCachedPanelModule('module:lib/components/ui/AudioPlayer.svelte', () => import('../ui/AudioPlayer.svelte')) then { default: AudioPlayer }}
+          <AudioPlayer
+            {src}
+            label={filename}
+            preload="metadata"
+            class="w-full"
+            onElement={handleAudioElement}
+            onTime={handleAudioTime}
+            onDuration={handleAudioDuration}
+            onError={handleAudioError}
+          />
+        {/await}
+      {/key}
 
-      <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <p class="flex items-center gap-1.5 text-[0.6875rem] text-muted">
-          <CioMessage size={11} class="shrink-0 text-accent" />
-          <span>Click the timeline to comment at a timestamp</span>
-        </p>
-        <div class="flex items-center gap-2">
-          <span class="font-mono text-[0.6875rem] tabular-nums text-dimmed">
-            {formatClock(currentTime)} / {formatClock(duration)}
-          </span>
-          <button
-            type="button"
-            class="flex items-center gap-1.5 border border-border bg-elevated px-2 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:bg-overlay"
-            title={`Add a comment at ${videoTimecode(currentTime)}`}
-            aria-label={`Add a comment at ${videoTimecode(currentTime)}`}
-            onclick={commentAtCurrentTime}
-          >
+      {#if surfaceArmed}
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <p class="flex items-center gap-1.5 text-[0.6875rem] text-muted">
             <CioMessage size={11} class="shrink-0 text-accent" />
-            <span>Comment at {formatClock(currentTime)}</span>
-          </button>
+            <span>Click the timeline to comment at a timestamp</span>
+          </p>
+          <div class="flex items-center gap-2">
+            <span class="font-mono text-[0.6875rem] tabular-nums text-dimmed">
+              {formatClock(currentTime)} / {formatClock(duration)}
+            </span>
+            <button
+              type="button"
+              class="flex items-center gap-1.5 border border-border bg-elevated px-2 py-1 text-[0.6875rem] font-medium text-foreground transition-colors hover:bg-overlay"
+              title={`Add a comment at ${videoTimecode(currentTime)}`}
+              aria-label={`Add a comment at ${videoTimecode(currentTime)}`}
+              onclick={commentAtCurrentTime}
+            >
+              <CioMessage size={11} class="shrink-0 text-accent" />
+              <span>Comment at {formatClock(currentTime)}</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div
-        class="relative mt-2 h-20 w-full cursor-pointer border border-border bg-elevated"
-        role="presentation"
-        title="Click a timestamp to add a comment"
-        onclick={handleRailClick}
-      >
         <div
-          class="pointer-events-none absolute inset-y-0 left-0 bg-accent/10"
-          style:width={`${progressPercent}%`}
-        ></div>
-        <div
-          class="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border"
-        ></div>
-        <div
-          class="pointer-events-none absolute inset-y-0 w-px bg-primary"
-          style:left={`${progressPercent}%`}
-        ></div>
-        {#each marks as mark, index (mark.id)}
-          {#if mark.markSeconds !== undefined}
-            {@const number = referenceLabelNumber(mark.label, index)}
-            <AnnotationIndicator
-              id={mark.id}
-              surface={indicatorSurface}
-              left={`${markPercent(mark)}%`}
-              top="50%"
-              centre
-              {number}
-              hasComment={Boolean(mark.comment)}
-              active={activeEditingId === mark.id}
-              title={markTitle(mark, number)}
-              class="z-40"
-              attach={badgeAttachment}
-              onOpen={() => requestEdit(mark.id)}
-            />
-          {/if}
-        {/each}
-      </div>
-      <div class="mt-1 flex justify-between font-mono text-[0.625rem] tabular-nums text-dimmed">
-        <span>0:00</span>
-        <span>{formatClock(duration)}</span>
-      </div>
+          class="relative mt-2 h-20 w-full cursor-pointer border border-border bg-elevated"
+          role="presentation"
+          title="Click a timestamp to add a comment"
+          onclick={handleRailClick}
+        >
+          <div
+            class="pointer-events-none absolute inset-y-0 left-0 bg-accent/10"
+            style:width={`${progressPercent}%`}
+          ></div>
+          <div
+            class="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border"
+          ></div>
+          <div
+            class="pointer-events-none absolute inset-y-0 w-px bg-primary"
+            style:left={`${progressPercent}%`}
+          ></div>
+          {#each marks as mark, index (mark.id)}
+            {#if mark.markSeconds !== undefined}
+              {@const number = referenceLabelNumber(mark.label, index)}
+              <AnnotationIndicator
+                id={mark.id}
+                surface={indicatorSurface}
+                left={`${markPercent(mark)}%`}
+                top="50%"
+                centre
+                {number}
+                hasComment={Boolean(mark.comment)}
+                active={activeEditingId === mark.id}
+                title={markTitle(mark, number)}
+                class="z-40"
+                attach={badgeAttachment}
+                onOpen={() => requestEdit(mark.id)}
+              />
+            {/if}
+          {/each}
+        </div>
+        <div class="mt-1 flex justify-between font-mono text-[0.625rem] tabular-nums text-dimmed">
+          <span>0:00</span>
+          <span>{formatClock(duration)}</span>
+        </div>
+      {/if}
     </div>
   </div>
 </div>
 
-{#if editingMark && editingAnchor}
+{#if surfaceArmed && editingMark && editingAnchor}
   <ResponseAnnotationComment
     x={editingAnchor.x}
     y={editingAnchor.y}
