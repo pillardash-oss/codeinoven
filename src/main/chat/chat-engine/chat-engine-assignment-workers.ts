@@ -336,6 +336,20 @@ export class ChatEngineAssignmentWorkers {
     // stopped. The prompt below is internal, so the durable latch would
     // otherwise veto the worker's own follow-up work.
     await this.host.threadManager.clearStoppedByUser(projectId, workerThreadId)
+    // A worker that already finished while reporting was off has no new report
+    // to submit. Settle its task as done instead of reactivating it and leaving
+    // the coordinator waiting on a running task forever.
+    if (worker.status === 'completed') {
+      const settled = await this.host.state.assignmentEngine.completeFinishedWorkerTask(
+        assignment.id,
+        workerThreadId
+      )
+      const coordinator = await this.host.threadManager.getThread(projectId, coordinatorThreadId)
+      if (coordinator) broadcastThreadUpdate(coordinator)
+      const refreshedWorker = await this.host.threadManager.getThread(projectId, workerThreadId)
+      if (refreshedWorker) broadcastThreadUpdate(refreshedWorker)
+      return settled
+    }
     const reactivated = await this.host.state.assignmentEngine.markWorkerSteered(
       assignment.id,
       workerThreadId

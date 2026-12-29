@@ -1,6 +1,6 @@
 import { trustedIpcMain as ipcMain } from '../trusted-ipc-main'
 import { GLOBAL_BROWSER_PROJECT_ID, isBrowserTabId } from '../../../lib/ipc/browser'
-import { broadcastNoteChanged } from '../../chat/thread-events'
+import { broadcastNoteChanged, broadcastThreadUpdate } from '../../chat/thread-events'
 import { parseThreadContextUsage } from '../../database/repositories/thread-repo'
 import { readForkOrigin } from '../../../lib/engines/thread-manager-fork'
 import { messageId } from '../../../lib/id'
@@ -337,7 +337,33 @@ export function registerNotesHandlers(ctx: IpcHandlerContext): void {
       const safeThreadId = validateEntityId(threadId, 'Thread ID')
       const safeSettings = validateThreadSettings(settings)
       await threadCreation.awaitReady(safeThreadId)
-      return threadManager.updateSettings(safeProjectId, safeThreadId, safeSettings)
+      const before = await threadManager.getThread(safeProjectId, safeThreadId)
+      const updated = await threadManager.updateSettings(safeProjectId, safeThreadId, safeSettings)
+      // Switching reporting back on for a worker that already finished while it
+      // was off must settle its Assignment task as done. Otherwise the task
+      // stays `running` forever, because the finished thread will never submit
+      // the report the lifecycle is waiting for.
+      const reportingTurnedOn =
+        before?.settings?.reportToCoordinator === false &&
+        safeSettings.reportToCoordinator !== false
+      if (
+        reportingTurnedOn &&
+        updated.assignmentRole === 'worker' &&
+        updated.assignmentId &&
+        updated.coordinatorThreadId &&
+        updated.status === 'completed'
+      ) {
+        const plan = await ctx.assignmentEngine.completeFinishedWorkerTask(
+          updated.assignmentId,
+          updated.id
+        )
+        const coordinator = plan.coordinatorThreadId
+          ? await threadManager.getThread(safeProjectId, plan.coordinatorThreadId)
+          : null
+        if (coordinator) broadcastThreadUpdate(coordinator)
+        broadcastThreadUpdate(updated)
+      }
+      return updated
     }
   )
   ipcMain.handle(
