@@ -61,7 +61,6 @@ function makeHost(options: FakeHostOptions) {
       accountRegistry: { resolve: vi.fn(async () => ({ id: 'account-1' })) },
       pendingBrainstormTurns: new Set<string>(),
       outboundMessageIdsBySession: new Map(),
-      pendingMemoryDecisions: new Map(),
       userAbortedSessions: new Set<string>(),
       cioUtilityThreads: new Set<string>(),
       cioDesignThreads: new Set<string>(),

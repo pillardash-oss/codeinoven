@@ -149,7 +149,6 @@ export class ChatEngineLifecycleShutdown {
       waiter.reject(new Error(`${APP_NAME} is shutting down`))
     }
     this.host.state.completionWaiters.clear()
-    this.host.state.pendingMemoryDecisions.clear()
     this.host.state.initialSpecTasks.clear()
     this.host.state.activeInitialSpecSessions.clear()
     this.host.state.userAbortedInitialSpecOperations.clear()

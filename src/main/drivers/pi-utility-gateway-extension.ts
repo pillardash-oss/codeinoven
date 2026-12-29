@@ -49,6 +49,7 @@ import {
   UTILITY_MANAGE_TOOL_NAME,
   UTILITY_SEARCH_TOOL_NAME,
   UTILITY_SUGGEST_TOOL_NAME,
+  PROPOSE_MEMORY_TOOL_NAME,
   type GatewayToolDefinition
 } from '../../lib/gateway-tools'
 import {
@@ -91,6 +92,7 @@ const askSecretTool = gatewayTool(ASK_SECRET_TOOL_NAME)
 const manageTool = gatewayTool(UTILITY_MANAGE_TOOL_NAME)
 const diagnosticsTool = gatewayTool(UTILITY_DIAGNOSTICS_TOOL_NAME)
 const suggestTool = gatewayTool(UTILITY_SUGGEST_TOOL_NAME)
+const proposeMemoryTool = gatewayTool(PROPOSE_MEMORY_TOOL_NAME)
 const orchestrationTargetsTool = gatewayTool(ORCHESTRATION_TARGETS_TOOL_NAME)
 const orchestrationDispatchTool = gatewayTool(ORCHESTRATION_DISPATCH_TOOL_NAME)
 const orchestrationStatusTool = gatewayTool(ORCHESTRATION_STATUS_TOOL_NAME)
@@ -606,6 +608,45 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
         HUMAN_PACED_TIMEOUT_MS
       )
       return textResult(applySecretEnvironment(result))
+    }
+  })
+
+  // Persistent memory: the model proposes the moment the user states something
+  // lasting, and the app queues the proposal for its own approval card while the
+  // turn is still running. Registered on every turn that carries the gateway.
+  registerCioGatewayTool(pi, {
+    name: ${JSON.stringify(proposeMemoryTool.name)},
+    label: 'Propose a persistent memory',
+    description: ${JSON.stringify(proposeMemoryTool.description)},
+    promptSnippet: 'Propose a lasting memory for user approval when the user states a preference, rule, or fact that should govern future turns',
+    promptGuidelines: [
+      'When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call ${JSON.stringify(proposeMemoryTool.name)} during this turn before you finish. The app queues the proposal and asks the user to approve it; never write memory files yourself and never wait until the turn ends to propose it.',
+      'Do not propose one-off task requests, repeated requests for the same deliverable, a confirmation, a question, or frustration with no lasting rule. When uncertain, do not propose.'
+    ],
+    parameters: Type.Object({
+      title: Type.String({ description: 'A concise title for the memory.' }),
+      content: Type.String({
+        description:
+          'Self-contained lasting information in the user’s own intent. Never store the artifact the user was requesting.'
+      }),
+      category: Type.String({
+        description: 'behavioral, project-rule, identity, preference, or models.'
+      }),
+      priority: Type.String({ description: 'critical, high, medium, or low.' }),
+      scope: Type.String({
+        description:
+          'Where the memory applies. Projects: projects, project, thread. Chats: chat, thread. Assistants: assistant, routine, task. Browser: browser, thread.'
+      })
+    }),
+    async execute(_toolCallId, params) {
+      const result = await callGateway(${JSON.stringify(proposeMemoryTool.route)}, {
+        title: params.title,
+        content: params.content,
+        category: params.category,
+        priority: params.priority,
+        scope: params.scope
+      })
+      return textResult(result)
     }
   })
 

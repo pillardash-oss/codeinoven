@@ -19,7 +19,6 @@ import type {
   UserMessagePresentation,
   ThreadSettings
 } from '../../../lib/types'
-import { isAssistantSetupThread } from '../../../lib/types'
 import type { HeldSteer } from './chat-engine-types'
 import { mergeHeldSteerPayload, type HeldSteerPayload } from './chat-engine-held-steer-merge'
 import { rawErrorMessage } from './chat-engine-errors'
@@ -491,18 +490,6 @@ export class ChatEngineTurnsSteer {
     // Steer does not start a new turn   keep the original turn's checkpoint
     // source and start-message anchor. The scanner's window is the true turn
     // (message after final output → final output), not the steer.
-    // A steer is the latest user expression in the running turn   keep it (and
-    // its referenced selections) as the memory signal for when the turn ends,
-    // replacing the message that originally dispatched the turn.
-    const previousPendingMemoryDecision =
-      this.host.state.pendingMemoryDecisions.get(activeSessionId)
-    if (!isAssistantSetupThread(thread)) {
-      this.host.state.pendingMemoryDecisions.set(activeSessionId, {
-        userMessage: text,
-        settings: steerSettings,
-        references: validatedPromptReferences
-      })
-    }
     if (isCioUtilityRequest(text)) this.host.state.cioUtilityThreads.set(threadId, true)
     if (isCioDesignRequest(text)) this.host.state.cioDesignThreads.set(threadId, true)
     if (isCioVideoRequest(text)) this.host.state.cioVideoThreads.set(threadId, true)
@@ -581,11 +568,6 @@ export class ChatEngineTurnsSteer {
           sessionId: activeSessionId,
           error: rawErrorMessage(error)
         })
-        if (previousPendingMemoryDecision) {
-          this.host.state.pendingMemoryDecisions.set(activeSessionId, previousPendingMemoryDecision)
-        } else {
-          this.host.state.pendingMemoryDecisions.delete(activeSessionId)
-        }
         this.host.sessionStatuses.set(activeSessionId, { state: 'idle' })
         this.host.units['turns-sessions'].handleSessionIdleSignal(activeSessionId)
         await this.host.units['turns-sessions'].awaitSessionIdleFinalization(activeSessionId)

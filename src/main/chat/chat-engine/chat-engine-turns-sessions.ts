@@ -1263,7 +1263,6 @@ export class ChatEngineTurnsSessions {
         return
       }
     }
-    this.host.state.pendingMemoryDecisions.delete(sessionId)
     this.host.state.mermaidRepairAttempts.delete(sessionId)
     this.host.state.incompleteTurnRecoveryAttempts.delete(sessionId)
     this.host.state.searchNudgeAttempts.delete(sessionId)

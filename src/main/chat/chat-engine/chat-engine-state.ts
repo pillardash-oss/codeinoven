@@ -74,7 +74,6 @@ import type {
   ImageDescriptorSessionRecord,
   PendingImageDescriptorDecision,
   PendingAssignmentTurn,
-  PendingMemoryDecision,
   PendingPermissionInfo,
   PendingPrdTurn,
   PendingSpecRevision,
@@ -194,8 +193,6 @@ export class ChatEngineState {
   cancelledImageDescriptorSessions = new Set<string>()
 
   completionWaiters = new Map<string, SessionCompletionWaiter>()
-
-  pendingMemoryDecisions = new Map<string, PendingMemoryDecision>()
 
   /** Number of automatic Mermaid correction prompts already issued for the active turn. */
   mermaidRepairAttempts = new Map<string, number>()

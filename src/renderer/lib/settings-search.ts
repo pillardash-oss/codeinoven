@@ -209,8 +209,8 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: 'audits',
     blockId: 'harnesses-auxiliary',
     title: 'Auxiliary agents',
-    description: 'The model each harness uses for titles, memory proposals and search summaries.',
-    keywords: ['auxiliary', 'background', 'title', 'memory', 'summary', 'model', 'harness'],
+    description: 'The model each harness uses for titles and search summaries.',
+    keywords: ['auxiliary', 'background', 'title', 'summary', 'model', 'harness'],
     icon: CioCpu
   },
   {

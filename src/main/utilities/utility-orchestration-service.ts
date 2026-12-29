@@ -541,6 +541,25 @@ export type PawnToolExecutor = (
   context: PawnToolContext
 ) => Promise<unknown>
 
+/** The turn a persistent-memory proposal call came from. */
+export interface MemoryProposalToolContext {
+  projectId: string
+  threadId: string
+  projectPath: string
+  sessionId: string
+  harnessId: string
+}
+
+/**
+ * Runs one persistent-memory proposal tool call for the turn that asked for it.
+ * The chat engine supplies it because it owns the thread memory, the pending
+ * proposal queue and the approval broadcast.
+ */
+export type MemoryProposalToolExecutor = (
+  input: Record<string, unknown>,
+  context: MemoryProposalToolContext
+) => Promise<unknown>
+
 /** The turn an app-control call came from. */
 export interface AppControlContext {
   projectId: string
@@ -692,6 +711,7 @@ export class UtilityOrchestrationService {
   /** Don's own executor: the assistant roster, delegation and the user's name. */
   donExecutor: DonExecutor | null = null
   appControlExecutor: AppControlExecutor | null = null
+  memoryProposalExecutor: MemoryProposalToolExecutor | null = null
   engineeringExecutor: EngineeringToolExecutor | null = null
   pawnExecutor: PawnToolExecutor | null = null
   /** How the app learns that this turn entered a design or video session. */
@@ -805,6 +825,9 @@ export class UtilityOrchestrationService {
   }
   setAppControlExecutor(executor: AppControlExecutor | null): void {
     return this.units['executors'].setAppControlExecutor(executor)
+  }
+  setMemoryProposalExecutor(executor: MemoryProposalToolExecutor | null): void {
+    return this.units['executors'].setMemoryProposalExecutor(executor)
   }
   setEngineeringExecutor(executor: EngineeringToolExecutor | null): void {
     return this.units['executors'].setEngineeringExecutor(executor)
