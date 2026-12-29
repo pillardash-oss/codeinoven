@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CioEnter from '@pdslng/cio-icon/CioEnter.svelte'
   import CioLogIn from '@pdslng/cio-icon/CioLogIn.svelte'
   import CioPlug from '@pdslng/cio-icon/CioPlug.svelte'
   import { onDestroy } from 'svelte'
@@ -12,7 +13,10 @@
   import { cardFrameClass } from '../shared/card-frame'
   import { dismissSlide, foldSlide, rowArrive } from '../shared/card-motion'
   import { formatRemaining } from '../shared/card-timer'
+  import RichMarkdownEditor from '../shared/RichMarkdownEditor.svelte'
+  import VoiceInputButton from '../speech/VoiceInputButton.svelte'
   import { McpOAuthController } from '../settings/utility-editor-modal-mcp-oauth.svelte'
+  import type { SpeechScope } from '../../../../lib/speech/types'
   import { openInBrowser } from '$lib/open-in-browser'
   import { faviconState } from '$lib/stores/favicons.svelte'
   import { MCP_SIGN_IN_COMPLETED_ANSWER } from '$shared/mcp-sign-in'
@@ -26,9 +30,10 @@
     onDismiss: (requestId: string) => Promise<void>
     /** Holds the countdown while the browser flow runs; the user is elsewhere. */
     onPause?: (requestId: string, questionIndex: number) => Promise<void>
+    scope: SpeechScope
   }
 
-  let { request, onSubmit, onDismiss, onPause }: Props = $props()
+  let { request, onSubmit, onDismiss, onPause, scope }: Props = $props()
 
   // The parent keys this component by request id, so the target below belongs to
   // one authoritative pending request for the lifetime of the component.
@@ -45,6 +50,11 @@
   let folded = $state(false)
   /** The request is settled; the card is on its way out and takes no more clicks. */
   let settling = $state(false)
+  /** The browser flow is starting, as opposed to a decline or alternative settling. */
+  let browserFlowStarting = $state(false)
+  let showingAlternative = $state(false)
+  let alternative = $state('')
+  let alternativeEditor = $state<RichMarkdownEditor>()
 
   // The sign-in runs through the same controller the Utilities page uses, so
   // there is one authorization path in the app and one grant behind it.
@@ -74,8 +84,11 @@
   let progress = $derived(oauth.progress)
   let failure = $derived(actionError || oauth.error || '')
   // A flow can be running without this card having started it, so the waiting
-  // state is the controller's, not this component's own click.
-  let waiting = $derived(working || oauth.status?.state === 'authorizing')
+  // state is the controller's, not this component's own click. Declining or
+  // sending an alternative is settled work, never a browser flow.
+  let waiting = $derived(browserFlowStarting || oauth.status?.state === 'authorizing')
+  let canSubmitAlternative = $derived(alternative.trim().length > 0 && !working && !settling)
+  const alternativeTargetId = $derived(`mcp-signin-alternative-${request.requestId}`)
 
   // The request carries its own deadline, so the countdown is the same one the
   // main process runs. Time is an external system, so it is subscribed to rather
@@ -115,9 +128,47 @@
    * never made. Best-effort, exactly like the secret card, so the sign-in always
    * starts.
    */
+  let pausedDeadline: number | null = null
+
   function pauseCountdown(): void {
-    if (!onPause) return
-    void onPause(request.requestId, 0).catch(() => undefined)
+    const deadline = request.expiresAt
+    if (!onPause || working || deadline === undefined || pausedDeadline === deadline) return
+    pausedDeadline = deadline
+    void onPause(request.requestId, 0).catch(() => {
+      if (pausedDeadline === deadline) pausedDeadline = null
+    })
+  }
+
+  function alternativeSpeechTarget() {
+    return alternativeEditor?.speechEditorTarget(alternativeTargetId) ?? null
+  }
+
+  function showAlternative(): void {
+    if (working || settling || waiting) return
+    pauseCountdown()
+    showingAlternative = true
+  }
+
+  /**
+   * Settle the card with the user's own instruction instead of a sign-in.
+   *
+   * The instruction is the answer the waiting tool call carries back to the
+   * agent, exactly like every other alternative, and this server stays
+   * unauthorized for the rest of the turn.
+   */
+  async function submitAlternative(): Promise<void> {
+    const instruction = alternative.trim()
+    if (!instruction || working || settling) return
+    pauseCountdown()
+    working = true
+    actionError = ''
+    try {
+      await onSubmit(request.requestId, instruction)
+    } catch (error) {
+      working = false
+      actionError =
+        error instanceof Error ? error.message : 'The alternative instruction could not be sent.'
+    }
   }
 
   /**
@@ -129,20 +180,25 @@
    * else leaves the card up with the reason, so the user can retry or decline.
    */
   async function signIn(): Promise<void> {
-    if (waiting || !target) return
+    if (waiting || working || !target) return
     pauseCountdown()
+    browserFlowStarting = true
     working = true
     actionError = ''
     try {
       // A flow another surface already started is joined, not duplicated, so this
       // resolves with the same grant and settles through `onConnected`.
       await oauth.authorize()
-      if (settling) return
+      if (settling) {
+        browserFlowStarting = false
+        return
+      }
       actionError =
         oauth.error ?? 'The sign-in did not finish. Try again, or continue without this server.'
     } catch (error) {
       actionError = error instanceof Error ? error.message : 'The sign-in could not be completed.'
     }
+    browserFlowStarting = false
     working = false
   }
 
@@ -170,6 +226,7 @@
   async function cancelSignIn(): Promise<void> {
     if (!waiting) return
     await oauth.cancel()
+    browserFlowStarting = false
     working = false
   }
 
@@ -226,9 +283,10 @@
   out:slide={dismissSlide()}
   class={cardFrameClass('replace', 'overflow-hidden')}
   aria-label="MCP server sign-in request"
+  data-voice-trigger-root
 >
   <!-- The card that takes the composer's place while an MCP server waits for the
-     user to authorize it: which server asked, why, and the one action that ends it. -->
+     user to authorize it: which server asked, why, and the ways to answer it. -->
   <CardHead
     icon={CioPlug}
     title="MCP authorization"
@@ -244,7 +302,7 @@
     {#snippet controls()}
       <CardCloseButton
         title="Dismiss this sign-in request"
-        disabled={waiting || settling}
+        disabled={working || waiting || settling}
         onclick={() => void decline()}
       />
     {/snippet}
@@ -306,6 +364,39 @@
           </p>
         {/if}
 
+        {#if showingAlternative}
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-muted" for={alternativeTargetId}>
+              Alternative instruction
+            </label>
+            <div class="flex items-start gap-2">
+              <RichMarkdownEditor
+                bind:this={alternativeEditor}
+                id={alternativeTargetId}
+                bind:value={alternative}
+                autofocus
+                disabled={working}
+                placeholder="Describe what the agent should do instead of signing in…"
+                onValueChange={pauseCountdown}
+                class="w-full resize-y border bg-elevated px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-dimmed focus:border-primary disabled:opacity-50"
+                containerClass="min-w-0 flex-1"
+                ariaLabel="Alternative instruction"
+                onSubmit={() => void submitAlternative()}
+              />
+              <VoiceInputButton
+                targetId={alternativeTargetId}
+                getTarget={alternativeSpeechTarget}
+                {scope}
+                disabled={working}
+              />
+            </div>
+            <p class="text-xs text-dimmed">
+              The sign-in will be skipped and this instruction will steer the current run without
+              this server.
+            </p>
+          </div>
+        {/if}
+
         {#if failure}
           <p
             class="bg-danger/10 px-3 py-2 text-xs text-danger"
@@ -329,6 +420,7 @@
           label="Cancel"
           title="Stop waiting for the browser and keep this server unauthorized"
           variant="secondary"
+          disabled={working && !browserFlowStarting}
           onclick={() => void cancelSignIn()}
         />
       {:else}
@@ -336,23 +428,51 @@
           label="Not now"
           title="Continue without this server and skip the sign-in"
           variant="ghost"
+          disabled={working || settling}
           onclick={() => void decline()}
         />
+        {#if !showingAlternative}
+          <CardButton
+            label="Provide alternative"
+            title="Provide an alternative instead"
+            variant="ghost"
+            disabled={working || settling}
+            onclick={showAlternative}
+          />
+        {/if}
       {/if}
     {/snippet}
     {#snippet right()}
-      <CardButton
-        label={waiting ? 'Waiting for browser…' : 'Sign in'}
-        title={waiting
-          ? 'Waiting for the browser. Right-click to copy the sign-in link, or open it in another browser'
-          : 'Open the authorization page and sign this server in'}
-        icon={CioLogIn}
-        variant="primary"
-        loading={waiting}
-        disabled={settling}
-        externalUrl={oauth.authUrl ?? undefined}
-        onclick={startOrReopen}
-      />
+      {#if showingAlternative}
+        <CardButton
+          label="Cancel"
+          title="Go back to the sign-in choices"
+          variant="secondary"
+          disabled={working}
+          onclick={() => (showingAlternative = false)}
+        />
+        <CardButton
+          label="Send alternative"
+          title="Skip the sign-in and steer the current run with this instruction"
+          icon={CioEnter}
+          variant="primary"
+          disabled={!canSubmitAlternative}
+          onclick={() => void submitAlternative()}
+        />
+      {:else}
+        <CardButton
+          label={waiting ? 'Waiting for browser…' : 'Sign in'}
+          title={waiting
+            ? 'Waiting for the browser. Right-click to copy the sign-in link, or open it in another browser'
+            : 'Open the authorization page and sign this server in'}
+          icon={CioLogIn}
+          variant="primary"
+          loading={waiting}
+          disabled={settling || (working && !browserFlowStarting)}
+          externalUrl={oauth.authUrl ?? undefined}
+          onclick={startOrReopen}
+        />
+      {/if}
     {/snippet}
   </CardFoot>
 </section>

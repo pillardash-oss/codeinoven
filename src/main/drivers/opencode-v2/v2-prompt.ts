@@ -263,14 +263,33 @@ export function wrapOpenCodeV2SystemContext(systemPrompt: string): string {
  * permission ruleset are session-scoped and are applied separately before the
  * prompt is admitted.
  */
+/** OpenCode's own message-id prefix; its prompt endpoint rejects any other form. */
+const OPENCODE_V2_MESSAGE_ID_PREFIX = 'msg_'
+
+/**
+ * The client id to send, or undefined when OpenCode would reject it.
+ *
+ * The app mirror keeps its own row id, including legacy UUIDs and ids from
+ * another harness on the same thread. OpenCode validates the prompt's optional
+ * `id` field and answers `Expected a string starting with "msg_"` for those,
+ * failing the whole turn. Omitting the field lets OpenCode allocate its own id
+ * while the mirror keeps its stable row, exactly as for a caller that passes no
+ * userMessageId at all.
+ */
+function openCodeV2MessageId(value: string | undefined): string | undefined {
+  if (!value || !value.startsWith(OPENCODE_V2_MESSAGE_ID_PREFIX)) return undefined
+  return value
+}
+
 export function buildOpenCodeV2PromptBody(payload: {
   text: string
   files: readonly OpenCodeV2PromptFile[]
   userMessageId?: string
   delivery?: 'steer' | 'queue'
 }): Record<string, unknown> {
+  const id = openCodeV2MessageId(payload.userMessageId)
   return {
-    ...(payload.userMessageId ? { id: payload.userMessageId } : {}),
+    ...(id ? { id } : {}),
     text: payload.text,
     ...(payload.files.length > 0 ? { files: payload.files } : {}),
     delivery: payload.delivery ?? 'steer'

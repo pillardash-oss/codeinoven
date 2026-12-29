@@ -11,8 +11,6 @@ import { assistantEffectiveSettings, threadSettings } from '$lib/stores/thread-s
 import { threadOrderKey, workspaceState } from '$lib/stores/workspace.svelte'
 import { openAssistantUtilitySetupThread } from '$lib/utility-setup-thread'
 import type { ConnectionSetupRequest } from '$lib/components/assistant/assistant-view'
-import { persistInheritedThreadSettings } from '$lib/thread-settings-inheritance'
-import { assistantPrimaryModel, settingsWithAssistantModel } from '$shared/assistant-agents'
 import type { AgentModelSelection, Project, Assistant, Thread } from '$shared/types'
 import {
   ASSISTANT_SPACE_ID,
@@ -452,16 +450,14 @@ export class WorkspaceMergeThreadsInList extends BoardUnit<Workspace> {
   }
 
   /**
-   * The model the composer would start a new assistant task on: the selected
-   * assistant task's model, else the assistant's own last-used model, else the
-   * model the project work last ran on. An assistant defaults its primary to it.
+   * The model a newly created assistant starts on: the assistant family's own
+   * last-used model, else the model the project work last ran on. The previously
+   * selected task is deliberately not a source here: a task of another assistant
+   * carries that assistant's model, which is how a new assistant could be
+   * created on a stale model the user was not looking at.
    */
   currentAssistantModelSelection(): AgentModelSelection | undefined {
-    const selected = workspaceState.selectedThread
-    const settings =
-      selected && selected.projectId === ASSISTANT_SPACE_ID
-        ? selected.settings
-        : assistantEffectiveSettings(threadSettings.lastUsed)
+    const settings = assistantEffectiveSettings(threadSettings.lastUsed)
     if (!settings?.modelId) return undefined
     return {
       harnessId: settings.harnessId,
@@ -513,14 +509,12 @@ export class WorkspaceMergeThreadsInList extends BoardUnit<Workspace> {
       return
     }
     if (!this.root.markThreadReadAndApply.assistantProject) return
-    await this.root.createThreadInProject.createThreadInProject(
+    const created = await this.root.createThreadInProject.createThreadInProject(
       this.root.markThreadReadAndApply.assistantProject,
       undefined,
       { assistantId: assistant.id }
     )
-    const created = workspaceState.selectedThread
-    await this.applyAssistantModelToTask(created, assistant)
-    if (created && created.projectId === ASSISTANT_SPACE_ID) {
+    if (created.projectId === ASSISTANT_SPACE_ID) {
       this.root.createThreadInProject.upsertThreadInList(created)
       // Anchor on the assistant id we already hold: a reused blank thread carries
       // no grouping until its async regroup lands, and the panel must not open
@@ -579,30 +573,6 @@ export class WorkspaceMergeThreadsInList extends BoardUnit<Workspace> {
       )
     } catch (error) {
       reportError(error, 'The setup thread could not be opened.')
-    }
-  }
-
-  /**
-   * A task created inside an assistant starts on the assistant's primary model, so
-   * the composer shows the model the assistant actually runs on. Best-effort: the
-   * scheduled run applies the assistant's primary regardless, so a failed write
-   * only leaves the composer showing the inherited model.
-   */
-  async applyAssistantModelToTask(
-    thread: Thread | null | undefined,
-    assistant: Assistant
-  ): Promise<void> {
-    const primary = assistantPrimaryModel(assistant.agents)
-    if (!thread || !primary || !thread.settings) return
-    try {
-      const updated = await persistInheritedThreadSettings(
-        thread,
-        settingsWithAssistantModel(thread.settings, primary)
-      )
-      this.root.createThreadInProject.upsertThreadInList(updated)
-      if (workspaceState.selectedThread?.id === updated.id) workspaceState.updateThread(updated)
-    } catch {
-      // Cosmetic only: the run itself uses the assistant's primary either way.
     }
   }
 

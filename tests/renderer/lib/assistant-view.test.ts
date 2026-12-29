@@ -553,6 +553,13 @@ describe('assistant plan parsing', () => {
     expect(parseAssistantPlan('')).toBeNull()
   })
 
+  it('reads a monthly schedule with its day of the month', () => {
+    const plan = parseAssistantPlan(
+      ['schedule: once a month, 15th of the month, each month', 'times: 09:00'].join('\n')
+    )
+    expect(plan?.schedule).toEqual({ cadence: 'monthly', times: ['09:00'], dayOfMonth: 15 })
+  })
+
   it('extracts a tagged fence and a bare fence with a marker line', () => {
     const tagged = ['```assistant', 'cadence: daily', 'times: 08:30', '```'].join('\n')
     expect(extractAssistantPlanDraft(tagged)?.schedule).toEqual({
@@ -627,8 +634,24 @@ describe('assistant plan schema', () => {
     expect(parseAssistantPlanValue({ schedule: { cadence: 'daily', times: [] } })).toBeNull()
     expect(parseAssistantPlanValue({ schedule: { cadence: 'once' } })).toBeNull()
     expect(
+      parseAssistantPlanValue({ schedule: { cadence: 'monthly', times: ['09:00'] } })
+    ).toBeNull()
+    expect(
+      parseAssistantPlanValue({
+        schedule: { cadence: 'monthly', times: ['09:00'], dayOfMonth: 32 }
+      })
+    ).toBeNull()
+    expect(
       parseAssistantPlanValue({ schedule: { cadence: 'nonsense', times: ['09:00'] } })
     ).toBeNull()
+  })
+
+  it('keeps a monthly schedule with its day of the month', () => {
+    expect(
+      parseAssistantPlanValue({
+        schedule: { cadence: 'monthly', times: ['09:00'], dayOfMonth: 15 }
+      })?.schedule
+    ).toEqual({ cadence: 'monthly', times: ['09:00'], dayOfMonth: 15 })
   })
 
   it('keeps a one-shot schedule with its fire time', () => {

@@ -21,7 +21,6 @@
   import { queuedResourceWait } from '$lib/stores/queued-resource-wait.svelte'
   import AgentQuestionCard from '../DeferredAgentQuestionCard.svelte'
   import AgentSecretCard from '../AgentSecretCard.svelte'
-  import AgentMcpSignInCard from '../AgentMcpSignInCard.svelte'
   import PermissionRequestCard from '../PermissionRequestCard.svelte'
   import ImageDescriptorErrorCard from '../ImageDescriptorErrorCard.svelte'
   import AgentProviderStatusCard from '../AgentProviderStatusCard.svelte'
@@ -741,12 +740,19 @@
           {@const pendingRequest = board.handleAgentEvent.pendingQuestionRequests[0]}
           {#key pendingRequest.requestId}
             {#if pendingRequest.questions.some((question) => question.mcpSignIn !== undefined)}
-              <AgentMcpSignInCard
-                request={pendingRequest}
-                onSubmit={board.composerScope.handleMcpSignInSubmit}
-                onDismiss={board.unmirroredTraceStartTime.handleQuestionDismiss}
-                onPause={board.composerScope.handleSecretPause}
-              />
+              {#await loadCachedPanelModule('module:lib/components/threads/AgentMcpSignInCard.svelte', () => import('../AgentMcpSignInCard.svelte')) then { default: AgentMcpSignInCard }}
+                <AgentMcpSignInCard
+                  request={pendingRequest}
+                  scope={{
+                    kind: 'project',
+                    projectId: board.handleAgentEvent.thread.projectId,
+                    threadId: board.handleAgentEvent.thread.id
+                  }}
+                  onSubmit={board.composerScope.handleMcpSignInSubmit}
+                  onDismiss={board.unmirroredTraceStartTime.handleQuestionDismiss}
+                  onPause={board.composerScope.handleSecretPause}
+                />
+              {/await}
             {:else if pendingRequest.questions.some((question) => question.secretRequest === true)}
               <AgentSecretCard
                 request={pendingRequest}

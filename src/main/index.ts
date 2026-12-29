@@ -72,9 +72,10 @@ import { installPlatformAuthenticator } from './bootstrap/platform-authenticator
 import { BackgroundLifecycleService } from './system/background-lifecycle-service'
 import {
   consumeWorkspaceRestartRequest,
+  markWorkspaceResponsive,
+  markWorkspaceUnresponsive,
   offerWorkspaceRestart,
-  requestWorkspaceRestart,
-  withdrawWorkspaceRestartOffer
+  requestWorkspaceRestart
 } from './system/workspace-restart'
 import { consumeBackgroundRelaunchMarker } from './notifications/updater-relaunch'
 import {
@@ -1068,14 +1069,15 @@ function createWindow(): BrowserWindow {
   window.webContents.on('unresponsive', () => {
     Logger.error('Renderer became unresponsive (UI frozen; check renderer main-thread work)')
     if (state.quitCleanupStarted) return
+    markWorkspaceUnresponsive(window.webContents)
     void offerWorkspaceRestart({ window: () => state.mainWindow, openWindow: openMainWindow })
   })
   window.webContents.on('responsive', () => {
     Logger.info('Renderer recovered after being unresponsive')
-    withdrawWorkspaceRestartOffer()
+    markWorkspaceResponsive(window.webContents)
   })
   window.webContents.on('render-process-gone', (_event, details) => {
-    withdrawWorkspaceRestartOffer()
+    markWorkspaceResponsive(window.webContents)
     Logger.error('Renderer process terminated', {
       reason: details.reason,
       exitCode: details.exitCode

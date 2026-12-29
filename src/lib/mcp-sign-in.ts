@@ -12,7 +12,9 @@
  * The card is a pending question in the app's own vocabulary so it rides the
  * same surface as `cio_ask_secret` and the capability suggestion: registered by
  * the engine, broadcast to the renderer, settled by the user. Nothing about the
- * server is installed or changed by the answer, only its authorization.
+ * server is installed or changed by the answer, only its authorization. A user
+ * who does not want to sign in can also send an alternative instruction, which
+ * the agent follows without being able to use this server for the turn.
  */
 
 import type { AgentMcpSignInTarget, AgentQuestion } from './types'
@@ -30,7 +32,8 @@ export const MCP_SIGN_IN_COMPLETED_ANSWER = 'Signed in'
 export const MCP_SIGN_IN_DECLINED_ANSWER = 'Not now'
 
 /** What the user did about one server's authorization request. */
-export type AgentMcpSignInResolution = { status: 'signed_in' } | { status: 'declined' }
+export type AgentMcpSignInResolution =
+  { status: 'signed_in' } | { status: 'alternative'; instruction: string } | { status: 'declined' }
 
 /** Whether accepting this card makes the server usable everywhere in the app. */
 export function mcpSignInGrantIsGlobal(target: AgentMcpSignInTarget): boolean {
@@ -59,10 +62,11 @@ export function mcpSignInGrantSentence(target: AgentMcpSignInTarget): string {
 /**
  * The question the sign-in card renders.
  *
- * It carries no options: a sign-in is one action with one refusal, and the two
- * are the card's own controls so progress, cancellation and errors can live
- * beside them. The dashboard switches to the dedicated card on `mcpSignIn`, so
- * the prompt is the card's body rather than a question with answers.
+ * It carries no options: a sign-in is one action with a refusal and an
+ * alternative instruction, and those are the card's own controls so progress,
+ * cancellation and errors can live beside them. The dashboard switches to the
+ * dedicated card on `mcpSignIn`, so the prompt is the card's body rather than a
+ * question with answers.
  */
 export function mcpSignInQuestion(target: AgentMcpSignInTarget): AgentQuestion {
   const endpoint = target.endpoint?.trim()
@@ -92,14 +96,19 @@ export function isMcpSignInQuestion(question: AgentQuestion): boolean {
  * Read the card's answer.
  *
  * Only the completion answer counts as a sign-in: a card that expired, was
- * dismissed, or answered with anything else settles as a decline, so a silently
- * abandoned card can never be reported to the agent as authorized.
+ * dismissed, or answered with the decline label settles as a decline, so a
+ * silently abandoned card can never be reported to the agent as authorized.
+ * Any other submitted text is the user's own alternative instruction and is
+ * carried through word for word, like every other card's alternative answer.
  */
 export function mcpSignInResolution(
   answers: readonly (readonly string[])[] | undefined
 ): AgentMcpSignInResolution {
-  const submitted = (answers ?? []).flat().map((value) => value.trim())
-  return submitted.includes(MCP_SIGN_IN_COMPLETED_ANSWER)
-    ? { status: 'signed_in' }
-    : { status: 'declined' }
+  const submitted = (answers ?? [])
+    .flat()
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+  if (submitted.includes(MCP_SIGN_IN_COMPLETED_ANSWER)) return { status: 'signed_in' }
+  const instruction = submitted.find((value) => value !== MCP_SIGN_IN_DECLINED_ANSWER)
+  return instruction !== undefined ? { status: 'alternative', instruction } : { status: 'declined' }
 }

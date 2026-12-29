@@ -85,9 +85,9 @@ export class BrowserServiceConversationPages {
     // must never cost a process.
     const defaultTargetId =
       ownedTabId ??
+      this.host.agentUserPageTabIds.get(input.contextKey) ??
       (await this.liveConversationPage(input.projectId, input.threadId))?.tabId ??
       (await this.threadBrowserPage(input.projectId, input.threadId))?.tabId ??
-      this.host.agentUserPageTabIds.get(input.contextKey) ??
       this.host.assistantPageTabIds.get(input.threadId) ??
       null
     const rows: BrowserAgentTabInfo[] = []
@@ -243,11 +243,12 @@ export class BrowserServiceConversationPages {
    * agent that opened a page of its own can still reach the one that holds the
    * user's session.
    *
-   * The assignment belongs to the conversation, not to the project's strip. A
-   * project's threads share one strip, so plenty of other tabs come and go on it;
-   * what one thread was given stays that thread's page until the user closes the tab
-   * or points that thread at another one (see `threadBrowserPages`). Both `"user"`
-   * and `"strip"` answer it, and neither can move it onto a sibling thread's page.
+   * `"user"` stays on the tab this conversation first resolved while that tab
+   * lives: the strip it belongs to is shared by the project's threads and moves
+   * whenever the user opens or switches to another tab, and that must never
+   * redirect an agent that is mid-flow onto the user's current tab. `"strip"` is
+   * the explicit way to follow what the strip is showing right now, and it moves
+   * the pin onto that tab.
    */
   async utilityTarget(input: {
     projectId: string
@@ -266,7 +267,13 @@ export class BrowserServiceConversationPages {
       // Remember what this conversation was given, so the page survives the app
       // dropping the binding (a panel closing, a turn where no strip is on screen)
       // while the tab itself lives on. Only a tab the user closed is forgotten.
-      if (input.page !== 'agent' && this.host.agentTabIds.get(input.contextKey) !== target.tabId) {
+      // Reading a named tab is a one-off visit and does not move the conversation's
+      // own page, and an explicitly chosen strip tab does move it.
+      if (
+        input.page !== 'agent' &&
+        input.page !== 'tab' &&
+        this.host.agentTabIds.get(input.contextKey) !== target.tabId
+      ) {
         this.host.agentUserPageTabIds.set(input.contextKey, target.tabId)
       }
       // The tab says which conversation is on it, not which one opened it: a
@@ -329,26 +336,20 @@ export class BrowserServiceConversationPages {
       return input.tabId ? await this.namedTab(input, input.tabId) : null
     }
     if (input.page === 'agent') return ownedTarget ?? (await this.reviveOwnedPage(input))
-    const assigned = await this.assignedPage(input.projectId, input.threadId, input.contextKey)
-    if (input.page === 'user' || input.page === 'strip') {
-      // A page the agent opened may itself be the page assigned to this
-      // conversation, and then it is still the agent's own page: nothing changes
-      // about who may edit it.
-      if (assigned) return { ...assigned, attached: assigned.tabId !== ownedTabId }
-      // A browser conversation is handed its page through
-      // `browser:bindAssistantPage`, not through a thread-browser assignment, so
-      // an explicit `page "user"` has to read that binding too. Without it the
-      // page the user was looking at read as no page at all, and the agent opened
-      // a second tab beside the very page it was asked to navigate.
-      const bound = this.boundConversationPage(input.threadId)
-      return bound ? { ...bound, attached: bound.tabId !== ownedTabId } : null
+    if (input.page === 'strip') {
+      const strip = await this.stripPage(input.projectId, input.threadId, input.contextKey)
+      return strip ? { ...strip, attached: strip.tabId !== ownedTabId } : null
+    }
+    if (input.page === 'user') {
+      const user = await this.userPage(input.projectId, input.threadId, input.contextKey)
+      return user ? { ...user, attached: user.tabId !== ownedTabId } : null
     }
     if (ownedTarget) return ownedTarget
     const revived = await this.reviveOwnedPage(input)
     if (revived) return revived
-    if (assigned) return { ...assigned, attached: true }
-    const bound = this.boundConversationPage(input.threadId)
-    return bound ? { ...bound, attached: true } : null
+    const user = await this.userPage(input.projectId, input.threadId, input.contextKey)
+    if (user) return { ...user, attached: user.tabId !== ownedTabId }
+    return null
   }
 
   /**
@@ -386,22 +387,41 @@ export class BrowserServiceConversationPages {
   }
 
   /**
-   * The page this conversation was given: what its thread browser is on, else the
-   * page it last worked on.
+   * The page `"user"` addresses: the tab this conversation first resolved, pinned
+   * while it lives, else the page the strip is on now (or the browser
+   * conversation's bound page).
    *
-   * The binding wins, because pointing this conversation's strip at another tab is
-   * how the user hands the agent a different page. The pin is the fallback for the
-   * moment the binding is gone while the tab lives on, so a panel closing never
-   * costs a thread the tab it was given.
+   * The pin comes first so the user opening the browser and switching to another
+   * tab cannot silently redirect the conversation's next operation onto that tab.
    */
-  private async assignedPage(
+  private async userPage(
+    projectId: string,
+    threadId: string,
+    contextKey: string
+  ): Promise<{ tabId: string; tab: BrowserTab } | null> {
+    return (
+      this.pinnedConversationPage(contextKey) ??
+      (await this.conversationPageTab(projectId, threadId)) ??
+      this.boundConversationPage(threadId)
+    )
+  }
+
+  /**
+   * The page `"strip"` addresses: whatever this conversation's thread browser is
+   * showing right now, or the page a browser conversation is bound to.
+   *
+   * The binding comes first so an explicit strip call follows the user's tab
+   * switches, and the pin is only a fallback when the strip has no page to name.
+   */
+  private async stripPage(
     projectId: string,
     threadId: string,
     contextKey: string
   ): Promise<{ tabId: string; tab: BrowserTab } | null> {
     return (
       (await this.conversationPageTab(projectId, threadId)) ??
-      this.pinnedConversationPage(contextKey)
+      this.pinnedConversationPage(contextKey) ??
+      this.boundConversationPage(threadId)
     )
   }
 
@@ -599,7 +619,7 @@ export class BrowserServiceConversationPages {
         ...strip,
         boxId: page.tab.boxId,
         detail:
-          'This conversation\u2019s thread browser is on this page, the one the agent was given. Pass page "user" or page "strip" to read or act on it, or page "agent" for a page you opened.'
+          'This conversation\u2019s thread browser is showing this page now. Pass page "strip" to read or act on it, or page "agent" for a page you opened.'
       }
     }
     return hint

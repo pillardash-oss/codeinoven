@@ -1,0 +1,75 @@
+name: Build macOS (Apple Silicon)
+
+# Reusable macOS build leg for nightly.yml and release.yml.
+#
+# The macOS job lives in its own reusable workflow so the calling workflow can
+# run the same build again in a follow-up job when GitHub cancels the first
+# attempt without ever acquiring a runner. GitHub's macOS arm64 hosted pool is
+# capacity constrained: a job that cannot be placed is aborted after about 15
+# minutes with "The job was not acquired by Runner of type hosted even after
+# multiple attempts", and the job conclusion is `cancelled`, not `failure`.
+# A follow-up job gets a fresh acquisition window without re-running the
+# Windows/Linux legs or duplicating the build definition.
+on:
+  workflow_call:
+    inputs:
+      publish-channel:
+        description: >-
+          electron-builder publish channel. Leave empty for a stable release;
+          set to the channel name (for example `nightly`) for a prerelease.
+        required: false
+        type: string
+        default: ''
+      build-version:
+        description: >-
+          Full version written into the packaged app's metadata. Nightly builds
+          need this because the prerelease tag sorts differently from the branch
+          version.
+        required: false
+        type: string
+        default: ''
+    secrets:
+      CSC_LINK:
+        required: true
+      CSC_KEY_PASSWORD:
+        required: true
+      APPLE_ID:
+        required: true
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and package
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CODEINOVEN_GITHUB_CLIENT_ID: ${{ vars.CODEINOVEN_GITHUB_CLIENT_ID }}
+      CODEINOVEN_POSTHOG_TOKEN: ${{ vars.CODEINOVEN_POSTHOG_TOKEN }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Build and package macOS (Apple Silicon)
+        uses: ./.github/actions/build-app
+        with:
+          name: macOS (Apple Silicon)
+          target: mac
+          arch: --arm64
+          artifact: mac-arm64
+          app-dir: dist/mac-arm64
+          publish-channel: ${{ inputs.publish-channel }}
+          build-version: ${{ inputs.build-version }}
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

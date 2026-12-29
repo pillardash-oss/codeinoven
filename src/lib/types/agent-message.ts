@@ -174,8 +174,9 @@ export interface AgentQuestion {
   utilitySuggestion?: AgentUtilitySuggestionEntry
   /**
    * The question is the app's MCP sign-in card. It renders as a card with the
-   * server's name and icon and a single Sign in action, and the canonical
-   * question submission settles the tool call waiting on it.
+   * server's name and icon, a Sign in action, and an alternative instruction
+   * the agent follows without the server; the canonical question submission
+   * settles the tool call waiting on it.
    */
   mcpSignIn?: AgentMcpSignInTarget
   /** The user's submitted answer text. */

@@ -124,6 +124,8 @@ export type HostCommand =
   | { type: 'get_commands' }
   | { type: 'get_messages' }
   | { type: 'list_sessions' }
+  /** Dispose every session and settle pending credential writes before exit. */
+  | { type: 'shutdown' }
 
 /** One dialog a hosted session is blocked on. The app renders and answers it. */
 export type HostUiResponse = { cancelled: true } | { value: string } | { confirmed: boolean }

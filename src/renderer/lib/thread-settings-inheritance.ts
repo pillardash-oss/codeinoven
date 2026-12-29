@@ -1,5 +1,12 @@
-import type { AssistantExecution, Project, Thread, ThreadSettings } from '$shared/types'
+import type {
+  AgentModelSelection,
+  AssistantExecution,
+  Project,
+  Thread,
+  ThreadSettings
+} from '$shared/types'
 import { settingsWithAssistantTarget } from '$shared/assistant-execution'
+import { settingsWithAssistantModel } from '$shared/assistant-agents'
 import { LOCAL_OVEN_ID } from '$shared/ovens'
 import { invoke } from '$lib/ipc.svelte'
 import { neutralEngineeringThreadSettings } from '$shared/thread-engineering-neutral'
@@ -104,18 +111,23 @@ export function settingsForNewChat(
  * The assistant's own execution target is applied last because it is what every
  * dispatched run actually uses (`settingsWithAssistantTarget` in the main
  * process): a task starts showing the machine its run will happen on instead of
- * this computer while the work runs elsewhere.
+ * this computer while the work runs elsewhere. When the assistant's primary
+ * model is supplied it is applied to the settings that are stored and committed,
+ * so the thread opens on the model its run will actually use instead of a
+ * second model that only has to be patched up later.
  */
 export function settingsForNewAssistantTask(
   focusedTask: Thread | null,
   projectFallback: ThreadSettings,
-  execution?: AssistantExecution
+  execution?: AssistantExecution,
+  primary?: AgentModelSelection
 ): ThreadSettings {
   const focused = focusedTask?.settings
-  const settings = settingsWithAssistantTarget(
+  const targeted = settingsWithAssistantTarget(
     focused ? cloneSettings(focused) : assistantEffectiveSettings(projectFallback),
     execution
   )
+  const settings = primary ? settingsWithAssistantModel(targeted, primary) : targeted
   assistantSettings.commit(settings)
   return settings
 }

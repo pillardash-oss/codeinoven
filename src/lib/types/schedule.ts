@@ -9,16 +9,18 @@
 
 import { formatDateTime, formatTimeOfDay } from '../date-time-format'
 
-export type ScheduleCadence = 'once' | 'hourly' | 'daily' | 'weekdays' | 'weekly'
+export type ScheduleCadence = 'once' | 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
 
 /** One recurring (or one-shot) schedule. An assistant carries the default; a task
  *  may override it. */
 export interface AssistantSchedule {
   cadence: ScheduleCadence
-  /** `HH:mm` times of day used by `daily`, `weekdays`, and `weekly`. */
+  /** `HH:mm` times of day used by `daily`, `weekdays`, `weekly`, and `monthly`. */
   times: string[]
   /** `0` (Sunday) through `6` (Saturday); used by `weekly`. */
   weekdays?: number[]
+  /** `1` through `31`; used by `monthly`. Shorter months fire on their last day. */
+  dayOfMonth?: number
   /** Epoch milliseconds; used by `once`. */
   onceAt?: number
 }
@@ -116,7 +118,8 @@ export const SCHEDULE_CADENCES: readonly ScheduleCadence[] = [
   'hourly',
   'daily',
   'weekdays',
-  'weekly'
+  'weekly',
+  'monthly'
 ]
 
 export const CADENCE_LABELS: Readonly<Record<ScheduleCadence, string>> = {
@@ -124,7 +127,8 @@ export const CADENCE_LABELS: Readonly<Record<ScheduleCadence, string>> = {
   hourly: 'Hourly',
   daily: 'Daily',
   weekdays: 'Weekdays',
-  weekly: 'Weekly'
+  weekly: 'Weekly',
+  monthly: 'Monthly'
 }
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
@@ -137,6 +141,18 @@ export function parseTimeOfDay(value: string): { hours: number; minutes: number 
   const minutes = Number(match[2])
   if (hours > 23 || minutes > 59) return null
   return { hours, minutes }
+}
+
+/** Parse a day of the month (1-31) from a number or numeric string, or null. */
+export function parseDayOfMonth(value: unknown): number | null {
+  const numeric =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN
+  if (!Number.isInteger(numeric) || numeric < 1 || numeric > 31) return null
+  return numeric
 }
 
 /** Ascending, de-duplicated `HH:mm` values, dropping malformed entries. */
@@ -161,6 +177,14 @@ function dayMatches(schedule: AssistantSchedule, day: Date): boolean {
     const days = schedule.weekdays ?? []
     return days.length === 0 ? true : days.includes(weekday)
   }
+  if (schedule.cadence === 'monthly') {
+    const dayOfMonth = parseDayOfMonth(schedule.dayOfMonth)
+    if (dayOfMonth === null) return false
+    // A day a shorter month does not have fires on that month's last day, so a
+    // monthly schedule on the 31st still runs every month.
+    const lastDay = new Date(day.getFullYear(), day.getMonth() + 1, 0).getDate()
+    return day.getDate() === Math.min(dayOfMonth, lastDay)
+  }
   return true
 }
 
@@ -169,13 +193,15 @@ export function scheduleIsActive(schedule: AssistantSchedule | null | undefined)
   if (!schedule) return false
   if (schedule.cadence === 'once') return schedule.onceAt !== undefined
   if (schedule.cadence === 'hourly') return true
+  if (schedule.cadence === 'monthly' && parseDayOfMonth(schedule.dayOfMonth) === null) return false
   return normalizedTimes(schedule).length > 0
 }
 
 /**
  * The next fire strictly after `from`, or null when the schedule is inactive or
- * exhausted. `weekly` and `weekdays` are bounded to a two-week lookahead, so a
- * schedule whose weekdays never match can never loop forever.
+ * exhausted. `weekly` and `weekdays` are bounded to a two-week lookahead, and
+ * `monthly` to a little over two months so a skipped or clamped date is reached;
+ * a schedule whose weekdays never match can never loop forever.
  */
 export function nextRunAt(
   schedule: AssistantSchedule | null | undefined,
@@ -196,7 +222,8 @@ export function nextRunAt(
   const times = normalizedTimes(schedule)
   if (times.length === 0) return null
   const base = new Date(from)
-  for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
+  const lookahead = schedule.cadence === 'monthly' ? 62 : 14
+  for (let dayOffset = 0; dayOffset <= lookahead; dayOffset++) {
     const day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + dayOffset)
     if (!dayMatches(schedule, day)) continue
     for (const time of times) {
@@ -258,7 +285,8 @@ export function previousDueAt(
   const times = normalizedTimes(schedule)
   if (times.length === 0) return null
   const base = new Date(now)
-  for (let dayOffset = 0; dayOffset >= -14; dayOffset--) {
+  const lookback = schedule.cadence === 'monthly' ? 62 : 14
+  for (let dayOffset = 0; dayOffset >= -lookback; dayOffset--) {
     const day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + dayOffset)
     if (!dayMatches(schedule, day)) continue
     for (let index = times.length - 1; index >= 0; index--) {
@@ -294,8 +322,22 @@ export function describeSchedule(schedule: AssistantSchedule | null | undefined)
   if (schedule.cadence === 'hourly') return 'Every hour'
   if (schedule.cadence === 'daily') return `Daily at ${times.join(', ')}`
   if (schedule.cadence === 'weekdays') return `Weekdays at ${times.join(', ')}`
+  if (schedule.cadence === 'monthly') {
+    const day = parseDayOfMonth(schedule.dayOfMonth) ?? 1
+    return `Monthly on the ${ordinalDay(day)} at ${times.join(', ')}`
+  }
   const days = (schedule.weekdays ?? []).map((day) => WEEKDAY_SHORT[day] ?? '?').join(', ')
   return days ? `Weekly on ${days} at ${times.join(', ')}` : `Weekly at ${times.join(', ')}`
+}
+
+/** English ordinal for a day of the month (1st, 2nd, 3rd, 11th, ...). */
+function ordinalDay(day: number): string {
+  const mod100 = day % 100
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`
+  if (day % 10 === 1) return `${day}st`
+  if (day % 10 === 2) return `${day}nd`
+  if (day % 10 === 3) return `${day}rd`
+  return `${day}th`
 }
 
 /** Relative description of a fire time ("in 2h", "3h ago"). */

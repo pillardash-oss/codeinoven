@@ -5,6 +5,7 @@ import {
   assistantAgentsComplete,
   assistantKnowledgeComplete,
   assistantIsScheduled,
+  parseDayOfMonth,
   type AgentCapabilityCatalog,
   type BackgroundRun,
   type BackgroundRunOutcome,
@@ -935,6 +936,7 @@ const CADENCE_PATTERNS: ReadonlyArray<readonly [RegExp, ScheduleCadence]> = [
   [/^(?:hourly|every hour|each hour)$/, 'hourly'],
   [/^(?:weekdays?|every weekday|business days?)$/, 'weekdays'],
   [/^(?:weekly|every week|week)$/, 'weekly'],
+  [/^(?:monthly|every month|each month|month)$/, 'monthly'],
   [/^(?:daily|every day|each day|day)$/, 'daily']
 ]
 
@@ -973,9 +975,21 @@ function scanCadence(value: string): ScheduleCadence | null {
   }
   if (/\bweekday/.test(normalized)) return 'weekdays'
   if (/\bweek\b/.test(normalized)) return 'weekly'
+  if (/\bmonths?\b|\bmonthly\b/.test(normalized)) return 'monthly'
   if (/\bhour/.test(normalized)) return 'hourly'
   if (/\b(?:day|daily)\b/.test(normalized)) return 'daily'
   return null
+}
+
+/** The day of the month a free-text phrase names ("the 15th", "day 15"), or null. */
+function scanDayOfMonth(value: string): number | null {
+  const ordinal = /\b(\d{1,2})(?:st|nd|rd|th)\b/i.exec(value)
+  if (ordinal) {
+    const day = parseDayOfMonth(ordinal[1])
+    if (day !== null) return day
+  }
+  const named = /\bday\s+(\d{1,2})\b/i.exec(value)
+  return named ? parseDayOfMonth(named[1]) : null
 }
 
 /** Every `HH:mm` time a free-text value carries, ascending and de-duplicated. */
@@ -1009,18 +1023,24 @@ function weekdayIndex(value: string): number | null {
 function buildPlanSchedule(
   cadence: ScheduleCadence | null,
   times: readonly string[],
-  weekdays: readonly number[]
+  weekdays: readonly number[],
+  dayOfMonth: number | null
 ): AssistantSchedule | null {
-  if (!cadence && times.length === 0 && weekdays.length === 0) return null
+  if (!cadence && times.length === 0 && weekdays.length === 0 && dayOfMonth === null) return null
   const sortedTimes = [...times].sort()
   const isWeekdaySet =
     weekdays.length === 5 && [1, 2, 3, 4, 5].every((day) => weekdays.includes(day))
   let resolved: ScheduleCadence = cadence ?? 'daily'
   if (!cadence && weekdays.length > 0) resolved = isWeekdaySet ? 'weekdays' : 'weekly'
   if (cadence === 'daily' && weekdays.length > 0) resolved = isWeekdaySet ? 'weekdays' : 'weekly'
+  if (!cadence && dayOfMonth !== null) resolved = 'monthly'
   if (resolved === 'once') return null
   if (resolved === 'hourly') return { cadence: 'hourly', times: [] }
   if (sortedTimes.length === 0) return null
+  if (resolved === 'monthly') {
+    if (dayOfMonth === null) return null
+    return { cadence: 'monthly', times: sortedTimes, dayOfMonth }
+  }
   if (resolved === 'weekly') {
     return {
       cadence: 'weekly',
@@ -1039,6 +1059,7 @@ function buildPlanSchedule(
  */
 export function parseAssistantPlan(body: string): AssistantPlanDraft | null {
   let cadence: ScheduleCadence | null = null
+  let dayOfMonth: number | null = null
   const times: string[] = []
   const weekdays: number[] = []
   const connections: AssistantPlanConnection[] = []
@@ -1081,8 +1102,16 @@ export function parseAssistantPlan(body: string): AssistantPlanDraft | null {
       sawAnything = true
       continue
     }
+    if (['dayofmonth', 'day-of-month', 'monthday', 'month-day', 'day', 'date'].includes(key)) {
+      const day = parseDayOfMonth(value) ?? scanDayOfMonth(value)
+      if (day !== null) dayOfMonth = day
+      sawAnything = true
+      continue
+    }
     if (['cadence', 'frequency', 'schedule', 'recurrence'].includes(key)) {
       cadence = scanCadence(value) ?? cadence
+      const day = scanDayOfMonth(value)
+      if (day !== null) dayOfMonth = day
       for (const time of scanTimes(value)) {
         if (!times.includes(time)) times.push(time)
       }
@@ -1121,7 +1150,7 @@ export function parseAssistantPlan(body: string): AssistantPlanDraft | null {
     name: null,
     scheduled: null,
     scheduleName: null,
-    schedule: buildPlanSchedule(cadence, times, weekdays),
+    schedule: buildPlanSchedule(cadence, times, weekdays, dayOfMonth),
     connections: [
       ...new Map(connections.map((entry) => [entry.name.toLowerCase(), entry])).values()
     ],

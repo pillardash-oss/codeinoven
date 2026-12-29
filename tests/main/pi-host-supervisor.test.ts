@@ -15,6 +15,9 @@ class FakeHost {
   answerPrompts = false
   /** Leave `compact` in flight, so a checkpoint's timeout behaviour is testable. */
   holdCompactions = false
+  /** Leave `shutdown` in flight, so graceful stop ordering is testable. */
+  holdShutdown = false
+  releaseShutdown: (() => void) | null = null
   /** Sessions that report a turn in flight, so a rejoin cannot pick them up. */
   /** Refuse a create, the way a host that cannot open the session answers. */
   refuseCreates = false
@@ -93,6 +96,13 @@ class FakeHost {
       case 'compact':
         if (!this.holdCompactions) reply({})
         return
+      case 'shutdown':
+        if (this.holdShutdown) {
+          this.releaseShutdown = () => reply({})
+          return
+        }
+        reply({})
+        return
       case 'list_sessions':
         reply(
           [...this.#sessions].map((sessionId) => ({
@@ -132,6 +142,23 @@ describe('PiHostSupervisor', () => {
     expect(hosts).toHaveLength(1)
     expect(supervisor.sessions().sort()).toEqual(['atlas', 'ledger'])
     expect(await supervisor.listSessions()).toHaveLength(2)
+  })
+
+  it('waits for a host to finish its graceful shutdown before stopping it', async () => {
+    const { supervisor, hosts } = harness()
+    await supervisor.createSession({
+      sessionId: 'atlas',
+      command: { type: 'create_session', cwd: '/work/atlas', agentDir: '/agent' }
+    })
+    hosts[0].holdShutdown = true
+    const stopping = supervisor.stopGracefully()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(hosts[0].lines.some((line) => line.command.type === 'shutdown')).toBe(true)
+    expect(hosts[0].stopped).toBe(false)
+    hosts[0].releaseShutdown?.()
+    await stopping
+    expect(hosts[0].stopped).toBe(true)
+    expect(supervisor.pids()).toEqual([])
   })
 
   it('stops the host once it holds no sessions', async () => {

@@ -88,6 +88,60 @@ jobs:
   # .github/actions/publish-release. release.yml runs the same two actions with
   # the stable channel; the only channel-specific parts of this file are the
   # nightly tag resolution above and the channel passed to publish.
+  #
+  # macOS is a separate reusable-workflow job (plus retries) rather than a
+  # matrix leg: GitHub's macOS arm64 hosted pool can cancel a job after ~15
+  # minutes without ever acquiring a runner. The retries give the macOS build a
+  # fresh acquisition window without repeating the Windows/Linux legs.
+  macos:
+    name: Build macOS (Apple Silicon)
+    needs: version
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      publish-channel: nightly
+      build-version: ${{ needs.version.outputs.full }}
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+  macos-retry-1:
+    name: Retry macOS build (attempt 2)
+    needs: [version, macos]
+    if: needs.version.result == 'success' && needs.macos.result == 'cancelled'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      publish-channel: nightly
+      build-version: ${{ needs.version.outputs.full }}
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+  macos-retry-2:
+    name: Retry macOS build (attempt 3)
+    needs: [version, macos, macos-retry-1]
+    if: >-
+      ${{
+        needs.version.result == 'success' &&
+        needs.macos.result == 'cancelled' &&
+        needs.macos-retry-1.result == 'cancelled'
+      }}
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      publish-channel: nightly
+      build-version: ${{ needs.version.outputs.full }}
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
   build:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -101,12 +155,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS (Apple Silicon)
-            os: macos-26
-            target: mac
-            arch: --arm64
-            artifact: mac-arm64
-            app_dir: dist/mac-arm64
           - name: Windows (x64)
             os: windows-latest
             target: win
@@ -164,7 +212,16 @@ jobs:
 
   publish:
     name: Publish nightly prerelease
-    needs: [version, build]
+    needs: [version, build, macos, macos-retry-1, macos-retry-2]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.version.result == 'success' &&
+        needs.build.result == 'success' &&
+        (needs.macos.result == 'success' ||
+         needs.macos-retry-1.result == 'success' ||
+         needs.macos-retry-2.result == 'success')
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

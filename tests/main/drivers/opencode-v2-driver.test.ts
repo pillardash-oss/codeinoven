@@ -591,4 +591,17 @@ describe('opencode v2 prompt bodies', () => {
       delivery: 'steer'
     })
   })
+
+  it('omits a message id OpenCode would reject instead of failing the prompt', () => {
+    for (const userMessageId of [
+      '0198c6f2-7b1a-7c3e-9a10-2f6d8b4c1e55',
+      'don-greeting',
+      'thread-42',
+      ''
+    ]) {
+      const body = buildOpenCodeV2PromptBody({ text: 'hello', files: [], userMessageId })
+      expect(body).toEqual({ text: 'hello', delivery: 'steer' })
+      expect('id' in body).toBe(false)
+    }
+  })
 })

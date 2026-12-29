@@ -790,7 +790,9 @@
       onPinnedThreadMove={board.markThreadReadAndApply.handlePinnedThreadMove}
       onTimelinePinnedMove={board.mergeThreadsInList.handleTimelinePinnedMove}
       onProjectMove={board.mergeThreadsInList.handleProjectMove}
-      onCreateThread={board.createThreadInProject.createThreadInProject}
+      onCreateThread={async (project, scopeBucketId) => {
+        await board.createThreadInProject.createThreadInProject(project, scopeBucketId)
+      }}
       onOpenScopedThread={board.switcherPanelTabs.openScopedThread}
       onSwitchScopedProject={board.mergeThreadsInList.switchScopedProject}
     />

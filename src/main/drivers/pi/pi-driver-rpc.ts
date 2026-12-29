@@ -786,6 +786,24 @@ export class PiRpcSessions {
     this.stopIdleSweep()
   }
 
+  /**
+   * Ask every live client to dispose gracefully and wait for its peer to exit,
+   * so an in-flight OAuth refresh is persisted before the process is killed.
+   */
+  async prepareForProcessCleanup(): Promise<void> {
+    const clients = [...this.rpcClients.values()]
+    this.rpcClients.clear()
+    this.rpcClientBootstraps.clear()
+    this.stopIdleSweep()
+    await Promise.allSettled(
+      clients.map((client) => {
+        if (client.disposeAndWait) return client.disposeAndWait()
+        client.dispose()
+        return Promise.resolve()
+      })
+    )
+  }
+
   /** Stamp the last activity of a live session for the idle sweep. */
   touchSessionActivity(sessionId: string): void {
     this.sessionActivityAt.set(sessionId, Date.now())

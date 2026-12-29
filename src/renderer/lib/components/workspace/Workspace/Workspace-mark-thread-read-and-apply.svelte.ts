@@ -743,10 +743,6 @@ export class WorkspaceMarkThreadReadAndApply extends BoardUnit<Workspace> {
       assistantId: assistant.id,
       gettingStarted: true
     })
-    await this.root.mergeThreadsInList.applyAssistantModelToTask(
-      workspaceState.selectedThread,
-      assistant
-    )
     await this.openAssistantKnowledgeFor(assistant)
     // The assistant was given its name and description on the form, so it opens
     // the conversation itself: it greets them by name, asks how they want it to
@@ -785,10 +781,6 @@ export class WorkspaceMarkThreadReadAndApply extends BoardUnit<Workspace> {
       assistantId: assistant.id,
       gettingStarted: true
     })
-    await this.root.mergeThreadsInList.applyAssistantModelToTask(
-      workspaceState.selectedThread,
-      assistant
-    )
     await this.openAssistantKnowledgeFor(assistant)
     try {
       await assistants.startChatSetup(assistant.id)
