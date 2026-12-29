@@ -425,7 +425,7 @@ export const invokeBrowserContract = {
   'browser:stop': {} as Contract<[tabId: string], void>,
   /** Mute or unmute one tab's audio output. Main publishes the applied state
    *  back through `browser:state`. */
-  'browser:setMuted': {} as Contract<[tabId: string, muted: boolean], void>,
+  'browser:setMuted': {} as Contract<[tabId: string, muted: boolean, temporary?: boolean], void>,
   /**
    * Replace the browser surface's shortcut table. The renderer resolves the
    * keymap's `browser` category into platform-explicit chords and pushes them

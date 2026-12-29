@@ -131,6 +131,7 @@ export interface IpcSurfaceHost {
   readonly load: BrowserService['load']
   readonly markRevealShown: BrowserService['markRevealShown']
   readonly mutedCompositions: BrowserService['mutedCompositions']
+  readonly unmutedCompositions: BrowserService['unmutedCompositions']
   readonly nativeStrip: BrowserService['nativeStrip']
   readonly nativeToasts: BrowserService['nativeToasts']
   readonly navigateFocusedHistory: BrowserService['navigateFocusedHistory']
@@ -651,21 +652,33 @@ export class BrowserServiceIpcSurface {
     replaceHandler('browser:stopFindInPage', (_event, rawTabId, rawAction) => {
       this.host.stopFindInPage(validateTabId(rawTabId), validateBrowserFindStopAction(rawAction))
     })
-    replaceHandler('browser:setMuted', (_event, rawTabId, rawMuted) => {
+    replaceHandler('browser:setMuted', (_event, rawTabId, rawMuted, rawTemporary = false) => {
       const tabId = validateTabId(rawTabId)
       const tab = this.host.requireTab(tabId)
       if (typeof rawMuted !== 'boolean') {
         throw new TypeError('Browser mute state must be a boolean')
       }
+      if (typeof rawTemporary !== 'boolean') {
+        throw new TypeError('Browser temporary mute state must be a boolean')
+      }
       const muted = liveContents(tab.view)
       if (!muted) return
-      tab.transportMuted = false
-      muted.setAudioMuted(rawMuted)
-      const directory = tab.composition?.directory
-      if (directory) {
-        if (rawMuted) this.host.mutedCompositions.add(directory)
-        else this.host.mutedCompositions.delete(directory)
+      // A scrub's silence is a moment of playback control, not the user's mute
+      // choice: it must not write the composition's remembered mute state.
+      if (!rawTemporary) {
+        tab.transportMuted = false
+        const directory = tab.composition?.directory
+        if (directory) {
+          if (rawMuted) {
+            this.host.mutedCompositions.add(directory)
+            this.host.unmutedCompositions.delete(directory)
+          } else {
+            this.host.mutedCompositions.delete(directory)
+            this.host.unmutedCompositions.add(directory)
+          }
+        }
       }
+      muted.setAudioMuted(rawMuted)
       // Publish rather than trust the caller: `isAudioMuted` is the state the
       // renderer's indicator must show, including for a muted tab that the page
       // silently unmuted through its own audio controls.

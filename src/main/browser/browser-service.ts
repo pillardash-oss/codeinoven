@@ -296,6 +296,15 @@ export class BrowserService {
    * the sound back, and the user had to mute the same video again.
    */
   public readonly mutedCompositions = new Set<string>()
+  /**
+   * Compositions the user explicitly unmuted, by folder.
+   *
+   * The transport keeps a paused composition muted so a stray page sound cannot
+   * play behind a still frame. Without remembering the user's own unmute, the
+   * next pause, seek or reload muted the tab again under their feet and the next
+   * play started with the speaker still crossed out.
+   */
+  public readonly unmutedCompositions = new Set<string>()
   public activeTabId: string | null = null
   /**
    * The link target the pointer on the active page rests on, and the tab's page
