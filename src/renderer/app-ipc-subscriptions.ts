@@ -37,6 +37,8 @@ import { followUpsState } from '$lib/stores/follow-ups.svelte'
 import { updaterState } from '$lib/stores/updater.svelte'
 import { updateBlockers } from '$lib/stores/update-blockers.svelte'
 import { workspaceState } from '$lib/stores/workspace.svelte'
+import { browserStore } from '$lib/stores/browser-access.svelte'
+import { browserAssistant } from '$lib/stores/browser-assistant.svelte'
 import { openThreadById } from '$lib/threads/open-thread-by-id'
 import {
   DEFAULT_THREAD_TITLE,
@@ -47,7 +49,7 @@ import {
   type ThreadSearchResult
 } from '$shared/types'
 import { APP_NAME } from '$shared/brand'
-import { notificationSoundKind } from '$shared/ipc-contract'
+import { GLOBAL_BROWSER_PROJECT_ID, notificationSoundKind } from '$shared/ipc-contract'
 import type {
   AgentNotificationPayload,
   AuthoredWorkKind,
@@ -168,7 +170,23 @@ function showAgentNotification(
       temporaryChatUnread.markUnread(payload.projectId, payload.threadId, payload.temporaryChatId)
     }
   }
-  if (onSelectedThread) {
+  // A browser tab's assistant conversation is on screen only while the browser
+  // view shows that tab with its agent sidebar open and that conversation
+  // selected. Treat it as read in place, exactly like a selected workspace
+  // thread, so a finished turn never toasts over the answer the user is looking
+  // at and never stays unread behind the browser rail.
+  const browser = browserStore()
+  const readingBrowserChat =
+    payload.projectId === GLOBAL_BROWSER_PROJECT_ID &&
+    rendererRecovery.activeView === 'browser' &&
+    browser !== null &&
+    browser.agentSidebarShown &&
+    browser.activeTab !== null &&
+    browserAssistant.chatForTab(browser.activeTab.id)?.threadId === payload.threadId
+  if (readingBrowserChat && appFocused) {
+    browserAssistant.markChatRead(payload.threadId)
+  }
+  if (onSelectedThread || readingBrowserChat) {
     return
   }
   // The toast is shown from here, so this is the only place the in-app alert is

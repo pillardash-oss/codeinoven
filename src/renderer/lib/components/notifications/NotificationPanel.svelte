@@ -111,10 +111,15 @@
    * this menu only narrows it to projects, chats or assistants.
    */
   const sourceOptions: Array<{ id: NotificationSourceFilter; label: string; hint?: string }> = [
-    { id: 'all', label: 'All families', hint: 'Projects, chats and assistants' },
+    {
+      id: 'all',
+      label: 'All families',
+      hint: 'Projects, chats, assistants and the browser'
+    },
     { id: 'projects', label: 'Projects only', hint: 'Project threads' },
     { id: 'chats', label: 'Chats only', hint: 'Conversations from the Inbox' },
-    { id: 'assistants', label: 'Assistants only', hint: 'Assistant runs and scheduled tasks' }
+    { id: 'assistants', label: 'Assistants only', hint: 'Assistant runs and scheduled tasks' },
+    { id: 'browser', label: 'Browser only', hint: 'Browser assistant conversations' }
   ]
 
   const sourceLabel = $derived(
@@ -755,7 +760,7 @@
         value={notificationPanelState.sourceFilter}
         options={sourceOptions}
         onValueChange={(next) => notificationPanelState.setSourceFilter(next)}
-        label="Filter notifications by projects, chats or assistants"
+        label="Filter notifications by projects, chats, assistants or browser"
         current={sourceLabel}
         narrowed={notificationPanelState.sourceFilter !== 'all'}
       />

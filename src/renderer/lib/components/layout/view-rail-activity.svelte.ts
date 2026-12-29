@@ -1,3 +1,4 @@
+import CioBrowser from '@pdslng/cio-icon/CioBrowser.svelte'
 import CioDownload from '@pdslng/cio-icon/CioDownload.svelte'
 import CioProjects from '@pdslng/cio-icon/CioProjects.svelte'
 import { createSubscriber } from 'svelte/reactivity'
@@ -354,10 +355,14 @@ export function viewBadgesFor(
   temporaryUnread: ViewTemporaryUnread | null = null
 ): ViewRailBadges {
   if (optionId === 'browser') {
+    const noticeAttention = notificationPanelState.attentionRailSummary('browser')?.count ?? 0
+    const activity = browserAgentBadge({
+      ...browserAssistantActivity,
+      attention: Math.max(browserAssistantActivity.attention, noticeAttention)
+    })
     return {
-      activity:
-        browserAgentBadge(browserAssistantActivity) ?? browserTransferBadge(browserTransfers),
-      unread: null,
+      activity: activity ?? browserTransferBadge(browserTransfers),
+      unread: browserUnreadBadge(browserAssistantActivity),
       playing: audio.global
     }
   }
@@ -502,7 +507,7 @@ function browserAgentBadge(activity: ThreadStateCounts): ViewBadge | null {
       tone: 'attention',
       count: activity.attention,
       label: browserAssistantLabel(activity.attention, activity.attention === 1 ? 'needs' : 'need'),
-      icon: FAMILY_ICONS.chats
+      icon: CioBrowser
     }
   }
   if (activity.working > 0) {
@@ -510,7 +515,7 @@ function browserAgentBadge(activity: ThreadStateCounts): ViewBadge | null {
       tone: 'working',
       count: activity.working,
       label: browserAssistantLabel(activity.working, activity.working === 1 ? 'is' : 'are'),
-      icon: FAMILY_ICONS.chats
+      icon: CioBrowser
     }
   }
   if (activity.error > 0) {
@@ -518,7 +523,7 @@ function browserAgentBadge(activity: ThreadStateCounts): ViewBadge | null {
       tone: 'error',
       count: activity.error,
       label: browserAssistantLabel(activity.error, 'failed'),
-      icon: FAMILY_ICONS.chats
+      icon: CioBrowser
     }
   }
   if (activity.retry > 0) {
@@ -529,10 +534,34 @@ function browserAgentBadge(activity: ThreadStateCounts): ViewBadge | null {
         activity.retry,
         activity.retry === 1 ? 'is waiting to retry' : 'are waiting to retry'
       ),
-      icon: FAMILY_ICONS.chats
+      icon: CioBrowser
     }
   }
   return null
+}
+
+/** The Browser item's unread mark for its tab assistant conversations.
+ *
+ * The unread state comes from the same two sources every family uses: the live
+ * conversation rows ({@link ThreadStateCounts.unreadThreadIds}) and the durable
+ * notices the bell holds, counted once per thread. The badge uses the Browser
+ * item's own icon so an unread browser conversation reads as browser work, never
+ * as a project. */
+function browserUnreadBadge(activity: ThreadStateCounts): ViewBadge | null {
+  const notices = notificationPanelState.unreadRailSummary('browser')
+  const threadIds = [...activity.unreadThreadIds]
+  for (const threadId of notices?.threadIds ?? []) {
+    if (!threadIds.includes(threadId)) threadIds.push(threadId)
+  }
+  const count = threadIds.length
+  if (count === 0) return null
+  return {
+    tone: 'attention',
+    count,
+    label: `${count} unread browser chat${count === 1 ? '' : 's'}`,
+    icon: CioBrowser,
+    colors: notices?.colors ?? ['var(--color-success)']
+  }
 }
 /** Tooltip/aria text for a browser tab's assistant conversations: how many of
  *  them, and what they are doing. */

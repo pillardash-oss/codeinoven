@@ -179,6 +179,33 @@ describe('the rail badge for a view', () => {
     expect(badges.unread?.colors).toEqual(['var(--color-thread-unread)'])
   })
 
+  it('reports an unread browser chat on the browser item, never as a project', () => {
+    const browserActivity = {
+      ...emptyThreadStateCounts(),
+      unread: 1,
+      unreadThreadIds: new Set(['browser-1'])
+    }
+    const badges = viewBadgesFor('browser', 'projects', counts({}), NO_TRANSFERS, browserActivity)
+    expect(badges.unread?.count).toBe(1)
+    expect(badges.unread?.label).toBe('1 unread browser chat')
+  })
+
+  it('merges a browser notice and a browser row into one unread thread', () => {
+    rail.unread = {
+      count: 1,
+      threadIds: ['browser-1'],
+      label: '1 unread browser chat',
+      colors: ['var(--color-success)']
+    }
+    const browserActivity = {
+      ...emptyThreadStateCounts(),
+      unread: 1,
+      unreadThreadIds: new Set(['browser-1'])
+    }
+    const badges = viewBadgesFor('browser', 'projects', counts({}), NO_TRANSFERS, browserActivity)
+    expect(badges.unread?.count).toBe(1)
+  })
+
   it('keeps the project badge on one option only', () => {
     const badges = viewBadgesFor('threads', 'projects', counts({ attention: 1 }), NO_TRANSFERS)
     expect(badges.activity).toBeNull()
