@@ -89,6 +89,7 @@
     jobStopping = false
     panelMinimized = false
     job = {
+      runtime,
       kind,
       terminalId: `local-ai-brew-${runtime}-${kind}-${Date.now()}`,
       command: status.installerPath,

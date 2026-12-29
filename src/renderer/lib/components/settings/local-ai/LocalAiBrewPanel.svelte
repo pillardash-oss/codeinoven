@@ -41,6 +41,10 @@
   const PANEL_STORAGE_KEY = `${APP_SLUG}.localAiTasksPanel.v1`
 
   const finished = $derived(jobExitCode !== null)
+  const label = $derived(job.runtime === 'mlx' ? 'MLX' : 'llama.cpp')
+  const icon = $derived(
+    job.runtime === 'mlx' ? { name: 'Apple', id: 'apple' } : { name: 'llama.cpp', id: 'llamacpp' }
+  )
 
   function verb(kind: BrewJob['kind']): string {
     return kind === 'uninstall' ? 'uninstall' : kind === 'install' ? 'install' : 'update'
@@ -57,22 +61,22 @@
   }
 
   const title = $derived.by(() => {
-    if (jobCancelled) return 'llama.cpp job stopped'
+    if (jobCancelled) return `${label} job stopped`
     if (jobExitCode === null) {
       return job.kind === 'uninstall'
-        ? 'llama.cpp is uninstalling'
+        ? `${label} is uninstalling`
         : job.kind === 'install'
-          ? 'llama.cpp is installing'
-          : 'llama.cpp is updating'
+          ? `${label} is installing`
+          : `${label} is updating`
     }
     if (jobExitCode === 0) {
       return job.kind === 'uninstall'
-        ? 'llama.cpp uninstalled'
+        ? `${label} uninstalled`
         : job.kind === 'install'
-          ? 'llama.cpp installed'
-          : 'llama.cpp updated'
+          ? `${label} installed`
+          : `${label} updated`
     }
-    return `llama.cpp ${verb(job.kind)} exited with code ${jobExitCode}`
+    return `${label} ${verb(job.kind)} exited with code ${jobExitCode}`
   })
 </script>
 
@@ -105,7 +109,7 @@
           aria-label={title}
           onclick={onExpand}
         >
-          <VendorIcon name="llama.cpp" id="llamacpp" size={16} />
+          <VendorIcon name={icon.name} id={icon.id} size={16} />
           {#if jobExitCode === null}
             <span class="absolute -right-0.5 -top-0.5 h-2 w-2 bg-info" aria-hidden="true"></span>
           {:else if jobExitCode === 0}
@@ -140,8 +144,8 @@
   <div class="overflow-hidden border bg-surface">
     <div class="flex items-center justify-between gap-3 border-b px-3 py-2">
       <div class="flex min-w-0 items-center gap-2">
-        <VendorIcon name="llama.cpp" id="llamacpp" size={14} />
-        <span class="truncate text-xs font-medium">llama.cpp</span>
+        <VendorIcon name={icon.name} id={icon.id} size={14} />
+        <span class="truncate text-xs font-medium">{label}</span>
         <span class="truncate font-mono text-[0.625rem] text-dimmed">
           brew {job.args.join(' ')}
         </span>
