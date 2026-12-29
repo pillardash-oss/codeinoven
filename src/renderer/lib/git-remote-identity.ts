@@ -12,6 +12,19 @@ export interface GitRemoteIdentity {
   path: string
 }
 
+/**
+ * Browsable web URL for a git remote, from either an ssh or https origin.
+ * Returns null when the URL is not one a browser can open.
+ */
+export function remoteWebUrl(url: string | undefined | null): string | null {
+  const trimmed = url?.trim()
+  if (!trimmed) return null
+  const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?$/u.exec(trimmed)
+  if (ssh) return `https://${ssh[1]}/${ssh[2]}`
+  if (/^https?:\/\//u.test(trimmed)) return trimmed.replace(/\.git$/u, '')
+  return null
+}
+
 export function parseRemoteIdentity(url: string | undefined | null): GitRemoteIdentity | null {
   const trimmed = url?.trim()
   if (!trimmed) return null
