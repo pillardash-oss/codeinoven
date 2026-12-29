@@ -728,7 +728,8 @@ export class CuaBridgeService {
     try {
       const { stdout, stderr } = await execFileAsync(binaryPath, args, {
         timeout: UPDATE_CHECK_TIMEOUT_MS,
-        maxBuffer: 256_000
+        maxBuffer: 256_000,
+        env: DRIVER_CLI_ENV
       })
       output = `${stdout}\n${stderr}`
     } catch (error) {
@@ -1388,7 +1389,11 @@ export class CuaBridgeService {
 
   private async daemonRunning(binaryPath: string): Promise<boolean> {
     try {
-      await execFileAsync(binaryPath, ['status'], { timeout: 8_000, maxBuffer: 256_000 })
+      await execFileAsync(binaryPath, ['status'], {
+        timeout: 8_000,
+        maxBuffer: 256_000,
+        env: DRIVER_CLI_ENV
+      })
       return true
     } catch {
       return false
@@ -1514,7 +1519,8 @@ async function binaryVersion(binaryPath: string): Promise<string | undefined> {
   try {
     const { stdout, stderr } = await execFileAsync(binaryPath, ['--version'], {
       timeout: 8_000,
-      maxBuffer: 128_000
+      maxBuffer: 128_000,
+      env: DRIVER_CLI_ENV
     })
     return parseVersion(`${stdout}\n${stderr}`)
   } catch {
@@ -1736,7 +1742,8 @@ function runCuaUpdater(
   return new Promise((resolve) => {
     const child = spawn(binaryPath, ['update', '--apply'], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
+      windowsHide: true,
+      env: DRIVER_CLI_ENV
     })
     const tail: string[] = []
     const partials = new Map<string, string>()

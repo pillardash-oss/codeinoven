@@ -33,11 +33,11 @@
 
   const activeTab = $derived(TABS.some((entry) => entry.id === tab) ? tab : 'llama.cpp')
 
-  async function detect(runtime: LocalAiRuntimeId): Promise<void> {
+  async function detect(runtime: LocalAiRuntimeId, checkUpdate = false): Promise<void> {
     detecting = { ...detecting, [runtime]: true }
     detectErrors = { ...detectErrors, [runtime]: '' }
     try {
-      const status = await invoke('localAi:detect', runtime)
+      const status = await invoke('localAi:detect', runtime, checkUpdate)
       statuses = { ...statuses, [runtime]: status }
     } catch (error) {
       detectErrors = {
@@ -56,7 +56,7 @@
   onMount(() => {
     // Both engines are detected once, so each tab states what this machine has
     // before the user switches to it.
-    for (const entry of LOCAL_AI_RUNTIME_TABS) void detect(entry.id)
+    for (const entry of LOCAL_AI_RUNTIME_TABS) void detect(entry.id, true)
   })
 </script>
 
@@ -95,7 +95,7 @@
       status={statusOf(activeTab)}
       detecting={detecting[activeTab] ?? false}
       detectError={detectErrors[activeTab] ?? ''}
-      onRefresh={() => void detect(activeTab)}
+      onRefresh={() => void detect(activeTab, true)}
       onChanged={() => void detect(activeTab)}
       {config}
       {settingsReady}

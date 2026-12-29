@@ -39,12 +39,14 @@ async function readVersion(path: string): Promise<string> {
   }
 }
 
-export async function detectLlamaCppRuntime(): Promise<LocalAiRuntimeStatus> {
+export async function detectLlamaCppRuntime(checkUpdate = false): Promise<LocalAiRuntimeStatus> {
   const [path, brew] = await Promise.all([findExecutable('llama-server'), findHomebrew()])
   const installer: 'homebrew' | null = brew ? 'homebrew' : null
   const [version, update] = await Promise.all([
     path ? readVersion(path) : Promise.resolve(''),
-    readAvailableUpdate(brew, localAiBrewFormula('llama.cpp'))
+    checkUpdate
+      ? readAvailableUpdate(brew, localAiBrewFormula('llama.cpp'))
+      : Promise.resolve({ updateAvailable: false, latestVersion: '' })
   ])
   return {
     runtime: 'llama.cpp',
