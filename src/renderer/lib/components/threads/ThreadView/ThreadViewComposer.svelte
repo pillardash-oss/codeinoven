@@ -1117,7 +1117,7 @@
                 threadId={board.handleAgentEvent.thread.id}
               />
             {:else if board.switchProject.assistantComposerCovered}
-              {#if board.switchProject.assistantBehaviorSession && board.props.active}
+              {#if board.switchProject.assistantBehaviorSession && !board.switchProject.assistantBehaviorSession.saved && board.props.active}
                 {#key `${board.handleAgentEvent.thread.id}:${board.switchProject.assistantBehaviorSession.startedAt}:${board.switchProject.assistantBehaviorSession.dismissals}`}
                   <AssistantSessionQuestion
                     projectId={board.handleAgentEvent.thread.projectId}

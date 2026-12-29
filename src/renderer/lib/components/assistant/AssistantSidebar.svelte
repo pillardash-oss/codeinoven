@@ -215,20 +215,19 @@
    * what gives it one.
    */
   function openAssistant(assistant: Assistant): void {
+    const isSetup = (thread: Thread): boolean => thread.assistantGettingStarted === true
     const rememberedId = lastViewedAssistantThreadId(assistant.id)
     const remembered = rememberedId
-      ? (assistantTasks(assistant.id).find((task) => task.id === rememberedId) ??
-        runsOfAssistant(assistant.id).find((run) => run.id === rememberedId))
+      ? (assistantTasks(assistant.id).find((task) => task.id === rememberedId && !isSetup(task)) ??
+        runsOfAssistant(assistant.id).find((run) => run.id === rememberedId && !isSetup(run)))
       : undefined
-    const target =
-      remembered ??
-      assistantTasks(assistant.id)[0] ??
-      // An assistant can be left with no task on screen: its only task is the
-      // Getting started conversation, and folding that away archives it while
-      // every run it produced stays visible. A run is a thread the user can
-      // read, so the row opens the newest one instead of answering with the
-      // knowledge panel, which reads as the assistant refusing to open at all.
-      runsOfAssistant(assistant.id)[0]
+    const latestOther = [...assistantTasks(assistant.id), ...runsOfAssistant(assistant.id)]
+      .filter((thread) => !isSetup(thread))
+      .sort((a, b) => b.lastActivity - a.lastActivity)[0]
+    const latestSetup = [...assistantTasks(assistant.id), ...runsOfAssistant(assistant.id)]
+      .filter(isSetup)
+      .sort((a, b) => b.lastActivity - a.lastActivity)[0]
+    const target = remembered ?? latestOther ?? latestSetup
     if (target) onOpenTask(target)
     else onOpenAssistantKnowledge(assistant)
   }
