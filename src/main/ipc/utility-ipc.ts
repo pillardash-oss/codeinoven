@@ -82,14 +82,10 @@ export function registerUtilityIpc(
     }
   }
 
-  // No claim of this process can exist yet, so an unrestricted daemon running now
-  // was left behind by a run that a quit or a crash ended. Both steps run off the
-  // prompt path, and the warm-up follows the reap so the two never touch a driver
-  // process at the same time.
-  void cuaBridge
-    .reapAbandonedDaemon()
-    .then(() => cuaBridge.warmStatus())
-    .catch(() => undefined)
+  // Starting the app must never launch or keep Cua Driver running. Only a
+  // leftover daemon is stopped, from the process table alone, so no driver
+  // command runs until the user opens its settings or an agent invokes it.
+  void cuaBridge.reapUnattendedDaemons().catch(() => undefined)
 
   ipcMain.handle('computerUse:getCuaStatus', () => cuaBridge.getStatus())
   ipcMain.handle('computerUse:setCuaEnabled', (_, enabled: unknown) => {
