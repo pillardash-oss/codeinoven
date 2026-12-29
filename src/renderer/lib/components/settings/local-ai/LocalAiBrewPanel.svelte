@@ -3,15 +3,15 @@
   import CioClose from '@pdslng/cio-icon/CioClose.svelte'
   import CioCrossCircle from '@pdslng/cio-icon/CioCrossCircle.svelte'
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
-  import { APP_SLUG } from '$shared/brand'
   import VendorIcon from '$lib/vendor-icons/VendorIcon.svelte'
   import DockableModal from '../../ui/DockableModal.svelte'
   import DockRow from '../../ui/DockRow.svelte'
   import ProviderLoginTerminal from '../../providers/ProviderLoginTerminal.svelte'
-  import type { BrewJob } from './local-ai-controller.svelte'
+  import type { LocalAiBrewJob } from '$lib/stores/local-ai-brew-jobs.svelte'
 
   interface Props {
-    job: BrewJob
+    job: LocalAiBrewJob
+    storageKey: string
     minimized: boolean
     /** Null while the job is still running. */
     jobExitCode: number | null
@@ -26,6 +26,7 @@
 
   let {
     job,
+    storageKey,
     minimized,
     jobExitCode,
     jobCancelled,
@@ -37,25 +38,22 @@
     onExit
   }: Props = $props()
 
-  /** Shared with the panel placement, so the dock belongs to this clock alone. */
-  const PANEL_STORAGE_KEY = `${APP_SLUG}.localAiTasksPanel.v1`
-
   const finished = $derived(jobExitCode !== null)
   const label = $derived(job.runtime === 'mlx' ? 'MLX' : 'llama.cpp')
   const icon = $derived(
     job.runtime === 'mlx' ? { name: 'Apple', id: 'apple' } : { name: 'llama.cpp', id: 'llamacpp' }
   )
 
-  function verb(kind: BrewJob['kind']): string {
+  function verb(kind: LocalAiBrewJob['kind']): string {
     return kind === 'uninstall' ? 'uninstall' : kind === 'install' ? 'install' : 'update'
   }
 
-  function activeLabel(kind: BrewJob['kind']): string {
+  function activeLabel(kind: LocalAiBrewJob['kind']): string {
     if (kind === 'uninstall') return 'Uninstalling'
     return kind === 'install' ? 'Installing' : 'Updating'
   }
 
-  function finishedLabel(kind: BrewJob['kind']): string {
+  function finishedLabel(kind: LocalAiBrewJob['kind']): string {
     if (kind === 'uninstall') return 'Uninstalled'
     return kind === 'install' ? 'Installed' : 'Updated'
   }
@@ -87,11 +85,11 @@
   closable={finished}
   {onMinimize}
   {onClose}
-  storageKey={PANEL_STORAGE_KEY}
+  {storageKey}
   dragLabel="Move docked Local AI task"
 >
   {#snippet dock()}
-    <DockRow storageKey={PANEL_STORAGE_KEY} label="Move docked Local AI task">
+    <DockRow {storageKey} label="Move docked Local AI task">
       <div class="flex items-center gap-1 border bg-surface p-1.5 shadow-xl">
         <span
           class="px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-wide text-muted"

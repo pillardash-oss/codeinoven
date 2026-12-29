@@ -7,14 +7,13 @@
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
   import CioTrash from '@pdslng/cio-icon/CioTrash.svelte'
   import { invoke } from '$lib/ipc.svelte'
+  import { localAiBrewJobs } from '$lib/stores/local-ai-brew-jobs.svelte'
   import VendorIcon from '$lib/vendor-icons/VendorIcon.svelte'
   import SettingsEntry from '../../shared/SettingsEntry.svelte'
   import SettingsStatusBadge from '../../shared/SettingsStatusBadge.svelte'
   import type { MenuItem } from '../../shared/ThreadDropdown.svelte'
   import ThreadDropdown from '../../shared/ThreadDropdown.svelte'
   import ConfirmDialog from '../../ui/ConfirmDialog.svelte'
-  import LocalAiBrewPanel from './LocalAiBrewPanel.svelte'
-  import type { BrewJob } from './local-ai-controller.svelte'
   import {
     LOCAL_AI_BREW_ENVIRONMENT,
     localAiBrewArgs,
@@ -38,11 +37,6 @@
 
   let { runtime, status, detecting, detectError, onRefresh, onChanged }: Props = $props()
 
-  let job = $state<BrewJob | null>(null)
-  let panelMinimized = $state(false)
-  let jobExitCode = $state<number | null>(null)
-  let jobCancelled = $state(false)
-  let jobStopping = $state(false)
   let copied = $state(false)
   let pendingUninstall = $state(false)
 
@@ -82,41 +76,31 @@
     }
   })
 
+  const jobs = $derived(localAiBrewJobs.jobs.filter((entry) => entry.runtime === runtime))
+  const activeJob = $derived(jobs.find((entry) => entry.exitCode === null) ?? null)
+  const job = $derived(activeJob ?? jobs[jobs.length - 1] ?? null)
+  let lastFinishedJob = ''
+
   function runJob(kind: LlamaCppBrewJobKind): void {
     if (!status?.installerPath) return
-    jobExitCode = null
-    jobCancelled = false
-    jobStopping = false
-    panelMinimized = false
-    job = {
+    localAiBrewJobs.start({
       runtime,
       kind,
-      terminalId: `local-ai-brew-${runtime}-${kind}-${Date.now()}`,
       command: status.installerPath,
       args: localAiBrewArgs(runtime, kind),
       environment: { ...LOCAL_AI_BREW_ENVIRONMENT }
-    }
+    })
   }
 
-  function stopJob(): void {
-    if (!job) return
-    jobStopping = true
-    // A run the user stopped is not a failure, so the panel says "Stopped".
-    jobCancelled = true
-    void invoke('pty:destroy', job.terminalId)
-  }
-
-  function handleJobExit(exitCode: number): void {
-    jobExitCode = exitCode
-    jobStopping = false
-    // The binary on disk changed, so the version and update answer are read again.
+  // The job panel lives at the app root, so the card watches for its exit to
+  // refresh the version and update answer once the binary on disk changes.
+  $effect(() => {
+    if (!job || job.exitCode === null) return
+    const key = `${job.id}:${job.exitCode}`
+    if (key === lastFinishedJob) return
+    lastFinishedJob = key
     onChanged()
-  }
-
-  function closePanel(): void {
-    job = null
-    jobExitCode = null
-  }
+  })
 
   async function copyPath(): Promise<void> {
     if (!status?.path) return
@@ -141,7 +125,7 @@
           label: 'Uninstall',
           icon: CioTrash,
           danger: true,
-          disabled: job !== null && jobExitCode === null,
+          disabled: activeJob !== null,
           onClick: () => (pendingUninstall = true)
         }
       )
@@ -183,7 +167,7 @@
         <button
           class="flex shrink-0 items-center gap-1.5 whitespace-nowrap border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-xs font-medium text-warning transition-colors hover:bg-warning/15 disabled:opacity-50"
           title="Update {label} to {status?.latestVersion || 'the latest build'}"
-          disabled={detecting}
+          disabled={detecting || activeJob !== null}
           onclick={() => runJob('update')}
         >
           {#if detecting}
@@ -197,7 +181,7 @@
         <button
           class="flex shrink-0 items-center gap-1.5 whitespace-nowrap border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
           title="Install {label} with Homebrew in an embedded terminal"
-          disabled={detecting}
+          disabled={detecting || activeJob !== null}
           onclick={() => runJob('install')}
         >
           {#if detecting}
@@ -267,21 +251,6 @@
     </p>
   {/if}
 </SettingsEntry>
-
-{#if job}
-  <LocalAiBrewPanel
-    {job}
-    minimized={panelMinimized}
-    {jobExitCode}
-    {jobCancelled}
-    {jobStopping}
-    onMinimize={() => (panelMinimized = true)}
-    onExpand={() => (panelMinimized = false)}
-    onClose={closePanel}
-    onStop={stopJob}
-    onExit={handleJobExit}
-  />
-{/if}
 
 <ConfirmDialog
   open={pendingUninstall}

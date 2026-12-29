@@ -29,6 +29,7 @@
   import { agentAssistJobs } from '$lib/components/assist/agent-assist-jobs.svelte'
   import { scopeConfirmations } from '$lib/stores/scope-confirmations.svelte'
   import { cioCleanupStore } from '$lib/stores/cio-cleanup.svelte'
+  import { localAiBrewJobs } from '$lib/stores/local-ai-brew-jobs.svelte'
   import { providerConnectFlow } from '$lib/stores/provider-connect-flow.svelte'
   import { acpAgentsStore } from '$lib/stores/acp-agents.svelte'
   import { baseUrlProviderFlow } from '$lib/stores/base-url-provider-flow.svelte'
@@ -423,6 +424,13 @@
     <!-- Floats above every view so a manual cleanup keeps reporting while the user works. -->
     {#await loadCachedPanelModule('module:lib/components/cio/CioCleanupDockHost.svelte', () => import('$lib/components/cio/CioCleanupDockHost.svelte')) then { default: CioCleanupDockHost }}
       <CioCleanupDockHost />
+    {/await}
+  {/if}
+
+  {#if localAiBrewJobs.jobs.length}
+    <!-- Floats above every view so a Local AI Homebrew job keeps its panel and PTY while the user leaves settings. -->
+    {#await loadCachedPanelModule('module:lib/components/settings/local-ai/LocalAiBrewDockHost.svelte', () => import('$lib/components/settings/local-ai/LocalAiBrewDockHost.svelte')) then { default: LocalAiBrewDockHost }}
+      <LocalAiBrewDockHost />
     {/await}
   {/if}
 
