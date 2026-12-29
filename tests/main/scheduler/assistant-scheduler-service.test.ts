@@ -112,13 +112,14 @@ describe('AssistantSchedulerService', () => {
       now: () => clock,
       // Every run gets its own thread, exactly as the app does it: the run is a
       // real row linked to its task through `assistantTaskId`.
-      createRunThread: async (task) =>
+      createRunThread: async (task, _assistant, automatic) =>
         threads.createThread({
           projectId: ASSISTANT_SPACE_ID,
           providerId: 'pi',
           title: `Run · ${dispatched.length + 1}`,
           assistantId: task.assistantId,
-          assistantTaskId: task.id
+          assistantTaskId: task.id,
+          ...(automatic ? { assistantScheduledRun: true } : {})
         }),
       dispatch: (run, task, assistant) => {
         dispatched.push({ run, task, assistant })
@@ -138,6 +139,7 @@ describe('AssistantSchedulerService', () => {
     expect(dispatched[0].run.id).not.toBe(task.id)
     expect(dispatched[0].run.assistantTaskId).toBe(task.id)
     expect(dispatched[0].run.assistantId).toBe(assistant.id)
+    expect(dispatched[0].run.assistantScheduledRun).toBe(true)
     // A second tick in the same slot must not fire again.
     await scheduler.evaluate()
     await scheduler.flush()
@@ -187,6 +189,8 @@ describe('AssistantSchedulerService', () => {
     const second = await scheduler.runTaskNow(task)
     expect(first.id).not.toBe(second.id)
     expect(dispatched.map((entry) => entry.run.id)).toEqual([first.id, second.id])
+    expect(first.assistantScheduledRun).toBeUndefined()
+    expect(second.assistantScheduledRun).toBeUndefined()
     scheduler.dispose()
   })
 

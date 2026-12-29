@@ -549,7 +549,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     // Every run executes on a fresh thread: a scheduled fire and a manual
     // "Run now" both create one, so a run never lands in the task's own
     // conversation. Only an assistant's Getting started thread hosts authoring.
-    createRunThread: (task, assistant) => {
+    createRunThread: (task, assistant, automatic) => {
       const chatEngine = state.chatEngine
       if (!chatEngine) throw new Error('The chat engine is not available')
       // A scheduled run needs a bound model; a task that was never configured
@@ -566,7 +566,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       return chatEngine.createAssistantRunThread({
         task,
         settings: runSettings,
-        title: assistantRunTitle(Date.now())
+        title: assistantRunTitle(Date.now()),
+        automatic
       })
     },
     dispatch: (run, task, assistant) => {

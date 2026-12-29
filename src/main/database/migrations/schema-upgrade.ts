@@ -22,6 +22,7 @@ import { versionFourteenMigration } from './v014'
 import { versionFifteenMigration } from './v015'
 import { versionSixteenMigration } from './v016'
 import { versionSeventeenMigration } from './v017'
+import { versionEighteenMigration } from './v018'
 
 /**
  * Every migration this build ships, one file per schema version, ascending.
@@ -49,7 +50,8 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   versionFourteenMigration,
   versionFifteenMigration,
   versionSixteenMigration,
-  versionSeventeenMigration
+  versionSeventeenMigration,
+  versionEighteenMigration
 ]
 
 /**

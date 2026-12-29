@@ -542,6 +542,7 @@ export class ChatEngineAssistantAuthoring {
     task: Thread
     title: string
     settings?: ThreadSettings
+    automatic?: boolean
   }): Promise<Thread> {
     const { thread, finalize } = this.host.threadManager.prepareCreateThread(
       {
@@ -555,6 +556,7 @@ export class ChatEngineAssistantAuthoring {
         settings: input.settings ?? input.task.settings,
         assistantId: input.task.assistantId,
         assistantTaskId: input.task.id,
+        ...(input.automatic === true ? { assistantScheduledRun: true } : {}),
         // The run works where its task does: inheriting the binding is what
         // makes the run's session, file tree and receipt read the project
         // checkout, and what lets the park gate refuse an unusable scope.
@@ -627,6 +629,15 @@ export class ChatEngineAssistantAuthoring {
     sessionId: string,
     issue: AgentProviderIssue
   ): Promise<boolean> {
+    return this.runAssistantModelFallback(info, sessionId, issue)
+  }
+
+  private async runAssistantModelFallback(
+    info: SessionInfo,
+    sessionId: string,
+    issue: AgentProviderIssue,
+    originalSettings?: ThreadSettings
+  ): Promise<boolean> {
     const resolver = this.host.state.assistantAgentsResolver
     if (!resolver) return false
     let thread: Thread | null
@@ -637,12 +648,17 @@ export class ChatEngineAssistantAuthoring {
       return false
     }
     if (!thread || thread.archived) return false
+    // Fallbacks belong to unattended scheduled runs. A task conversation, a new
+    // thread the user opened, or a manual run keeps the model and harness the
+    // user chose, even when the assistant carries fallback models.
+    if (!thread.assistantScheduledRun) return false
     // Only the thread's own live session may fall over. A provider failure is
     // broadcast for every session ever bound to the thread, and advancing once
     // per bound session would skip straight past the first fallback.
     if (thread.sessionId !== sessionId) return false
     const settings = thread.settings
     if (!settings) return false
+    const restoreTo = originalSettings ?? settings
     // One fallback at a time per thread. The same provider failure is reported
     // more than once (the session event, the idle finalization, the rejected
     // send), and a second call landing while the first resume is still in
@@ -651,13 +667,18 @@ export class ChatEngineAssistantAuthoring {
     const fallbackKey = `${info.projectId}:${info.threadId}`
     if (this.host.state.assistantFallbackResumes.has(fallbackKey)) return true
     const next = nextAssistantModel(settings, await resolver(thread))
-    if (!next) return false
-    try {
-      await this.host.threadManager.updateSettings(
+    if (!next) {
+      await this.restoreAssistantFallbackSettings(
         info.projectId,
         info.threadId,
-        settingsWithAssistantModel(settings, next)
+        restoreTo,
+        settings
       )
+      return false
+    }
+    const candidateSettings = settingsWithAssistantModel(settings, next)
+    try {
+      await this.host.threadManager.updateSettings(info.projectId, info.threadId, candidateSettings)
     } catch (error) {
       Logger.error('Assistant model fallback could not be persisted:', error)
       return false
@@ -671,15 +692,26 @@ export class ChatEngineAssistantAuthoring {
       issueKind: issue.kind
     })
     this.host.state.assistantFallbackResumes.add(fallbackKey)
+    const restoreOriginal = async (): Promise<void> => {
+      await this.restoreAssistantFallbackSettings(
+        info.projectId,
+        info.threadId,
+        restoreTo,
+        candidateSettings
+      )
+    }
     // Release the claim, then advance: the next candidate is read from the
     // model that just failed to dispatch. The chain ends when the assistant has
-    // nothing left to try.
+    // nothing left to try, and the thread goes back to the settings its live
+    // session actually uses instead of keeping a fallback that never ran.
     const advance = async (): Promise<void> => {
       this.host.state.assistantFallbackResumes.delete(fallbackKey)
       try {
-        await this.tryAssistantModelFallback(info, sessionId, issue)
+        const armed = await this.runAssistantModelFallback(info, sessionId, issue, restoreTo)
+        if (!armed) await restoreOriginal()
       } catch (error) {
         Logger.error('Assistant model fallback recovery failed:', error)
+        await restoreOriginal()
       }
     }
     // Fire-and-forget: the resume re-enters this engine's own send pipeline,
@@ -697,8 +729,9 @@ export class ChatEngineAssistantAuthoring {
         }
         if (outcome === 'busy') {
           // A live turn already owns the session, so arming another model under
-          // it would race it. The claim is released and the chain stops here.
+          // it would race it. Put the original model back and stop here.
           this.host.state.assistantFallbackResumes.delete(fallbackKey)
+          await restoreOriginal()
           Logger.info('Assistant model fallback left a live turn alone', {
             projectId: info.projectId,
             threadId: info.threadId,
@@ -720,6 +753,39 @@ export class ChatEngineAssistantAuthoring {
         await advance()
       })
     return true
+  }
+
+  /**
+   * Put the pre-fallback settings back after a fallback that never dispatched.
+   *
+   * Only when the thread still carries the candidate this attempt wrote: a user
+   * or another path that changed the model meanwhile owns the new value. Leaving
+   * the unrun candidate persisted made the thread advertise antigravity while
+   * its pi session kept running, and the next scheduled retry was then refused
+   * as a harness switch the user never made.
+   */
+  private async restoreAssistantFallbackSettings(
+    projectId: string,
+    threadId: string,
+    originalSettings: ThreadSettings,
+    expectedSettings: ThreadSettings
+  ): Promise<void> {
+    try {
+      const current = await this.host.threadManager.getThread(projectId, threadId)
+      if (!current?.settings) return
+      if (JSON.stringify(current.settings) !== JSON.stringify(expectedSettings)) return
+      if (JSON.stringify(current.settings) === JSON.stringify(originalSettings)) return
+      await this.host.threadManager.updateSettings(projectId, threadId, originalSettings)
+      Logger.info('Assistant model fallback restored the original model', {
+        projectId,
+        threadId,
+        harnessId: originalSettings.harnessId,
+        providerId: originalSettings.providerId,
+        modelId: originalSettings.modelId
+      })
+    } catch (error) {
+      Logger.error('Assistant model fallback could not restore the original model:', error)
+    }
   }
 
   /**

@@ -1757,6 +1757,7 @@ export class ChatEngine {
     task: Thread
     title: string
     settings?: ThreadSettings
+    automatic?: boolean
   }): Promise<Thread> {
     return this.units['assistant-authoring'].createAssistantRunThread(input)
   }

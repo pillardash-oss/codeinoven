@@ -307,6 +307,12 @@ export interface Thread {
    * under its task (see `isAssistantRunThread`).
    */
   assistantTaskId?: string
+  /**
+   * True only on a run thread dispatched automatically by the scheduler (a
+   * scheduled fire or a catch-up). Manual runs and assistant task threads leave
+   * it absent, so model fallback can never move a conversation the user drives.
+   */
+  assistantScheduledRun?: boolean
 
   // ─── Group thread fields ─────────────────────────────────────────────────
   /**
@@ -669,6 +675,8 @@ export interface CreateThreadInput {
   assistantGettingStarted?: boolean
   /** Set when creating a run thread: the assistant task it runs. */
   assistantTaskId?: string
+  /** Set when the run is dispatched automatically by the scheduler. */
+  assistantScheduledRun?: boolean
   /** Participants of a group thread, host first (see `Thread.groupParticipants`). */
   groupParticipants?: string[]
   groupTitle?: string
