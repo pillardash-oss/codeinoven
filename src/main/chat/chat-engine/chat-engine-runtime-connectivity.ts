@@ -324,18 +324,6 @@ export class ChatEngineRuntimeConnectivity {
     // owns its own thread, and it takes the same retry as any other thread.
     if (info.ephemeral === true || !retryResumesOwnThread(childOwner, info.threadId))
       return 'refused'
-    // An assistant task whose assistant carries fallback models moves onto the
-    // next model and re-runs at once. The fallback exists so a failed model
-    // never stops the assistant, so it is applied before any reset wait.
-    if (
-      issue.kind !== 'network' &&
-      (await this.host.units['assistant-authoring'].tryAssistantModelFallback(
-        info,
-        sessionId,
-        issue
-      ))
-    )
-      return 'scheduled'
     // A provider with an explicit retry deadline has declared that the issue
     // is safe to retry later. Account usage windows explain quota/rate-limit
     // failures only: a provider-load 429 ("overloaded", "server_error") or a
@@ -344,6 +332,27 @@ export class ChatEngineRuntimeConnectivity {
     // retryable transient outage gets the fixed short backoff below instead.
     const canDeriveReset = issue.kind === 'quota' || issue.kind === 'rate_limit'
     const transientUnavailable = issue.kind === 'provider_unavailable' && issue.retryable
+    const rateLimitNeedsDeadline = issue.kind === 'rate_limit' && issue.retryAt === undefined
+    // An assistant task whose assistant carries fallback models moves onto the
+    // next model and re-runs at once, but only when the failure is not one the
+    // app retries transiently on the same model first. A provider-load outage
+    // or a rate limit with no provider deadline gets its short same-model
+    // retry streak; switching away on the first 429 throws away the model and
+    // session the user was already running. An explicit reset window, quota or
+    // terminal provider error still falls over immediately.
+    const fallbackEligibleNow =
+      issue.kind !== 'network' && !transientUnavailable && !rateLimitNeedsDeadline
+    if (
+      fallbackEligibleNow &&
+      (await this.host.units['assistant-authoring'].tryAssistantModelFallback(
+        info,
+        sessionId,
+        issue
+      ))
+    ) {
+      scheduler.clearRateLimitCooldown(info.threadId)
+      return 'scheduled'
+    }
     if (
       issue.kind !== 'network' &&
       !canDeriveReset &&
@@ -379,6 +388,22 @@ export class ChatEngineRuntimeConnectivity {
       }
     }
     const usageResetWait = isUsageResetWaitIssue(issue)
+    // A rate limit that carried no provider deadline has now been asked for the
+    // real account reset window. If one exists it is a usage wait, so the
+    // fallback takes over before parking; otherwise the same-model cooldown
+    // below gets its retries first.
+    if (
+      rateLimitNeedsDeadline &&
+      retryAt !== undefined &&
+      (await this.host.units['assistant-authoring'].tryAssistantModelFallback(
+        info,
+        sessionId,
+        issue
+      ))
+    ) {
+      scheduler.clearRateLimitCooldown(info.threadId)
+      return 'scheduled'
+    }
     if (retryAt === undefined && issue.kind === 'rate_limit') {
       // A rate limit with no provider-supplied retry time is retried on the
       // app's own cooldown schedule (1s, 3s, 5s, 10s, 30s, 60s). Retrying at
@@ -386,8 +411,19 @@ export class ChatEngineRuntimeConnectivity {
       // old blind hour-long fallback parked a short limit far too long.
       const reservation = scheduler.reserveRateLimitCooldown(info.threadId)
       if (!reservation) {
-        // The schedule is spent. Stop auto-retrying and leave the thread on a
-        // visible failure card so the user decides when to try again.
+        // The short same-model retries are spent. Only now let an assistant's
+        // fallback model take over; if it cannot, leave the thread on a visible
+        // failure card so the user decides when to try again.
+        if (
+          await this.host.units['assistant-authoring'].tryAssistantModelFallback(
+            info,
+            sessionId,
+            issue
+          )
+        ) {
+          scheduler.clearRateLimitCooldown(info.threadId)
+          return 'scheduled'
+        }
         scheduler.clear(sessionId)
         updateRetryWakeWindow(sessionId, null)
         if (!(await this.host.threadManager.wasStoppedByUser(info.projectId, info.threadId))) {
