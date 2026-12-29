@@ -1201,6 +1201,7 @@ export class ChatEngine {
   }
   getTemporaryChatStatus(temporaryChatId: string): {
     active: boolean
+    working?: boolean
     expiresAt?: number
   } {
     return this.units['temporary-chats'].getTemporaryChatStatus(temporaryChatId)

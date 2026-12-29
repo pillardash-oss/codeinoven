@@ -5,6 +5,7 @@ import { scheduleDeferredWork } from '$lib/deferred-work'
 import { playInAppAlert } from '$lib/notification-sound'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { assistants } from '$lib/stores/assistants.svelte'
+import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { deletedThreadLanding } from '$shared/thread-deletion-landing'
 import { isThreadExecutionActiveStatus } from '$shared/thread-status-policy'
 import {
@@ -152,6 +153,14 @@ function showAgentNotification(
       payload.threadId,
       payload.temporaryChatId
     )
+  if (payload.source === 'temporary-chat' && payload.temporaryChatId) {
+    // A side-chat notification is only raised after the turn settled (completed
+    // or failed), so any run state still marked busy is stale. Clear it as the
+    // notice arrives, before the reader opens the chat from the toast or the
+    // panel, so an already-answered response never reads as still working.
+    agentRuns.completeSession(payload.projectId, payload.temporaryChatId)
+    threadMessages.setWaitingIssue(payload.projectId, payload.temporaryChatId, null)
+  }
   if (
     payload.source === 'temporary-chat' &&
     payload.kind === 'chat-completed' &&

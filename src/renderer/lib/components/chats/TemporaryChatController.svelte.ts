@@ -248,9 +248,35 @@ export class TemporaryChatController implements ConversationController {
         .then((status) => {
           if (!status) return
           if (this.#tab.temporaryChatId !== temporaryChatId || this.#tab.expired) return
-          if (!status.active && !agentRuns.isBusy(this.projectId, this.conversationId)) {
+          if (!status.active) {
+            // A turn still assembling its backend session has not registered the
+            // temporary chat yet. Only an absent chat with no unanswered dispatch
+            // means the backend really is gone (expired or closed) and the
+            // renderer's optimistic run state must not outlive it.
+            if (agentRuns.isAwaitingDispatch(this.projectId, this.conversationId)) return
+            agentRuns.setIdle(this.projectId, this.conversationId)
+            threadMessages.setWaitingIssue(this.projectId, this.conversationId, null)
             contextSidebarState.expireTemporaryChat(this.#tab, false)
             return
+          }
+          // Reconcile the run state with the backend on remount. A temporary chat
+          // has no durable thread row or session restore of its own, so the
+          // completed response can be loaded while the renderer still holds the
+          // optimistic busy flag from the send that started it. A reader opened
+          // from a completion notification must land on a finished chat, not a
+          // working one with a live Stop button.
+          if (status.working) {
+            if (!agentRuns.isBusy(this.projectId, this.conversationId)) {
+              agentRuns.setBusy(
+                this.projectId,
+                this.conversationId,
+                true,
+                this.#latestUserMessageId()
+              )
+            }
+          } else {
+            agentRuns.setIdle(this.projectId, this.conversationId)
+            threadMessages.setWaitingIssue(this.projectId, this.conversationId, null)
           }
           if (status.expiresAt) contextSidebarState.touchTemporaryChat(this.#tab, status.expiresAt)
         })
@@ -446,6 +472,15 @@ export class TemporaryChatController implements ConversationController {
     } finally {
       this.#syncTemporaryLifecycle()
     }
+  }
+
+  #latestUserMessageId(): string | undefined {
+    const messages = threadMessages.messages(this.projectId, this.conversationId)
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (message?.role === 'user') return message.id
+    }
+    return undefined
   }
 
   #selectionReferences(): ResponseReferenceAnchor[] {
