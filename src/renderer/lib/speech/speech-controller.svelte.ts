@@ -1125,6 +1125,19 @@ class SpeechController {
       // The user cancelled this dictation while the model was working: the words
       // are discarded rather than pasted, held, copied, or sent.
       if (this.cancelledAttempts.has(active.attemptId)) return
+      if (transcript.trim().length === 0) {
+        try {
+          toast.info('No speech detected', {
+            id: 'voice-no-speech',
+            description: 'The recording was silent, so nothing was inserted.',
+            closeButton: true,
+            duration: 5000
+          })
+        } catch (cause) {
+          logRendererError('Could not show the empty voice recording notice.', cause)
+        }
+        return
+      }
       await invoke('clipboard:writeText', transcript)
       const inserted = active.target.apply(insertionSnapshot, transcript)
       let applied: SpeechEditorApplyResult = inserted

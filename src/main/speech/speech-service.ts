@@ -677,7 +677,17 @@ export class SpeechService {
     try {
       const rawTranscript = (await queued.result).trim()
       if (rawTranscript.length === 0) {
-        throw new Error('The speech runtime returned an empty transcript.')
+        // Silence is a normal recording outcome, not an app failure: settle the
+        // attempt as an empty transcript so the renderer can report no speech.
+        await this.storage.updateAttempt(attemptId, (attempt) => {
+          attempt.stage = 'completed'
+          attempt.rawTranscript = ''
+          attempt.cleanedTranscript = ''
+          attempt.finalTranscript = ''
+        })
+        this.emit({ kind: 'history', attemptId, stage: 'completed' })
+        this.touch('asr', runtime)
+        return { attemptId, jobId: queued.id, rawTranscript: '', finalTranscript: '' }
       }
       let finalTranscript = rawTranscript
       let cleanupProvenance: SpeechCleanupProvenance = {
@@ -866,7 +876,8 @@ export class SpeechService {
     try {
       const rawTranscript = (await queued.result).trim()
       if (rawTranscript.length === 0) {
-        throw new Error('The speech runtime returned an empty transcript.')
+        this.touch('asr', runtime)
+        return { rawTranscript: '', finalTranscript: '' }
       }
       let finalTranscript = rawTranscript
       if (cleanupMode.kind !== 'disabled') {

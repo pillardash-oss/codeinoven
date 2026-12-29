@@ -666,8 +666,20 @@ export class ChatEngineAssistantAuthoring {
     // AFTER it, skipping a model and racing two sends onto one thread.
     const fallbackKey = `${info.projectId}:${info.threadId}`
     if (this.host.state.assistantFallbackResumes.has(fallbackKey)) return true
-    const next = nextAssistantModel(settings, await resolver(thread))
+    // Claim the thread before awaiting the assistant resolver: two provider
+    // failure callbacks landing together must not both read the same model,
+    // persist two candidates, and race two resumes onto one thread.
+    this.host.state.assistantFallbackResumes.add(fallbackKey)
+    let next: ReturnType<typeof nextAssistantModel>
+    try {
+      next = nextAssistantModel(settings, await resolver(thread))
+    } catch (error) {
+      this.host.state.assistantFallbackResumes.delete(fallbackKey)
+      Logger.error('Assistant model fallback could not resolve the next model:', error)
+      return false
+    }
     if (!next) {
+      this.host.state.assistantFallbackResumes.delete(fallbackKey)
       await this.restoreAssistantFallbackSettings(
         info.projectId,
         info.threadId,
@@ -680,6 +692,7 @@ export class ChatEngineAssistantAuthoring {
     try {
       await this.host.threadManager.updateSettings(info.projectId, info.threadId, candidateSettings)
     } catch (error) {
+      this.host.state.assistantFallbackResumes.delete(fallbackKey)
       Logger.error('Assistant model fallback could not be persisted:', error)
       return false
     }
@@ -691,7 +704,6 @@ export class ChatEngineAssistantAuthoring {
       modelId: next.modelId,
       issueKind: issue.kind
     })
-    this.host.state.assistantFallbackResumes.add(fallbackKey)
     const restoreOriginal = async (): Promise<void> => {
       await this.restoreAssistantFallbackSettings(
         info.projectId,
@@ -739,7 +751,7 @@ export class ChatEngineAssistantAuthoring {
           })
           return
         }
-        Logger.error('Assistant model fallback could not resume the task:', {
+        Logger.info('Assistant model fallback could not resume the task:', {
           projectId: info.projectId,
           threadId: info.threadId,
           harnessId: next.harnessId,
