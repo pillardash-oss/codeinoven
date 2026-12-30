@@ -76,6 +76,56 @@ export async function prepareCheckpointIndexes(database: Database): Promise<void
   }
 }
 
+const CHECKPOINT_JSONB_BATCH_ROWS = 24
+const CHECKPOINT_JSONB_BUDGET_MS = 15_000
+
+/**
+ * Store legacy checkpoint text rows as SQLite JSONB, in bounded batches on the
+ * database worker.
+ *
+ * Every json_extract/json_each call over a TEXT checkpoint first converts the
+ * whole multi-megabyte document into JSONB with SQLite's allocator. Those
+ * allocations fragment Electron's PartitionAlloc pools and eventually exhaust
+ * the process's VM map entries. Stored JSONB is read in place, so the same
+ * queries allocate nothing while traversing it. New rows are written with
+ * jsonb(?) already; this converts rows written before that change.
+ */
+export async function convertCheckpointDataToJsonb(database: Database): Promise<number> {
+  const startedAt = Date.now()
+  let converted = 0
+  while (Date.now() - startedAt < CHECKPOINT_JSONB_BUDGET_MS) {
+    const candidates = await database
+      .queryViaWorker(
+        "SELECT rowid AS rid FROM turn_checkpoints WHERE typeof(data) = 'text' AND json_valid(data) ORDER BY rowid LIMIT ?",
+        [CHECKPOINT_JSONB_BATCH_ROWS],
+        CHECKPOINT_JSONB_BATCH_ROWS,
+        { allowPrimaryFallback: false, lane: 'background' }
+      )
+      .catch(() => null)
+    if (!candidates?.ok || candidates.rows.length === 0) break
+    const ids = candidates.rows
+      .map((row) => Number(row['rid']))
+      .filter((id) => Number.isInteger(id))
+    if (ids.length === 0) break
+    const placeholders = ids.map(() => '?').join(',')
+    const updated = await database.executeViaWorker(
+      `UPDATE turn_checkpoints SET data = jsonb(data)
+        WHERE rowid IN (${placeholders}) AND typeof(data) = 'text' AND json_valid(data)`,
+      ids,
+      { allowPrimaryFallback: false, lane: 'background' }
+    )
+    if (!updated.ok) {
+      Logger.error('Checkpoint JSONB conversion failed (non-fatal)', updated.error)
+      break
+    }
+    converted += ids.length
+    if (ids.length < CHECKPOINT_JSONB_BATCH_ROWS) break
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  if (converted > 0) Logger.info('Checkpoint rows converted to JSONB', { rows: converted })
+  return converted
+}
+
 /** How long the queue must be quiet before an expensive index build starts. */
 const INDEX_BUILD_QUIET_MS = 2_000
 /** How long the build waits for quiet at most, so a busy machine still gets it. */
