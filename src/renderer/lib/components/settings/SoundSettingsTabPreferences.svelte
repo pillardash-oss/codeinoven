@@ -243,11 +243,6 @@
           spoken.
         </p>
       {/if}
-      {#if !ttsSupport.speed || !ttsSupport.cadence}
-        <p class="text-[0.6875rem] text-dimmed">
-          This runtime does not expose every control, so unsupported options are hidden.
-        </p>
-      {/if}
     </div>
   {/if}
 </section>

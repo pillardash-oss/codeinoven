@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { rm } from 'node:fs/promises'
+import { rename, rm } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { SpeechCapability } from '../../../lib/speech/types'
@@ -22,7 +22,6 @@ type MlxRequest =
       model: string
       text: string
       voice: string
-      speed: number
       output: string
     }
 
@@ -177,11 +176,74 @@ export class MlxSpeechBackend implements SpeechBackend {
         model: input.artifact.directory,
         text: input.text,
         voice: input.voiceId,
-        speed: input.speed,
         output: input.outputPath
       },
       signal
     )
+    await this.applySpeed(input.outputPath, input.speed, signal)
+  }
+
+  /**
+   * The bundled MLX worker synthesizes at the Kokoro model's native rate, so
+   * requested speed is applied to the finished WAV through the packaged ffmpeg.
+   * Keeping this in the adapter means an already-installed worker supports speed
+   * without a separate Swift/Metal toolchain rebuild.
+   */
+  private async applySpeed(outputPath: string, speed: number, signal: AbortSignal): Promise<void> {
+    const rate = Math.min(2, Math.max(0.5, speed))
+    if (Math.abs(rate - 1) < 0.001) return
+    if (signal.aborted) throw new Error('Speech operation cancelled.')
+    const decoder = await resolveFfmpegPath()
+    const adjustedPath = `${outputPath}.speed.wav`
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          decoder,
+          [
+            '-nostdin',
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-y',
+            '-i',
+            outputPath,
+            '-filter:a',
+            `atempo=${rate.toFixed(4)}`,
+            '-c:a',
+            'pcm_s16le',
+            adjustedPath
+          ],
+          { stdio: ['ignore', 'ignore', 'pipe'] }
+        )
+        let failure = ''
+        const onAbort = (): void => {
+          child.kill('SIGKILL')
+          reject(new Error('Speech operation cancelled.'))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        child.stderr.setEncoding('utf8')
+        child.stderr.on('data', (chunk: string) => {
+          if (failure.length < 2000) failure += chunk
+        })
+        child.once('error', (err) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(err)
+        })
+        child.once('exit', (code: number | null) => {
+          signal.removeEventListener('abort', onAbort)
+          if (code === 0) resolve()
+          else
+            reject(
+              new Error(
+                failure.trim() || `Audio speed adjustment exited with code ${code ?? 'unknown'}.`
+              )
+            )
+        })
+      })
+      await rename(adjustedPath, outputPath)
+    } finally {
+      await rm(adjustedPath, { force: true }).catch(() => undefined)
+    }
   }
 
   isResident(): boolean {
