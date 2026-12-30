@@ -10,6 +10,7 @@
     ToastOverlayToast
   } from '$shared/browser-overlay'
   import { TOAST_ICONS } from './toast-icons'
+  import NotificationToastCard from '$lib/components/notifications/NotificationToastCard.svelte'
   import ToastStack from './ToastStack.svelte'
   let theme = $state<'light' | 'dark'>('light')
   let stack: ToastOverlayRequestStack | null = null
@@ -29,7 +30,8 @@
       entry.closeButton === true ? '1' : '0',
       entry.dismissible === false ? '0' : '1',
       entry.action?.label ?? '',
-      entry.cancel?.label ?? ''
+      entry.cancel?.label ?? '',
+      entry.notification ? JSON.stringify(entry.notification) : ''
     ].join('\u0000')
   }
 
@@ -88,6 +90,23 @@
 
   /** Raise (or update) one card in this document's own toaster. */
   function draw(entry: ToastOverlayToast): void {
+    if (entry.notification) {
+      toast.custom(NotificationToastCard, {
+        id: entry.id,
+        duration: entry.duration,
+        dismissible: entry.dismissible,
+        onDismiss: () => report(entry.id, 'dismiss'),
+        onAutoClose: () => report(entry.id, 'autoclose'),
+        componentProps: {
+          notification: entry.notification,
+          ...(entry.action ? { actionLabel: entry.action.label } : {}),
+          onAction: () => report(entry.id, 'action'),
+          onDismiss: () => report(entry.id, 'dismiss')
+        }
+      })
+      drawn.set(keyOf(entry.id), { id: entry.id, signature: signatureOf(entry) })
+      return
+    }
     const options = optionsFor(entry)
     switch (entry.kind) {
       case 'success':

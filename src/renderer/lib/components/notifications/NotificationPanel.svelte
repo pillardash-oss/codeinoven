@@ -17,18 +17,20 @@
   } from '$lib/stores/notification-panel.svelte'
   import NotificationFilterMenu from './NotificationFilterMenu.svelte'
   import { appErrorState, errorHeadline, type AppErrorEntry } from '$lib/stores/app-errors.svelte'
-  import { scopeState, STATUS_TONE_COLORS } from '$lib/stores/scope.svelte'
+  import { scopeState } from '$lib/stores/scope.svelte'
   import { workspaceState } from '$lib/stores/workspace.svelte'
   import { assistants } from '$lib/stores/assistants.svelte'
   import {
     assistantSubjectName,
     backgroundRunOutcomeLabel,
     backgroundRunReasonText,
-    backgroundRunTone,
     missedRunReasonText
   } from '$lib/components/assistant/assistant-view'
   import { SvelteSet } from 'svelte/reactivity'
-  import StatusBadge from '$lib/components/shared/StatusBadge.svelte'
+  import NotificationStatusIcon from './NotificationStatusIcon.svelte'
+  import NotificationSubjectMark from './NotificationSubjectMark.svelte'
+  import { notificationSubjectFor } from '$lib/notification-subject'
+  import type { ToastOverlaySubject } from '$shared/browser-overlay'
   import { invoke } from '$lib/ipc.svelte'
   import { copyText } from '$lib/copy-text'
   import {
@@ -395,14 +397,7 @@
     }
   }
 
-  /** The card's left border: the entry's canonical accent at a light wash, so
-   *  the border and the leading dot always agree on what the notification is. */
-  function accentBorder(n: InAppNotification): string {
-    return `color-mix(in srgb, ${notificationPanelState.accentColor(n)} 40%, transparent)`
-  }
-
-  /**
-   * The line under an entry's title.
+  /** The line under an entry's title.
    *
    * An assistant completion states its outcome: the reader is on the Assistants
    * tab, the title is already the assistant or task name, and the payload's body
@@ -435,14 +430,49 @@
     }
   }
 
-  function appErrorAccent(kind: AppErrorEntry['kind']): string {
-    return kind === 'error' ? 'border-l-danger/40' : 'border-l-warning/40'
-  }
-
   function appErrorLabel(kind: AppErrorEntry['kind']): string {
     return kind === 'error' ? 'Error' : 'Warning'
   }
+
+  const APP_ERROR_SUBJECT: ToastOverlaySubject = { kind: 'system', name: 'App' }
+
+  function noticeSubject(n: InAppNotification): ToastOverlaySubject {
+    return notificationSubjectFor({
+      source: n.source,
+      projectId: n.projectId,
+      projectName: n.projectName,
+      assistantId: n.assistantId
+    })
+  }
+
+  function assistantSubject(
+    assistantId: string | undefined,
+    fallbackName: string
+  ): ToastOverlaySubject {
+    return notificationSubjectFor({
+      source: 'assistant',
+      projectId: ASSISTANT_SPACE_ID,
+      projectName: fallbackName,
+      assistantId
+    })
+  }
+
+  function runStatusKind(
+    outcome: BackgroundRun['outcome']
+  ): 'completed' | 'attention' | 'error' | 'working' {
+    if (outcome === 'completed') return 'completed'
+    if (outcome === 'failed') return 'error'
+    if (outcome === 'parked') return 'attention'
+    return 'working'
+  }
 </script>
+
+{#snippet origin(subject: ToastOverlaySubject)}
+  <div class="mt-1.5 flex min-w-0 items-center gap-1.5 text-[0.625rem] text-dimmed">
+    <NotificationSubjectMark {subject} size={12} />
+    <span class="truncate">{subject.name}</span>
+  </div>
+{/snippet}
 
 {#snippet detailsBlock(key: string, details: string)}
   {@const expanded = !collapsedDetails.has(key)}
@@ -475,10 +505,9 @@
 {#snippet notificationCard(n: InAppNotification)}
   {@const active = busyId === n.id}
   <div
-    class="group flex cursor-pointer items-start gap-2 border-l-2 bg-surface px-3 py-2.5 transition-colors hover:bg-elevated {active
+    class="group flex cursor-pointer items-start gap-2 bg-surface px-3 py-2.5 transition-colors hover:bg-elevated {active
       ? 'opacity-60 pointer-events-none'
       : ''}"
-    style="border-left-color: {accentBorder(n)}"
     role="button"
     tabindex="0"
     aria-label={`${kindLabel(n.kind)}: ${n.title}. Click to navigate to thread`}
@@ -496,13 +525,13 @@
       }
     }}
   >
-    <div class="flex w-2 shrink-0 pt-1">
-      <StatusBadge color={notificationPanelState.accentColor(n)} title={kindLabel(n.kind)} />
-    </div>
     <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1.5">
+        <NotificationStatusIcon kind={n.kind} size={12} title={kindLabel(n.kind)} />
         <span class="truncate text-[0.6875rem] font-medium text-foreground">{n.title}</span>
-        <span class="shrink-0 text-[0.625rem] text-dimmed">{formatCompactAge(n.timestamp)}</span>
+        <span class="ml-auto shrink-0 text-[0.625rem] text-dimmed"
+          >{formatCompactAge(n.timestamp)}</span
+        >
       </div>
       {#if displayBody(n)}
         <p class="mt-0.5 line-clamp-2 text-[0.6875rem] leading-relaxed text-muted">
@@ -512,6 +541,7 @@
       {#if n.kind === 'error' && n.errorDetail && hasUsefulDetails(errorHeadline(n.body), n.errorDetail)}
         {@render detailsBlock(`notification:${n.id}`, n.errorDetail)}
       {/if}
+      {@render origin(noticeSubject(n))}
     </div>
     {#if n.kind === 'error'}
       <button
@@ -547,27 +577,29 @@
 {#snippet missedRunRow(run: MissedRun)}
   {@const active = busyId === run.id}
   <div
-    class="group flex items-start gap-2 border-l-2 bg-surface px-3 py-2.5 {active
+    class="group flex items-start gap-2 bg-surface px-3 py-2.5 transition-colors hover:bg-elevated {active
       ? 'opacity-60 pointer-events-none'
       : ''}"
-    style="border-color: var(--color-missed)"
     role="group"
     onmouseenter={() => schedulePreload(ASSISTANT_SPACE_ID, run.threadId)}
     onmouseleave={cancelPreload}
   >
-    <div class="flex w-2 shrink-0 pt-1">
-      <StatusBadge tone="missed" title="Missed run" />
-    </div>
     <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1.5">
+        <NotificationStatusIcon kind="missed" size={12} title="Missed run" />
         <span class="truncate text-[0.6875rem] font-medium text-foreground"
           >{missedRunTitle(run)}</span
         >
-        <span class="shrink-0 text-[0.625rem] text-dimmed">{formatCompactAge(run.dueAt)}</span>
+        <span class="ml-auto shrink-0 text-[0.625rem] text-dimmed"
+          >{formatCompactAge(run.dueAt)}</span
+        >
       </div>
       <p class="mt-0.5 line-clamp-2 text-[0.625rem] text-muted">
         {missedRunReasonText(run.reason)}
       </p>
+      {@render origin(
+        assistantSubject(run.assistantId, assistantNameFor(run.assistantId) ?? 'Assistant')
+      )}
     </div>
     <div class="flex shrink-0 items-center gap-1">
       <button
@@ -602,10 +634,9 @@
 {#snippet backgroundRunRow(run: BackgroundRun)}
   {@const active = busyId === run.runThreadId}
   <div
-    class="group flex items-stretch border-l-2 bg-surface transition-colors hover:bg-elevated {active
+    class="group flex items-stretch bg-surface transition-colors hover:bg-elevated {active
       ? 'pointer-events-none opacity-60'
       : ''}"
-    style="border-left-color: {STATUS_TONE_COLORS[backgroundRunTone(run.outcome)]}"
     role="group"
     onmouseenter={() => schedulePreload(ASSISTANT_SPACE_ID, run.runThreadId)}
     onmouseleave={cancelPreload}
@@ -617,18 +648,17 @@
       aria-label="Open unattended run for {backgroundRunTitle(run)}"
       onclick={() => void openBackgroundRun(run)}
     >
-      <div class="flex w-2 shrink-0 pt-1">
-        <StatusBadge
-          tone={backgroundRunTone(run.outcome)}
-          title={backgroundRunOutcomeLabel(run.outcome)}
-        />
-      </div>
       <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1.5">
+          <NotificationStatusIcon
+            kind={runStatusKind(run.outcome)}
+            size={12}
+            title={backgroundRunOutcomeLabel(run.outcome)}
+          />
           <span class="truncate text-[0.6875rem] font-medium text-foreground"
             >{backgroundRunTitle(run)}</span
           >
-          <span class="shrink-0 text-[0.625rem] text-dimmed"
+          <span class="ml-auto shrink-0 text-[0.625rem] text-dimmed"
             >{formatCompactAge(run.settledAt ?? run.startedAt)}</span
           >
         </div>
@@ -643,6 +673,9 @@
             {run.autoAnswered} decision{run.autoAnswered === 1 ? '' : 's'} answered automatically
           </p>
         {/if}
+        {@render origin(
+          assistantSubject(run.assistantId, assistantNameFor(run.assistantId) ?? 'Assistant')
+        )}
       </div>
     </button>
     <div class="flex shrink-0 items-start px-1.5 pt-2">
@@ -661,27 +694,17 @@
 
 {#snippet appErrorRow(e: AppErrorEntry)}
   <div
-    class="group relative flex items-start gap-2 border-l-2 bg-surface px-3 py-2.5 transition-colors hover:bg-elevated {appErrorAccent(
-      e.kind
-    )}"
+    class="group relative flex items-start gap-2 bg-surface px-3 py-2.5 transition-colors hover:bg-elevated"
   >
-    <span
-      class="mt-1.5 h-1.5 w-1.5 shrink-0"
-      style="background: {e.kind === 'error' ? 'var(--color-danger)' : 'var(--color-warning)'}"
-      role="status"
-      aria-label={appErrorLabel(e.kind)}
-      title={appErrorLabel(e.kind)}
-    ></span>
     <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-2 pr-14">
-        <span
-          class="shrink-0 text-[0.625rem] font-semibold uppercase tracking-wide {e.kind === 'error'
-            ? 'text-danger'
-            : 'text-warning'}"
-        >
-          {appErrorLabel(e.kind)}
-        </span>
-        <span class="shrink-0 text-[0.625rem] text-dimmed">
+      <div class="flex items-center gap-1.5 pr-14">
+        <NotificationStatusIcon
+          kind={e.kind === 'error' ? 'system-error' : 'system-warning'}
+          size={12}
+          title={appErrorLabel(e.kind)}
+        />
+        <span class="text-[0.6875rem] font-medium text-foreground">{appErrorLabel(e.kind)}</span>
+        <span class="ml-auto shrink-0 text-[0.625rem] text-dimmed">
           {formatCompactAge(e.timestamp)}
           {#if e.count > 1}
             <span class="text-dimmed">· ×{e.count}</span>
@@ -698,6 +721,7 @@
              they are the first thing a report needs. -->
         <p class="mt-0.5 select-text font-mono text-[0.625rem] text-dimmed">{e.environment}</p>
       {/if}
+      {@render origin(APP_ERROR_SUBJECT)}
     </div>
     <div
       class="absolute top-1 right-1.5 flex items-center gap-0.5 bg-surface transition-colors group-hover:bg-elevated"

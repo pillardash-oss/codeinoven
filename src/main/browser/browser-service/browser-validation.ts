@@ -60,7 +60,10 @@ import type {
   ToastOverlayInteraction,
   ToastOverlayInteractionReport,
   ToastOverlayKind,
+  ToastOverlayNotification,
   ToastOverlayRequest,
+  ToastOverlayStatusKind,
+  ToastOverlaySubjectKind,
   ToastOverlayToast
 } from '../../../lib/browser-overlay'
 
@@ -1401,6 +1404,68 @@ const OVERLAY_KINDS: ReadonlySet<string> = new Set([
  */
 const OVERLAY_ICONS: ReadonlySet<string> = new Set(['memory', 'clipboard'])
 
+const OVERLAY_STATUS_KINDS: ReadonlySet<string> = new Set([
+  'completed',
+  'chat-completed',
+  'attention',
+  'spec',
+  'error',
+  'working',
+  'missed',
+  'system-error',
+  'system-warning'
+])
+
+const OVERLAY_SUBJECT_KINDS: ReadonlySet<string> = new Set([
+  'project',
+  'chat',
+  'assistant',
+  'browser',
+  'memory',
+  'system'
+])
+
+function overlayNotification(value: unknown): ToastOverlayNotification | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const status = record['status']
+  const title = overlayText(record['title'])
+  const body = overlayText(record['body'])
+  const details = overlayText(record['details'])
+  const rawSubject = record['subject']
+  if (
+    typeof status !== 'string' ||
+    !OVERLAY_STATUS_KINDS.has(status) ||
+    title === undefined ||
+    body === undefined ||
+    !rawSubject ||
+    typeof rawSubject !== 'object' ||
+    Array.isArray(rawSubject)
+  ) {
+    return undefined
+  }
+  const subjectRecord = rawSubject as Record<string, unknown>
+  const kind = subjectRecord['kind']
+  const name = overlayText(subjectRecord['name'], 200)
+  const iconUrl = overlayText(subjectRecord['iconUrl'], MAX_OVERLAY_ICON_LENGTH)
+  const color = overlayText(subjectRecord['color'], 80)
+  if (typeof kind !== 'string' || !OVERLAY_SUBJECT_KINDS.has(kind) || name === undefined) {
+    return undefined
+  }
+  return {
+    status: status as ToastOverlayStatusKind,
+    title,
+    body,
+    ...(details ? { details } : {}),
+    subject: {
+      kind: kind as ToastOverlaySubjectKind,
+      name,
+      ...(iconUrl ? { iconUrl } : {}),
+      ...(color ? { color } : {})
+    }
+  }
+}
+
 function overlayText(value: unknown, limit = MAX_OVERLAY_TEXT_LENGTH): string | undefined {
   if (typeof value !== 'string' || value.length === 0) return undefined
   return value.slice(0, limit)
@@ -1483,6 +1548,7 @@ export function validateToastOverlayRequest(value: unknown): ToastOverlayRequest
     const kind = entry['kind']
     const duration = entry['duration']
     const icon = entry['icon']
+    const notification = overlayNotification(entry['notification'])
     toasts.push({
       id,
       kind:
@@ -1502,6 +1568,7 @@ export function validateToastOverlayRequest(value: unknown): ToastOverlayRequest
             ? Math.min(duration, 60_000)
             : undefined,
       style: overlayText(entry['style']),
+      ...(notification ? { notification } : {}),
       closeButton: entry['closeButton'] === true ? true : undefined,
       dismissible: typeof entry['dismissible'] === 'boolean' ? entry['dismissible'] : undefined,
       action: overlayLabel(entry['action']),

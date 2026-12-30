@@ -12,9 +12,11 @@ import {
   appErrorState,
   captureError,
   errorHeadline,
-  showToastError,
   showToastWarning
 } from '$lib/stores/app-errors.svelte'
+import NotificationToastCard from '$lib/components/notifications/NotificationToastCard.svelte'
+import { notificationSubjectFor } from '$lib/notification-subject'
+import type { ToastOverlayNotification, ToastOverlayStatusKind } from '$shared/browser-overlay'
 import { clearDraftLabelCookie } from '$lib/stores/draft-label'
 import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
 import { logRendererDev, logRendererError } from '$lib/system/renderer-logger'
@@ -211,53 +213,47 @@ function showAgentNotification(
   // notifications the user walked away from. The panel is the durable inbox and
   // a toast is not; the two are retired separately, the panel entry only by
   // opening its thread (see `reconcileThread`) or by the user dismissing it.
-  const options = {
-    id: payload.id,
-    description: payload.body,
-    duration: 8_000,
-    action: {
-      label: 'Open thread',
-      onClick: (): void => {
-        void openNotificationThread(payload, deps)
-      }
+  const actionLabels: Record<AgentNotificationPayload['kind'], string> = {
+    completed: 'Open thread',
+    'chat-completed': 'Open chat',
+    attention: 'Review',
+    spec: 'Review spec',
+    error: 'Open run'
+  }
+  const action = {
+    label: actionLabels[payload.kind],
+    onClick: (): void => {
+      void openNotificationThread(payload, deps)
     }
   }
+  const notification: ToastOverlayNotification = {
+    status: payload.kind as ToastOverlayStatusKind,
+    title: payload.title,
+    body: payload.body,
+    subject: notificationSubjectFor({
+      source: payload.source,
+      projectId: payload.projectId,
+      projectName: payload.projectName,
+      assistantId: payload.assistantId
+    })
+  }
 
-  // A temporary (side) chat completion is a chat response that landed, so its
-  // toast wears the chat-completion tone: `chat-completed` is raised only by a
-  // side chat, and the branded toast stylesheet derives its border, wash, title
-  // and icon from `--status`, so overriding it here recolours the whole card.
-  const chatCompletedToastStyle = '--status: var(--color-chat-success);'
-  // The assistant surface carries its own accent colour (the assistant space's
-  // colour, on every assistant payload), so a completed run brands its toast
-  // with that colour instead of reading as a generic success. The branded toast
-  // stylesheet derives its border, wash, title and icon from `--status`, so
-  // overriding it here recolours the whole card.
-  const assistantToastStyle = `--status: ${payload.projectColor ?? 'var(--color-dimmed)'};`
-
-  if (payload.source === 'assistant' && payload.kind === 'completed') {
-    toast.success(payload.title, { ...options, style: assistantToastStyle })
-  } else if (payload.kind === 'completed') {
-    toast.success(payload.title, options)
-  } else if (payload.kind === 'chat-completed') {
-    toast.success(payload.title, { ...options, style: chatCompletedToastStyle })
-  } else if (payload.kind === 'attention') {
-    // A thread waiting for input is a status notice owned by the panel's
-    // Attention tab, never an app error/warning entry.
-    showToastWarning(payload.title, options)
-  } else if (payload.kind === 'spec') {
-    toast.info(payload.title, options)
-  } else {
-    // Record the real failure (message plus raw detail/stack) for the app
-    // errors panel, then toast the generic title directly so the wrapper does
-    // not re-capture a details-less duplicate entry.
+  if (payload.kind === 'error') {
+    // Record the real failure in the Exceptions panel; the toast carries the
+    // clean title and body while the panel keeps the full diagnostic detail.
     const detail = payload.errorDetail?.trim()
     captureError(detail ? errorHeadline(detail) : payload.title, {
       ...(detail ? { details: detail } : {}),
       thread: { projectId: payload.projectId, threadId: payload.threadId }
     })
-    showToastError(payload.title, options)
   }
+
+  toast.custom(NotificationToastCard, {
+    id: payload.id,
+    duration: 8_000,
+    action,
+    componentProps: { notification }
+  })
 }
 
 /**

@@ -8,10 +8,14 @@ import {
   TOAST_STACK_TOP,
   type ToastOverlayInteractionReport,
   type ToastOverlayKind,
+  type ToastOverlayNotification,
   type ToastOverlayStack,
+  type ToastOverlayStatusKind,
+  type ToastOverlaySubjectKind,
   type ToastOverlayToast
 } from '$shared/browser-overlay'
 import MemoryToastComponent from './components/ui/MemoryToast.svelte'
+import NotificationToastCard from './components/notifications/NotificationToastCard.svelte'
 import { toastIconToken } from './components/ui/toast-icons'
 import { logRendererDev } from './system/renderer-logger'
 import { openMemoryProposal } from './stores/memory-proposal-open'
@@ -98,6 +102,79 @@ function memoryProposalProps(
   return { message, details: typeof details === 'string' ? details : '', projectId, threadId }
 }
 
+/** The status kinds a notification card may carry. */
+const NOTIFICATION_STATUS_KINDS: ReadonlySet<string> = new Set([
+  'completed',
+  'chat-completed',
+  'attention',
+  'spec',
+  'error',
+  'working',
+  'missed',
+  'system-error',
+  'system-warning'
+])
+
+const NOTIFICATION_SUBJECT_KINDS: ReadonlySet<string> = new Set([
+  'project',
+  'chat',
+  'assistant',
+  'browser',
+  'memory',
+  'system'
+])
+
+function isStatusKind(value: unknown): value is ToastOverlayStatusKind {
+  return typeof value === 'string' && NOTIFICATION_STATUS_KINDS.has(value)
+}
+
+function isSubjectKind(value: unknown): value is ToastOverlaySubjectKind {
+  return typeof value === 'string' && NOTIFICATION_SUBJECT_KINDS.has(value)
+}
+
+/** Read the structured card props of a notification toast, or null for any other card. */
+function notificationProps(entry: ToastT): ToastOverlayNotification | null {
+  if (entry.component !== NotificationToastCard) return null
+  const props = entry.componentProps as Record<string, unknown> | undefined
+  const raw = props?.['notification']
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const status = record['status']
+  const title = record['title']
+  const body = record['body']
+  const details = record['details']
+  const rawSubject = record['subject']
+  if (
+    !isStatusKind(status) ||
+    typeof title !== 'string' ||
+    title.length === 0 ||
+    typeof body !== 'string' ||
+    !rawSubject ||
+    typeof rawSubject !== 'object' ||
+    Array.isArray(rawSubject)
+  ) {
+    return null
+  }
+  const subjectRecord = rawSubject as Record<string, unknown>
+  const kind = subjectRecord['kind']
+  const name = subjectRecord['name']
+  const iconUrl = subjectRecord['iconUrl']
+  const color = subjectRecord['color']
+  if (!isSubjectKind(kind) || typeof name !== 'string' || name.length === 0) return null
+  return {
+    status,
+    title,
+    body,
+    ...(typeof details === 'string' && details.length > 0 ? { details } : {}),
+    subject: {
+      kind,
+      name,
+      ...(typeof iconUrl === 'string' && iconUrl.length > 0 ? { iconUrl } : {}),
+      ...(typeof color === 'string' && color.length > 0 ? { color } : {})
+    }
+  }
+}
+
 /**
  * One toast, projected for the overlay.
  *
@@ -131,7 +208,29 @@ export function projectToast(entry: ToastT): ToastOverlayToast | null {
       style: '--status: var(--color-primary);',
       closeButton: entry.closeButton,
       dismissible: entry.dismissible,
-      action: { label: 'Review Memory' }
+      action: { label: 'Review Memory' },
+      notification: {
+        status: 'attention',
+        title: 'Memory proposal',
+        body: memory.message,
+        ...(memory.details ? { details: memory.details } : {}),
+        subject: { kind: 'memory', name: 'Memory' }
+      }
+    }
+  }
+  const notification = notificationProps(entry)
+  if (notification) {
+    const action = actionButton(entry.action)
+    const cancel = actionButton(entry.cancel)
+    return {
+      id: entry.id,
+      kind: 'default',
+      title: notification.title,
+      duration: entry.duration,
+      dismissible: entry.dismissible,
+      notification,
+      action: action ? { label: action.label } : undefined,
+      cancel: cancel ? { label: cancel.label } : undefined
     }
   }
   if (typeof entry.title !== 'string' || entry.title.length === 0) return null
