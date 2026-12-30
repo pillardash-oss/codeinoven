@@ -34,6 +34,37 @@ export function mcpOAuthRedirectUri(): string {
 }
 
 /**
+ * CodeInOven's own Meta app ID for the Meta Ads MCP server.
+ *
+ * Meta declines dynamic client registration from apps it does not recognize,
+ * and Meta MCP servers are public clients that take only an App ID (never a
+ * secret). Once the CodeInOven Meta developer app is registered, its App ID
+ * goes here so every installation connects without the user creating a Meta
+ * app. The manual Client ID field stays as the fallback when it is empty.
+ */
+export const MCP_OAUTH_META_ADS_APP_ID = ''
+
+/** The Meta Ads MCP server URL the registered app ID applies to. */
+const META_ADS_MCP_URL = 'https://mcp.facebook.com/ads'
+
+/**
+ * The built-in OAuth client ID for a known server, when CodeInOven ships one.
+ * A user-entered or stored client ID always takes precedence.
+ */
+export function mcpOAuthBuiltInClientId(serverUrl: string): string | undefined {
+  const appId = MCP_OAUTH_META_ADS_APP_ID.trim()
+  if (!appId) return undefined
+  try {
+    const url = new URL(serverUrl)
+    if (url.origin !== new URL(META_ADS_MCP_URL).origin) return undefined
+    if (url.pathname.replace(/\/+$/, '') !== '/ads') return undefined
+    return appId
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The OAuth client metadata published for Client ID Metadata Document clients
  * that recognize CodeInOven without a per-server registration.
  */
