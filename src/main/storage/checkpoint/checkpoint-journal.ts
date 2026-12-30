@@ -29,10 +29,24 @@ export async function applyJournalTurnCompletion(input: {
   failure?: string
   stopReason?: TurnCheckpointStopReason
   tracker: ChangeTrackingService
+  foreign?: {
+    claimed: ReadonlyMap<string, number>
+    window: ReadonlyMap<string, number>
+  }
 }): Promise<TurnCheckpoint> {
-  const { checkpoint, after, entries, status, failure, stopReason, tracker } = input
+  const { checkpoint, after, entries, status, failure, stopReason, tracker, foreign } = input
   if (!after) throw new Error('Journal completion requires an after snapshot')
-  const changes = aggregateTurnJournalEntries(entries).map((entry) => ({
+  // A shell window only proves a file moved while the command ran, never which
+  // process wrote it. Another thread editing the same shared working tree at
+  // that moment is indistinguishable from the command's own hidden write, so a
+  // window entry is dropped when another thread claimed or observed that path.
+  // Precise per-tool entries are already content-verified against their own
+  // target and stay authoritative.
+  const keptEntries = entries.filter((entry) => {
+    if (entry.source.verification !== 'shell-window-and-content') return true
+    return !(foreign?.claimed.has(entry.path) || foreign?.window.has(entry.path))
+  })
+  const changes = aggregateTurnJournalEntries(keptEntries).map((entry) => ({
     path: entry.path,
     kind: entry.kind,
     ...(entry.before ? { before: entry.before } : {}),
@@ -42,7 +56,7 @@ export async function applyJournalTurnCompletion(input: {
   const afterFiles: Record<string, CheckpointFile> = { ...after.files }
   const toolSources: Record<string, NonNullable<TurnCheckpoint['toolSources']>[string]> = {}
   const changeSourceRefs: NonNullable<TurnCheckpoint['changeSourceRefs']> = {}
-  for (const aggregated of aggregateTurnJournalEntries(entries)) {
+  for (const aggregated of aggregateTurnJournalEntries(keptEntries)) {
     if (aggregated.before) beforeFiles[aggregated.path] = aggregated.before
     else delete beforeFiles[aggregated.path]
     if (aggregated.after) afterFiles[aggregated.path] = aggregated.after

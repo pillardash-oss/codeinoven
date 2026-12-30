@@ -554,6 +554,8 @@ export class CheckpointManager {
       })
       if (checkpoint.journalDriven) {
         const entries = await readTurnJournalEntries(projectId, threadId, turnId)
+        const foreign =
+          entries.length > 0 ? await this.foreignClaimedPaths(checkpoint, options) : undefined
         const updated = await applyJournalTurnCompletion({
           checkpoint,
           after,
@@ -561,7 +563,8 @@ export class CheckpointManager {
           status,
           failure,
           stopReason,
-          tracker
+          tracker,
+          foreign
         })
         await this.save(updated)
         await this.writeRow('DELETE FROM active_turns WHERE project_id = ? AND thread_id = ?', [
