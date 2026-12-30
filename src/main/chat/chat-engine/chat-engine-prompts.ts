@@ -19,7 +19,8 @@ import {
 import {
   UTILITY_ACTIVATE_TOOL_NAME,
   UTILITY_INVOKE_TOOL_NAME,
-  UTILITY_SEARCH_TOOL_NAME
+  UTILITY_SEARCH_TOOL_NAME,
+  PROPOSE_MEMORY_TOOL_NAME
 } from '../../../lib/gateway-tools'
 import {
   SPEC_CONTRACT_BLOCKED_MARKER,
@@ -41,7 +42,7 @@ export const QUESTION_TOOL_INSTRUCTION = [
 ].join(' ')
 
 export const MEMORY_RESPONSE_BOUNDARY_INSTRUCTION = [
-  'When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call propose_memory during this turn as soon as you recognize it, before you finish answering. The application queues the proposal immediately and asks the user to approve it before it becomes persistent memory.',
+  `When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call ${PROPOSE_MEMORY_TOOL_NAME} during this turn as soon as you recognize it, before you finish answering. The application queues the proposal immediately and asks the user to approve it before it becomes persistent memory.`,
   'Do not propose a one-off task request, a repeated request for the same deliverable, a confirmation, a question, or frustration that states no lasting rule. When uncertain, do not propose.',
   'A request to remember a preference, rule, or fact does not authorize a project-file change.',
   'Never call harness-native memory tools such as add_memory, edit_memory, read_memory, or delete_memory; CodeInOven exclusively owns persistent memory and its approval workflow.',

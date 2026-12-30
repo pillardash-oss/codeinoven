@@ -96,9 +96,10 @@ async function call(
   return { status: response.status, body: result as Record<string, unknown> }
 }
 
-describe('propose_memory gateway tool', () => {
+describe('cio_propose_memory gateway tool', () => {
   it('publishes a callable core tool with the required proposal fields', () => {
     const tool = GATEWAY_TOOLS.find((entry) => entry.name === PROPOSE_MEMORY_TOOL_NAME)
+    expect(PROPOSE_MEMORY_TOOL_NAME).toBe('cio_propose_memory')
     expect(tool).toBeDefined()
     expect(CORE_GATEWAY_TOOL_NAMES.has(PROPOSE_MEMORY_TOOL_NAME)).toBe(true)
     expect(tool?.route).toBe('/propose-memory')

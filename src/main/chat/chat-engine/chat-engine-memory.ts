@@ -98,7 +98,7 @@ export class ChatEngineMemory {
   }
 
   /**
-   * Handle the model's own `propose_memory` tool call while its turn is running.
+   * Handle the model's own `cio_propose_memory` tool call while its turn is running.
    *
    * The model judges durability; this method validates the contract and queues
    * the proposal through the same approval workflow the Memory panel owns.

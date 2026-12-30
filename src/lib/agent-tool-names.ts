@@ -11,7 +11,7 @@ export const PRODUCT_REQUIREMENTS_DOCUMENT_TOOL_NAME = 'cio_prd'
 export const ASSIGNMENT_PLAN_TOOL_NAME = 'cio_assignment'
 export const FEATURE_AUDIT_TOOL_NAME = 'request_audit'
 export const AUDIT_REPORT_TOOL_NAME = 'audit_report'
-export const PROPOSE_MEMORY_TOOL_NAME = 'propose_memory'
+export const PROPOSE_MEMORY_TOOL_NAME = 'cio_propose_memory'
 
 /** Corrective request sent when a planning agent returned prose instead of the contract. */
 export const ENGINEERING_SPEC_REQUEST_PROMPT =
