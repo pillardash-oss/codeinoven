@@ -1,5 +1,10 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
+  import CioPlay from '@pdslng/cio-icon/CioPlay.svelte'
+  import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
+  import CioStop from '@pdslng/cio-icon/CioStop.svelte'
   import SeekBar from '../ui/SeekBar.svelte'
+  import { invoke } from '$lib/ipc.svelte'
   import EnumSelect from '$lib/components/ui/EnumSelect.svelte'
   import { speechSettingsStore as speech } from '$lib/stores/speech.svelte'
   import {
@@ -23,6 +28,86 @@
 
   let { settings, patch }: Props = $props()
 
+  const DEFAULT_SAMPLE_SENTENCE = 'Hello! This is how your spoken responses will sound.'
+  let sampleSentence = $state(DEFAULT_SAMPLE_SENTENCE)
+  let previewAudio = $state<HTMLAudioElement | null>(null)
+  let previewUrl: string | null = null
+  let previewState = $state<'idle' | 'preparing' | 'playing'>('idle')
+  let previewError = $state('')
+
+  function stopPreview(): void {
+    previewAudio?.pause()
+    previewAudio = null
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl)
+      previewUrl = null
+    }
+    previewState = 'idle'
+  }
+
+  async function testVoice(): Promise<void> {
+    if (previewState !== 'idle') {
+      stopPreview()
+      return
+    }
+    const model = activeTts
+    const voiceId = selectedVoice
+    const text = sampleSentence.trim()
+    if (!model || !voiceId || !text) return
+    previewError = ''
+    previewState = 'preparing'
+    let sessionId: string | null = null
+    try {
+      const prepared = await invoke(
+        'speech:preparePlayback',
+        `tts-sample-${Date.now()}`,
+        text,
+        false
+      )
+      if (!prepared.ok) throw new Error(prepared.error.message)
+      sessionId = prepared.value.sessionId
+      const synthesized = await invoke(
+        'speech:synthesizePlaybackSegment',
+        sessionId,
+        0,
+        model.runtime,
+        model.artifactId,
+        voiceId,
+        settings.ttsSpeed,
+        settings.ttsCadence
+      )
+      if (!synthesized.ok) throw new Error(synthesized.error.message)
+      const url = URL.createObjectURL(new Blob([synthesized.value.audio], { type: 'audio/wav' }))
+      previewUrl = url
+      const audio = new Audio(url)
+      previewAudio = audio
+      audio.addEventListener(
+        'ended',
+        () => {
+          if (previewAudio === audio) stopPreview()
+        },
+        { once: true }
+      )
+      audio.addEventListener(
+        'error',
+        () => {
+          if (previewAudio !== audio) return
+          previewError = 'The voice preview could not be played.'
+          stopPreview()
+        },
+        { once: true }
+      )
+      await audio.play()
+      if (previewAudio === audio) previewState = 'playing'
+    } catch (cause) {
+      if (sessionId) await invoke('speech:cancelPlayback', sessionId).catch(() => undefined)
+      previewError = cause instanceof Error ? cause.message : String(cause)
+      stopPreview()
+    }
+  }
+
+  onDestroy(stopPreview)
+
   function patchCues(next: Partial<SpeechSettings['cues']>): void {
     patch({ cues: { ...settings.cues, ...next } })
   }
@@ -40,7 +125,7 @@
     const model = chosen ?? installed.find(isTts)
     if (!model) return null
     const artifact = catalogArtifacts.find((candidate) => candidate.id === model.artifactId)
-    return { runtime: model.runtime, voices: artifact?.voices ?? [] }
+    return { runtime: model.runtime, artifactId: model.artifactId, voices: artifact?.voices ?? [] }
   })
   const mlxEngineInstalled = $derived(
     Boolean(speech.mlxRuntime?.available || speech.mlxRuntime?.prepared)
@@ -198,7 +283,10 @@
               ariaLabel="Text-to-speech voice"
               title="Text-to-speech voice"
               placeholder="Choose a voice"
-              onChange={(id) => patch({ ttsVoiceId: id })}
+              onChange={(id) => {
+                stopPreview()
+                patch({ ttsVoiceId: id })
+              }}
             />
           </div>
         </label>
@@ -217,7 +305,10 @@
             value={settings.ttsSpeed}
             label="Speech speed"
             title="Speech speed"
-            onInput={(speed) => patch({ ttsSpeed: speed })}
+            onInput={(speed) => {
+              stopPreview()
+              patch({ ttsSpeed: speed })
+            }}
           />
         </label>
       {/if}
@@ -235,7 +326,10 @@
             value={settings.ttsCadence}
             label="Speech cadence"
             title="Pause length between sentences"
-            onInput={(cadence) => patch({ ttsCadence: cadence })}
+            onInput={(cadence) => {
+              stopPreview()
+              patch({ ttsCadence: cadence })
+            }}
           />
         </label>
         <p class="text-[0.6875rem] text-dimmed">
@@ -243,6 +337,54 @@
           spoken.
         </p>
       {/if}
+      <div class="space-y-3 border-t border-border pt-3">
+        <label class="block text-xs text-muted">
+          Sample sentence
+          <textarea
+            class="mt-1 min-h-16 w-full resize-y border bg-elevated px-2.5 py-2 text-xs text-foreground outline-none focus:border-primary"
+            rows="2"
+            value={sampleSentence}
+            aria-label="Sample sentence"
+            spellcheck="false"
+            oninput={(event) => {
+              stopPreview()
+              sampleSentence = event.currentTarget.value
+            }}></textarea>
+        </label>
+        <div class="flex items-center justify-between gap-3">
+          <p class="min-w-0 text-[0.6875rem] text-dimmed" role={previewError ? 'alert' : undefined}>
+            {#if previewError}
+              {previewError}
+            {:else}
+              Speaks the sample with the selected voice and speed.
+            {/if}
+          </p>
+          <button
+            type="button"
+            class="flex shrink-0 items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-medium text-on-primary hover:opacity-90 disabled:opacity-50"
+            data-preview-state={previewState}
+            disabled={previewState === 'preparing' || !sampleSentence.trim()}
+            title={previewState === 'playing'
+              ? 'Stop the voice preview'
+              : 'Test the selected voice'}
+            aria-label={previewState === 'playing'
+              ? 'Stop the voice preview'
+              : 'Test the selected voice'}
+            onclick={() => void testVoice()}
+          >
+            {#if previewState === 'preparing'}
+              <CioSpinner size={12} class="animate-spin" aria-hidden="true" />
+              Preparing…
+            {:else if previewState === 'playing'}
+              <CioStop size={12} aria-hidden="true" />
+              Stop preview
+            {:else}
+              <CioPlay size={12} aria-hidden="true" />
+              Test voice
+            {/if}
+          </button>
+        </div>
+      </div>
     </div>
   {/if}
 </section>
