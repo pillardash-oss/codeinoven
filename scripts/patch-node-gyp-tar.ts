@@ -2,7 +2,7 @@
 /**
  * Patch node-gyp's tarball extraction for tar 8.
  *
- * This repo overrides `tar` to 8.1.3 because every tar 7.x release is covered by
+ * This repo overrides `tar` to 8.2.3 because every tar 7.x release is covered by
  * unpatched high-severity advisories, and the audit gate rejects them. node-gyp
  * 12.4.0 (pulled in by @electron/rebuild) still expects tar 7: its header
  * download does
