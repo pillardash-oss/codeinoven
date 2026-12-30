@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { homedir } from 'os'
+import { clearOpenAISignInCookies } from '../browser/browser-provider-auth-cookies'
 import { join } from 'path'
 import type { OfferedProvider } from '../../lib/types'
 import { isCodeInOvenCustomProviderId } from '../../lib/custom-provider-id'
@@ -243,6 +244,13 @@ export class ProviderAccountOrchestrator {
     this.requireDefinition(harnessId)
     if (harnessId !== 'pi') {
       throw new Error(`${harnessId} does not support in-app sign-in.`)
+    }
+    // A stale ChatGPT session in the app browser makes OpenAI issue a grant the
+    // token endpoint rejects as `invalid_grant`; clear those cookies first.
+    if (providerId === 'openai') {
+      await clearOpenAISignInCookies().catch((error: unknown) => {
+        Logger.dev('OpenAI sign-in cookie cleanup failed:', error)
+      })
     }
     const loginId = `pi-oauth-${crypto.randomUUID()}`
     const controller = new AbortController()
