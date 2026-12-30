@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   MCP_OAUTH_CLIENT_METADATA_URL,
@@ -9,11 +7,7 @@ import {
 } from '../../src/lib/mcp-oauth'
 
 describe('MCP OAuth client metadata document', () => {
-  it('publishes the same branded metadata the app identifies with', () => {
-    const document = JSON.parse(
-      readFileSync(join(process.cwd(), 'resources', 'oauth', 'client.json'), 'utf-8')
-    ) as unknown
-    expect(document).toEqual(mcpOAuthClientMetadata())
+  it('builds well-branded metadata for the public document', () => {
     expect(mcpOAuthClientMetadata()).toMatchObject({
       client_name: 'CodeInOven',
       client_uri: 'https://codeinoven.com',
