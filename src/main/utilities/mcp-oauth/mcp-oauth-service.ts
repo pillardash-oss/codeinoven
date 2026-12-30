@@ -19,7 +19,8 @@ import {
   mcpOAuthClientMetadata,
   mcpOAuthClientMetadataDocument,
   mcpOAuthRedirectUri,
-  mcpOAuthRegistrationGuidance
+  mcpOAuthRegistrationGuidance,
+  mcpOAuthServerRedirectUri
 } from '../../../lib/mcp-oauth'
 import { VaultMcpOAuthStateStore } from './mcp-oauth-state-store'
 import { loadMcpOAuthProtocol, type McpOAuthProtocol } from './mcp-oauth-protocol'
@@ -496,7 +497,7 @@ export class McpOAuthService {
     if (!url) throw new Error('This MCP server has no URL to authorize')
     const listener = await this.listen(protocol, session)
     const provider = this.provider(protocol, utility, {
-      redirectUrl: listener.redirectUrl,
+      redirectUrl: mcpOAuthServerRedirectUri(url, listener.redirectUrl),
       clientId:
         request.clientId?.trim() || utility.config.oauth?.clientId || mcpOAuthBuiltInClientId(url),
       clientSecret:
