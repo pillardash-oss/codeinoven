@@ -813,7 +813,7 @@
     return null
   })
   const mountedSubagentParts = $derived(
-    visibleParts.filter((part): part is SubagentPart => part.type === 'subagent')
+    visibleParts.filter((part): part is SubagentPart => isSubagentPart(part))
   )
   /** The turn's delegation: the fold's own list, advanced by whatever the live
    *  stream has already shown in the mounted rows. */

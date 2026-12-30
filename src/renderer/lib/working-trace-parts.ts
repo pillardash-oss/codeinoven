@@ -1,4 +1,4 @@
-import type { AgentPart } from '$shared/types'
+import { isPawnSubagentPart, type AgentPart } from '$shared/types'
 import { isCodeModeToolName } from '$shared/agent-interactions'
 import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
@@ -8,9 +8,13 @@ import { isTodoToolPart } from '$lib/agent-todos'
 export type SubagentPart = Extract<AgentPart, { type: 'subagent' }>
 export type TraceTextPart = Extract<AgentPart, { type: 'text' }>
 
-/** True when a part is a sub-agent step, so a list can be narrowed in one pass. */
+/**
+ * True when a part is a nested sub-agent step, so a list can be narrowed in one
+ * pass. A pawn is a standalone thread, not a nested worker, and is excluded from
+ * the working trace and sub-agent panel entirely.
+ */
 export function isSubagentPart(part: AgentPart): part is SubagentPart {
-  return part.type === 'subagent'
+  return part.type === 'subagent' && !isPawnSubagentPart(part)
 }
 
 /**
@@ -65,8 +69,9 @@ function subagentIsSettled(part: SubagentPart): boolean {
  * advances, and keyed Svelte lists require those lifecycle IDs to be unique.
  *
  * Parts that render as nothing — empty text placeholders emitted at each step
- * start, and the step markers themselves — are dropped first so the header
- * count always matches the number of visible trace entries.
+ * start, the step markers themselves, and pawn activity records (which live on
+ * the side rail and coordinator board, not the trace) — are dropped first so
+ * the header count always matches the number of visible trace entries.
  *
  * A `step-finish` part is bookkeeping, not work: it carries the step's token and
  * cost accounting, which usage readers consume, but it draws no row of its own.
@@ -76,6 +81,7 @@ function subagentIsSettled(part: SubagentPart): boolean {
  */
 export function latestWorkingTraceParts(parts: AgentPart[]): AgentPart[] {
   const renderable = parts.filter((part) => {
+    if (isPawnSubagentPart(part)) return false
     if (part.type === 'text') return part.text.trim().length > 0
     if (part.type === 'step-start' || part.type === 'step-finish') return false
     return true
@@ -198,7 +204,7 @@ export function traceChainMarkers(chain: TraceChain): TraceChainMarkers {
   let codeMode = false
   for (const step of chain.steps) {
     if (isCompactionPart(step)) compacted = true
-    else if (step.type === 'subagent') subagentCount += 1
+    else if (isSubagentPart(step)) subagentCount += 1
     else if (step.type === 'tool' && (step.codeMode === true || isCodeModeToolName(step.tool))) {
       codeMode = true
     }
@@ -307,7 +313,7 @@ export function changeReadMount(option: {
 export function mountedTracePartCount(parts: readonly AgentPart[]): number {
   let count = 0
   for (const part of parts) {
-    if (!isTodoToolPart(part)) count += 1
+    if (!isTodoToolPart(part) && !isPawnSubagentPart(part)) count += 1
   }
   return count
 }
@@ -322,7 +328,7 @@ export function mountedTracePartCount(parts: readonly AgentPart[]): number {
 export function mountedTraceStepCount(parts: readonly AgentPart[]): number {
   let count = 0
   for (const part of parts) {
-    if (part.type !== 'text' && !isTodoToolPart(part)) count += 1
+    if (part.type !== 'text' && !isTodoToolPart(part) && !isPawnSubagentPart(part)) count += 1
   }
   return count
 }

@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
 import type { AgentPart } from '$shared/types'
+import { isSubagentPart } from '$lib/working-trace-parts'
 import { BoardUnit } from '$lib/components/board-unit'
 import type { ThreadView } from './ThreadView-board.svelte'
 
@@ -104,7 +105,7 @@ export class ThreadViewSettledTracePages extends BoardUnit<ThreadView> {
       parts: mounted,
       totalSteps: this.stepCount(parts),
       hasOlder: parts.length > limit,
-      subagentParts: parts.filter((part) => part.type === 'subagent'),
+      subagentParts: parts.filter(isSubagentPart),
       compacted: parts.some(isCompactionPart),
       span: traceSpanOfParts(parts)
     }

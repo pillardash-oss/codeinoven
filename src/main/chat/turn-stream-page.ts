@@ -1,6 +1,7 @@
 import {
   COMPLETED_TURN_PAGE_SIZE,
   WORKING_TRACE_PAGE_SIZE,
+  isPawnSubagentPart,
   type AgentPart,
   type TurnStreamCompletedTurn,
   type TurnStreamPartsChange,
@@ -38,7 +39,7 @@ export function isTodoTracePart(part: AgentPart): boolean {
  * header and its dropdown read it instead of the mounted rows.
  */
 export function turnSubagentParts(trace: readonly AgentPart[]): AgentPart[] {
-  return trace.filter((part) => part.type === 'subagent')
+  return trace.filter((part) => part.type === 'subagent' && !isPawnSubagentPart(part))
 }
 
 /**
@@ -74,7 +75,7 @@ export function completedTurnWindow(
   turn: { startTs: number; endTs: number; parts: readonly AgentPart[] },
   query: TurnStreamPartsQuery = {}
 ): TurnStreamCompletedTurn {
-  const trace = turn.parts.filter((part) => !isTodoTracePart(part))
+  const trace = turn.parts.filter((part) => !isTodoTracePart(part) && !isPawnSubagentPart(part))
   const totalSteps = trace.reduce((count, part) => count + (part.type === 'text' ? 0 : 1), 0)
   const markers = turnTraceMarkers(trace)
   if (query.summaryOnly === true) {
@@ -164,7 +165,7 @@ export function pageTurnStreamParts(
   query: TurnStreamPartsQuery = {},
   turnStartTs: number | null = null
 ): TurnStreamPartsPage | TurnStreamPartsChange {
-  const trace = folded.filter((part) => !isTodoTracePart(part))
+  const trace = folded.filter((part) => !isTodoTracePart(part) && !isPawnSubagentPart(part))
   const todoParts = folded.filter(isTodoTracePart).slice(-TODO_PARTS_CAP)
   const cursor = events.length
   // The header reports how much thinking and tool work the whole turn holds,

@@ -763,6 +763,11 @@ export interface ThreadAttachmentSummary {
   annotatable: boolean
 }
 
+/** True when a sub-agent part describes a pawn agent rather than a nested sub-agent. */
+export function isPawnSubagentPart(part: AgentPart): boolean {
+  return part.type === 'subagent' && part.activity.pawn === true
+}
+
 /** Options controlling how a conversation transcript is serialized. */
 export interface TranscriptExportOptions {
   /** Whether the working trace (reasoning, tool calls, sub-agents) is included. */

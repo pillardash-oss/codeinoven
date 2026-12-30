@@ -15,7 +15,11 @@ import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { threadTraceCache } from '$lib/stores/thread-trace-cache.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { isTodoToolPart, todoSnapshotMatchesTurn } from '$lib/agent-todos'
-import { WORKING_TRACE_PAGE_SIZE, COMPLETED_TURN_PAGE_SIZE } from '$shared/types'
+import {
+  WORKING_TRACE_PAGE_SIZE,
+  COMPLETED_TURN_PAGE_SIZE,
+  isPawnSubagentPart
+} from '$shared/types'
 import { markAttachmentFilenames } from '$lib/annotation-composite'
 import { responseReferencesState } from '$lib/stores/response-references.svelte'
 import type {
@@ -875,13 +879,14 @@ export class ThreadViewPollStreamParts extends BoardUnit<ThreadView> {
             ...working.leading,
             ...working.body
           ])
+    const traceParts = collected.filter((part) => !isPawnSubagentPart(part))
     if (this.root.unmirroredTraceStartTime.isAssignmentAuditorThread) {
       // The auditor transcript renders its own commentary from the trace and
       // keeps its deliverable (the report card) out of both, so its trace still
       // holds commentary prose.
-      return collected.filter((part) => part.type !== 'text' || part.phase === 'commentary')
+      return traceParts.filter((part) => part.type !== 'text' || part.phase === 'commentary')
     }
-    return closingTextId ? collected.filter((part) => part.id !== closingTextId) : collected
+    return closingTextId ? traceParts.filter((part) => part.id !== closingTextId) : traceParts
   }
 
   /**

@@ -1,4 +1,5 @@
 import { mergeSubagentParts } from '$lib/working-trace-parts'
+import { isPawnSubagentPart } from '$shared/types'
 import { isTodoToolPart } from '$lib/agent-todos'
 import { isQuestionAnswerRecord } from '$shared/question-answers'
 import { checkpointForTurn } from '$lib/threads/checkpoint-matching'
@@ -68,6 +69,7 @@ export function resolvedSubagentPart(
   part: SubagentPart,
   messages: readonly AgentMessage[]
 ): SubagentPart | null {
+  if (isPawnSubagentPart(part)) return null
   const childSessionId = part.activity.childSessionId
   if (!childSessionId) return part
   const related = messages.flatMap((message) =>
@@ -87,6 +89,7 @@ export function appendWorkingPart(
   part: AgentPart,
   messages: readonly AgentMessage[]
 ): void {
+  if (isPawnSubagentPart(part)) return
   if (part.type === 'compaction-summary') {
     const compactionIndex = parts.findLastIndex((candidate) => candidate.type === 'compaction')
     const compaction = parts[compactionIndex]
@@ -1155,7 +1158,7 @@ export function hasRenderableWorkingParts(parts: readonly AgentPart[]): boolean 
     (part) =>
       part.type === 'reasoning' ||
       part.type === 'tool' ||
-      part.type === 'subagent' ||
+      (part.type === 'subagent' && !isPawnSubagentPart(part)) ||
       part.type === 'compaction' ||
       part.type === 'compaction-summary' ||
       part.type === 'file'

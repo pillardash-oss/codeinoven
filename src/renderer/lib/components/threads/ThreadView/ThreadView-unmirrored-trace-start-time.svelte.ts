@@ -16,7 +16,7 @@ import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { responseReferencesState } from '$lib/stores/response-references.svelte'
 import { revealCitationFile, revealLocalFile } from '$lib/reveal-file'
-import { DEFAULT_SCOPE_BUCKET_ID } from '$shared/types'
+import { DEFAULT_SCOPE_BUCKET_ID, isPawnSubagentPart } from '$shared/types'
 import type {
   Thread,
   AgentPart,
@@ -723,6 +723,7 @@ export class ThreadViewUnmirroredTraceStartTime extends BoardUnit<ThreadView> {
   aiAccountPromptVisible = $derived(this.aiAccountPromptOpen && !this.threadCanRunTurns)
 
   openSubagent(part: SubagentPart): void {
+    if (isPawnSubagentPart(part)) return
     const projectId = this.root.handleAgentEvent.thread.projectId
     const threadId = this.root.handleAgentEvent.thread.id
     contextSidebarState.openSubagent(projectId, threadId, part.id, part.activity)

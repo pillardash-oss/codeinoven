@@ -21,6 +21,7 @@ import {
   activeThreadRowId,
   delegationSpawnerRow,
   INBOX_PROJECT_ID,
+  isPawnSubagentPart,
   isThreadBusy,
   threadTracksReadStatus,
   usesThreadWorkspaceMount
@@ -495,7 +496,7 @@ export class WorkspaceOpenThreadFromSwitcher extends BoardUnit<Workspace> {
   )
 
   openNestedSubagent(part: Extract<AgentPart, { type: 'subagent' }>): void {
-    if (!this.selectedThread) return
+    if (!this.selectedThread || isPawnSubagentPart(part)) return
     contextSidebarState.openSubagent(
       this.selectedThread.projectId,
       this.selectedThread.id,
