@@ -3,6 +3,7 @@
   import CioCode from '@pdslng/cio-icon/CioCode.svelte'
   import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
+  import AssistantIcon from '../icons/cio/AssistantIcon.svelte'
   import { slide } from 'svelte/transition'
   import { foldSlide } from '$lib/components/shared/card-motion'
   import { ElapsedTimer } from '$lib/elapsed.svelte'
@@ -213,7 +214,7 @@
         {#if durationLabel}
           <span class="tabular-nums">· {durationLabel}</span>
         {/if}
-        {#if markers.compacted || markers.subagentCount > 0 || markers.codeMode}
+        {#if markers.compacted || markers.pawnCount > 0 || markers.subagentCount > 0 || markers.codeMode}
           <span class="flex items-center gap-1.5">
             {#if markers.compacted}
               <span
@@ -222,6 +223,17 @@
               >
                 <CioArchive size={10} />
                 Compacted
+              </span>
+            {/if}
+            {#if markers.pawnCount > 0}
+              <span
+                class="flex items-center gap-1 border border-border bg-dimmed/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide tabular-nums uppercase"
+                title={`This step delegated work to ${markers.pawnCount} pawn${
+                  markers.pawnCount === 1 ? '' : 's'
+                }.`}
+              >
+                <AssistantIcon size={10} />
+                {markers.pawnCount}
               </span>
             {/if}
             {#if markers.subagentCount > 0}

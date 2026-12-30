@@ -1,5 +1,6 @@
 <script lang="ts">
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
+  import AssistantIcon from '../icons/cio/AssistantIcon.svelte'
   import { onDestroy, tick } from 'svelte'
   import { slide } from 'svelte/transition'
   import { foldSlide } from '$lib/components/shared/card-motion'
@@ -11,6 +12,7 @@
     ThinkingLevel,
     TurnCheckpointChangeSummary
   } from '$shared/types'
+  import { isPawnSubagentPart } from '$shared/types'
   import type { TraceSpan } from '$shared/working-trace-span'
   import { traceEndInstant } from '$shared/working-trace-span'
   import type { OvenAppearance } from '$shared/ovens'
@@ -25,15 +27,16 @@
     tracePartsSpan
   } from '$lib/working-trace-parts'
   import { ElapsedTimer } from '$lib/elapsed.svelte'
-  import {
-    subagentIsRunning,
-    subagentStatusLabel,
-    subagentTaskLabel
-  } from '$lib/subagent-presentation'
+  import { subagentStatusLabel, subagentTaskLabel } from '$lib/subagent-presentation'
   import WorkingTraceChain from './WorkingTraceChain.svelte'
   import WorkingTraceStatus from './WorkingTraceStatus.svelte'
   import WorkingTraceSummary from './WorkingTraceSummary.svelte'
-  import { subagentBadgeLabel, subagentBadgeTitle } from './working-trace-subagents'
+  import {
+    subagentBadgeLabel,
+    subagentBadgeTitle,
+    workerGroupCounts,
+    workerListTitle
+  } from './working-trace-subagents'
   import { workingTraceStartTime } from './working-trace-start'
   import { traceStepExpansion, traceStepScope } from '$lib/stores/trace-step-expansion.svelte'
 
@@ -821,21 +824,10 @@
     mergeTurnSubagents(turnSubagentParts.filter(isSubagentPart), mountedSubagentParts)
   )
   const subagentCount = $derived(subagentParts.length)
-  const runningSubagents = $derived(
-    subagentParts.filter((part) => subagentIsRunning(part.activity))
-  )
-  const activeSubagentCount = $derived(runningSubagents.length)
-  /** What the single running worker was asked to do, so the header badge can
-   *  name the task instead of only counting heads. */
-  const soleActiveTask = $derived(
-    runningSubagents.length === 1 ? subagentTaskLabel(runningSubagents[0].activity) : null
-  )
-  const subagentBadgeTitleText = $derived(
-    subagentBadgeTitle(soleActiveTask, subagentCount, activeSubagentCount)
-  )
-  const subagentBadgeLabelText = $derived(
-    subagentBadgeLabel(soleActiveTask, activeSubagentCount, subagentCount)
-  )
+  const workerCounts = $derived(workerGroupCounts(subagentParts))
+  const activeSubagentCount = $derived(workerCounts.running)
+  const subagentBadgeTitleText = $derived(subagentBadgeTitle(workerCounts))
+  const subagentBadgeLabelText = $derived(subagentBadgeLabel(workerCounts))
   const hasCompaction = $derived(
     turnCompacted ||
       visibleParts.some((part) => part.type === 'compaction' || part.type === 'compaction-summary')
@@ -865,11 +857,14 @@
   let subagentSheetOpen = $state(false)
 
   function subagentSheetItems(): MenuItem[] {
-    return subagentParts.map((part) => ({
-      label: `${subagentTaskLabel(part.activity)} - ${subagentStatusLabel(part.activity.status)}`,
-      icon: CioSubagent,
-      onClick: () => onOpenSubagent?.(part)
-    }))
+    return subagentParts.map((part) => {
+      const pawn = isPawnSubagentPart(part)
+      return {
+        label: `${subagentTaskLabel(part.activity)} (${pawn ? 'Pawn' : 'Sub-agent'}) - ${subagentStatusLabel(part.activity.status)}`,
+        icon: pawn ? AssistantIcon : CioSubagent,
+        onClick: () => onOpenSubagent?.(part)
+      }
+    })
   }
 </script>
 
@@ -888,7 +883,6 @@
       durationSeconds={totalDurationSeconds}
       {hasCompaction}
       {subagentCount}
-      {activeSubagentCount}
       {subagentParts}
       {coarsePointer}
       {headerLabel}
@@ -954,7 +948,7 @@
 {#if coarsePointer}
   <ActionSheet
     open={subagentSheetOpen}
-    title="Sub-agents"
+    title={workerListTitle(workerCounts)}
     items={subagentSheetItems()}
     onClose={() => (subagentSheetOpen = false)}
   />

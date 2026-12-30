@@ -8,6 +8,8 @@ import type { ActionSource } from '$lib/actions'
 import { invoke } from '$lib/ipc.svelte'
 import { threadNeedsAiAccount } from '$lib/ai-account'
 import { workspaceState } from '$lib/stores/workspace.svelte'
+import { pawnAgentsState } from '$lib/stores/pawn-agents.svelte'
+import { openThreadById } from '$lib/threads/open-thread-by-id'
 import { focusVisibleComposer } from '$lib/focus/composer-focus-registry'
 import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
 import { projectFilesWorkspace } from '$lib/stores/project-files.svelte'
@@ -16,7 +18,7 @@ import { threadMessages } from '$lib/stores/thread-messages.svelte'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { responseReferencesState } from '$lib/stores/response-references.svelte'
 import { revealCitationFile, revealLocalFile } from '$lib/reveal-file'
-import { DEFAULT_SCOPE_BUCKET_ID, isPawnSubagentPart } from '$shared/types'
+import { DEFAULT_SCOPE_BUCKET_ID } from '$shared/types'
 import type {
   Thread,
   AgentPart,
@@ -723,9 +725,13 @@ export class ThreadViewUnmirroredTraceStartTime extends BoardUnit<ThreadView> {
   aiAccountPromptVisible = $derived(this.aiAccountPromptOpen && !this.threadCanRunTurns)
 
   openSubagent(part: SubagentPart): void {
-    if (isPawnSubagentPart(part)) return
     const projectId = this.root.handleAgentEvent.thread.projectId
     const threadId = this.root.handleAgentEvent.thread.id
+    if (part.activity.pawn === true) {
+      const pawnThreadId = pawnAgentsState.threadIdForActivity(threadId, part.activity)
+      if (pawnThreadId) void openThreadById(projectId, pawnThreadId)
+      return
+    }
     contextSidebarState.openSubagent(projectId, threadId, part.id, part.activity)
     if (part.activity.assignmentDraft) {
       // Seed the panel with the work already received, so opening the card mid-run

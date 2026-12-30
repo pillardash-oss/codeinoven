@@ -243,14 +243,14 @@ export interface AgentSubagentActivity {
    * True when the delegated worker is a pawn agent: an independent thread the
    * app spawned for an agent, rather than a session nested inside the harness.
    *
-   * A pawn is reached through the spawner's side-rail mark and the spawned
-   * agents board. It is not a working-trace entry and never opens in the
-   * sub-agent panel; its activity record stays attached to the spawner only for
-   * run repair, retry task lookup, and handoff bookkeeping. Its `childSessionId`
-   * names a session on the pawn's own thread rather than one nested under its
-   * parent.
+   * A pawn appears in the spawner's working trace and spawned agents board, but
+   * it is labeled as a pawn and opens its own thread directly. Its
+   * `childSessionId` names a session on the pawn's own thread rather than one
+   * nested under its parent, and `childThreadId` names that pawn thread.
    */
   pawn?: boolean
+  /** The pawn thread this activity describes, when it is a pawn. */
+  childThreadId?: string
 }
 
 /** User-facing copy for a turn whose full text is an internal agent instruction. */

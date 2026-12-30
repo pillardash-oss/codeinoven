@@ -8,7 +8,9 @@
   import {
     subagentModelLabel,
     subagentStatusLabel,
-    subagentTaskLabel
+    subagentTaskLabel,
+    workerKindLabel,
+    workerKindTitle
   } from '$lib/subagent-presentation'
   import CardButton from '../shared/CardButton.svelte'
   import CardFrame from '../shared/CardFrame.svelte'
@@ -28,9 +30,11 @@
 
   const clock = new ElapsedTimer()
   const activity = $derived(part.activity)
-  // A pawn agent wears the assistant mark instead of the sub-agent mark: same
-  // card, same body, and the one glance that tells the two apart on the rail.
+  // A pawn wears the assistant mark, and both the card and its open control
+  // say pawn explicitly so the thread is never mistaken for a nested worker.
   const isPawn = $derived(activity.pawn === true)
+  const kindLabel = $derived(workerKindLabel(activity))
+  const kindTitle = $derived(workerKindTitle(activity))
   const mark = $derived(isPawn ? AssistantIcon : CioSubagent)
   const start = $derived(activity.time?.start)
   const end = $derived(activity.time?.end)
@@ -96,6 +100,13 @@
   <CardHead {chip} icon={mark} title={taskLabel} divider={false}>
     {#snippet meta()}
       <SubagentStatusIcon {status} size={12} />
+      <span
+        class="shrink-0 border border-border bg-raised px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase"
+        title={kindTitle}
+        aria-label={kindTitle}
+      >
+        {kindLabel}
+      </span>
       <SubagentModeBadge background={activity.background} />
       {#if modelLabel}
         <span

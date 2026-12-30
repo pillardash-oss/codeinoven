@@ -8,6 +8,8 @@ import { contextSidebarState, type ContextSidebarTab } from '$lib/stores/context
 import { coordinatorDockState } from '$lib/stores/coordinator-dock.svelte'
 import { designCoordinatorState } from '$lib/stores/design-coordinator.svelte'
 import { orchestrationCoordinatorState } from '$lib/stores/orchestration-coordinator.svelte'
+import { pawnAgentsState } from '$lib/stores/pawn-agents.svelte'
+import { openThreadById } from '$lib/threads/open-thread-by-id'
 import { projectFilesWorkspace } from '$lib/stores/project-files.svelte'
 import { projectDeletionState } from '$lib/stores/project-deletion.svelte'
 import { rendererRecovery } from '$lib/stores/renderer-recovery.svelte'
@@ -21,7 +23,6 @@ import {
   activeThreadRowId,
   delegationSpawnerRow,
   INBOX_PROJECT_ID,
-  isPawnSubagentPart,
   isThreadBusy,
   threadTracksReadStatus,
   usesThreadWorkspaceMount
@@ -496,13 +497,14 @@ export class WorkspaceOpenThreadFromSwitcher extends BoardUnit<Workspace> {
   )
 
   openNestedSubagent(part: Extract<AgentPart, { type: 'subagent' }>): void {
-    if (!this.selectedThread || isPawnSubagentPart(part)) return
-    contextSidebarState.openSubagent(
-      this.selectedThread.projectId,
-      this.selectedThread.id,
-      part.id,
-      part.activity
-    )
+    const selected = this.selectedThread
+    if (!selected) return
+    if (part.activity.pawn === true) {
+      const pawnThreadId = pawnAgentsState.threadIdForActivity(selected.id, part.activity)
+      if (pawnThreadId) void openThreadById(selected.projectId, pawnThreadId)
+      return
+    }
+    contextSidebarState.openSubagent(selected.projectId, selected.id, part.id, part.activity)
   }
 
   terminalFullscreenTabId = $state<string | null>(null)
