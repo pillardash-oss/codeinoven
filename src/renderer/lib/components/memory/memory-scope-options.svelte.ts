@@ -2,10 +2,20 @@ import { SvelteMap } from 'svelte/reactivity'
 import { invoke } from '$lib/ipc.svelte'
 import { assistants } from '$lib/stores/assistants.svelte'
 import { scopeState, type ScopeProject } from '$lib/stores/scope.svelte'
-import type { Assistant, ScopeBucket, Thread } from '$shared/types'
+import {
+  ASSISTANT_SPACE_ID,
+  isAssistantRunThread,
+  isAssistantSetupThread,
+  type Assistant,
+  type ScopeBucket,
+  type Thread
+} from '$shared/types'
 
 /** How long a project's thread list stays reusable across picker opens. */
 const THREADS_TTL_MS = 30_000
+
+/** How long the assistant task picker list stays reusable. */
+const TASKS_TTL_MS = 30_000
 
 /**
  * Picker data for the memory scope controls.
@@ -18,8 +28,12 @@ const THREADS_TTL_MS = 30_000
 class MemoryScopeOptionsState {
   threadsByProject: Map<string, Thread[]> = $state(new SvelteMap())
   loadingProjectIds: string[] = $state([])
+  taskThreads: Thread[] = $state([])
+  tasksLoading: boolean = $state(false)
   private fetchedAt = new Map<string, number>()
   private inflight = new Map<string, Promise<void>>()
+  private tasksFetchedAt = 0
+  private tasksInflight: Promise<void> | null = null
 
   get projects(): ScopeProject[] {
     return scopeState.projects
@@ -92,6 +106,35 @@ class MemoryScopeOptionsState {
       // A failed picker read must never blank data that already rendered.
     } finally {
       this.loadingProjectIds = this.loadingProjectIds.filter((id) => id !== projectId)
+    }
+  }
+
+  /** Load the assistant task picker list if it is missing or stale. */
+  async ensureTasks(): Promise<void> {
+    if (this.tasksFetchedAt > 0 && Date.now() - this.tasksFetchedAt < TASKS_TTL_MS) return
+    if (this.tasksInflight) return this.tasksInflight
+    const request = this.loadTasks().finally(() => {
+      this.tasksInflight = null
+    })
+    this.tasksInflight = request
+    return request
+  }
+
+  private async loadTasks(): Promise<void> {
+    this.tasksLoading = true
+    try {
+      const threads = await invoke('thread:list', ASSISTANT_SPACE_ID)
+      this.taskThreads = threads
+        .filter(
+          (thread) =>
+            !thread.archived && !isAssistantRunThread(thread) && !isAssistantSetupThread(thread)
+        )
+        .sort((left, right) => right.lastActivity - left.lastActivity)
+      this.tasksFetchedAt = Date.now()
+    } catch {
+      // A failed picker read must never blank data that already rendered.
+    } finally {
+      this.tasksLoading = false
     }
   }
 }

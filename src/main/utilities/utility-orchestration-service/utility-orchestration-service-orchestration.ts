@@ -31,7 +31,8 @@ import {
   ENV_PROBE_ROUTE,
   ENV_RUN_ROUTE,
   ENV_RUN_TOOL_NAME,
-  PROPOSE_MEMORY_TOOL_NAME
+  PROPOSE_MEMORY_TOOL_NAME,
+  GET_MEMORIES_TOOL_NAME
 } from '../../../lib/gateway-tools'
 import {
   addedEnvironment,
@@ -271,6 +272,8 @@ export class UtilityOrchestrationServiceOrchestration {
         return (state, input) => this.appControl(state, input, 'call')
       case PROPOSE_MEMORY_TOOL_NAME:
         return (state, input) => this.proposeMemory(state, input)
+      case GET_MEMORIES_TOOL_NAME:
+        return (state, input) => this.getMemories(state, input)
       case CREATE_BRAINSTORM_TOOL_NAME:
         return (state, input) => this.engineering(state, input, 'brainstorm')
       case CREATE_PRD_TOOL_NAME:
@@ -368,6 +371,19 @@ export class UtilityOrchestrationServiceOrchestration {
   async proposeMemory(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
     const executor = this.host.memoryProposalExecutor
     if (!executor) throw new Error('Memory proposals are unavailable in this deployment')
+    return executor(input, {
+      projectId: state.request.projectId,
+      threadId: state.request.threadId,
+      projectPath: state.request.projectPath,
+      sessionId: state.request.sessionId,
+      harnessId: state.request.harnessId
+    })
+  }
+
+  /** List and search the memories visible to the turn that asked for it. */
+  async getMemories(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
+    const executor = this.host.memoryRetrievalExecutor
+    if (!executor) throw new Error('Memory retrieval is unavailable in this deployment')
     return executor(input, {
       projectId: state.request.projectId,
       threadId: state.request.threadId,

@@ -40,12 +40,16 @@
     projects?: readonly ScopeProject[]
     /** Threads of the entry's project, offered by the "Thread" picker. */
     threads?: readonly Thread[]
+    /** Assistant tasks offered by the "Task" picker. */
+    tasks?: readonly Thread[]
     /** Feature scopes of the entry's project, offered by the "Scope" picker. */
     scopeBuckets?: readonly ScopeBucket[]
     /** Whether the entry's project scopes are still loading. */
     scopeBucketsLoading?: boolean
     /** Whether the entry's project threads are still loading. */
     threadsLoading?: boolean
+    /** Whether the assistant tasks are still loading. */
+    tasksLoading?: boolean
     /** Assistants offered by the "One assistant" picker. */
     assistants?: readonly Assistant[]
     /** Stored assistant icon data URLs, keyed by assistant id. */
@@ -67,7 +71,9 @@
     scopeOptions,
     projects = [],
     threads = [],
+    tasks = [],
     threadsLoading = false,
+    tasksLoading = false,
     scopeBuckets = [],
     scopeBucketsLoading = false,
     assistants = [],
@@ -94,11 +100,17 @@
   let showProjectPicker = $derived(currentScopeOption?.needsProject ?? false)
   let showThreadPicker = $derived(currentScopeOption?.needsThread ?? false)
   let showAssistantPicker = $derived(currentScopeOption?.needsAssistant ?? false)
+  let showTaskPicker = $derived(currentScopeOption?.needsTask ?? false)
   let showScopePicker = $derived(currentScopeOption?.needsScope ?? false)
   /** Several place pickers share the row two at a time. */
   let pickerColumns = $derived(
-    [showProjectPicker, showThreadPicker, showAssistantPicker, showScopePicker].filter(Boolean)
-      .length > 1
+    [
+      showProjectPicker,
+      showThreadPicker,
+      showAssistantPicker,
+      showTaskPicker,
+      showScopePicker
+    ].filter(Boolean).length > 1
       ? 'grid-cols-2'
       : 'grid-cols-1'
   )
@@ -304,7 +316,7 @@
         </div>
       </div>
 
-      {#if showProjectPicker || showThreadPicker || showAssistantPicker || showScopePicker}
+      {#if showProjectPicker || showThreadPicker || showAssistantPicker || showTaskPicker || showScopePicker}
         <div class="grid gap-3 {pickerColumns}">
           {#if showProjectPicker}
             <div>
@@ -369,10 +381,29 @@
               />
             </div>
           {/if}
+          {#if showTaskPicker}
+            <div>
+              <span class="mb-1 block text-xs font-medium text-muted">Task</span>
+              <ThreadSelect
+                threads={tasks}
+                value={entry.threadId ?? null}
+                onValueChange={(nextThreadId) => onUpdate(index, 'threadId', nextThreadId)}
+                ariaLabel="Select the task this memory applies to"
+                placeholder="Select a task"
+                searchPlaceholder="Search tasks…"
+                emptyMessage={tasksLoading ? 'Loading tasks…' : 'No tasks match this search'}
+              />
+            </div>
+          {/if}
         </div>
         {#if showAssistantPicker && !entry.assistantId}
           <p class="text-[0.6875rem] text-danger" role="alert">
             Choose an assistant before saving this entry.
+          </p>
+        {/if}
+        {#if showTaskPicker && !entry.threadId}
+          <p class="text-[0.6875rem] text-danger" role="alert">
+            Choose a task before saving this entry.
           </p>
         {/if}
         {#if showProjectPicker && !entry.projectId}

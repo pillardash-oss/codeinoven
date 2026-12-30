@@ -268,6 +268,12 @@ export function wireChatEngine(
     engine.state.utilityOrchestration.setMemoryProposalExecutor((input, context) =>
       engine.runMemoryProposalTool(input, context)
     )
+    // The persistent-memory retrieval tool: an agent checks what it already
+    // remembers in its own context before proposing a duplicate or a priority
+    // raise. It shares the proposal executor's thread-scoped context.
+    engine.state.utilityOrchestration.setMemoryRetrievalExecutor((input, context) =>
+      engine.runMemoryRetrievalTool(input, context)
+    )
     // The engineering artifact tools: creating the thread's Brainstorm, PRD,
     // specification and Assignment through the same gateway. The engine owns the
     // engines, the isolated generation sessions and the review surfaces, so it

@@ -583,6 +583,27 @@ export class MemoryService {
     return entry
   }
 
+  /**
+   * Raise (or change) one existing entry's priority in the file that holds it.
+   * Returns the updated entry, or null when the entry is not in that location.
+   */
+  async updateEntryPriority(
+    entryId: string,
+    priority: MemoryPriority,
+    projectId?: string,
+    threadId?: string
+  ): Promise<MemoryEntry | null> {
+    const entries = await this.getEntries(projectId, threadId)
+    const index = entries.findIndex((entry) => entry.id === entryId)
+    if (index < 0) return null
+    const updatedAt = Date.now()
+    const next = entries.map((entry, entryIndex) =>
+      entryIndex === index ? { ...entry, priority, updatedAt } : entry
+    )
+    await this.saveEntries(next, projectId, threadId)
+    return next[index] ?? null
+  }
+
   /** Remove a memory entry by ID. */
   async removeEntry(entryId: string, projectId?: string, threadId?: string): Promise<boolean> {
     const entries = await this.getEntries(projectId, threadId)

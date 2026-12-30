@@ -560,6 +560,12 @@ export type MemoryProposalToolExecutor = (
   context: MemoryProposalToolContext
 ) => Promise<unknown>
 
+/** Runs one persistent-memory retrieval tool call for the turn that asked for it. */
+export type MemoryRetrievalToolExecutor = (
+  input: Record<string, unknown>,
+  context: MemoryProposalToolContext
+) => Promise<unknown>
+
 /** The turn an app-control call came from. */
 export interface AppControlContext {
   projectId: string
@@ -712,6 +718,7 @@ export class UtilityOrchestrationService {
   donExecutor: DonExecutor | null = null
   appControlExecutor: AppControlExecutor | null = null
   memoryProposalExecutor: MemoryProposalToolExecutor | null = null
+  memoryRetrievalExecutor: MemoryRetrievalToolExecutor | null = null
   engineeringExecutor: EngineeringToolExecutor | null = null
   pawnExecutor: PawnToolExecutor | null = null
   /** How the app learns that this turn entered a design or video session. */
@@ -828,6 +835,9 @@ export class UtilityOrchestrationService {
   }
   setMemoryProposalExecutor(executor: MemoryProposalToolExecutor | null): void {
     return this.units['executors'].setMemoryProposalExecutor(executor)
+  }
+  setMemoryRetrievalExecutor(executor: MemoryRetrievalToolExecutor | null): void {
+    return this.units['executors'].setMemoryRetrievalExecutor(executor)
   }
   setEngineeringExecutor(executor: EngineeringToolExecutor | null): void {
     return this.units['executors'].setEngineeringExecutor(executor)

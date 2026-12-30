@@ -27,7 +27,8 @@ import {
   UTILITY_SUGGEST_TOOL_NAME,
   PROCESS_TOOL_NAMES,
   ENV_RUN_TOOL_NAME,
-  PROPOSE_MEMORY_TOOL_NAME
+  PROPOSE_MEMORY_TOOL_NAME,
+  GET_MEMORIES_TOOL_NAME
 } from '../../../lib/gateway-tools'
 import { isOrchestrationTool } from '../../../lib/orchestration-tools'
 import { GROUP_CHAT_REPLY_TOOL_NAME, isDonTool } from '../../../lib/don-tools'
@@ -176,6 +177,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
       // proposes the moment the user states something lasting and the app queues
       // the approval card separately, so it is offered on every gateway turn.
       if (name === PROPOSE_MEMORY_TOOL_NAME) return true
+      if (name === GET_MEMORIES_TOOL_NAME) return true
       // Asking for a secret is an app capability rather than a utility
       // operation, and it never needs a secret to be installed: it is offered on
       // every turn that carries the gateway at all, plus every explicit setup
@@ -337,7 +339,7 @@ export class UtilityOrchestrationServiceTurnRuntime {
       `App-managed utilities are available as first-class tools in this session: call ${UTILITY_SEARCH_TOOL_NAME} to search, ${UTILITY_ACTIVATE_TOOL_NAME} to activate, and ${UTILITY_INVOKE_TOOL_NAME} to invoke. The tools hold the turn-scoped gateway credentials internally   never call the gateway through the shell, and never print or persist tokens.`,
       `Values from a project env file that carries an inject rule are never in your own shell. When a command needs them and fails for lack of them, run it with ${ENV_RUN_TOOL_NAME} through cio:gateway: the app runs it with those values and returns its output with each value redacted.`,
       `When you need clarification or must present choices, prefer ${ASK_USER_TOOL_NAME} over harness-native question tools whenever it is available. If it is exposed directly, call it directly; otherwise call it through cio:gateway: ${UTILITY_INVOKE_TOOL_NAME} with utility_id "cio:gateway", operation "call", and input {"tool":"${ASK_USER_TOOL_NAME}","arguments":{"questions":[...]}}. It renders the app's full question card with rich option descriptions, copyable instructions and visual direction samples. For a visual choice (a logo, layout, style, look, flow or screen), create a concrete visual sample for each option and attach it to that option's \`visual\` field (html, svg, image or mermaid); put a picture on an option, never on the question itself. Use your native question tool only when the app question tool is unavailable.`,
-      `When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call ${PROPOSE_MEMORY_TOOL_NAME} during this turn before you finish. The app queues the proposal for user approval; never write memory files yourself or wait until the turn ends to propose it. Do not propose one-off task requests, repeated requests for the same deliverable, or frustration with no lasting rule.`,
+      `Before proposing a lasting memory, call ${GET_MEMORIES_TOOL_NAME} to check for an existing similar memory. If one exists, do not duplicate it; if its priority is lower than this thread needs, call ${PROPOSE_MEMORY_TOOL_NAME} with the existing memory’s exact content and the higher priority to raise it. When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call ${PROPOSE_MEMORY_TOOL_NAME} during this turn before you finish. The app queues the proposal for user approval; never write memory files yourself or wait until the turn ends to propose it. Do not propose one-off task requests, repeated requests for the same deliverable, or frustration with no lasting rule.`,
       `Never ask the user to paste a secret into chat. When you need one (an API key, token, or password), call ${ASK_SECRET_TOOL_NAME} with one entry per secret and a short title; you receive the environment variable name   and, for a value you interpolate in a shell command, a 0600 secret_path you read with \`"$(cat secret_path)"\`   never the value itself.`,
       'A project env file line written as `NAME=cio://<ref>` is a value the app already exports into your shell as `$NAME`: reference `$NAME` in the command that needs it, never resolve, print or ask for it again.',
       `When a needed capability is missing, check first whether your own tools already cover the work: text, code, SVG and HTML are yours to author, and a missing generator is not a missing capability when the request is vector or written work. That covers documents and assets only: an interface, a screen, a prototype or a set of design variations is not one of them and is never hand-written here, it is designed in the app's design session. Only what you genuinely cannot produce yourself earns an installation card: load ${UTILITY_SUGGEST_TOOL_NAME} through cio:gateway and offer it. Claim it is connected only after accepted. Keep credentials out of bundles and collect them with ${ASK_SECRET_TOOL_NAME}.`,
