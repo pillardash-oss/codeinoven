@@ -56,8 +56,11 @@ interface FakeOAuthServer {
   close: () => Promise<void>
 }
 
-async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
+async function startFakeOAuthServer(
+  options: { refuseRegistration?: boolean } = {}
+): Promise<FakeOAuthServer> {
   const state = {
+    refuseRegistration: options.refuseRegistration === true,
     registrations: 0,
     grants: [] as string[],
     issued: 0,
@@ -100,6 +103,16 @@ async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
       })
     }
     if (request.method === 'POST' && url.pathname === '/register') {
+      if (state.refuseRegistration) {
+        return json(
+          response,
+          {
+            error: 'invalid_client_metadata',
+            error_description: 'Dynamic registration is not available for this client.'
+          },
+          400
+        )
+      }
       const body = await readJson(request)
       state.registrations += 1
       state.redirectUri = firstString(body['redirect_uris'])
@@ -336,6 +349,27 @@ describe('McpOAuthService', () => {
     })
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(['noop'])
     await client.close()
+  })
+
+  it('explains a refused automatic registration and authorizes with a user-provided client ID', async () => {
+    await fake.close()
+    fake = await startFakeOAuthServer({ refuseRegistration: true })
+    const utility = await installRemoteUtility({ transport: 'http', url: fake.mcpUrl })
+    const { service } = serviceUnderTest()
+
+    const failed = await service.authorize(utility.id).catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(Error)
+    const message = failed instanceof Error ? failed.message : ''
+    expect(message).toContain('declined automatic client registration')
+    expect(message).toContain('http://127.0.0.1:45963/callback')
+    expect(fake.registrations).toBe(0)
+
+    const status = await service.authorize(utility.id, { clientId: 'meta-app-id' })
+    expect(status.state).toBe('connected')
+    expect(status.clientId).toBe('meta-app-id')
+    expect(fake.registrations).toBe(0)
+    const stored = asMcpUtility(await registry.get(utility.id))
+    expect(stored.config.oauth).toMatchObject({ enabled: true, clientId: 'meta-app-id' })
   })
 
   it('prepares the authorization link without opening it, and authorize joins that flow', async () => {

@@ -7,6 +7,7 @@
   import StatusPill from '$lib/components/ui/StatusPill.svelte'
   import Switch from '$lib/components/ui/Switch.svelte'
   import { openInBrowser } from '$lib/open-in-browser'
+  import { mcpOAuthRedirectUri } from '$shared/mcp-oauth'
   import { McpOAuthController } from './utility-editor-modal-mcp-oauth.svelte'
 
   interface Props {
@@ -17,6 +18,7 @@
   }
 
   let { utility, onChanged }: Props = $props()
+  const redirectUri = mcpOAuthRedirectUri()
 
   const oauth = new McpOAuthController({
     utility: () => utility,
@@ -269,7 +271,8 @@
         </summary>
         <div class="space-y-3 border-t p-3">
           <p class="text-[0.6875rem] text-dimmed">
-            Only for a server that issues no client dynamically, such as a Slack-style server.
+            For a server that declines automatic client registration, such as Meta or a Slack-style
+            server.
           </p>
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="space-y-1 text-xs font-medium">
@@ -291,6 +294,16 @@
               />
             </label>
           </div>
+          <label class="block space-y-1 text-xs font-medium">
+            <span>Redirect URI</span>
+            <input
+              class="h-9 w-full border bg-elevated px-3 font-mono text-xs outline-none focus:border-primary"
+              readonly
+              value={redirectUri}
+              title="Register this redirect URI with your OAuth client"
+              onfocus={(event) => event.currentTarget.select()}
+            />
+          </label>
           <label class="block space-y-1 text-xs font-medium">
             <span>Scopes</span>
             <input

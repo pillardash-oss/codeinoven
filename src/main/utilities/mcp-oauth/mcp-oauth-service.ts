@@ -11,6 +11,13 @@ import { Logger } from '../../system/logger'
 import { mcpOAuthClientRef } from '../../secrets/secret-refs'
 import type { SecretsService } from '../../secrets/secrets-service'
 import type { UtilityRegistryService } from '../utility-registry-service'
+import {
+  isMcpOAuthRegistrationRefusal,
+  MCP_OAUTH_CALLBACK_PATH,
+  MCP_OAUTH_CALLBACK_PORTS,
+  mcpOAuthRedirectUri,
+  mcpOAuthRegistrationGuidance
+} from '../../../lib/mcp-oauth'
 import { VaultMcpOAuthStateStore } from './mcp-oauth-state-store'
 import { loadMcpOAuthProtocol, type McpOAuthProtocol } from './mcp-oauth-protocol'
 import type {
@@ -39,10 +46,7 @@ const AUTHORIZATION_TIMEOUT_MS = 5 * 60_000
  * a kernel-assigned port when every preferred one is taken. `0` is that
  * fallback: the callback server then reports the port it actually bound.
  */
-const CALLBACK_PORTS = [45_963, 45_964, 45_965, 45_966, 0]
-
-/** Path of the loopback redirect URI; the authorization server echoes the code here. */
-export const MCP_OAUTH_CALLBACK_PATH = '/callback'
+const CALLBACK_PORTS = [...MCP_OAUTH_CALLBACK_PORTS, 0]
 
 export interface McpOAuthServiceDependencies {
   registry: UtilityRegistryService
@@ -710,7 +714,7 @@ function accountLabelFrom(tokens: OAuthTokens | undefined): string | undefined {
 
 /** The redirect a silent renewal uses; a refresh grant never touches it. */
 function defaultRedirectUrl(): string {
-  return `http://127.0.0.1:${CALLBACK_PORTS[0]}${MCP_OAUTH_CALLBACK_PATH}`
+  return mcpOAuthRedirectUri()
 }
 
 function revocationEndpoint(metadata: AuthorizationServerMetadata | undefined): string | null {
@@ -728,5 +732,7 @@ function expiresWithin(expiresAt: number | undefined, leewayMs: number): boolean
 function describeFailure(error: unknown): string {
   if (error instanceof Error && error.name === 'AbortError') return 'Authorization was cancelled'
   const message = error instanceof Error ? error.message : String(error)
-  return message.trim() || 'Authorization failed'
+  const trimmed = message.trim()
+  if (isMcpOAuthRegistrationRefusal(trimmed)) return mcpOAuthRegistrationGuidance()
+  return trimmed || 'Authorization failed'
 }
