@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { Logger } from '../system/logger'
 import { importPiAiProvidersRegistry } from './pi-ai-registry'
 
 /**
@@ -152,109 +151,18 @@ export async function runPiLogin(
     throw new Error(`"${providerId}" does not expose a sign-in flow in this Pi version.`)
   }
   const deviceId = deriveDeviceId(options.hostSeed ?? 'codeinoven')
-  const authUrlRef: { url: string | null } = { url: null }
-  const stopMonitoring =
-    providerId === 'openai' ? monitorOpenAITokenExchange(authUrlRef) : undefined
-  let credential: PiLoginCredential
-  try {
-    credential = (await login(
-      {
-        signal: handlers.signal,
-        prompt: (raw: unknown) => handlers.prompt(normalizePrompt(raw)),
-        notify: (raw: unknown) => {
-          const event = forceFreshOpenAISignIn(providerId, normalizeEvent(raw))
-          if (event.type === 'auth_url') authUrlRef.url = event.url
-          handlers.onEvent(event)
-        }
-      },
-      { getDeviceId: () => deviceId }
-    )) as PiLoginCredential
-  } finally {
-    stopMonitoring?.()
-  }
+  const credential = (await login(
+    {
+      signal: handlers.signal,
+      prompt: (raw: unknown) => handlers.prompt(normalizePrompt(raw)),
+      notify: (raw: unknown) => handlers.onEvent(normalizeEvent(raw))
+    },
+    { getDeviceId: () => deviceId }
+  )) as PiLoginCredential
   if (credential.type !== 'api_key' && credential.type !== 'oauth') {
     throw new Error(`"${providerId}'s sign-in returned an unrecognized credential.`)
   }
   return credential
-}
-
-function describeClientId(value: string): string {
-  if (!value) return 'missing'
-  if (value === 'dynamic_agent_client') return 'unissued dynamic_agent_client'
-  if (value.startsWith('oaiapp_')) return `issued oaiapp_ (${value.length} chars)`
-  return `other (${value.length} chars, starts ${value.slice(0, 4)})`
-}
-
-/**
- * Record metadata about the OpenAI authorization-code exchange without any
- * token, code or verifier value, so a rejected grant can be told apart between
- * a wrong client id, a mismatched PKCE proof and a server-side refusal.
- */
-function monitorOpenAITokenExchange(authUrlRef: { url: string | null }): () => void {
-  const originalFetch = globalThis.fetch
-  const monitoredFetch: typeof fetch = async (input, init) => {
-    const requestUrl =
-      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    if (!requestUrl.startsWith('https://auth.openai.com/api/accounts/oauth/token')) {
-      return originalFetch(input, init)
-    }
-    const rawBody = init?.body
-    const body =
-      rawBody instanceof URLSearchParams
-        ? rawBody
-        : typeof rawBody === 'string'
-          ? new URLSearchParams(rawBody)
-          : new URLSearchParams()
-    const verifier = body.get('code_verifier') ?? ''
-    let challenge: string | null = null
-    if (authUrlRef.url) {
-      try {
-        challenge = new URL(authUrlRef.url).searchParams.get('code_challenge')
-      } catch {
-        challenge = null
-      }
-    }
-    const computedChallenge = verifier
-      ? createHash('sha256').update(verifier).digest('base64url')
-      : ''
-    const clientId = body.get('client_id') ?? ''
-    Logger.info('[openai-oauth] token exchange request', {
-      grantType: body.get('grant_type'),
-      clientId: describeClientId(clientId),
-      codeLength: (body.get('code') ?? '').length,
-      redirectUri: body.get('redirect_uri'),
-      resource: body.get('resource'),
-      verifierLength: verifier.length,
-      pkceMatches: challenge === null ? null : computedChallenge === challenge
-    })
-    const response = await originalFetch(input, init)
-    const responseText = await response
-      .clone()
-      .text()
-      .catch(() => '')
-    const detail: Record<string, unknown> = { status: response.status }
-    try {
-      const data = JSON.parse(responseText) as Record<string, unknown>
-      if (typeof data['error'] === 'string') detail['error'] = data['error']
-      if (typeof data['error_reason'] === 'string') detail['errorReason'] = data['error_reason']
-      if (typeof data['error_description'] === 'string')
-        detail['errorDescription'] = data['error_description']
-      if (response.ok) {
-        detail['hasAccessToken'] = typeof data['access_token'] === 'string'
-        detail['hasRefreshToken'] = typeof data['refresh_token'] === 'string'
-        detail['hasIdToken'] = typeof data['id_token'] === 'string'
-        detail['scope'] = data['scope']
-      }
-    } catch {
-      detail['bodySnippet'] = responseText.slice(0, 200)
-    }
-    Logger.info('[openai-oauth] token exchange response', detail)
-    return response
-  }
-  globalThis.fetch = monitoredFetch
-  return () => {
-    if (globalThis.fetch === monitoredFetch) globalThis.fetch = originalFetch
-  }
 }
 
 const PROMPT_TYPES = new Set(['text', 'secret', 'select', 'manual_code'])
@@ -298,24 +206,5 @@ function normalizeEvent(raw: unknown): PiLoginEvent {
       return { type: 'progress', message: String(event['message']) }
     default:
       return { type: 'info', message: String(event['message'] ?? '') }
-  }
-}
-
-/**
- * OpenAI reuses an existing browser session on auth.openai.com; when that
- * session is stale it mints an authorization code the token endpoint rejects
- * as `invalid_grant`, and a browser outside the app cannot have its cookies
- * cleared for us. `prompt=login` asks OpenAI to establish a fresh session in
- * whichever browser opens the page.
- */
-function forceFreshOpenAISignIn(providerId: string, event: PiLoginEvent): PiLoginEvent {
-  if (providerId !== 'openai' || event.type !== 'auth_url') return event
-  try {
-    const url = new URL(event.url)
-    if (url.hostname !== 'auth.openai.com') return event
-    url.searchParams.set('prompt', 'login')
-    return { ...event, url: url.toString() }
-  } catch {
-    return event
   }
 }

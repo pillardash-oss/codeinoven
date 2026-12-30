@@ -1,6 +1,5 @@
 import { BrowserWindow } from 'electron'
 import { homedir } from 'os'
-import { clearOpenAISignInCookies } from '../browser/browser-provider-auth-cookies'
 import { join } from 'path'
 import type { OfferedProvider } from '../../lib/types'
 import { isCodeInOvenCustomProviderId } from '../../lib/custom-provider-id'
@@ -82,6 +81,18 @@ interface CommandResult {
   error?: string
   /** Set when a spawned CLI exited non-zero (as opposed to failing to spawn). */
   exitCode?: number
+}
+
+/**
+ * OpenAI's new Sign in with ChatGPT token exchange can reject a freshly issued,
+ * PKCE-valid authorization grant with `invalid_grant` on its own side (the same
+ * refusal is open upstream in OpenAI's own sign-in devkit). Point the user at
+ * the legacy OpenAI Codex sign-in or an API key instead of leaving the raw 400.
+ */
+function openAIOAuthFailureMessage(providerId: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (providerId !== 'openai' || !message.includes('invalid_grant')) return message
+  return `${message}\nOpenAI rejected the new "Sign in with ChatGPT" grant on its side. Use the "OpenAI Codex" provider sign-in instead, or sign in with an OpenAI API key.`
 }
 
 const READ_AND_HANDOFF_ONLY: HarnessAuthCapabilities = {
@@ -245,13 +256,6 @@ export class ProviderAccountOrchestrator {
     if (harnessId !== 'pi') {
       throw new Error(`${harnessId} does not support in-app sign-in.`)
     }
-    // A stale ChatGPT session in the app browser makes OpenAI issue a grant the
-    // token endpoint rejects as `invalid_grant`; clear those cookies first.
-    if (providerId === 'openai') {
-      await clearOpenAISignInCookies().catch((error: unknown) => {
-        Logger.dev('OpenAI sign-in cookie cleanup failed:', error)
-      })
-    }
     const loginId = `pi-oauth-${crypto.randomUUID()}`
     const controller = new AbortController()
     const piAgentDir = environment['PI_CODING_AGENT_DIR']
@@ -299,7 +303,7 @@ export class ProviderAccountOrchestrator {
       .catch((error: unknown) => {
         this.broadcastOAuthEvent(loginId, {
           kind: 'failed',
-          error: error instanceof Error ? error.message : String(error)
+          error: openAIOAuthFailureMessage(providerId, error)
         })
       })
       .finally(() => this.oauthSessions.delete(loginId))
