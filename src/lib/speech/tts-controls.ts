@@ -19,7 +19,7 @@ export function ttsControlSupport(
   voices: readonly string[]
 ): TtsControlSupport {
   if (runtime === 'mlx') {
-    return { voice: voices.length > 1, speed: true, cadence: false }
+    return { voice: voices.length > 1, speed: false, cadence: false }
   }
   if (runtime === 'sherpa-onnx') {
     return { voice: voices.length > 1, speed: true, cadence: true }
