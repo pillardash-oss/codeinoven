@@ -27,6 +27,8 @@ export type SpeechWorkerRequest =
       modelDirectory: string
       text: string
       speakerId: number
+      speed: number
+      silenceScale: number
       outputPath: string
     }
   | { id: string; kind: 'shutdown' }

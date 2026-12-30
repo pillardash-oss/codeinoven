@@ -4,7 +4,13 @@ import { validateBundledPiFilePatterns } from '../../../lib/bundled-pi-file-prot
 import { validateModelRuntimeSettings } from '../../../lib/model-runtime-settings'
 import { AGENT_BEHAVIOR_PROMPT_MAX_LENGTH } from '../../../lib/agent-behavior'
 import {
+  DEFAULT_TTS_CADENCE,
+  DEFAULT_TTS_SPEED,
   DEFAULT_VOICE_RECORDING_SHORTCUT,
+  TTS_CADENCE_MAX,
+  TTS_CADENCE_MIN,
+  TTS_SPEED_MAX,
+  TTS_SPEED_MIN,
   normalizeVoiceRecordingShortcut
 } from '../../../lib/speech/types'
 import { THINKING_LEVEL_ORDER } from '../../../lib/thinking-presets'
@@ -866,6 +872,24 @@ export function validateAppConfigPatch(value: unknown): AppConfigPatch {
     if (voiceRecordingShortcut === null) {
       throw new TypeError('Sound voice recording shortcut is invalid')
     }
+    const boundedSpeechNumber = (
+      field: string,
+      fallback: number,
+      min: number,
+      max: number
+    ): number => {
+      const candidate = sound[field]
+      if (candidate === undefined) return fallback
+      if (
+        typeof candidate !== 'number' ||
+        !Number.isFinite(candidate) ||
+        candidate < min ||
+        candidate > max
+      ) {
+        throw new TypeError(`Sound ${field} is invalid`)
+      }
+      return candidate
+    }
     const optionalId = (field: string): string | undefined => {
       const candidate = sound[field]
       if (candidate === undefined) return undefined
@@ -879,6 +903,13 @@ export function validateAppConfigPatch(value: unknown): AppConfigPatch {
       cleanupArtifactId: optionalId('cleanupArtifactId'),
       ttsArtifactId: optionalId('ttsArtifactId'),
       ttsVoiceId: optionalId('ttsVoiceId'),
+      ttsSpeed: boundedSpeechNumber('ttsSpeed', DEFAULT_TTS_SPEED, TTS_SPEED_MIN, TTS_SPEED_MAX),
+      ttsCadence: boundedSpeechNumber(
+        'ttsCadence',
+        DEFAULT_TTS_CADENCE,
+        TTS_CADENCE_MIN,
+        TTS_CADENCE_MAX
+      ),
       preferredLanguages: sound.preferredLanguages,
       localCleanupEnabled: sound.localCleanupEnabled,
       refinementFlags: {

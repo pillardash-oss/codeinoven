@@ -22,6 +22,7 @@ type MlxRequest =
       model: string
       text: string
       voice: string
+      speed: number
       output: string
     }
 
@@ -176,6 +177,7 @@ export class MlxSpeechBackend implements SpeechBackend {
         model: input.artifact.directory,
         text: input.text,
         voice: input.voiceId,
+        speed: input.speed,
         output: input.outputPath
       },
       signal

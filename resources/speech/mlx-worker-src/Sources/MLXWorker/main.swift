@@ -12,6 +12,7 @@ private struct WorkerRequest: Decodable {
     let transcript: String?
     let text: String?
     let voice: String?
+    let speed: Double?
     let output: String?
 }
 
@@ -64,9 +65,13 @@ private final class ModelCache: @unchecked Sendable {
         modelPath: String,
         text: String,
         voice: String,
+        speed: Double,
         outputPath: String
     ) async throws {
         let model = try await kokoroModel(at: modelPath)
+        if let kokoro = model as? KokoroModel {
+            kokoro.speed = Float(min(2.0, max(0.5, speed)))
+        }
         let samples = try await model.generate(
             text: text,
             voice: voice,
@@ -132,6 +137,7 @@ private func handle(_ request: WorkerRequest) async throws -> WorkerResponse {
             modelPath: request.model,
             text: text,
             voice: request.voice ?? "af_heart",
+            speed: request.speed ?? 1.0,
             outputPath: output
         )
         return WorkerResponse(id: request.id, ok: true, text: nil, error: nil)

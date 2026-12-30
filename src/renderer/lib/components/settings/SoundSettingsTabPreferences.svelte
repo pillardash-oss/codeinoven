@@ -1,10 +1,20 @@
 <script lang="ts">
   import SeekBar from '../ui/SeekBar.svelte'
   import EnumSelect from '$lib/components/ui/EnumSelect.svelte'
-  import type { SpeechSettings } from '../../../../lib/speech/types'
+  import { speechSettingsStore as speech } from '$lib/stores/speech.svelte'
+  import {
+    TTS_CADENCE_MAX,
+    TTS_CADENCE_MIN,
+    TTS_CADENCE_STEP,
+    TTS_SPEED_MAX,
+    TTS_SPEED_MIN,
+    TTS_SPEED_STEP,
+    type SpeechSettings
+  } from '../../../../lib/speech/types'
+  import { ttsControlSupport } from '../../../../lib/speech/tts-controls'
   import Switch from '../ui/Switch.svelte'
   import VoiceShortcutInput from './VoiceShortcutInput.svelte'
-  import { unloadItems, unloadOptions } from './sound-settings-helpers'
+  import { installedCapability, unloadItems, unloadOptions } from './sound-settings-helpers'
 
   interface Props {
     settings: SpeechSettings
@@ -15,6 +25,40 @@
 
   function patchCues(next: Partial<SpeechSettings['cues']>): void {
     patch({ cues: { ...settings.cues, ...next } })
+  }
+
+  const catalogArtifacts = $derived(speech.catalog?.artifacts ?? [])
+  const activeTts = $derived.by(() => {
+    const installed = (speech.capabilities?.installedArtifacts ?? []).filter(
+      (item) => item.available
+    )
+    const isTts = (item: (typeof installed)[number]) =>
+      installedCapability(item, catalogArtifacts) === 'tts'
+    const chosen = settings.ttsArtifactId
+      ? installed.find((item) => item.artifactId === settings.ttsArtifactId && isTts(item))
+      : undefined
+    const model = chosen ?? installed.find(isTts)
+    if (!model) return null
+    const artifact = catalogArtifacts.find((candidate) => candidate.id === model.artifactId)
+    return { runtime: model.runtime, voices: artifact?.voices ?? [] }
+  })
+  const ttsSupport = $derived(ttsControlSupport(activeTts?.runtime, activeTts?.voices ?? []))
+  const voiceOptions = $derived(
+    (activeTts?.voices ?? []).map((id) => ({ id, label: voiceLabel(id) }))
+  )
+  const selectedVoice = $derived.by(() => {
+    const voices = activeTts?.voices ?? []
+    return settings.ttsVoiceId && voices.includes(settings.ttsVoiceId)
+      ? settings.ttsVoiceId
+      : (voices[0] ?? null)
+  })
+
+  function voiceLabel(id: string): string {
+    return id.replaceAll('_', ' ')
+  }
+
+  function formatMultiplier(value: number): string {
+    return `${value.toFixed(2)}×`
   }
 </script>
 
@@ -125,6 +169,82 @@
       </label>
     {/if}
   </div>
+</section>
+
+<section id="settings-block-sound-tts" class="border bg-surface p-4">
+  <h2
+    class="mb-3 border-b border-border pb-2 text-[0.625rem] font-semibold tracking-wide text-dimmed uppercase"
+  >
+    Spoken responses
+  </h2>
+  {#if !activeTts}
+    <p class="text-xs text-dimmed">
+      Install a text-to-speech model in the Models tab to adjust its voice, cadence, and speed.
+    </p>
+  {:else}
+    <div class="space-y-3">
+      {#if ttsSupport.voice}
+        <label class="flex items-center justify-between gap-3 text-xs text-muted">
+          Voice
+          <div class="w-48 shrink-0">
+            <EnumSelect
+              options={voiceOptions}
+              value={selectedVoice}
+              ariaLabel="Text-to-speech voice"
+              title="Text-to-speech voice"
+              placeholder="Choose a voice"
+              onChange={(id) => patch({ ttsVoiceId: id })}
+            />
+          </div>
+        </label>
+      {/if}
+      {#if ttsSupport.speed}
+        <label class="flex items-center justify-between gap-3 text-xs text-muted">
+          <span class="flex items-center gap-2">
+            Speed
+            <span class="tabular-nums text-dimmed">{formatMultiplier(settings.ttsSpeed)}</span>
+          </span>
+          <SeekBar
+            class="w-36"
+            min={TTS_SPEED_MIN}
+            max={TTS_SPEED_MAX}
+            step={TTS_SPEED_STEP}
+            value={settings.ttsSpeed}
+            label="Speech speed"
+            title="Speech speed"
+            onInput={(speed) => patch({ ttsSpeed: speed })}
+          />
+        </label>
+      {/if}
+      {#if ttsSupport.cadence}
+        <label class="flex items-center justify-between gap-3 text-xs text-muted">
+          <span class="flex items-center gap-2">
+            Cadence
+            <span class="tabular-nums text-dimmed">{formatMultiplier(settings.ttsCadence)}</span>
+          </span>
+          <SeekBar
+            class="w-36"
+            min={TTS_CADENCE_MIN}
+            max={TTS_CADENCE_MAX}
+            step={TTS_CADENCE_STEP}
+            value={settings.ttsCadence}
+            label="Speech cadence"
+            title="Pause length between sentences"
+            onInput={(cadence) => patch({ ttsCadence: cadence })}
+          />
+        </label>
+        <p class="text-[0.6875rem] text-dimmed">
+          Cadence scales the pauses between sentences; speed changes how fast each sentence is
+          spoken.
+        </p>
+      {/if}
+      {#if !ttsSupport.speed || !ttsSupport.cadence}
+        <p class="text-[0.6875rem] text-dimmed">
+          This runtime does not expose every control, so unsupported options are hidden.
+        </p>
+      {/if}
+    </div>
+  {/if}
 </section>
 
 <section id="settings-block-sound-voice-shortcut" class="border bg-surface p-4">

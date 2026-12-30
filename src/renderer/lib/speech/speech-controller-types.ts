@@ -96,6 +96,8 @@ export interface ActivePlayback {
   runtime: SpeechRuntime
   artifact: SpeechModelArtifact
   voiceId: string
+  speed: number
+  cadence: number
   audio: HTMLAudioElement | null
   /**
    * Blob URL per segment, indexed by segment index. A `null` slot is a block

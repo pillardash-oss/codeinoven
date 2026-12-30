@@ -188,7 +188,9 @@ export const invokeSpeechContract = {
       segmentIndex: number,
       runtime: import('../speech/types').SpeechRuntime,
       artifactId: string,
-      voiceId: string
+      voiceId: string,
+      speed: number,
+      cadence: number
     ],
     import('../speech/types').SpeechResult<import('../speech/types').SpeechSynthesizedSegment>
   >,

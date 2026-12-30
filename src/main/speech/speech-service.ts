@@ -1343,10 +1343,16 @@ export class SpeechService {
     segmentIndex: number,
     runtime: SpeechRuntime,
     artifactId: string,
-    voiceId: string
+    voiceId: string,
+    speed: number,
+    cadence: number
   ): Promise<SpeechSynthesizedSegment> {
     this.playback.assertActive(sessionId)
     const artifact = this.requireSelectableArtifact(artifactId, runtime, 'tts')
+    const voiceIndex = artifact.voices.indexOf(voiceId)
+    const parsedVoiceId = Number.parseInt(voiceId, 10)
+    const speakerId =
+      voiceIndex >= 0 ? voiceIndex : Number.isSafeInteger(parsedVoiceId) ? parsedVoiceId : 0
     const backend = this.requireBackend(runtime)
     const outputPath = this.storage.stagingFile(`${sessionId}.${segmentIndex}.${randomUUID()}.wav`)
     const prepared = this.playback.segment(sessionId, segmentIndex)
@@ -1368,6 +1374,9 @@ export class SpeechService {
             artifact: { id: artifact.id, directory: this.artifactDirectory(artifact.id) },
             text: prepared.text,
             voiceId,
+            speakerId,
+            speed,
+            cadence,
             outputPath
           },
           signal
