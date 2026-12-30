@@ -1,6 +1,6 @@
 import { ASSISTANT_SPACE_ID, type Project, type Assistant, type Thread } from '$shared/types'
 import { DEFAULT_HARNESS } from '$shared/harness-default'
-import { assistantPrimaryModel, settingsWithAssistantModel } from '$shared/assistant-agents'
+import { assistantPrimaryModel } from '$shared/assistant-agents'
 import { invoke } from '$lib/ipc.svelte'
 import {
   composerBuiltInTag,
@@ -131,11 +131,12 @@ export async function openProjectUtilitySetupThread(
  * Create an assistant's own setup thread for one of its connections.
  *
  * The thread belongs to the assistant rather than to whichever project the user
- * happens to be in. A connection is the assistant's, so its setup runs on the
- * assistant's primary model, sits beside the assistant's other tasks where the
- * assistant's panel reports on it, and starts off the assistant's clock: a thread
- * the user opened to configure something must never become a quiet recurring
- * job of the assistant.
+ * happens to be in. A connection is the assistant's, so its setup inherits the
+ * assistant task in focus (or falls back to the assistant's configured primary
+ * model when no task of that assistant is open), sits beside the assistant's
+ * other tasks where the assistant's panel reports on it, and starts off the
+ * assistant's clock: a thread the user opened to configure something must never
+ * become a quiet recurring job of the assistant.
  */
 export async function openAssistantUtilitySetupThread(input: {
   project: Project
@@ -144,19 +145,21 @@ export async function openAssistantUtilitySetupThread(input: {
   request?: string | null
 }): Promise<Thread> {
   const focused =
-    workspaceState.selectedThread?.projectId === input.project.id
+    workspaceState.selectedThread?.projectId === input.project.id &&
+    workspaceState.selectedThread.assistantId === input.assistant.id
       ? workspaceState.selectedThread
       : null
-  const inherited = settingsForNewAssistantTask(
+  const settings = settingsForNewAssistantTask(
     input.project.id === ASSISTANT_SPACE_ID ? focused : null,
-    threadSettings.lastUsed
+    threadSettings.lastUsed,
+    input.assistant.execution,
+    assistantPrimaryModel(input.assistant.agents)
   )
-  const primary = assistantPrimaryModel(input.assistant.agents)
   const label = input.label.trim()
   const thread = await createSetupThread({
     project: input.project,
     title: label ? `Set up ${label}` : UTILITY_SETUP_THREAD_TITLE,
-    settings: primary ? settingsWithAssistantModel(inherited, primary) : inherited,
+    settings,
     assistantId: input.assistant.id
   })
   openSeededSetupThread(thread, input.project, input.request)

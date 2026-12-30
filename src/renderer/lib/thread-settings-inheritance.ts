@@ -100,21 +100,20 @@ export function settingsForNewChat(
 
 /**
  * Settings for a new assistant task: the assistant task in focus, else the
- * assistant's own last-used settings, else the model the project work last ran
- * on (see `assistantEffectiveSettings`).
+ * assistant's own last-used settings with its configured primary model, else
+ * the model the project work last ran on (see `assistantEffectiveSettings`).
  *
- * Only a focused assistant task is ever inherited from. A thread selected in
- * another view is not a source here, and the borrowed project model is never
- * written back as the assistant's memory, so an assistant that never picked a
- * model keeps following what project work uses instead of freezing a copy of it.
+ * Only a focused assistant task is ever inherited from, and when one is present
+ * it is inherited whole: model, account, thinking level, permissions and Oven
+ * all come from the thread the user was just working in, exactly like a sibling
+ * project thread. The assistant's configured primary model and execution target
+ * are fallbacks for creating a task with no existing task in focus, so they can
+ * never override the configuration of the thread the user came from.
  *
- * The assistant's own execution target is applied last because it is what every
- * dispatched run actually uses (`settingsWithAssistantTarget` in the main
- * process): a task starts showing the machine its run will happen on instead of
- * this computer while the work runs elsewhere. When the assistant's primary
- * model is supplied it is applied to the settings that are stored and committed,
- * so the thread opens on the model its run will actually use instead of a
- * second model that only has to be patched up later.
+ * A thread selected in another view is not a source here, and the borrowed
+ * project model is never written back as the assistant's memory, so an
+ * assistant that never picked a model keeps following what project work uses
+ * instead of freezing a copy of it.
  */
 export function settingsForNewAssistantTask(
   focusedTask: Thread | null,
@@ -123,11 +122,15 @@ export function settingsForNewAssistantTask(
   primary?: AgentModelSelection
 ): ThreadSettings {
   const focused = focusedTask?.settings
-  const targeted = settingsWithAssistantTarget(
-    focused ? cloneSettings(focused) : assistantEffectiveSettings(projectFallback),
-    execution
-  )
-  const settings = primary ? settingsWithAssistantModel(targeted, primary) : targeted
+  const settings = focused
+    ? cloneSettings(focused)
+    : (() => {
+        const guided = settingsWithAssistantTarget(
+          assistantEffectiveSettings(projectFallback),
+          execution
+        )
+        return primary ? settingsWithAssistantModel(guided, primary) : guided
+      })()
   assistantSettings.commit(settings)
   return settings
 }
