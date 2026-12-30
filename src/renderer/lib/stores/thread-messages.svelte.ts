@@ -236,6 +236,11 @@ class ThreadMessagesStore {
    * answers false.
    */
   waitsOnSubagents(projectId: string, threadId: string): boolean {
+    // The event-tracked answer is current even while the transcript is frozen;
+    // the loaded transcript is the fallback for a thread this window has not
+    // seen an event for yet.
+    const live = this.cache.waitingOnSubagentsLive(projectId, threadId)
+    if (live !== null) return live
     return turnWaitsOnSubagents(this.cache.messages(projectId, threadId))
   }
 
