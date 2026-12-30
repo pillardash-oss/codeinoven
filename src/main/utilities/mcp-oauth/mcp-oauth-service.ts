@@ -15,6 +15,8 @@ import {
   isMcpOAuthRegistrationRefusal,
   MCP_OAUTH_CALLBACK_PATH,
   MCP_OAUTH_CALLBACK_PORTS,
+  mcpOAuthClientMetadata,
+  mcpOAuthClientMetadataDocument,
   mcpOAuthRedirectUri,
   mcpOAuthRegistrationGuidance
 } from '../../../lib/mcp-oauth'
@@ -555,14 +557,17 @@ export class McpOAuthService {
   ): McpOAuthProvider {
     const url = utility.config.url
     if (!url) throw new Error('This MCP server has no URL to authorize')
+    const metadata = mcpOAuthClientMetadata()
     return new protocol.McpOAuthProvider({
       serverUrl: url,
       redirectUrl: options.redirectUrl,
       clientMetadata: {
-        client_name: 'CodeInOven',
-        software_id: 'codeinoven',
-        software_version: '1'
+        client_name: String(metadata['client_name']),
+        software_id: String(metadata['software_id']),
+        software_version: String(metadata['software_version'])
       },
+      clientMetadataDocument: (serverMetadata) =>
+        mcpOAuthClientMetadataDocument(serverMetadata, options.redirectUrl),
       ...(options.clientId ? { clientId: options.clientId } : {}),
       ...(options.clientSecret ? { clientSecret: options.clientSecret } : {}),
       store: this.store(utility.id),

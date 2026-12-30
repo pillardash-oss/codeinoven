@@ -15,6 +15,7 @@ import {
   connectMcpServer,
   mcpOAuthChallengeHeader
 } from '../../../src/main/utilities/mcp-connection'
+import { MCP_OAUTH_CLIENT_METADATA_URL } from '../../../src/lib/mcp-oauth'
 import type {
   McpOAuthEventPayload,
   UtilityDefinition,
@@ -51,16 +52,19 @@ interface FakeOAuthServer {
   origin: string
   mcpUrl: string
   registrations: number
+  authorizeClientId: string
   tokenGrants: string[]
   accessToken: string
   close: () => Promise<void>
 }
 
 async function startFakeOAuthServer(
-  options: { refuseRegistration?: boolean } = {}
+  options: { refuseRegistration?: boolean; supportsCimd?: boolean } = {}
 ): Promise<FakeOAuthServer> {
   const state = {
     refuseRegistration: options.refuseRegistration === true,
+    supportsCimd: options.supportsCimd === true,
+    authorizeClientId: '',
     registrations: 0,
     grants: [] as string[],
     issued: 0,
@@ -96,6 +100,7 @@ async function startFakeOAuthServer(
         authorization_endpoint: `${origin}/authorize`,
         token_endpoint: `${origin}/token`,
         registration_endpoint: `${origin}/register`,
+        ...(state.supportsCimd ? { client_id_metadata_document_supported: true } : {}),
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         token_endpoint_auth_methods_supported: ['none'],
@@ -125,6 +130,7 @@ async function startFakeOAuthServer(
     if (request.method === 'GET' && url.pathname === '/authorize') {
       state.challenge = url.searchParams.get('code_challenge') ?? ''
       state.clientId = url.searchParams.get('client_id') ?? ''
+      state.authorizeClientId = state.clientId
       const redirect = url.searchParams.get('redirect_uri') ?? ''
       const target = new URL(redirect)
       target.searchParams.set('code', 'test-authorization-code')
@@ -194,6 +200,9 @@ async function startFakeOAuthServer(
     mcpUrl,
     get registrations(): number {
       return state.registrations
+    },
+    get authorizeClientId(): string {
+      return state.authorizeClientId
     },
     get tokenGrants(): string[] {
       return [...state.grants]
@@ -349,6 +358,19 @@ describe('McpOAuthService', () => {
     })
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(['noop'])
     await client.close()
+  })
+
+  it('identifies with the hosted Client ID Metadata Document when the server supports it', async () => {
+    await fake.close()
+    fake = await startFakeOAuthServer({ supportsCimd: true })
+    const utility = await installRemoteUtility({ transport: 'http', url: fake.mcpUrl })
+    const { service } = serviceUnderTest()
+
+    const status = await service.authorize(utility.id)
+
+    expect(status.state).toBe('connected')
+    expect(fake.registrations).toBe(0)
+    expect(fake.authorizeClientId).toBe(MCP_OAUTH_CLIENT_METADATA_URL)
   })
 
   it('explains a refused automatic registration and authorizes with a user-provided client ID', async () => {

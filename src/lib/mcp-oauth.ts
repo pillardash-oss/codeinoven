@@ -1,10 +1,13 @@
 /**
- * Shared MCP OAuth callback details.
+ * Shared MCP OAuth client identity and callback details.
  *
- * The main process binds the loopback listener and the renderer shows the
- * redirect URI a developer-registered client must whitelist, so both read the
- * same ports and path from here instead of keeping separate copies.
+ * The main process binds the loopback listener, the renderer shows the redirect
+ * URI a developer-registered client must whitelist, and the hosted Client ID
+ * Metadata Document published at `MCP_OAUTH_CLIENT_METADATA_URL` describes the
+ * same client. Everything lives here so those surfaces cannot drift apart.
  */
+
+import { APP_NAME, APP_SLUG, SUPPORT_EMAIL, WEBSITE_URL } from './brand'
 
 /** Path of the loopback redirect URI; the authorization server echoes the code here. */
 export const MCP_OAUTH_CALLBACK_PATH = '/callback'
@@ -12,9 +15,63 @@ export const MCP_OAUTH_CALLBACK_PATH = '/callback'
 /** Fixed loopback ports tried in order before falling back to a free port. */
 export const MCP_OAUTH_CALLBACK_PORTS = [45_963, 45_964, 45_965, 45_966] as const
 
+/** Public URL serving this app's Client ID Metadata Document. */
+export const MCP_OAUTH_CLIENT_METADATA_URL = `${WEBSITE_URL}/oauth/client.json`
+
+/** Public URL of the mark the hosted metadata document points at. */
+export const MCP_OAUTH_CLIENT_LOGO_URL = `${WEBSITE_URL}/oauth/icon.svg`
+
+/** Stable redirect URIs listed in the hosted Client ID Metadata Document. */
+export function mcpOAuthClientRedirectUris(): string[] {
+  return MCP_OAUTH_CALLBACK_PORTS.map(
+    (port) => `http://127.0.0.1:${port}${MCP_OAUTH_CALLBACK_PATH}`
+  )
+}
+
 /** The stable redirect URI a pre-registered client should whitelist. */
 export function mcpOAuthRedirectUri(): string {
-  return `http://127.0.0.1:${MCP_OAUTH_CALLBACK_PORTS[0]}${MCP_OAUTH_CALLBACK_PATH}`
+  return mcpOAuthClientRedirectUris()[0]
+}
+
+/**
+ * The OAuth client metadata published for Client ID Metadata Document clients
+ * that recognize CodeInOven without a per-server registration.
+ */
+export function mcpOAuthClientMetadata(): Record<string, unknown> {
+  return {
+    client_name: APP_NAME,
+    client_uri: WEBSITE_URL,
+    logo_uri: MCP_OAUTH_CLIENT_LOGO_URL,
+    policy_uri: `${WEBSITE_URL}/privacy`,
+    contacts: [SUPPORT_EMAIL],
+    software_id: APP_SLUG,
+    software_version: '1',
+    redirect_uris: mcpOAuthClientRedirectUris(),
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+    token_endpoint_auth_method: 'none',
+    application_type: 'native'
+  }
+}
+
+/**
+ * Pick the hosted Client ID Metadata Document for an authorization server that
+ * supports it for public clients, or `undefined` to fall back to dynamic
+ * registration.
+ */
+export function mcpOAuthClientMetadataDocument(
+  metadata:
+    | {
+        client_id_metadata_document_supported?: boolean
+        token_endpoint_auth_methods_supported?: string[]
+      }
+    | undefined,
+  redirectUrl: string
+): { url: string; redirectUrl: string } | undefined {
+  if (!metadata?.client_id_metadata_document_supported) return undefined
+  if (!metadata.token_endpoint_auth_methods_supported?.includes('none')) return undefined
+  if (!mcpOAuthClientRedirectUris().includes(redirectUrl)) return undefined
+  return { url: MCP_OAUTH_CLIENT_METADATA_URL, redirectUrl }
 }
 
 /**
@@ -22,7 +79,7 @@ export function mcpOAuthRedirectUri(): string {
  * registration and needs a client the user registered themselves.
  */
 export function isMcpOAuthRegistrationRefusal(message: string): boolean {
-  return /dynamic client registration|dynamic registration is not available|does not support dynamic client registration|automatic client registration/iu.test(
+  return /dynamic client registration|dynamic registration is not available|does not support dynamic client registration|automatic client registration|invalid_client_metadata|client_id_metadata_document|metadata document/iu.test(
     message
   )
 }
