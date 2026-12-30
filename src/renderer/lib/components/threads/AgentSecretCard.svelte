@@ -28,7 +28,6 @@
   import AgentCardChatActions from './AgentCardChatActions.svelte'
   import type { SpeechScope } from '../../../../lib/speech/types'
   import type {
-    AgentQuestion,
     AgentSecretDraft,
     AgentSecretSubmission,
     PendingAgentQuestionRequest
@@ -40,10 +39,10 @@
     onSubmit: (requestId: string, secrets: AgentSecretSubmission[]) => Promise<void>
     onDismiss: (requestId: string) => Promise<void>
     scope: SpeechScope
-    /** Opens the explain side chat for the current secret, pausing its timeout. */
-    onExplain?: (requestId: string, question: AgentQuestion) => void
-    /** Opens a quick chat for the current secret, pausing its timeout. */
-    onQuickChat?: (requestId: string, question: AgentQuestion) => void
+    /** Opens the explain side chat for this secret request, pausing its timeout. */
+    onExplain?: (requestId: string, request: PendingAgentQuestionRequest) => void
+    /** Opens a quick chat for this secret request, pausing its timeout. */
+    onQuickChat?: (requestId: string, request: PendingAgentQuestionRequest) => void
     /**
      * Holds the request countdown while the user works on the card: filling the
      * value in, opening a temporary chat, or writing an alternative. Resolves
@@ -276,10 +275,12 @@
    * (the same interaction the question card makes) so the card cannot expire
    * while the user reads the chat.
    */
-  function openSecretChat(onOpen: (requestId: string, question: AgentQuestion) => void): void {
+  function openSecretChat(
+    onOpen: (requestId: string, request: PendingAgentQuestionRequest) => void
+  ): void {
     if (working) return
     pauseCountdown()
-    onOpen(request.requestId, question)
+    onOpen(request.requestId, request)
   }
 
   /**
