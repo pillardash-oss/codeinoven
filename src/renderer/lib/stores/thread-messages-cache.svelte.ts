@@ -85,17 +85,6 @@ export class ThreadMessagesCache {
   threads = new SvelteMap<string, ThreadMessagesEntry>()
 
   /**
-   * Live "blocked on a sub-agent" state per thread, fed straight from agent
-   * events even while the thread's transcript is frozen.
-   *
-   * The row reads this instead of scanning a transcript that a background
-   * thread does not keep current: freezing a transcript must stop its pixel
-   * work, never its status. Only written once an event has actually answered
-   * the question, so an unobserved thread falls back to its loaded transcript.
-   */
-  #waitingOnSubagents = new SvelteMap<string, boolean>()
-
-  /**
    * Per-thread message arrays re-published ONLY when the transcript's shape
    * changes: messages added or removed, an id or timestamp rewritten, a part
    * appearing, or an entry flag that the turn index reads. A streamed text delta
@@ -609,18 +598,6 @@ export class ThreadMessagesCache {
     return edited
   }
 
-  /** Record whether this thread's live turn is waiting on a sub-agent. */
-  setWaitingOnSubagents(projectId: string, threadId: string, waiting: boolean): void {
-    const key = threadKey(projectId, threadId)
-    if (this.#waitingOnSubagents.get(key) === waiting) return
-    this.#waitingOnSubagents.set(key, waiting)
-  }
-
-  /** Event-driven wait state when it is known, else null to use the transcript. */
-  waitingOnSubagentsLive(projectId: string, threadId: string): boolean | null {
-    return this.#waitingOnSubagents.get(threadKey(projectId, threadId)) ?? null
-  }
-
   /** Clear the cache for a thread (e.g. on deletion). */
   clear(projectId: string, threadId: string): void {
     const key = threadKey(projectId, threadId)
@@ -634,7 +611,6 @@ export class ThreadMessagesCache {
     this.#streamPublishedAt.delete(key)
     this.#observedKeys.delete(key)
     this.#latestUserMessageMemo.delete(key)
-    this.#waitingOnSubagents.delete(key)
     this.threads.delete(key)
     this.structureMessages.delete(key)
   }

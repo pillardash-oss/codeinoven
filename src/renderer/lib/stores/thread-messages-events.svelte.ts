@@ -1,6 +1,5 @@
 import { appendPartDelta, mergeStreamedPart } from '$shared/agent-part-merge'
 import { subagentStatusIsTerminal } from '$lib/subagent-presentation'
-import { partWaitsOnSubagents } from '$lib/subagent-wait'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { logRendererDev } from '$lib/system/renderer-logger'
 import { invoke } from '$lib/ipc.svelte'
@@ -33,69 +32,6 @@ export class ThreadMessagesEvents {
 
   /** Sessions already looked up, so an unroutable stream asks exactly once. */
   readonly #resolvedSessions = new SvelteSet<string>()
-
-  /** In-flight wait parts per thread, tracked whether or not its transcript is frozen. */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- event bookkeeping, not reactive state
-  readonly #waitingPartIds = new Map<string, SvelteSet<string>>()
-
-  /** Resolve the thread an event belongs to, using the session binding first. */
-  #waitTarget(event: AgentEvent): { projectId: string; threadId: string } | null {
-    if ('sessionId' in event && typeof event.sessionId === 'string') {
-      const target = this.cache.conversationForSession(event.sessionId)
-      if (target) return { projectId: target.projectId, threadId: target.conversationId }
-    }
-    if (
-      'projectId' in event &&
-      'threadId' in event &&
-      typeof event.projectId === 'string' &&
-      typeof event.threadId === 'string'
-    ) {
-      return { projectId: event.projectId, threadId: event.threadId }
-    }
-    return null
-  }
-
-  /**
-   * Keep the lightweight wait flag current from part and run events.
-   *
-   * This runs before the frozen-transcript guard: a background row still has
-   * to say it is waiting on a sub-agent even though its transcript is not fed.
-   */
-  #trackWaitEvent(event: AgentEvent): void {
-    const target = this.#waitTarget(event)
-    if (!target) return
-    const key = threadKey(target.projectId, target.threadId)
-    if (event.type === 'message.part.updated') {
-      const part = event.part
-      const waits = partWaitsOnSubagents(part)
-      const ids = this.#waitingPartIds.get(key) ?? new SvelteSet<string>()
-      if (waits) {
-        if (
-          !ids.has(part.id) ||
-          this.cache.waitingOnSubagentsLive(target.projectId, target.threadId) !== true
-        ) {
-          ids.add(part.id)
-          this.#waitingPartIds.set(key, ids)
-          this.cache.setWaitingOnSubagents(target.projectId, target.threadId, true)
-        }
-        return
-      }
-      if (ids.delete(part.id) && ids.size === 0) {
-        this.#waitingPartIds.delete(key)
-        this.cache.setWaitingOnSubagents(target.projectId, target.threadId, false)
-      }
-      return
-    }
-    if (event.type === 'session.idle' || event.type === 'session.error') {
-      this.#waitingPartIds.delete(key)
-      this.cache.setWaitingOnSubagents(target.projectId, target.threadId, false)
-      return
-    }
-    if (event.type === 'session.status' && event.status.state !== 'working') {
-      this.#waitingPartIds.delete(key)
-      this.cache.setWaitingOnSubagents(target.projectId, target.threadId, false)
-    }
-  }
 
   /**
    * Bind a session this window has never been told about.
@@ -447,9 +383,6 @@ export class ThreadMessagesEvents {
   }
 
   handle(event: AgentEvent): void {
-    // The row's wait mark is tracked before the freeze guard below, because a
-    // frozen transcript is a rendering cost decision, not a status blackout.
-    this.#trackWaitEvent(event)
     // A frozen transcript is not fed. The thread's row still arrives through
     // `thread:updated`, so its badge and place in the sidebar stay true, and its
     // transcript is re-read the moment it is opened again. Streaming into a

@@ -13,6 +13,7 @@ import { getProjectIcon } from '$lib/project-icons'
 import { speechController } from '$lib/speech/speech-controller.svelte'
 
 import { backgroundWork } from '$lib/stores/background-work.svelte'
+import { subagentWait } from '$lib/stores/subagent-wait.svelte'
 import { appFocus } from '$lib/stores/app-focus.svelte'
 import { loadBrowser } from '$lib/stores/browser-access.svelte'
 import { browserVisibility } from '$lib/stores/browser-visibility.svelte'
@@ -687,6 +688,7 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
           this.root.createThreadInProject.allThreads.filter((thread) => thread.id !== threadId)
         scopeState.removeThread(threadId)
         threadUnreadIntent.clear(threadId)
+        subagentWait.forget(threadId)
         const browserTabIds = contextSidebarState.removeThreadBrowsers(projectId, threadId)
         if (
           this.root.openThreadFromSwitcher.browserFullscreenTabId &&
@@ -736,6 +738,15 @@ export class WorkspaceEffects extends BoardUnit<Workspace> {
       return subscribe('agent:backgroundWork', (projectId, threadId, count) => {
         void projectId
         backgroundWork.apply(threadId, count)
+      })
+    })
+
+    $effect(() => {
+      // The live turn is blocked on a sub-agent wait: a row-level event keeps
+      // the robot mark current even for a thread whose transcript is frozen.
+      return subscribe('agent:subagentWait', (projectId, threadId, waiting) => {
+        void projectId
+        subagentWait.apply(threadId, waiting)
       })
     })
 
