@@ -24,7 +24,7 @@ import {
   backgroundRunNotificationKind,
   notificationMatchesSubFilter
 } from '$lib/stores/notification-panel.svelte'
-import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID } from '$shared/types'
+import { ASSISTANT_SPACE_ID, GLOBAL_BROWSER_PROJECT_ID, INBOX_PROJECT_ID } from '$shared/types'
 import type { AgentNotificationPayload } from '$shared/ipc-contract'
 import type { Thread } from '$shared/types'
 
@@ -210,6 +210,40 @@ describe('the filters', () => {
     expect(panel.visible).toHaveLength(3)
     expect(panel.subFilter).toBe('all')
     expect(panel.sourceFilter).toBe('all')
+  })
+
+  it('keep browser assistant notices out of the project family and in their own', () => {
+    panel.add(payload('browser', { source: 'browser', projectId: GLOBAL_BROWSER_PROJECT_ID }))
+    panel.add(payload('project', { kind: 'completed' }))
+
+    panel.setSourceFilter('projects')
+    expect(panel.visible.map((n) => n.id)).toEqual(['project'])
+    expect(panel.browserNotifications).toHaveLength(1)
+
+    panel.setSourceFilter('browser')
+    expect(panel.visible.map((n) => n.id)).toEqual(['browser'])
+    expect(panel.unreadRailSummary('browser')?.count).toBe(1)
+  })
+
+  it('route a browser completion to the browser rail, never the project rail', () => {
+    panel.add(payload('browser', { source: 'browser', projectId: GLOBAL_BROWSER_PROJECT_ID }))
+
+    expect(panel.unreadRailSummary('projects')).toBeNull()
+    expect(panel.unreadRailSummary('chats')).toBeNull()
+    expect(panel.unreadRailSummary('assistant')).toBeNull()
+    expect(panel.unreadRailSummary('browser')).toEqual({
+      count: 1,
+      threadIds: ['thread-1'],
+      label: '1 unread browser chat',
+      colors: ['var(--color-success)']
+    })
+  })
+
+  it('classify a legacy project-sourced browser notice by its browser project id', () => {
+    panel.add(payload('legacy-browser', { projectId: GLOBAL_BROWSER_PROJECT_ID }))
+
+    expect(panel.unreadRailSummary('projects')).toBeNull()
+    expect(panel.unreadRailSummary('browser')?.count).toBe(1)
   })
 
   it('leave the assistant ledger rows out of the project and chat families', async () => {
@@ -617,6 +651,21 @@ describe('attention summary for the view rail', () => {
       label: '2 assistant runs need attention'
     })
     expect(panel.attentionRailSummary('projects')).toBeNull()
+  })
+
+  it('reports a parked browser chat on the browser rail, not the project rail', () => {
+    panel.add(
+      payload('browser-gate', {
+        kind: 'attention',
+        source: 'browser',
+        projectId: GLOBAL_BROWSER_PROJECT_ID
+      })
+    )
+    expect(panel.attentionRailSummary('projects')).toBeNull()
+    expect(panel.attentionRailSummary('browser')).toEqual({
+      count: 1,
+      label: '1 browser chat needs attention'
+    })
   })
 
   it('never counts the same parked run twice: its own notice already stands for it', () => {

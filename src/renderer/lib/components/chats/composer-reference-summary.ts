@@ -6,9 +6,10 @@ import type { PromptReference } from '$shared/types'
  * A composer can carry six kinds of reference: an excerpt selected from an
  * assistant response, an element picked from a design in the in-app browser, an
  * element picked on any other page of that browser, a passage annotated in a
- * project document, a moment noted on a video composition's timeline, a freehand
- * mark drawn on a picture the agent rendered (a still, or one frame of a video),
- * and an element picked inside an inline artifact (HTML or SVG). The strip and
+ * project document, a moment noted on a video composition's timeline, a timestamp
+ * commented on an audio recording, a freehand mark drawn on a picture the agent
+ * rendered (a still, or one frame of a video), and an element picked inside an
+ * inline artifact (HTML or SVG). The strip and
  * its popover both show a count, so the count's noun has to agree with what is
  * actually attached rather than always saying "selections".
  */
@@ -19,7 +20,8 @@ export interface ComposerReferenceSummary {
   elements: number
   /** How many references are passages annotated in a project document. */
   annotations: number
-  /** How many references are moments noted on a video composition's timeline. */
+  /** How many references are moments noted on a video composition or timestamps
+   *  commented on an audio recording. */
   notes: number
   /** How many references are freehand marks drawn on a rendered picture, still or
    *  video frame. */
@@ -45,7 +47,9 @@ export function summarizeComposerReferences(
       reference.kind === 'html'
   ).length
   const annotations = references.filter((reference) => reference.kind === 'file').length
-  const notes = references.filter((reference) => reference.kind === 'video').length
+  const notes = references.filter(
+    (reference) => reference.kind === 'video' || reference.kind === 'audio'
+  ).length
   const marks = references.filter((reference) => reference.kind === 'image').length
   const selections = references.length - elements - annotations - notes - marks
   // One noun only while every reference is the same kind; a mixed set is named

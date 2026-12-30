@@ -11,6 +11,15 @@ import { Logger } from '../../system/logger'
 import { mcpOAuthClientRef } from '../../secrets/secret-refs'
 import type { SecretsService } from '../../secrets/secrets-service'
 import type { UtilityRegistryService } from '../utility-registry-service'
+import {
+  isMcpOAuthRegistrationRefusal,
+  MCP_OAUTH_CALLBACK_PATH,
+  MCP_OAUTH_CALLBACK_PORTS,
+  mcpOAuthClientMetadata,
+  mcpOAuthClientMetadataDocument,
+  mcpOAuthRedirectUri,
+  mcpOAuthRegistrationGuidance
+} from '../../../lib/mcp-oauth'
 import { VaultMcpOAuthStateStore } from './mcp-oauth-state-store'
 import { loadMcpOAuthProtocol, type McpOAuthProtocol } from './mcp-oauth-protocol'
 import type {
@@ -39,10 +48,7 @@ const AUTHORIZATION_TIMEOUT_MS = 5 * 60_000
  * a kernel-assigned port when every preferred one is taken. `0` is that
  * fallback: the callback server then reports the port it actually bound.
  */
-const CALLBACK_PORTS = [45_963, 45_964, 45_965, 45_966, 0]
-
-/** Path of the loopback redirect URI; the authorization server echoes the code here. */
-export const MCP_OAUTH_CALLBACK_PATH = '/callback'
+const CALLBACK_PORTS = [...MCP_OAUTH_CALLBACK_PORTS, 0]
 
 export interface McpOAuthServiceDependencies {
   registry: UtilityRegistryService
@@ -551,14 +557,17 @@ export class McpOAuthService {
   ): McpOAuthProvider {
     const url = utility.config.url
     if (!url) throw new Error('This MCP server has no URL to authorize')
+    const metadata = mcpOAuthClientMetadata()
     return new protocol.McpOAuthProvider({
       serverUrl: url,
       redirectUrl: options.redirectUrl,
       clientMetadata: {
-        client_name: 'CodeInOven',
-        software_id: 'codeinoven',
-        software_version: '1'
+        client_name: String(metadata['client_name']),
+        software_id: String(metadata['software_id']),
+        software_version: String(metadata['software_version'])
       },
+      clientMetadataDocument: (serverMetadata) =>
+        mcpOAuthClientMetadataDocument(serverMetadata, options.redirectUrl),
       ...(options.clientId ? { clientId: options.clientId } : {}),
       ...(options.clientSecret ? { clientSecret: options.clientSecret } : {}),
       store: this.store(utility.id),
@@ -710,7 +719,7 @@ function accountLabelFrom(tokens: OAuthTokens | undefined): string | undefined {
 
 /** The redirect a silent renewal uses; a refresh grant never touches it. */
 function defaultRedirectUrl(): string {
-  return `http://127.0.0.1:${CALLBACK_PORTS[0]}${MCP_OAUTH_CALLBACK_PATH}`
+  return mcpOAuthRedirectUri()
 }
 
 function revocationEndpoint(metadata: AuthorizationServerMetadata | undefined): string | null {
@@ -728,5 +737,7 @@ function expiresWithin(expiresAt: number | undefined, leewayMs: number): boolean
 function describeFailure(error: unknown): string {
   if (error instanceof Error && error.name === 'AbortError') return 'Authorization was cancelled'
   const message = error instanceof Error ? error.message : String(error)
-  return message.trim() || 'Authorization failed'
+  const trimmed = message.trim()
+  if (isMcpOAuthRegistrationRefusal(trimmed)) return mcpOAuthRegistrationGuidance()
+  return trimmed || 'Authorization failed'
 }

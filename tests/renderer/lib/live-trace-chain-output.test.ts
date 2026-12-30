@@ -23,22 +23,23 @@ function liveTurnParts(): AgentPart[] {
 }
 
 describe('traceChainShowsOutput', () => {
-  it('never draws a running chain’s prose in the trace body', () => {
+  it('draws the prose between tool calls while the turn is still working', () => {
     const [reportChain] = groupTraceIntoChains(liveTurnParts())
 
     expect(reportChain?.output?.id).toBe('report')
-    expect(traceChainShowsOutput({ chain: reportChain!, busy: true })).toBe(false)
+    expect(traceChainShowsOutput({ chain: reportChain! })).toBe(true)
   })
 
-  it('draws the prose once the turn has handed over', () => {
+  it('keeps drawing the prose once the turn has handed over', () => {
     const [reportChain] = groupTraceIntoChains(liveTurnParts())
 
-    expect(traceChainShowsOutput({ chain: reportChain!, busy: false })).toBe(true)
+    expect(reportChain?.output?.id).toBe('report')
+    expect(traceChainShowsOutput({ chain: reportChain! })).toBe(true)
   })
 
   it('has nothing to draw for a chain that wrote no text', () => {
     const chains = groupTraceIntoChains([reasoning('only')])
 
-    expect(traceChainShowsOutput({ chain: chains[0]!, busy: false })).toBe(false)
+    expect(traceChainShowsOutput({ chain: chains[0]! })).toBe(false)
   })
 })

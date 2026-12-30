@@ -15,6 +15,7 @@ import {
   connectMcpServer,
   mcpOAuthChallengeHeader
 } from '../../../src/main/utilities/mcp-connection'
+import { MCP_OAUTH_CLIENT_METADATA_URL } from '../../../src/lib/mcp-oauth'
 import type {
   McpOAuthEventPayload,
   UtilityDefinition,
@@ -51,13 +52,19 @@ interface FakeOAuthServer {
   origin: string
   mcpUrl: string
   registrations: number
+  authorizeClientId: string
   tokenGrants: string[]
   accessToken: string
   close: () => Promise<void>
 }
 
-async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
+async function startFakeOAuthServer(
+  options: { refuseRegistration?: boolean; supportsCimd?: boolean } = {}
+): Promise<FakeOAuthServer> {
   const state = {
+    refuseRegistration: options.refuseRegistration === true,
+    supportsCimd: options.supportsCimd === true,
+    authorizeClientId: '',
     registrations: 0,
     grants: [] as string[],
     issued: 0,
@@ -93,6 +100,7 @@ async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
         authorization_endpoint: `${origin}/authorize`,
         token_endpoint: `${origin}/token`,
         registration_endpoint: `${origin}/register`,
+        ...(state.supportsCimd ? { client_id_metadata_document_supported: true } : {}),
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         token_endpoint_auth_methods_supported: ['none'],
@@ -100,6 +108,16 @@ async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
       })
     }
     if (request.method === 'POST' && url.pathname === '/register') {
+      if (state.refuseRegistration) {
+        return json(
+          response,
+          {
+            error: 'invalid_client_metadata',
+            error_description: 'Dynamic registration is not available for this client.'
+          },
+          400
+        )
+      }
       const body = await readJson(request)
       state.registrations += 1
       state.redirectUri = firstString(body['redirect_uris'])
@@ -112,6 +130,7 @@ async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
     if (request.method === 'GET' && url.pathname === '/authorize') {
       state.challenge = url.searchParams.get('code_challenge') ?? ''
       state.clientId = url.searchParams.get('client_id') ?? ''
+      state.authorizeClientId = state.clientId
       const redirect = url.searchParams.get('redirect_uri') ?? ''
       const target = new URL(redirect)
       target.searchParams.set('code', 'test-authorization-code')
@@ -181,6 +200,9 @@ async function startFakeOAuthServer(): Promise<FakeOAuthServer> {
     mcpUrl,
     get registrations(): number {
       return state.registrations
+    },
+    get authorizeClientId(): string {
+      return state.authorizeClientId
     },
     get tokenGrants(): string[] {
       return [...state.grants]
@@ -336,6 +358,40 @@ describe('McpOAuthService', () => {
     })
     expect((await client.listTools()).map((tool) => tool.name)).toEqual(['noop'])
     await client.close()
+  })
+
+  it('identifies with the hosted Client ID Metadata Document when the server supports it', async () => {
+    await fake.close()
+    fake = await startFakeOAuthServer({ supportsCimd: true })
+    const utility = await installRemoteUtility({ transport: 'http', url: fake.mcpUrl })
+    const { service } = serviceUnderTest()
+
+    const status = await service.authorize(utility.id)
+
+    expect(status.state).toBe('connected')
+    expect(fake.registrations).toBe(0)
+    expect(fake.authorizeClientId).toBe(MCP_OAUTH_CLIENT_METADATA_URL)
+  })
+
+  it('explains a refused automatic registration and authorizes with a user-provided client ID', async () => {
+    await fake.close()
+    fake = await startFakeOAuthServer({ refuseRegistration: true })
+    const utility = await installRemoteUtility({ transport: 'http', url: fake.mcpUrl })
+    const { service } = serviceUnderTest()
+
+    const failed = await service.authorize(utility.id).catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(Error)
+    const message = failed instanceof Error ? failed.message : ''
+    expect(message).toContain('declined automatic client registration')
+    expect(message).toContain('http://127.0.0.1:45963/callback')
+    expect(fake.registrations).toBe(0)
+
+    const status = await service.authorize(utility.id, { clientId: 'meta-app-id' })
+    expect(status.state).toBe('connected')
+    expect(status.clientId).toBe('meta-app-id')
+    expect(fake.registrations).toBe(0)
+    const stored = asMcpUtility(await registry.get(utility.id))
+    expect(stored.config.oauth).toMatchObject({ enabled: true, clientId: 'meta-app-id' })
   })
 
   it('prepares the authorization link without opening it, and authorize joins that flow', async () => {

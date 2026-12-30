@@ -73,6 +73,7 @@ export interface ThreadRow {
   last_success_at: number | null
   assistant_getting_started: number
   assistant_task_id: string | null
+  assistant_scheduled_run: number
   group_participants: string | null
   group_title: string | null
   last_error: string | null
@@ -348,6 +349,7 @@ export function rowToThread(row: ThreadRow): Thread {
     lastSuccessAt: row.last_success_at ?? undefined,
     ...(row.assistant_getting_started === 1 ? { assistantGettingStarted: true } : {}),
     ...(row.assistant_task_id !== null ? { assistantTaskId: row.assistant_task_id } : {}),
+    ...(row.assistant_scheduled_run === 1 ? { assistantScheduledRun: true } : {}),
     ...(row.group_participants !== null
       ? { groupParticipants: parseGroupParticipants(row.group_participants) }
       : {}),

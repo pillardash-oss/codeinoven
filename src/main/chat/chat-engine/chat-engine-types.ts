@@ -528,12 +528,6 @@ export interface SessionCompletionWaiter {
   refresh: () => void
 }
 
-export interface PendingMemoryDecision {
-  userMessage: string
-  settings: ThreadSettings
-  references: PromptReference[]
-}
-
 export interface QueuedCoordinatorHandoff {
   schemaVersion: 1
   id: string

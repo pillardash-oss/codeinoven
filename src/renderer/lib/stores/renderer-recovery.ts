@@ -126,7 +126,8 @@ export interface QueuedResponseReference extends PromptReference {
   mediaUrl?: string
   /** Media marks: the freehand stroke, normalized to 0..1 of the picture box. */
   points?: MarkPoint[]
-  /** Media marks drawn on a video: the second whose frame was annotated. */
+  /** Media annotations drawn on a video frame or audio recording: the second
+   *  whose frame or moment was annotated. */
   markSeconds?: number
   /** Media marks: the colour the stroke was drawn in. */
   markColor?: string
@@ -216,7 +217,9 @@ const MAIN_VIEWS: readonly MainView[] = [
   'scope',
   'threads',
   'settings',
+  'settings-account',
   'settings-profile',
+  'settings-browser',
   'settings-memory',
   'settings-audits',
   'settings-design',
@@ -224,11 +227,14 @@ const MAIN_VIEWS: readonly MainView[] = [
   'settings-heartbeat',
   'settings-harnesses',
   'settings-utilities',
+  'settings-computer-use',
   'settings-sound',
   'settings-search',
   'settings-keymap',
   'settings-ide-mode',
+  'settings-cloud-deployments',
   'settings-archives',
+  'settings-secrets',
   'settings-about'
 ]
 const SETTINGS_SECTIONS: readonly SettingsSection[] = [
@@ -348,6 +354,7 @@ function isQueuedResponseReference(value: unknown): value is QueuedResponseRefer
     value.kind !== 'page' &&
     value.kind !== 'file' &&
     value.kind !== 'video' &&
+    value.kind !== 'audio' &&
     value.kind !== 'image' &&
     value.kind !== 'svg' &&
     value.kind !== 'html' &&

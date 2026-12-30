@@ -850,7 +850,7 @@ stored by an older build is folded into the knowledge at startup
 - The assistant's seed task is its **Getting started** thread. It carries a fixed
   title (`ASSISTANT_SETUP_TITLE`) and is never auto-titled, and it runs no
   auxiliary work: `isAssistantSetupThread` gates the engine so prompt-derived
-  titles and memory extraction are skipped, and a `propose_memory` call answers
+  titles are skipped, and a `propose_memory` tool call answers
   `memory_unavailable`. Its first exchange therefore stays a pure authoring
   conversation instead of being mined as a task run. The flag is persisted on
   the thread (`assistant_getting_started`, with a migration for existing

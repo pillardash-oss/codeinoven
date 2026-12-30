@@ -219,6 +219,29 @@ export class ChatEngineAssignmentWorkers {
       owner.accountId
     )
     if (!driver) throw new Error(`Harness driver is unavailable: ${owner.driverId}`)
+    if (
+      driver.hasSessionRecord &&
+      !(await driver.hasSessionRecord(owner.projectPath, sessionId).catch(() => true))
+    ) {
+      const message =
+        'The sub-agent session record is missing, so the retry cannot resume its context. Start the task again.'
+      const issue: AgentProviderIssue = {
+        kind: 'unknown',
+        message,
+        harnessId: owner.driverId,
+        retryable: false
+      }
+      this.host.sessionStatuses.set(sessionId, { state: 'error', issue })
+      this.host.state.childSessionActivityStatuses.set(sessionId, 'error')
+      this.host.broadcast({ type: 'session.error', sessionId, error: message, issue })
+      Logger.info('Child session retry skipped: session record is missing', {
+        projectId,
+        threadId,
+        sessionId,
+        driverId: owner.driverId
+      })
+      return
+    }
     const messages = await this.host.threadManager.loadSubagentMessages(
       projectId,
       threadId,

@@ -748,7 +748,7 @@ export class BrowserServiceTabs {
    * keeps every injection point from parking on a promise that cannot resolve.
    */
   isViewSourceDocument(contents: WebContents): boolean {
-    return contents.isDestroyed() || contents.getURL().startsWith('view-source:')
+    return !contents || contents.isDestroyed() || contents.getURL().startsWith('view-source:')
   }
 
   /** Install the capture observer into a tab's main frame. Called again after

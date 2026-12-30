@@ -4,12 +4,14 @@
   import { preloadThreadById } from '$lib/stores/thread-preload'
   interface Props {
     message: string
+    /** The proposed memory's own words, shown so the user can judge it here. */
+    details?: string
     projectId: string
     threadId: string
     closeToast?: () => void
   }
 
-  let { message, projectId, threadId, closeToast }: Props = $props()
+  let { message, details = '', projectId, threadId, closeToast }: Props = $props()
 
   let opening = $state(false)
 
@@ -39,6 +41,13 @@
   </div>
   <div class="min-w-0 flex-1">
     <p class="text-sm leading-relaxed text-foreground">{message}</p>
+    {#if details.trim()}
+      <p
+        class="mt-1.5 max-h-24 overflow-y-auto border border-border bg-app px-2 py-1.5 text-xs leading-relaxed whitespace-pre-wrap text-muted"
+      >
+        {details}
+      </p>
+    {/if}
     <button
       class="mt-2 inline-flex items-center gap-1.5 bg-primary px-3 py-1.5 text-xs font-medium text-on-primary transition-colors hover:bg-primary-hover"
       type="button"

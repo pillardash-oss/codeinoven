@@ -106,6 +106,7 @@ export class GlobalBrowserStateQueries {
     const tab = this.host.tabById(chat.browserTabId)
     if (!tab) return false
     await this.ensureAssistantChat(tab)
+    browserAssistant.selectChat(tab.id, threadId)
     this.host.activate(tab.id)
     this.host.showAgentSidebar()
     return this.host.activeTabId === tab.id

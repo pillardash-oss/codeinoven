@@ -19,6 +19,7 @@
   import type { SpeechScope } from '../../../../lib/speech/types'
   import { openInBrowser } from '$lib/open-in-browser'
   import { faviconState } from '$lib/stores/favicons.svelte'
+  import { isMcpOAuthRegistrationRefusal, mcpOAuthRedirectUri } from '$shared/mcp-oauth'
   import { MCP_SIGN_IN_COMPLETED_ANSWER } from '$shared/mcp-sign-in'
   import type { PendingAgentQuestionRequest } from '$shared/types'
 
@@ -55,6 +56,9 @@
   let showingAlternative = $state(false)
   let alternative = $state('')
   let alternativeEditor = $state<RichMarkdownEditor>()
+  /** The server refused automatic client registration, so its client fields are shown. */
+  let registrationBlocked = $state(false)
+  const redirectUri = mcpOAuthRedirectUri()
 
   // The sign-in runs through the same controller the Utilities page uses, so
   // there is one authorization path in the app and one grant behind it.
@@ -199,10 +203,14 @@
         browserFlowStarting = false
         return
       }
-      actionError =
+      const signInError =
         oauth.error ?? 'The sign-in did not finish. Try again, or continue without this server.'
+      if (isMcpOAuthRegistrationRefusal(signInError)) registrationBlocked = true
+      actionError = signInError
     } catch (error) {
-      actionError = error instanceof Error ? error.message : 'The sign-in could not be completed.'
+      const message = error instanceof Error ? error.message : 'The sign-in could not be completed.'
+      if (isMcpOAuthRegistrationRefusal(message)) registrationBlocked = true
+      actionError = message
     }
     browserFlowStarting = false
     working = false
@@ -412,6 +420,49 @@
           >
             {failure}
           </p>
+        {/if}
+
+        {#if registrationBlocked}
+          <div class="space-y-2 border bg-surface p-3">
+            <p class="text-xs font-semibold text-foreground">Use your own OAuth client</p>
+            <p class="text-xs text-muted">
+              This server declined automatic client registration. Add the redirect URI below to an
+              OAuth client you create with the server, enter its client ID, and sign in again.
+            </p>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="space-y-1 text-xs font-medium text-muted">
+                <span>Client ID</span>
+                <input
+                  class="h-8 w-full border bg-elevated px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
+                  autocomplete="off"
+                  spellcheck="false"
+                  disabled={working}
+                  bind:value={oauth.clientId}
+                />
+              </label>
+              <label class="space-y-1 text-xs font-medium text-muted">
+                <span>Client secret</span>
+                <input
+                  class="h-8 w-full border bg-elevated px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="Only if the server issued one"
+                  disabled={working}
+                  bind:value={oauth.clientSecret}
+                />
+              </label>
+            </div>
+            <label class="block space-y-1 text-xs font-medium text-muted">
+              <span>Redirect URI</span>
+              <input
+                class="h-8 w-full border bg-elevated px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary"
+                readonly
+                value={redirectUri}
+                title="Register this redirect URI with your OAuth client"
+                onfocus={(event) => event.currentTarget.select()}
+              />
+            </label>
+          </div>
         {/if}
       </div>
     </div>

@@ -5,9 +5,11 @@
   import { threadReveal } from '$lib/components/layout/page-reveal'
   import { fly } from 'svelte/transition'
   import { browserAssistant, type BrowserAssistantChat } from '$lib/stores/browser-assistant.svelte'
+  import { appFocus } from '$lib/stores/app-focus.svelte'
   import { faviconState } from '$lib/stores/favicons.svelte'
   import { globalBrowser } from '$lib/stores/global-browser.svelte'
   import { browserTabLabel } from '$lib/stores/global-browser-types'
+  import { threadTracksReadStatus } from '$shared/types'
 
   interface Props {
     /** The conversation thread this panel shows. */
@@ -40,6 +42,17 @@
   const initialChat = resolveChat()
   const controller = initialChat ? new BrowserAssistantChatController(initialChat) : null
   const thread = $derived(browserAssistant.chatForThread(threadId)?.thread ?? initialChat?.thread)
+
+  // This component is mounted only while the conversation is the panel on screen,
+  // so opening or returning to it settles the thread's read flag just as opening
+  // a workspace thread does. The focus gate keeps a turn that finishes while the
+  // user is away unread until they actually come back to the window.
+  $effect(() => {
+    const current = thread
+    if (!current || current.read) return
+    if (!appFocus.userIsHere || !threadTracksReadStatus(current)) return
+    browserAssistant.markChatRead(current.id)
+  })
 
   /**
    * The page this conversation belongs to, read through the tab it is bound to.

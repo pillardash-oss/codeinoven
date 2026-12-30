@@ -67,6 +67,13 @@ interface EmbeddingLaunch {
   args: string[]
 }
 
+class EmbeddingRuntimeUnavailableError extends Error {
+  constructor() {
+    super('The embedding runtime is not running.')
+    this.name = 'EmbeddingRuntimeUnavailableError'
+  }
+}
+
 /**
  * Runs an embedding model through a local `llama-server` process and reads the
  * OpenAI-compatible `/v1/embeddings` endpoint.
@@ -131,11 +138,33 @@ export class LlamaEmbeddingRuntime implements EmbeddingRuntime {
     const vectors: Float32Array[] = []
     for (const text of texts) {
       signal.throwIfAborted()
-      const tokens = await this.tokenize(text, signal)
-      const vector = await this.embedTokens(tokens.slice(0, this.tokenBudget - 1), signal)
-      vectors.push(vector)
+      vectors.push(await this.embedText(text, signal, options))
     }
     return vectors
+  }
+
+  /**
+   * Embed one text, re-arming the shared server if the local-AI registry
+   * unloaded it under a long batch. A dispose caused by a settings change or
+   * model switch has aborted the signal, so it still ends the batch cleanly.
+   */
+  private async embedText(
+    text: string,
+    signal: AbortSignal,
+    options: EmbeddingCallOptions
+  ): Promise<Float32Array> {
+    let attempt = 0
+    for (;;) {
+      if (!this.isResident()) await this.ensureServer(options)
+      try {
+        const tokens = await this.tokenize(text, signal)
+        return await this.embedTokens(tokens.slice(0, this.tokenBudget - 1), signal)
+      } catch (error) {
+        const runtimeGone = error instanceof EmbeddingRuntimeUnavailableError || !this.isResident()
+        if (attempt >= 1 || signal.aborted || !runtimeGone) throw error
+        attempt += 1
+      }
+    }
   }
 
   private async tokenize(text: string, signal: AbortSignal): Promise<number[]> {
@@ -210,7 +239,7 @@ export class LlamaEmbeddingRuntime implements EmbeddingRuntime {
 
   private requirePort(): number {
     if (!this.isResident() || this.handle === null) {
-      throw new Error('The embedding runtime is not running.')
+      throw new EmbeddingRuntimeUnavailableError()
     }
     return this.handle.port
   }

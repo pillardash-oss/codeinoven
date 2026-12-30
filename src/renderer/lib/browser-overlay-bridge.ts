@@ -86,15 +86,16 @@ function actionButton(
 /** The props the one component toast this app raises is given. */
 function memoryProposalProps(
   entry: ToastT
-): { message: string; projectId: string; threadId: string } | null {
+): { message: string; details: string; projectId: string; threadId: string } | null {
   if (entry.component !== MemoryToastComponent) return null
   const props = entry.componentProps as Record<string, unknown> | undefined
   const message = props?.['message']
+  const details = props?.['details']
   const projectId = props?.['projectId']
   const threadId = props?.['threadId']
   if (typeof message !== 'string' || !message) return null
   if (typeof projectId !== 'string' || typeof threadId !== 'string') return null
-  return { message, projectId, threadId }
+  return { message, details: typeof details === 'string' ? details : '', projectId, threadId }
 }
 
 /**
@@ -122,6 +123,7 @@ export function projectToast(entry: ToastT): ToastOverlayToast | null {
       kind: 'default',
       icon: 'memory',
       title: memory.message,
+      description: memory.details || undefined,
       duration: entry.duration,
       // The icon chip (`toaster.css`) derives its tint from `--status`, so
       // the memory card's icon reads primary the way status icons read

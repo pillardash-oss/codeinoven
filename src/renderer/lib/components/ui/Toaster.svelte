@@ -72,6 +72,7 @@
           duration: 10_000,
           componentProps: {
             message,
+            details: payload.details ?? '',
             projectId: payload.action.projectId,
             threadId: payload.action.threadId
           }

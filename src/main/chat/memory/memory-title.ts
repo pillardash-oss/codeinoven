@@ -87,9 +87,15 @@ function longestClauseRun(sentence: string, maxCharacters: number): string {
 
 /** Last resort: cut a clause that cannot fit the cap on a word boundary. */
 function cutOnWordBoundary(text: string, maxCharacters: number): string {
+  if (maxCharacters <= 0) return ''
   const window = text.slice(0, maxCharacters + 1)
   const boundary = window.lastIndexOf(' ')
-  const cut = boundary > 0 ? window.slice(0, boundary) : window.slice(0, maxCharacters)
-  const cleaned = cleanTitle(cut)
-  return cleaned.length > 0 ? `${cleaned}…` : ''
+  const candidate = boundary > 0 ? window.slice(0, boundary) : text.slice(0, maxCharacters - 1)
+  const cleaned = cleanTitle(candidate)
+  // The ellipsis is part of the label's length cap, so the body must leave room
+  // for it: cutting at index `maxCharacters` and then appending it produced a
+  // 121-character title for a 120-character cap and rejected the proposal.
+  if (cleaned.length > 0 && cleaned.length < maxCharacters) return `${cleaned}…`
+  const fallback = text.slice(0, Math.max(0, maxCharacters - 1)).trimEnd()
+  return fallback.length > 0 ? `${fallback}…` : ''
 }

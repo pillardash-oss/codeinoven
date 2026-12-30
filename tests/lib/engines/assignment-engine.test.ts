@@ -702,6 +702,151 @@ describe('AssignmentEngine', () => {
     expect(reassigned.thread?.id).toBe(workerThreadId)
   })
 
+  it('adds independent follow-up tasks to a running Assignment without a new sign-off', async () => {
+    const engine = new AssignmentEngine(
+      storage,
+      db,
+      () => 100,
+      () => 'assignment-1'
+    )
+    await engine.createDraft({
+      projectId: 'project-1',
+      coordinatorThreadId: coordinatorId,
+      specId: 'spec-1',
+      specVersion: 1,
+      content: {
+        ...content(),
+        tasks: content()
+          .tasks.filter((task) => task.id === 'design')
+          .map((task) => ({ ...task, dependsOn: [] }))
+      },
+      provenance: { source: 'agent', actor: 'Sr. Engineer' }
+    })
+    await engine.activate('project-1', coordinatorId)
+    await engine.assignTask('assignment-1', 'design', 'assign-design')
+
+    const added = await engine.appendFollowUpTask('project-1', coordinatorId, {
+      id: 'dark-mode',
+      phaseId: 'pages',
+      title: 'Support dark mode',
+      description: 'Add the dark theme.',
+      prompt: 'Implement the dark theme.',
+      owner: 'worker',
+      dependsOn: [],
+      expectedFiles: ['src/theme.css'],
+      auditChecklist: ['Dark mode works']
+    })
+    await engine.appendFollowUpTask('project-1', coordinatorId, {
+      id: 'logo',
+      phaseId: 'pages',
+      title: 'Design the logo',
+      description: 'Create the product logo.',
+      prompt: 'Design the product logo.',
+      owner: 'worker',
+      dependsOn: [],
+      expectedFiles: ['src/logo.svg'],
+      auditChecklist: ['Logo exists']
+    })
+    const withDependent = await engine.appendFollowUpTask('project-1', coordinatorId, {
+      id: 'use-logo',
+      phaseId: 'pages',
+      title: 'Place the logo',
+      description: 'Use the logo in the header.',
+      prompt: 'Add the logo to the header.',
+      owner: 'worker',
+      dependsOn: ['logo'],
+      expectedFiles: ['src/header.svelte'],
+      auditChecklist: ['Header shows the logo']
+    })
+
+    expect(added.status).toBe('running')
+    expect(added.content.tasks.find((task) => task.id === 'dark-mode')).toMatchObject({
+      status: 'ready',
+      workKind: 'initial'
+    })
+    expect(added.content.tasks.find((task) => task.id === 'dark-mode')?.reworkCycle).toBeUndefined()
+    expect(withDependent.content.tasks.find((task) => task.id === 'use-logo')).toMatchObject({
+      status: 'blocked',
+      workKind: 'initial'
+    })
+
+    const dispatched = await engine.assignTask('assignment-1', 'dark-mode', 'assign-dark-mode')
+    expect(dispatched.task?.status).toBe('running')
+    expect(dispatched.task?.threadId).toBeTruthy()
+    expect(dispatched.thread?.assignmentRole).toBe('worker')
+  })
+
+  it('adds a new task over files a completed task already delivered', async () => {
+    const engine = new AssignmentEngine(
+      storage,
+      db,
+      () => 100,
+      () => 'assignment-1'
+    )
+    await engine.createDraft({
+      projectId: 'project-1',
+      coordinatorThreadId: coordinatorId,
+      specId: 'spec-1',
+      specVersion: 1,
+      content: {
+        ...content(),
+        tasks: content()
+          .tasks.filter((task) => task.id === 'design')
+          .map((task) => ({ ...task, dependsOn: [] }))
+      },
+      provenance: { source: 'agent', actor: 'Sr. Engineer' }
+    })
+    await engine.activate('project-1', coordinatorId)
+    const active = await engine.getActive('project-1', coordinatorId)
+    if (!active) throw new Error('Assignment should be active')
+    const completedPlan = {
+      ...active,
+      status: 'completed' as const,
+      completedAt: 100,
+      auditCycle: { status: 'available' as const, availableAt: 100 },
+      content: {
+        ...active.content,
+        tasks: active.content.tasks.map((task) => ({
+          ...task,
+          status: 'completed' as const,
+          completedAt: 100
+        }))
+      }
+    }
+    db.run(
+      'UPDATE assignment_workflow SET status=? WHERE project_id=? AND coordinator_thread_id=?',
+      'completed',
+      'project-1',
+      coordinatorId
+    )
+    db.run(
+      'UPDATE assignment_versions SET status=?, data=? WHERE assignment_id=? AND version=?',
+      'completed',
+      JSON.stringify(completedPlan),
+      active.id,
+      active.version
+    )
+
+    const added = await engine.appendFollowUpTask('project-1', coordinatorId, {
+      id: 'theme-refresh',
+      phaseId: 'pages',
+      title: 'Refresh the theme',
+      description: 'Extend the shared styles with a dark theme.',
+      prompt: 'Update the shared styles for dark mode.',
+      owner: 'worker',
+      dependsOn: [],
+      expectedFiles: ['src/app.css'],
+      auditChecklist: ['Dark theme tokens are defined']
+    })
+
+    expect(added.status).toBe('running')
+    expect(added.auditCycle).toBeUndefined()
+    expect(added.content.tasks.find((task) => task.id === 'theme-refresh')).toMatchObject({
+      status: 'ready',
+      workKind: 'initial'
+    })
+  })
+
   it('re-dispatches a failed worker task to its existing worker thread', async () => {
     const engine = new AssignmentEngine(
       storage,

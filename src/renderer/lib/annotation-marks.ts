@@ -15,8 +15,11 @@
  * business rather than this module's: the picture the marks are drawn over, the
  * time a frame belongs to, and the wording of the descriptor. That is why a frame
  * annotation is the same reference, the same overlay, and the same rasteriser as
- * a still one rather than a second implementation of the same idea.
+ * a still one rather than a second implementation of the same idea. An audio
+ * recording has no picture to draw on, so it shares the reference model and the
+ * timestamped moment while its surface places a comment at the picked second.
  */
+import { videoTimecode } from '$shared/video/timeline'
 
 /** One point of a mark, normalized to 0..1 of the picture box. */
 export interface MarkPoint {
@@ -253,6 +256,12 @@ function percent(value: number): string {
  * the composed frame is an attachment beside this text, and the timecode is what
  * tells the agent which second of the file to change.
  */
+export function audioNoteDescriptor(target: string, seconds: number): string {
+  const name = target.trim() || 'the recording'
+  const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0
+  return `Timestamp note on "${name}" at ${videoTimecode(safe)} (${safe.toFixed(3)} seconds into the recording).`
+}
+
 export function markDescriptor(
   target: string,
   points: readonly MarkPoint[],

@@ -81,7 +81,9 @@ export class Database {
     const file = path ?? join(getConfigRoot(), 'codeinoven.db')
     this.connection = new DatabaseConnection(file)
     this.maintenance = new DatabaseMaintenance(file, workerFactory)
-    this.asyncReads = new DatabaseAsyncReads(file, workerFactory)
+    this.asyncReads = new DatabaseAsyncReads(file, workerFactory, {
+      repairFts: () => this.maintenance.rebuildFts()
+    })
     this.queries = new DatabaseQueries({
       getWorker: () => this.maintenance.getWorker(),
       getReadWorker: () => this.asyncReads.getReadWorker(),

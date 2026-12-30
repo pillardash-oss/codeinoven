@@ -41,6 +41,7 @@ import type {
   DesignCapabilityExecutor,
   EngineeringToolContext,
   FollowUpExecutor,
+  MemoryProposalToolContext,
   PawnToolContext,
   VideoCapabilityExecutor,
   ScopeToolExecutor,
@@ -1200,6 +1201,7 @@ export class ChatEngine {
   }
   getTemporaryChatStatus(temporaryChatId: string): {
     active: boolean
+    working?: boolean
     expiresAt?: number
   } {
     return this.units['temporary-chats'].getTemporaryChatStatus(temporaryChatId)
@@ -1448,6 +1450,12 @@ export class ChatEngine {
     context: EngineeringToolContext
   ): Promise<unknown> {
     return this.units['utilities-tools'].runEngineeringTool(operation, input, context)
+  }
+  async runMemoryProposalTool(
+    input: Record<string, unknown>,
+    context: MemoryProposalToolContext
+  ): Promise<unknown> {
+    return this.units['memory'].runMemoryProposalTool(input, context)
   }
   async generateAssignmentDraft(
     projectId: string,
@@ -1749,6 +1757,7 @@ export class ChatEngine {
     task: Thread
     title: string
     settings?: ThreadSettings
+    automatic?: boolean
   }): Promise<Thread> {
     return this.units['assistant-authoring'].createAssistantRunThread(input)
   }

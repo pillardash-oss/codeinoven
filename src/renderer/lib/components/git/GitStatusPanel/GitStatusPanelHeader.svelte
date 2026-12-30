@@ -6,6 +6,7 @@
   import CioCheckCircle from '@pdslng/cio-icon/CioCheckCircle.svelte'
   import CioDownload from '@pdslng/cio-icon/CioDownload.svelte'
   import CioEllipsis from '@pdslng/cio-icon/CioEllipsis.svelte'
+  import CioExternalLink from '@pdslng/cio-icon/CioExternalLink.svelte'
   import CioMerge from '@pdslng/cio-icon/CioMerge.svelte'
   import CioPullRequest from '@pdslng/cio-icon/CioPullRequest.svelte'
   import CioRefresh from '@pdslng/cio-icon/CioRefresh.svelte'
@@ -19,6 +20,8 @@
   import { githubSignIn } from '$lib/stores/github-sign-in.svelte'
   import { githubNotifications } from '$lib/stores/github-notifications.svelte'
   import { findNavState } from '$lib/stores/find-nav.svelte'
+  import { remoteWebUrl as toRemoteWebUrl } from '$lib/git-remote-identity'
+  import { openInBrowser } from '$lib/open-in-browser'
   import { prLifecycleStore } from '$lib/stores/pr-lifecycle.svelte'
   import type { GitPanelTabId } from '$lib/stores/git-panel-view.svelte'
   import type { GIT_FIND_WORDS } from '../git-panel-find'
@@ -168,6 +171,9 @@
     pushAction,
     onOpenWorkingChanges
   }: Props = $props()
+
+  /** Browsable https URL for the primary remote, from either an ssh or https origin. */
+  const remoteWebUrl = $derived(toRemoteWebUrl(primaryRemote?.url))
 
   const dirtyBadgeClass =
     'shrink-0 bg-warning/10 px-1 py-0.5 text-[0.5rem] font-semibold uppercase tracking-wide text-warning'
@@ -503,6 +509,16 @@
                 <CioArchive size={12} class="shrink-0 text-dimmed" />
                 Stash changes…
               </DropdownMenu.Item>
+              {#if remoteWebUrl}
+                <DropdownMenu.Item
+                  class="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[0.6875rem] text-foreground outline-none data-highlighted:bg-elevated"
+                  data-external-url={remoteWebUrl}
+                  onSelect={() => void openInBrowser(remoteWebUrl)}
+                >
+                  <CioExternalLink size={12} class="shrink-0 text-dimmed" />
+                  Open repository on GitHub
+                </DropdownMenu.Item>
+              {/if}
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>

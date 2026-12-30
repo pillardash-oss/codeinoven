@@ -515,6 +515,7 @@ export class ChatEngineTranscripts {
     const activeTurnThreadIds = await this.host.checkpointManager
       .activeTurnThreadIds(info.projectId)
       .catch(() => undefined)
+    if (info.activeTurnId !== turnId) return
     const foreignLive = this.host.units['runtime-connectivity'].liveForeignClaimedPaths(
       info,
       ownThreadIds,
@@ -530,7 +531,7 @@ export class ChatEngineTranscripts {
       const checkpoint = await this.host.checkpointManager.completeTurn(
         info.projectId,
         info.threadId,
-        info.activeTurnId,
+        turnId,
         info.projectPath,
         status,
         failure,

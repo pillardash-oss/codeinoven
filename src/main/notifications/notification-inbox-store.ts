@@ -1,6 +1,6 @@
 import { Logger } from '../system/logger'
 import type { StorageEngine } from '../storage/storage-engine'
-import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID } from '../../lib/types'
+import { ASSISTANT_SPACE_ID, GLOBAL_BROWSER_PROJECT_ID, INBOX_PROJECT_ID } from '../../lib/types'
 import {
   type AgentNotificationPayload,
   type NotificationFamily,
@@ -49,6 +49,7 @@ const NOTIFICATION_SOURCES = new Set<AgentNotificationPayload['source']>([
   'project',
   'chat',
   'assistant',
+  'browser',
   'temporary-chat'
 ])
 
@@ -87,6 +88,9 @@ export function familyOf(notification: AgentNotificationPayload): NotificationFa
   }
   if (notification.source === 'assistant' || notification.projectId === ASSISTANT_SPACE_ID) {
     return 'assistant'
+  }
+  if (notification.source === 'browser' || notification.projectId === GLOBAL_BROWSER_PROJECT_ID) {
+    return 'browser'
   }
   return 'project'
 }

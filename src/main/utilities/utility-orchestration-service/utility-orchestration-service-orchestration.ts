@@ -30,7 +30,8 @@ import {
   SESSION_ENVIRONMENT_ROUTE,
   ENV_PROBE_ROUTE,
   ENV_RUN_ROUTE,
-  ENV_RUN_TOOL_NAME
+  ENV_RUN_TOOL_NAME,
+  PROPOSE_MEMORY_TOOL_NAME
 } from '../../../lib/gateway-tools'
 import {
   addedEnvironment,
@@ -268,6 +269,8 @@ export class UtilityOrchestrationServiceOrchestration {
         return (state, input) => this.appControl(state, input, 'catalog')
       case APP_CONTROL_CALL_TOOL_NAME:
         return (state, input) => this.appControl(state, input, 'call')
+      case PROPOSE_MEMORY_TOOL_NAME:
+        return (state, input) => this.proposeMemory(state, input)
       case CREATE_BRAINSTORM_TOOL_NAME:
         return (state, input) => this.engineering(state, input, 'brainstorm')
       case CREATE_PRD_TOOL_NAME:
@@ -351,6 +354,26 @@ export class UtilityOrchestrationServiceOrchestration {
       ...(device.length > 0 ? { device } : {}),
       threadId: state.request.threadId,
       projectId: state.request.projectId
+    })
+  }
+
+  /**
+   * Queue one persistent-memory proposal for the turn that asked for it.
+   *
+   * The model proposes during its turn; the executor owns validation against the
+   * thread's memory context and queues the proposal for user approval. A missing
+   * executor means the feature is unavailable in this deployment, reported
+   * plainly rather than as an empty result.
+   */
+  async proposeMemory(state: TurnState, input: Record<string, unknown>): Promise<unknown> {
+    const executor = this.host.memoryProposalExecutor
+    if (!executor) throw new Error('Memory proposals are unavailable in this deployment')
+    return executor(input, {
+      projectId: state.request.projectId,
+      threadId: state.request.threadId,
+      projectPath: state.request.projectPath,
+      sessionId: state.request.sessionId,
+      harnessId: state.request.harnessId
     })
   }
 

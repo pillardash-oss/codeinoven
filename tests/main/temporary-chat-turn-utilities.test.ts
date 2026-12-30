@@ -74,7 +74,12 @@ interface Fixture {
   prepareTurnUtilities: ReturnType<typeof vi.fn>
   cleanupTurnUtilities: ReturnType<typeof vi.fn>
   state: {
+    temporaryChats: Map<string, TemporaryChatSession>
+    completionWaiters: Map<string, unknown>
     utilityTurns: Map<string, { gateway: { id: string } }>
+  }
+  host: {
+    sessionStatuses: Map<string, unknown>
   }
   close: () => Promise<void>
 }
@@ -146,6 +151,7 @@ function fixture(driver: HarnessDriver): Fixture {
     prepareTurnUtilities,
     cleanupTurnUtilities,
     state,
+    host,
     close: async () => {
       await unit.closeTemporaryChat(TEMP_CHAT_ID)
     }
@@ -189,6 +195,39 @@ describe('a temporary chat turn', () => {
       expect(request.settings?.permissionLevel).toBe('auto_review')
 
       expect(cleanupTurnUtilities).toHaveBeenCalledWith(SESSION_ID, GATEWAY_ID)
+    } finally {
+      await close()
+    }
+  })
+
+  it('reports whether the temporary chat turn is still working', async () => {
+    const driver = makeDriver()
+    const { unit, state, host, close } = fixture(driver)
+    try {
+      expect(unit.getTemporaryChatStatus(TEMP_CHAT_ID)).toEqual({ active: false })
+      state.temporaryChats.set(TEMP_CHAT_ID, {
+        id: TEMP_CHAT_ID,
+        kind: 'chat',
+        projectId: PROJECT_ID,
+        threadId: THREAD_ID,
+        projectPath: PROJECT_PATH,
+        driverId: 'pi',
+        accountId: 'account-1',
+        providerId: 'pi',
+        sessionId: SESSION_ID,
+        contextApplied: false,
+        inactivityMs: 1000,
+        expiresAt: 1234,
+        expiryTimer: setTimeout(() => {}, 1000)
+      })
+      host.sessionStatuses.set(SESSION_ID, { state: 'working' })
+      expect(unit.getTemporaryChatStatus(TEMP_CHAT_ID)).toEqual({
+        active: true,
+        working: true,
+        expiresAt: 1234
+      })
+      host.sessionStatuses.set(SESSION_ID, { state: 'idle' })
+      expect(unit.getTemporaryChatStatus(TEMP_CHAT_ID)?.working).toBe(false)
     } finally {
       await close()
     }

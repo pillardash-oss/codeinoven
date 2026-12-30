@@ -26,6 +26,34 @@ function installVideoRuntime(
   }
   const parameters: Record<string, VideoValue> = Object.create(null)
   let manifest: VideoProjectManifest | null = null
+  const stageHost = window as typeof window & { cioVideoCanvas?: HTMLCanvasElement }
+  /**
+   * The composition's output canvas, named explicitly or discovered.
+   *
+   * `CIOVideo.useCanvas` marks the stage for the editor and export, but older
+   * compositions were authored without it and still draw into one attached
+   * canvas. Without a canvas the edit renderer is skipped entirely, which used to
+   * take the timeline's soundtrack down with it while the authored page kept
+   * playing its pictures. Discovery accepts only a single displayed canvas that
+   * matches the manifest ratio (or the only displayed canvas at all), so a page
+   * with scratch canvases is never mistaken for the stage.
+   */
+  function resolveStageCanvas(): HTMLCanvasElement | null {
+    if (stageHost.cioVideoCanvas instanceof HTMLCanvasElement) return stageHost.cioVideoCanvas
+    const ratio =
+      manifest && manifest.width > 0 && manifest.height > 0
+        ? manifest.width / manifest.height
+        : null
+    const canvases = Array.from(document.querySelectorAll('canvas')).filter(
+      (canvas) => canvas.isConnected && canvas.width > 0 && canvas.height > 0
+    )
+    const matching = ratio
+      ? canvases.filter((canvas) => Math.abs(canvas.width / canvas.height / ratio - 1) < 0.02)
+      : canvases
+    const chosen = matching.length === 1 ? matching[0] : canvases.length === 1 ? canvases[0] : null
+    if (chosen) stageHost.cioVideoCanvas = chosen
+    return chosen
+  }
   const editor = editorFactory({
     seekMedia,
     mediaReady,
@@ -436,7 +464,8 @@ function installVideoRuntime(
         }
       }
       if (studio.edit) host.__cioTransport?.setDuration?.(studio.edit.duration)
-      if (studio.edit && host.cioVideoCanvas && !host.__cioTransport?.playing) {
+      const stageCanvas = host.cioVideoCanvas ?? resolveStageCanvas()
+      if (studio.edit && stageCanvas && !host.__cioTransport?.playing) {
         if (host.__cioTransport?.freezeAt)
           await host.__cioTransport.freezeAt(host.__cioTransport.time)
         else await currentDraw?.(0)
@@ -462,7 +491,30 @@ function installVideoRuntime(
       const initializing = (async () => {
         await ready
         await document.fonts.ready
-        const tracks = (studio.edit ? [] : studio.audioTracks).map((track) => {
+        // A page that never named its canvas still has a stage; finding it here
+        // lets the edit renderer draw and play the timeline's audio. If none can
+        // be found, the edit's audible clips still play through the plain track
+        // fallback below instead of going silent.
+        const canvas = resolveStageCanvas()
+        const fallbackTracks =
+          studio.edit && !canvas
+            ? studio.edit.clips.flatMap((clip) => {
+                const asset = studio.edit?.assets.find((item) => item.id === clip.assetId)
+                if (!asset?.hasAudio || clip.volume <= 0) return []
+                const track = studio.edit?.tracks.find((item) => item.id === clip.trackId)
+                if (track?.muted) return []
+                return [
+                  {
+                    source: asset.source,
+                    start: clip.start,
+                    trim: clip.sourceStart,
+                    duration: clip.duration,
+                    gain: clip.volume * (track?.volume ?? 1)
+                  }
+                ]
+              })
+            : []
+        const tracks = (studio.edit ? fallbackTracks : studio.audioTracks).map((track) => {
           const audio = new Audio(track.source)
           audio.dataset.cioTrackStart = String(track.start)
           audio.dataset.cioTrackTrim = String(track.trim)
@@ -478,8 +530,7 @@ function installVideoRuntime(
       }
       currentDraw = async (seconds) => {
         const tracks = await initializing
-        const canvas = (window as typeof window & { cioVideoCanvas?: HTMLCanvasElement })
-          .cioVideoCanvas
+        const canvas = stageHost.cioVideoCanvas ?? resolveStageCanvas()
         if (studio.edit && canvas) {
           for (const { audio } of tracks) audio.pause()
           if (studio.edit.background === 'composition') await draw(seconds)

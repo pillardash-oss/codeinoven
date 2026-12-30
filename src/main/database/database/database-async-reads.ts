@@ -30,7 +30,8 @@ import { Logger } from '../../system/logger'
 import {
   DATABASE_WORKER_DEFAULTS,
   DatabaseWorker,
-  type DatabaseWorkerFactory
+  type DatabaseWorkerFactory,
+  type WorkerFtsResult
 } from '../database-worker'
 
 /** First integrity probe after the lane starts: well clear of startup. */
@@ -55,6 +56,16 @@ const INTEGRITY_QUIET_MS = 60 * 1000
 const INTEGRITY_MAX_WAIT_MS = 2 * 60 * 60 * 1000
 /** How often the foreground signal is re-read while a probe waits. */
 const ACTIVITY_POLL_MS = 5 * 1000
+
+/** FTS tables whose corruption `rebuildFts` can repair from their source tables. */
+const FTS_TABLES = 'agent_messages_fts|history_fts|project_fts'
+
+function isFtsCorruption(detail: string): boolean {
+  return (
+    /corrupt|malformed/iu.test(detail) &&
+    (/fts5:/iu.test(detail) || new RegExp(FTS_TABLES, 'u').test(detail))
+  )
+}
 
 /**
  * How many read-only connections serve reads.
@@ -108,6 +119,11 @@ export interface DatabaseAsyncReadsOptions extends DatabaseActivitySignal {
   maxWaitMs?: number
   /** How often the foreground signal is re-read while a probe waits (ms). */
   pollMs?: number
+  /**
+   * Rebuild the FTS indexes on the writable maintenance worker after the probe
+   * finds FTS corruption. Omitted only where no writer is available.
+   */
+  repairFts?: () => Promise<WorkerFtsResult>
 }
 
 export class DatabaseAsyncReads {
@@ -124,6 +140,7 @@ export class DatabaseAsyncReads {
   private readonly quietMs: number
   private readonly maxWaitMs: number
   private readonly pollMs: number
+  private readonly repairFts: (() => Promise<WorkerFtsResult>) | undefined
   private activity: DatabaseActivitySignal = {}
 
   constructor(
@@ -138,6 +155,7 @@ export class DatabaseAsyncReads {
     this.quietMs = options.quietMs ?? INTEGRITY_QUIET_MS
     this.maxWaitMs = options.maxWaitMs ?? INTEGRITY_MAX_WAIT_MS
     this.pollMs = options.pollMs ?? ACTIVITY_POLL_MS
+    this.repairFts = options.repairFts
     this.setActivitySignal(options)
   }
 
@@ -237,12 +255,56 @@ export class DatabaseAsyncReads {
     if (this.worker !== worker || !worker.isRunning()) return
     try {
       const result = await worker.integrityCheck(true)
-      if (result.ok) Logger.info(`Database maintenance: quick_check: ${result.text}`)
-      else Logger.error('Database maintenance: quick_check failed', result.error ?? result.text)
+      if (result.ok) {
+        Logger.info(`Database maintenance: quick_check: ${result.text}`)
+      } else {
+        const detail = result.error ?? result.text
+        if (isFtsCorruption(detail)) await this.repairFtsCorruption(worker, detail)
+        else Logger.error('Database maintenance: quick_check failed', detail)
+      }
     } catch (error: unknown) {
       Logger.error('Database maintenance: quick_check failed', error)
     } finally {
       if (this.worker === worker) this.scheduleIntegrityProbe(this.intervalMs)
+    }
+  }
+
+  /**
+   * Rebuild the search indexes after the daily probe reports FTS corruption.
+   *
+   * The probe runs on a read-only reader, while rebuilding writes to the index,
+   * so the repair goes through the writable maintenance worker supplied by the
+   * composition root. A successful rebuild is verified with a fresh quick_check
+   * on the same quiet lane; a failed one is reported and left for the next day.
+   */
+  private async repairFtsCorruption(worker: DatabaseWorker, detail: string): Promise<void> {
+    Logger.error('Database maintenance: quick_check failed', detail)
+    const repair = this.repairFts
+    if (!repair) return
+    Logger.info('Database maintenance: rebuilding corrupted FTS indexes')
+    let repaired: WorkerFtsResult
+    try {
+      repaired = await repair()
+    } catch (error) {
+      Logger.error('Database maintenance: FTS rebuild failed', error)
+      return
+    }
+    if (!repaired.ok) {
+      Logger.error('Database maintenance: FTS rebuild failed', repaired.error ?? repaired.details)
+      return
+    }
+    Logger.info('Database maintenance: FTS indexes rebuilt', repaired.details)
+    if (this.worker !== worker || !worker.isRunning()) return
+    try {
+      const verified = await worker.integrityCheck(true)
+      if (verified.ok) Logger.info(`Database maintenance: quick_check: ${verified.text}`)
+      else
+        Logger.error(
+          'Database maintenance: quick_check failed after FTS rebuild',
+          verified.error ?? verified.text
+        )
+    } catch (error) {
+      Logger.error('Database maintenance: quick_check failed after FTS rebuild', error)
     }
   }
 

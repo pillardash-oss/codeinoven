@@ -103,7 +103,12 @@ export class RendererRecoveryStore {
 
   constructor(private readonly storage: RecoveryStorage | undefined = browserRecoveryStorage()) {
     const saved = loadRendererRecoveryState(this.storage)
-    this.activeView = saved.activeView
+    // A restart never reopens a settings page. Settings mounts its own pages
+    // (and their update checks and daemon probes) only when the user navigates
+    // there, so the app opens on the last content view instead.
+    this.activeView = isSettingsView(saved.activeView)
+      ? saved.lastViewBeforeSettings
+      : saved.activeView
     this.lastContentView = saved.lastContentView
     this.lastViewBeforeSettings = saved.lastViewBeforeSettings
     this.selectedProjectId = saved.selectedProjectId

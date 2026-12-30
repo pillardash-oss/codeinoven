@@ -19,6 +19,7 @@ import { AssignmentRepo } from '../database/repositories/assignment-repo'
 import { AssistantRepo } from '../database/repositories/assistant-repo'
 import {
   ASSISTANT_SPACE_ID,
+  GLOBAL_BROWSER_PROJECT_ID,
   INBOX_PROJECT_ID,
   isAssistantRunThread,
   isAssistantSetupThread,
@@ -271,7 +272,8 @@ export class NotificationService {
         family !== null &&
         family !== 'project' &&
         family !== 'chat' &&
-        family !== 'assistant'
+        family !== 'assistant' &&
+        family !== 'browser'
       ) {
         throw new TypeError('Notification family is invalid')
       }
@@ -958,7 +960,9 @@ export class NotificationService {
     assistantName: string
   ): AgentNotificationPayload {
     const isAssistant = source === 'assistant'
-    const displayName = source === 'chat' ? 'Chat' : isAssistant ? 'Assistant' : projectName
+    const isBrowser = source === 'browser'
+    const displayName =
+      source === 'chat' ? 'Chat' : isAssistant ? 'Assistant' : isBrowser ? 'Browser' : projectName
     const subjectName = assistantName || displayName
     const childTitle = child.title.trim() || 'A delegated thread'
     return {
@@ -1339,10 +1343,12 @@ export class NotificationService {
   }
 
   /** The source a thread's notification is routed under: the inbox is a chat,
-   *  the assistant space is its own tab, everything else is a project. */
+   *  the assistant space is its own tab, the hidden browser container is a
+   *  browser conversation, and everything else is a project. */
   private notificationSource(thread: Thread): NotificationSource {
     if (thread.projectId === INBOX_PROJECT_ID) return 'chat'
     if (thread.projectId === ASSISTANT_SPACE_ID) return 'assistant'
+    if (thread.projectId === GLOBAL_BROWSER_PROJECT_ID) return 'browser'
     return 'project'
   }
 
@@ -1386,7 +1392,9 @@ export class NotificationService {
     const kind: AgentNotificationKind =
       threadStatusPolicy(thread.status).notificationKind ?? 'error'
     const isAssistant = source === 'assistant'
-    const displayName = source === 'chat' ? 'Chat' : isAssistant ? 'Assistant' : projectName
+    const isBrowser = source === 'browser'
+    const displayName =
+      source === 'chat' ? 'Chat' : isAssistant ? 'Assistant' : isBrowser ? 'Browser' : projectName
     // Name every assistant notice after the task or assistant the user
     // recognizes, so a failure reads "Slack digest hit an error" instead of the
     // generic "Assistant hit an error" that made the panel's assistants tab

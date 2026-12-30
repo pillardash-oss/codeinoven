@@ -954,25 +954,6 @@ export class ChatEngineTurnsSendPrompt {
     // while it is actually working.
     this.host.state.retryScheduler?.dropThread(threadId)
     updateRetryWakeWindow(sessionId, null)
-    // Track the latest user expression for the memory proposal at turn end.
-    // Recorded before the active-turn branch below so a message that steers a
-    // running turn still carries its text and referenced selections.
-    //
-    // An app-owned turn is never mined: `presentation` means the visible message
-    // is the app's own status line and `text` is an instruction the app wrote,
-    // such as Don's opening interview. Reading that as the user's words is how a
-    // prompt line became a pending "standing preference" in their memory.
-    if (
-      origin === 'user' &&
-      presentation === undefined &&
-      !(targetThread && isAssistantSetupThread(targetThread))
-    ) {
-      this.host.state.pendingMemoryDecisions.set(sessionId, {
-        userMessage: text,
-        settings,
-        references: validatedPromptReferences
-      })
-    }
     if (activeBrainstormSession && origin === 'user') {
       await this.host.state.brainstormAlignmentNotes.clearApproval(
         await this.host.units['brainstorm-review'].brainstormAlignmentRound(projectId, threadId)
@@ -1640,23 +1621,6 @@ export class ChatEngineTurnsSendPrompt {
           this.host.broadcast({ type: 'session.status', sessionId, status: { state: 'idle' } })
           await this.host.units['utilities'].cleanupTurnUtilities(sessionId)
           if (!generated) throw new Error(SPEC_GENERATION_FAILURE_USER_MESSAGE)
-          const pendingMemory = this.host.state.pendingMemoryDecisions.get(sessionId)
-          this.host.state.pendingMemoryDecisions.delete(sessionId)
-          if (pendingMemory) {
-            void this.host.units['memory']
-              .proposeMemoryFromCompletedTurn(
-                pendingMemory.userMessage,
-                JSON.stringify(generated.content),
-                projectId,
-                threadId,
-                messageId,
-                driver,
-                projectPath,
-                pendingMemory.settings,
-                pendingMemory.references
-              )
-              .catch((error) => Logger.error('Memory signal processing failed:', error))
-          }
           return publicUserMessage
         }
         if (activeSpec && !prdDiscussionTurn && !assignmentDiscussionTurn) {
@@ -1768,7 +1732,6 @@ export class ChatEngineTurnsSendPrompt {
         void scheduleAutoTitle()
         promptDispatched = true
       } catch (error) {
-        this.host.state.pendingMemoryDecisions.delete(sessionId)
         await this.host.units['utilities'].cleanupTurnUtilities(sessionId)
         this.host.units['runtime-connectivity'].clearCompletionWaiter(sessionId)
         this.host.state.pendingSpecRevisions.delete(sessionId)
@@ -1918,7 +1881,6 @@ export class ChatEngineTurnsSendPrompt {
       }
       this.host.state.preparedImplementationSessions.delete(sessionId)
     } catch (error) {
-      this.host.state.pendingMemoryDecisions.delete(sessionId)
       dispatchTimer.mark('dispatchFailed')
       dispatchTimer.finish()
       await this.host.units['utilities'].cleanupTurnUtilities(sessionId)

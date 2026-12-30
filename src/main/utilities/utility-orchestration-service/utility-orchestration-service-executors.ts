@@ -13,6 +13,7 @@ import type {
   EngineeringToolExecutor,
   FollowUpExecutor,
   McpSignInExecutor,
+  MemoryProposalToolExecutor,
   OrchestrationExecutor,
   PawnToolExecutor,
   SecretRequestExecutor,
@@ -140,6 +141,16 @@ export class UtilityOrchestrationServiceExecutors {
    */
   setAppControlExecutor(executor: AppControlExecutor | null): void {
     this.host.appControlExecutor = executor
+  }
+
+  /**
+   * Register the executor behind the persistent-memory proposal tool. The model
+   * proposes while its turn runs; the executor validates the call against the
+   * thread's memory context and queues the proposal for user approval. The chat
+   * engine supplies it because it owns the memory service and approval broadcast.
+   */
+  setMemoryProposalExecutor(executor: MemoryProposalToolExecutor | null): void {
+    this.host.memoryProposalExecutor = executor
   }
 
   /**

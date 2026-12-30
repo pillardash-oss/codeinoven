@@ -1,14 +1,8 @@
-import { validateBoundedString } from '../../ipc/ipc-validation'
-import type { BrainstormContent, EngineeringSpecContent, MemoryScope } from '../../../lib/types'
-import {
-  ASSIGNMENT_PLAN_SCHEMA,
-  PROPOSE_MEMORY_SCHEMA,
-  SPEC_GENERATION_SCHEMA
-} from '../../../lib/agent-tools'
+import type { BrainstormContent, EngineeringSpecContent } from '../../../lib/types'
+import { ASSIGNMENT_PLAN_SCHEMA, SPEC_GENERATION_SCHEMA } from '../../../lib/agent-tools'
 import { generateId } from '../../../lib/utils'
 import { parseGeneratedAssignmentContent } from '../../../lib/assignment/assignment-validation'
 import { GeneratedJsonParseError, GeneratedSpecOutputError } from './chat-engine-errors'
-import type { StructuredMemoryProposal } from './chat-engine-types'
 
 /** Spec-generation contract schema, optionally requiring the Assignment graph. */
 export function specGenerationSchema(assignmentRequired: boolean): Record<string, unknown> {
@@ -113,67 +107,6 @@ export function findJsonObjectEnd(raw: string, start: number): number | null {
   }
 
   return null
-}
-
-export function memoryProposalSchemaProperties(): Record<string, unknown> {
-  const properties = PROPOSE_MEMORY_SCHEMA['properties']
-  if (!isRecord(properties)) throw new Error('The memory proposal schema is invalid')
-  return properties
-}
-
-export function parseStructuredMemoryProposal(
-  raw: string,
-  allowedScopes: readonly MemoryScope[]
-): StructuredMemoryProposal {
-  const parsed = parseGeneratedJson(raw, 'The memory extractor returned invalid JSON')
-  return validateStructuredMemoryProposal(parsed, allowedScopes)
-}
-
-export function validateStructuredMemoryProposal(
-  value: unknown,
-  allowedScopes: readonly MemoryScope[]
-): StructuredMemoryProposal {
-  if (!isRecord(value)) throw new Error('The memory extractor returned an invalid object')
-  if (typeof value.propose !== 'boolean') {
-    throw new TypeError('Memory proposal decision is invalid')
-  }
-  if (!value.propose) {
-    return {
-      propose: false,
-      title: '',
-      content: '',
-      category: 'preference',
-      priority: 'low',
-      scope: allowedScopes[0] ?? 'global'
-    }
-  }
-  return {
-    propose: true,
-    title: validateBoundedString(value.title, 'Memory title', 1, 80),
-    content: validateBoundedString(value.content, 'Memory content', 1, 4_096),
-    category: validateMemoryEnum(
-      value.category,
-      ['behavioral', 'project-rule', 'identity', 'preference', 'models'],
-      'Memory category'
-    ),
-    priority: validateMemoryEnum(
-      value.priority,
-      ['critical', 'high', 'medium', 'low'],
-      'Memory priority'
-    ),
-    scope: validateMemoryEnum(value.scope, allowedScopes, 'Memory scope')
-  }
-}
-
-export function validateMemoryEnum<const Value extends string>(
-  value: unknown,
-  allowed: readonly Value[],
-  label: string
-): Value {
-  if (typeof value !== 'string' || !allowed.includes(value as Value)) {
-    throw new TypeError(`${label} is invalid`)
-  }
-  return value as Value
 }
 
 export function validateGeneratedSpecContent(

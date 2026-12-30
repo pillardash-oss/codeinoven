@@ -8,6 +8,7 @@
   import CioPlus from '@pdslng/cio-icon/CioPlus.svelte'
   import { DropdownMenu } from 'bits-ui'
   import VendorIcon from '$lib/vendor-icons/VendorIcon.svelte'
+  import { remoteWebUrl as toRemoteWebUrl } from '$lib/git-remote-identity'
   import { openInBrowser } from '$lib/open-in-browser'
   import type { GitHubAuthStatus } from '$shared/types'
 
@@ -50,14 +51,7 @@
   const multipleAccounts = $derived(github.accounts.length > 1)
 
   /** Browsable https URL for the remote, from either an ssh or https origin. */
-  const remoteWebUrl = $derived.by(() => {
-    const url = primaryRemote?.url?.trim()
-    if (!url) return null
-    const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+?)(?:\.git)?$/.exec(url)
-    if (ssh) return `https://${ssh[1]}/${ssh[2]}`
-    if (/^https?:\/\//.test(url)) return url.replace(/\.git$/, '')
-    return null
-  })
+  const remoteWebUrl = $derived(toRemoteWebUrl(primaryRemote?.url))
 
   async function openUrl(url: string): Promise<void> {
     open = false
