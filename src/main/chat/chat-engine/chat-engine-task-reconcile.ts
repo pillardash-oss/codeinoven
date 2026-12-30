@@ -22,6 +22,7 @@
  * test or made a commit is a new answer the user must be able to read and annotate.
  */
 import { isTodoToolPart } from '../../../lib/agent-todos'
+import { isQuestionAnswerRecord } from '../../../lib/question-answers'
 import type { AgentMessage, AgentPart } from '../../../lib/types'
 import { assistantText } from './chat-engine-message-text'
 
@@ -106,12 +107,19 @@ export function demoteTaskReconcileAnswer(
 
 /**
  * The answer the exchange must not replace: the last assistant message that
- * carries one at or before the boundary.
+ * carries one at or before the boundary, within the same logical turn.
+ *
+ * The search stops at the user prompt that opened the turn. Without that stop a
+ * mid-turn reconcile whose turn had not answered yet scanned past the prompt and
+ * found the previous turn's answer; the reconcile then demoted the real answer
+ * this turn wrote after the nudge, so the user saw the new prompt and a folded
+ * trace with no reply at all.
  *
  * When the reconcile ran as a turn of its own (the engine-issued prompt), the
- * answer sits before this turn's transcript slice, so `earlier` (the thread's
- * surrounding messages) is searched as well, oldest-first ordering assumed, and
- * anything written after the boundary is refused.
+ * boundary is that hidden user prompt and the answer sits before this turn's
+ * transcript slice, so `earlier` (the thread's surrounding messages) is searched
+ * as well, still bounded by the previous real user prompt and by the boundary's
+ * timestamp.
  */
 export function taskReconcileAnswer(
   messages: readonly AgentMessage[],
@@ -120,20 +128,47 @@ export function taskReconcileAnswer(
 ): AgentMessage | undefined {
   const boundaryIndex = messages.findIndex((message) => message.id === boundaryId)
   if (boundaryIndex < 0) return undefined
+  const boundary = messages[boundaryIndex]
   for (let index = boundaryIndex; index >= 0; index--) {
     const candidate = messages[index]
-    if (candidate?.role !== 'assistant') continue
+    if (!candidate) continue
+    if (index < boundaryIndex && isTurnBoundaryUserMessage(candidate)) break
+    if (candidate.role !== 'assistant') continue
     if (carriesAnswer(candidate)) return candidate
   }
-  const boundaryAt = messages[boundaryIndex]?.createdAt
+  // A mid-turn nudge (an assistant message owns the answer) already searched
+  // the whole current turn above. Only the engine-issued reconcile prompt is a
+  // user message whose answer lives in the surrounding transcript.
+  if (boundary?.role !== 'user') return undefined
+  const boundaryAt = boundary.createdAt
   for (let index = earlier.length - 1; index >= 0; index--) {
     const candidate = earlier[index]
-    if (candidate?.role !== 'assistant') continue
+    if (!candidate) continue
+    if (isTurnBoundaryUserMessage(candidate)) break
+    if (candidate.role !== 'assistant') continue
     if (candidate.visibility !== 'conversation') continue
     if (boundaryAt !== undefined && candidate.createdAt >= boundaryAt) continue
     if (carriesAnswer(candidate)) return candidate
   }
   return undefined
+}
+
+/**
+ * A user message that opens a new logical turn.
+ *
+ * Mirrors the main process's `isTurnBoundaryPrompt` so the reconcile answer
+ * search stops at exactly the boundary the working trace and the engine turn
+ * already use: an orchestrator continuation, an answered-question record, and
+ * an activity-only notice (compaction, sub-agent envelope) ride mid-turn.
+ */
+function isTurnBoundaryUserMessage(message: AgentMessage): boolean {
+  if (message.role !== 'user') return false
+  if (message.origin === 'orchestrator') return false
+  if (isQuestionAnswerRecord(message)) return false
+  return !(
+    message.parts.length > 0 &&
+    message.parts.every((part) => part.type === 'compaction' || part.type === 'subagent')
+  )
 }
 
 function carriesAnswer(message: AgentMessage): boolean {
