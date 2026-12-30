@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type {
   SpeechCapability,
@@ -68,6 +68,7 @@ import {
 } from './speech-service/speech-runtime-eviction'
 import { SpeechArtifactDownloader } from './speech-service/speech-artifact-downloader'
 import { toSpeechError } from './speech-service/speech-error-mapping'
+import { downloadFileResumable } from '../util/resumable-download'
 
 export { speechResult } from './speech-service/speech-error-mapping'
 
@@ -187,6 +188,8 @@ export class SpeechService {
   private readonly learning: SpeechLearningService
   private readonly llamaRuntime = sharedLlamaRuntimeService()
   private readonly playback = new TtsPlaybackService()
+  /** MLX voice files already verified on disk this session. */
+  private readonly verifiedMlxVoices = new Set<string>()
   private readonly nativeCapture: NativeSpeechCapture
   private readonly confirmations = new Map<string, SpeechConfirmation>()
   /**
@@ -1368,8 +1371,9 @@ export class SpeechService {
     const queued = this.queue.enqueue({
       capability: 'tts',
       runtime,
-      run: (signal) =>
-        backend.synthesize(
+      run: async (signal) => {
+        await this.ensureMlxVoiceFile(artifact, voiceId, signal)
+        await backend.synthesize(
           {
             artifact: { id: artifact.id, directory: this.artifactDirectory(artifact.id) },
             text: prepared.text,
@@ -1381,6 +1385,7 @@ export class SpeechService {
           },
           signal
         )
+      }
     })
     // A misresolved local model path (e.g. an imported MLX model directory
     // that doesn't satisfy the native loader's local-model check) can make the
@@ -1603,6 +1608,34 @@ export class SpeechService {
       } as SpeechModelArtifact
     }
     throw new Error('The selected model is not installed.')
+  }
+
+  private async ensureMlxVoiceFile(
+    artifact: SpeechModelArtifact,
+    voiceId: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    if (artifact.runtime !== 'mlx' || !artifact.voices.includes(voiceId)) return
+    const relativePath = `voices/${voiceId}.safetensors`
+    const key = `${artifact.id}:${voiceId}`
+    if (this.verifiedMlxVoices.has(key)) return
+    const file = artifact.files.find((candidate) => candidate.path === relativePath)
+    if (!file) return
+    const destination = join(this.artifactDirectory(artifact.id), relativePath)
+    await mkdir(dirname(destination), { recursive: true })
+    const existing = await stat(destination)
+      .then((details) => (details.isFile() ? details.size : 0))
+      .catch(() => 0)
+    await downloadFileResumable({
+      url: file.sourceUrl,
+      destination,
+      expectedBytes: file.byteSize,
+      checksum: { algorithm: 'sha256', encoding: 'hex', digest: file.sha256 },
+      signal,
+      resumeFromBytes: existing > file.byteSize ? 0 : existing,
+      responseTimeoutMs: 15_000
+    })
+    this.verifiedMlxVoices.add(key)
   }
 
   private artifactDirectory(artifactId: string): string {
