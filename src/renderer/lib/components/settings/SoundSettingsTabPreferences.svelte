@@ -42,7 +42,12 @@
     const artifact = catalogArtifacts.find((candidate) => candidate.id === model.artifactId)
     return { runtime: model.runtime, voices: artifact?.voices ?? [] }
   })
-  const ttsSupport = $derived(ttsControlSupport(activeTts?.runtime, activeTts?.voices ?? []))
+  const mlxEngineInstalled = $derived(
+    Boolean(speech.mlxRuntime?.available || speech.mlxRuntime?.prepared)
+  )
+  const ttsSupport = $derived(
+    ttsControlSupport(activeTts?.runtime, activeTts?.voices ?? [], mlxEngineInstalled)
+  )
   const voiceOptions = $derived(
     (activeTts?.voices ?? []).map((id) => ({ id, label: voiceLabel(id) }))
   )

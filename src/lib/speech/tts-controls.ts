@@ -12,14 +12,17 @@ export interface TtsControlSupport {
 /**
  * Which text-to-speech playback controls are meaningful for a runtime and its
  * installed voices. The UI only renders the controls the selected model can
- * actually honor, and callers pass the settings through uniformly.
+ * actually honor, and callers pass the settings through uniformly. MLX speech
+ * runs through its separately provisioned engine, so its synthesis controls
+ * appear only once that engine is installed.
  */
 export function ttsControlSupport(
   runtime: SpeechRuntime | undefined,
-  voices: readonly string[]
+  voices: readonly string[],
+  mlxEngineInstalled = false
 ): TtsControlSupport {
   if (runtime === 'mlx') {
-    return { voice: voices.length > 1, speed: false, cadence: false }
+    return { voice: voices.length > 1, speed: mlxEngineInstalled, cadence: false }
   }
   if (runtime === 'sherpa-onnx') {
     return { voice: voices.length > 1, speed: true, cadence: true }
