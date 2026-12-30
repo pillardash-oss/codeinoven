@@ -155,7 +155,8 @@ export async function runPiLogin(
     {
       signal: handlers.signal,
       prompt: (raw: unknown) => handlers.prompt(normalizePrompt(raw)),
-      notify: (raw: unknown) => handlers.onEvent(normalizeEvent(raw))
+      notify: (raw: unknown) =>
+        handlers.onEvent(forceFreshOpenAISignIn(providerId, normalizeEvent(raw)))
     },
     { getDeviceId: () => deviceId }
   )) as PiLoginCredential
@@ -206,5 +207,24 @@ function normalizeEvent(raw: unknown): PiLoginEvent {
       return { type: 'progress', message: String(event['message']) }
     default:
       return { type: 'info', message: String(event['message'] ?? '') }
+  }
+}
+
+/**
+ * OpenAI reuses an existing browser session on auth.openai.com; when that
+ * session is stale it mints an authorization code the token endpoint rejects
+ * as `invalid_grant`, and a browser outside the app cannot have its cookies
+ * cleared for us. `prompt=login` asks OpenAI to establish a fresh session in
+ * whichever browser opens the page.
+ */
+function forceFreshOpenAISignIn(providerId: string, event: PiLoginEvent): PiLoginEvent {
+  if (providerId !== 'openai' || event.type !== 'auth_url') return event
+  try {
+    const url = new URL(event.url)
+    if (url.hostname !== 'auth.openai.com') return event
+    url.searchParams.set('prompt', 'login')
+    return { ...event, url: url.toString() }
+  } catch {
+    return event
   }
 }
