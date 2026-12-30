@@ -142,14 +142,17 @@ export class SherpaSpeechBackend implements SpeechBackend {
   }
 
   async synthesize(input: SpeechSynthesisInput, signal: AbortSignal): Promise<void> {
-    const speakerId = Number.parseInt(input.voiceId, 10)
+    const parsedVoiceId = Number.parseInt(input.voiceId, 10)
+    const speakerId = input.speakerId ?? (Number.isSafeInteger(parsedVoiceId) ? parsedVoiceId : 0)
     const response = await this.request(
       {
         id: randomUUID(),
         kind: 'synthesize',
         modelDirectory: input.artifact.directory,
         text: input.text,
-        speakerId: Number.isSafeInteger(speakerId) ? speakerId : 0,
+        speakerId,
+        speed: input.speed,
+        silenceScale: input.cadence,
         outputPath: input.outputPath
       },
       signal

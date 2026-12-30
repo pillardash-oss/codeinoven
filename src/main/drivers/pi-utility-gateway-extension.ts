@@ -50,6 +50,7 @@ import {
   UTILITY_SEARCH_TOOL_NAME,
   UTILITY_SUGGEST_TOOL_NAME,
   PROPOSE_MEMORY_TOOL_NAME,
+  GET_MEMORIES_TOOL_NAME,
   type GatewayToolDefinition
 } from '../../lib/gateway-tools'
 import {
@@ -93,6 +94,7 @@ const manageTool = gatewayTool(UTILITY_MANAGE_TOOL_NAME)
 const diagnosticsTool = gatewayTool(UTILITY_DIAGNOSTICS_TOOL_NAME)
 const suggestTool = gatewayTool(UTILITY_SUGGEST_TOOL_NAME)
 const proposeMemoryTool = gatewayTool(PROPOSE_MEMORY_TOOL_NAME)
+const getMemoriesTool = gatewayTool(GET_MEMORIES_TOOL_NAME)
 const orchestrationTargetsTool = gatewayTool(ORCHESTRATION_TARGETS_TOOL_NAME)
 const orchestrationDispatchTool = gatewayTool(ORCHESTRATION_DISPATCH_TOOL_NAME)
 const orchestrationStatusTool = gatewayTool(ORCHESTRATION_STATUS_TOOL_NAME)
@@ -611,6 +613,50 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     }
   })
 
+  // Persistent memory retrieval: an agent checks what it already remembers in
+  // its own context before proposing a duplicate or a priority raise.
+  registerCioGatewayTool(pi, {
+    name: ${JSON.stringify(getMemoriesTool.name)},
+    label: 'Retrieve persistent memories',
+    description: ${JSON.stringify(getMemoriesTool.description)},
+    promptSnippet: 'List and search the persistent memories visible in the current context before proposing a memory',
+    promptGuidelines: [
+      'Call ${JSON.stringify(getMemoriesTool.name)} before ${JSON.stringify(proposeMemoryTool.name)} to check for an existing similar memory. Do not duplicate a memory that already exists; if it should be stronger for this context, propose its exact content with a higher priority to raise it.'
+    ],
+    parameters: Type.Object({
+      query: Type.Optional(
+        Type.String({ description: 'Optional case-insensitive keywords to match labels and content.' })
+      ),
+      category: Type.Optional(
+        Type.String({ description: 'behavioral, project-rule, identity, preference, or models.' })
+      ),
+      priority: Type.Optional(
+        Type.String({ description: 'critical, high, medium, or low.' })
+      ),
+      scope: Type.Optional(
+        Type.String({
+          description:
+            'projects, project, chat, assistant, routine, task, thread, browser, or global for an unscoped memory.'
+        })
+      ),
+      enabled: Type.Optional(Type.Boolean({ description: 'Filter by enabled or disabled state.' })),
+      limit: Type.Optional(
+        Type.Number({ description: 'Maximum entries to return, 1-100 (default 50).' })
+      )
+    }),
+    async execute(_toolCallId, params) {
+      const body: Record<string, unknown> = {}
+      if (params.query !== undefined) body.query = params.query
+      if (params.category !== undefined) body.category = params.category
+      if (params.priority !== undefined) body.priority = params.priority
+      if (params.scope !== undefined) body.scope = params.scope
+      if (params.enabled !== undefined) body.enabled = params.enabled
+      if (params.limit !== undefined) body.limit = params.limit
+      const result = await callGateway(${JSON.stringify(getMemoriesTool.route)}, body)
+      return textResult(result)
+    }
+  })
+
   // Persistent memory: the model proposes the moment the user states something
   // lasting, and the app queues the proposal for its own approval card while the
   // turn is still running. Registered on every turn that carries the gateway.
@@ -621,6 +667,7 @@ export default function codeInOvenUtilityGatewayExtension(pi) {
     promptSnippet: 'Propose a lasting memory for user approval when the user states a preference, rule, or fact that should govern future turns',
     promptGuidelines: [
       'When the user states a lasting preference, rule, identity fact, or standing instruction that should govern future turns, call ${JSON.stringify(proposeMemoryTool.name)} during this turn before you finish. The app queues the proposal and asks the user to approve it; never write memory files yourself and never wait until the turn ends to propose it.',
+      'Before proposing, call ${JSON.stringify(getMemoriesTool.name)} to check whether a similar memory already exists. If one does, do not duplicate it; if it should be stronger for this context, call ${JSON.stringify(proposeMemoryTool.name)} with the existing content and a higher priority to raise it.',
       'Do not propose one-off task requests, repeated requests for the same deliverable, a confirmation, a question, or frustration with no lasting rule. When uncertain, do not propose.'
     ],
     parameters: Type.Object({

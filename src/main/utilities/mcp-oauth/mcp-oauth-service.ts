@@ -15,10 +15,12 @@ import {
   isMcpOAuthRegistrationRefusal,
   MCP_OAUTH_CALLBACK_PATH,
   MCP_OAUTH_CALLBACK_PORTS,
+  mcpOAuthBuiltInClientId,
   mcpOAuthClientMetadata,
   mcpOAuthClientMetadataDocument,
   mcpOAuthRedirectUri,
-  mcpOAuthRegistrationGuidance
+  mcpOAuthRegistrationGuidance,
+  mcpOAuthServerRedirectUri
 } from '../../../lib/mcp-oauth'
 import { VaultMcpOAuthStateStore } from './mcp-oauth-state-store'
 import { loadMcpOAuthProtocol, type McpOAuthProtocol } from './mcp-oauth-protocol'
@@ -495,8 +497,9 @@ export class McpOAuthService {
     if (!url) throw new Error('This MCP server has no URL to authorize')
     const listener = await this.listen(protocol, session)
     const provider = this.provider(protocol, utility, {
-      redirectUrl: listener.redirectUrl,
-      clientId: request.clientId?.trim() || utility.config.oauth?.clientId,
+      redirectUrl: mcpOAuthServerRedirectUri(url, listener.redirectUrl),
+      clientId:
+        request.clientId?.trim() || utility.config.oauth?.clientId || mcpOAuthBuiltInClientId(url),
       clientSecret:
         request.clientSecret?.trim() ||
         (await this.dependencies.vault.resolveOrNull(mcpOAuthClientRef(utility.id))),
@@ -612,7 +615,10 @@ export class McpOAuthService {
     const previous = utility.config.oauth
     const discovery = state?.discovery
     const clientId =
-      request.clientId?.trim() || previous?.clientId || state?.clientInformation?.client_id
+      request.clientId?.trim() ||
+      previous?.clientId ||
+      state?.clientInformation?.client_id ||
+      mcpOAuthBuiltInClientId(utility.config.url ?? '')
     const confidentialClient = Boolean(
       state?.clientInformation?.client_secret ??
       (await this.dependencies.vault.resolveOrNull(mcpOAuthClientRef(utility.id)))

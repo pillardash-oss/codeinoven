@@ -28,6 +28,12 @@ export interface SpeechSynthesisInput {
   artifact: SpeechBackendArtifact
   text: string
   voiceId: string
+  /** Resolved integer speaker id for runtimes that address voices by index. */
+  speakerId?: number
+  /** Synthesis rate multiplier; 1 is the model default. */
+  speed: number
+  /** Sentence-pause scale; 1 is the model default. Runtimes without pause control ignore it. */
+  cadence: number
   outputPath: string
 }
 

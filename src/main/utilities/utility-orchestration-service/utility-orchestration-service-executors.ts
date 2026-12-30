@@ -14,6 +14,7 @@ import type {
   FollowUpExecutor,
   McpSignInExecutor,
   MemoryProposalToolExecutor,
+  MemoryRetrievalToolExecutor,
   OrchestrationExecutor,
   PawnToolExecutor,
   SecretRequestExecutor,
@@ -151,6 +152,11 @@ export class UtilityOrchestrationServiceExecutors {
    */
   setMemoryProposalExecutor(executor: MemoryProposalToolExecutor | null): void {
     this.host.memoryProposalExecutor = executor
+  }
+
+  /** Register the executor behind the persistent-memory retrieval tool. */
+  setMemoryRetrievalExecutor(executor: MemoryRetrievalToolExecutor | null): void {
+    this.host.memoryRetrievalExecutor = executor
   }
 
   /**

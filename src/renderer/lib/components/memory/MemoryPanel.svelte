@@ -809,10 +809,11 @@
 
   $effect(warmThreadPickers)
 
-  /** Keep the Assistant picker's list warm where an entry can name one. */
+  /** Keep the Assistant and Task pickers' lists warm where an entry can name one. */
   function warmAssistantPicker(): void {
     if (surface !== 'sidebar-assistant') return
     memoryScopeOptions.ensureAssistants()
+    void memoryScopeOptions.ensureTasks()
   }
 
   $effect(warmAssistantPicker)
@@ -1124,7 +1125,9 @@
             nativeScope={variant === 'sidebar'}
             projects={pickerProjects}
             threads={threadsForEntry(entry)}
+            tasks={memoryScopeOptions.taskThreads}
             threadsLoading={threadsLoadingForEntry(entry)}
+            tasksLoading={memoryScopeOptions.tasksLoading}
             scopeBuckets={scopeBucketsFor(entry)}
             scopeBucketsLoading={scopeBucketsLoadingFor(entry)}
             assistants={memoryScopeOptions.assistants}

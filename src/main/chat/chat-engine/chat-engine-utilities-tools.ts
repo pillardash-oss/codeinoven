@@ -1067,13 +1067,37 @@ export class ChatEngineUtilitiesTools {
     }
     if (session.activeTurnId !== turnId) return
     try {
+      // Concurrent turns share this working tree. A path another live thread
+      // precisely wrote (or its shell window observed) while this command ran
+      // is that thread's work, never this command's hidden write.
+      const lifecycle = this.host.units['thread-lifecycle']
+      const connectivity = this.host.units['runtime-connectivity']
+      let claimable = [...paths]
+      if (lifecycle && connectivity) {
+        const ownThreadIds = await lifecycle.selfFamilyThreadIds(
+          session.projectId,
+          session.threadId
+        )
+        const activeTurnThreadIds = await this.host.checkpointManager
+          .activeTurnThreadIds(session.projectId)
+          .catch(() => undefined)
+        const foreignLive = connectivity.liveForeignClaimedPaths(
+          session,
+          ownThreadIds,
+          activeTurnThreadIds
+        )
+        claimable = claimable.filter(
+          (path) => !foreignLive.claimed.has(path) && !foreignLive.window.has(path)
+        )
+      }
+      if (claimable.length === 0) return
       const changed = await this.host.checkpointManager.recordToolCallJournalChange({
         projectId: session.projectId,
         threadId: session.threadId,
         turnId,
         projectPath: session.projectPath,
         toolPartId: part.id,
-        paths,
+        paths: claimable,
         source: {
           ...source,
           verification: 'shell-window-and-content',

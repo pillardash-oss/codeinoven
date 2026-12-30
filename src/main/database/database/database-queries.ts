@@ -140,18 +140,16 @@ export class DatabaseQueries {
       if (response.ok) {
         return { ok: true, rows: response.rows ?? [], truncated: response.truncated ?? false }
       }
-      if (options.allowPrimaryFallback === false || isLockContention(response.error))
-        return {
-          ok: false,
-          rows: [],
-          truncated: false,
-          error: response.error ?? 'Database worker query failed'
-        }
-      if (response.error) {
-        Logger.error(
-          'Database worker query failed; falling back to primary connection',
-          response.error
-        )
+      // A running worker that answered with an error must never turn the same
+      // statement into a synchronous read on the Electron main thread. A heavy
+      // JSON extraction (checkpoint metadata is multi-megabyte) run on main is
+      // exactly the work the worker boundary exists to keep off it. Only a
+      // missing worker falls through to the primary connection below.
+      return {
+        ok: false,
+        rows: [],
+        truncated: false,
+        error: response.error ?? 'Database worker query failed'
       }
     }
     if (options.allowPrimaryFallback === false)
@@ -182,13 +180,11 @@ export class DatabaseQueries {
           truncated: response.truncated ?? false
         }
       }
-      if (isLockContention(response.error))
-        return { ok: false, messages: [], truncated: false, error: response.error }
-      if (response.error) {
-        Logger.error(
-          'Database worker query-messages failed; falling back to primary connection',
-          response.error
-        )
+      return {
+        ok: false,
+        messages: [],
+        truncated: false,
+        error: response.error ?? 'Database worker query-messages failed'
       }
     }
     const local = runLocalBoundedQuery(this.host, sql, params, maxRows)
@@ -216,13 +212,11 @@ export class DatabaseQueries {
           truncated: response.truncated ?? false
         }
       }
-      if (isLockContention(response.error))
-        return { ok: false, messages: [], truncated: false, error: response.error }
-      if (response.error) {
-        Logger.error(
-          'Database worker query-user-messages failed; falling back to primary connection',
-          response.error
-        )
+      return {
+        ok: false,
+        messages: [],
+        truncated: false,
+        error: response.error ?? 'Database worker query-user-messages failed'
       }
     }
     const local = runLocalBoundedQuery(this.host, sql, params, maxRows)

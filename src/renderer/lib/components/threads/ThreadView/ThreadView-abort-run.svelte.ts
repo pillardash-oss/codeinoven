@@ -18,7 +18,8 @@ import {
   assistantIsScheduled,
   describeSchedule,
   isAssistantSetupThread,
-  isGroupThread
+  isGroupThread,
+  isPawnSubagentPart
 } from '$shared/types'
 import type {
   CapturableSpecContextType,
@@ -966,7 +967,7 @@ export class ThreadViewAbortRun extends BoardUnit<ThreadView> {
   syncOpenSubagentTabs(): void {
     for (const message of this.root.loadOlderMessages.messages) {
       for (const part of message.parts) {
-        if (part.type !== 'subagent') continue
+        if (part.type !== 'subagent' || isPawnSubagentPart(part)) continue
         const resolved = resolvedSubagentPart(part, this.root.loadOlderMessages.messages)
         if (!resolved) continue
         contextSidebarState.updateSubagent(

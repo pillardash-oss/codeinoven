@@ -1457,6 +1457,12 @@ export class ChatEngine {
   ): Promise<unknown> {
     return this.units['memory'].runMemoryProposalTool(input, context)
   }
+  async runMemoryRetrievalTool(
+    input: Record<string, unknown>,
+    context: MemoryProposalToolContext
+  ): Promise<unknown> {
+    return this.units['memory'].runMemoryRetrievalTool(input, context)
+  }
   async generateAssignmentDraft(
     projectId: string,
     coordinatorThreadId: string,

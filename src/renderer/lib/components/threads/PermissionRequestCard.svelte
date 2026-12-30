@@ -15,6 +15,7 @@
   import RichMarkdownEditor from '../shared/RichMarkdownEditor.svelte'
   import DeferredMarkdownView from '../markdown/DeferredMarkdownView.svelte'
   import VoiceInputButton from '../speech/VoiceInputButton.svelte'
+  import AgentCardChatActions from './AgentCardChatActions.svelte'
   import type { SpeechScope } from '../../../../lib/speech/types'
   import type { PermissionRequest } from '$shared/types'
 
@@ -25,9 +26,22 @@
     onReject: (requestId: string) => Promise<void>
     onAlternative: (requestId: string, alternative: string) => Promise<void>
     scope: SpeechScope
+    /** Opens the explain side chat for this permission request. */
+    onExplain?: (requestId: string, request: PermissionRequest) => void
+    /** Opens a quick chat for this permission request. */
+    onQuickChat?: (requestId: string, request: PermissionRequest) => void
   }
 
-  let { request, onAllowOnce, onAllowAlways, onReject, onAlternative, scope }: Props = $props()
+  let {
+    request,
+    onAllowOnce,
+    onAllowAlways,
+    onReject,
+    onAlternative,
+    scope,
+    onExplain,
+    onQuickChat
+  }: Props = $props()
 
   let folded = $state(false)
   let showingAlternative = $state(false)
@@ -119,6 +133,13 @@
     showingAlternative = true
   }
 
+  function openPermissionChat(
+    onOpen: ((requestId: string, request: PermissionRequest) => void) | undefined
+  ): void {
+    if (working || !onOpen) return
+    onOpen(request.id, request)
+  }
+
   async function allowOnce(): Promise<void> {
     if (working) return
     await runAction(() => onAllowOnce(request.id), 'The permission could not be allowed once.')
@@ -175,6 +196,14 @@
     foldLabel="permission request"
     bind:folded
   >
+    {#snippet actions()}
+      <AgentCardChatActions
+        onExplain={onExplain ? () => openPermissionChat(onExplain) : undefined}
+        onQuickChat={onQuickChat ? () => openPermissionChat(onQuickChat) : undefined}
+        subject="permission request"
+        disabled={working}
+      />
+    {/snippet}
     {#snippet meta()}
       {#if request.policy}
         <CardTag text={request.policy.risk} tone={riskTone(request.policy.risk)} />

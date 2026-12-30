@@ -1,5 +1,6 @@
 <script lang="ts">
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
+  import AssistantIcon from '../icons/cio/AssistantIcon.svelte'
   import { DropdownMenu } from 'bits-ui'
   import { formatDurationSeconds } from '$lib/format/duration'
   import {
@@ -11,6 +12,7 @@
   import VendorIcon from '$lib/vendor-icons/VendorIcon.svelte'
   import { providerCatalog } from '$lib/stores/provider-catalog.svelte'
   import { subagentVendorMark } from './subagent-session-view-helpers'
+  import { workerGroupCounts, workerGroupLabel } from './working-trace-subagents'
   import SubagentModeBadge from './SubagentModeBadge.svelte'
   import SubagentModelMark from './SubagentModelMark.svelte'
   import SubagentStatusIcon from './SubagentStatusIcon.svelte'
@@ -20,8 +22,6 @@
     coarsePointer: boolean
     title: string
     label: string
-    subagentCount: number
-    activeSubagentCount: number
     parts: SubagentPart[]
     /** Live duration of one worker, owned by the parent's shared clock. */
     elapsedFor: (part: SubagentPart) => number
@@ -29,17 +29,7 @@
     onOpenSheet: () => void
   }
 
-  let {
-    coarsePointer,
-    title,
-    label,
-    subagentCount,
-    activeSubagentCount,
-    parts,
-    elapsedFor,
-    onOpen,
-    onOpenSheet
-  }: Props = $props()
+  let { coarsePointer, title, label, parts, elapsedFor, onOpen, onOpenSheet }: Props = $props()
 
   /**
    * The model mark this badge wears in place of the generic sub-agent glyph.
@@ -50,6 +40,8 @@
    * the sub-agent mark.
    */
   const providers = $derived(providerCatalog.allCached())
+  const counts = $derived(workerGroupCounts(parts))
+  const allPawns = $derived(parts.length > 0 && parts.every((part) => part.activity.pawn === true))
   /** The worker the badge stands for, when every worker in it wears one mark. */
   const groupActivity = $derived.by(() => {
     const first = parts[0]
@@ -64,7 +56,9 @@
 </script>
 
 {#snippet modelMark(size: number, className?: string)}
-  {#if groupActivity}
+  {#if allPawns}
+    <AssistantIcon {size} class={className ?? ''} />
+  {:else if groupActivity}
     <SubagentModelMark activity={groupActivity} {size} class={className ?? ''} />
   {:else}
     <CioSubagent {size} class={className ?? ''} />
@@ -111,11 +105,10 @@
         <div class="flex items-center gap-1.5 px-2.5 py-1.5">
           {@render modelMark(12)}
           <span class="text-[0.6875rem] font-semibold text-foreground">
-            {subagentCount}
-            {subagentCount === 1 ? 'sub-agent' : 'sub-agents'}
+            {workerGroupLabel(counts)}
           </span>
-          {#if activeSubagentCount > 0}
-            <span class="text-[0.625rem] text-dimmed">· {activeSubagentCount} running</span>
+          {#if counts.running > 0}
+            <span class="text-[0.625rem] text-dimmed">· {counts.running} running</span>
           {/if}
         </div>
         <DropdownMenu.Separator class="mx-1 my-1 h-px bg-border" />
@@ -127,9 +120,16 @@
             {@const workerMark = subagentVendorMark(part.activity, providers)}
             <DropdownMenu.Item
               class="flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left outline-none transition-colors hover:bg-elevated focus:bg-elevated"
+              title={part.activity.pawn === true ? 'Open pawn thread' : 'Open sub-agent session'}
               onSelect={() => onOpen(part)}
             >
               <SubagentStatusIcon status={part.activity.status} />
+              <span
+                class="shrink-0 border border-border bg-raised px-1 py-0.5 text-[0.5625rem] font-semibold tracking-wide text-muted uppercase"
+                title={part.activity.pawn === true ? 'Pawn agent thread' : 'Nested sub-agent'}
+              >
+                {part.activity.pawn === true ? 'Pawn' : 'Sub-agent'}
+              </span>
               <span
                 class="max-w-32 shrink-0 truncate text-[0.6875rem] font-semibold text-foreground"
                 title={taskLabel}

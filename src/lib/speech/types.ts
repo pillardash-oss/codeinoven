@@ -3,6 +3,14 @@ export const SPEECH_HISTORY_LIMIT_MAX = 500
 export const DEFAULT_SPEECH_HISTORY_LIMIT = 30
 export const MAX_SPEECH_CHUNK_BYTES = 512 * 1024
 export const MAX_SPEECH_QUEUE_DEPTH = 8
+export const TTS_SPEED_MIN = 0.5
+export const TTS_SPEED_MAX = 2
+export const TTS_SPEED_STEP = 0.05
+export const TTS_CADENCE_MIN = 0.5
+export const TTS_CADENCE_MAX = 2
+export const TTS_CADENCE_STEP = 0.05
+export const DEFAULT_TTS_SPEED = 1
+export const DEFAULT_TTS_CADENCE = 1
 export const MAX_GLOBAL_LESSONS = 500
 export const MAX_CONTEXT_LESSONS = 200
 
@@ -625,6 +633,10 @@ export interface SpeechSettings {
   cleanupArtifactId?: string
   ttsArtifactId?: string
   ttsVoiceId?: string
+  /** Synthesis rate multiplier (1 is the model default). */
+  ttsSpeed: number
+  /** Sentence-pause scale for runtimes that expose pause pacing (1 is default). */
+  ttsCadence: number
   preferredLanguages: string[]
   localCleanupEnabled: boolean
   refinementFlags: SpeechRefinementFlags
@@ -642,6 +654,8 @@ export interface SpeechSettings {
 }
 
 export const DEFAULT_SPEECH_SETTINGS: SpeechSettings = {
+  ttsSpeed: DEFAULT_TTS_SPEED,
+  ttsCadence: DEFAULT_TTS_CADENCE,
   preferredLanguages: [],
   localCleanupEnabled: true,
   refinementFlags: { ...DEFAULT_REFINEMENT_FLAGS },

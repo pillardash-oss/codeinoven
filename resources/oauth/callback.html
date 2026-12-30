@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Completing sign-in</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #0b0b0d;
+        color: #f5f4f0;
+        font:
+          400 1rem/1.5 system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+      }
+      p {
+        margin: 0;
+        padding: 1.5rem;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status">Completing sign-in…</p>
+    <script>
+      ;(() => {
+        const source = new URL(location.href)
+        const port = source.searchParams.get('port')
+        const allowedPorts = new Set(['45963', '45964', '45965', '45966'])
+        if (!port || !allowedPorts.has(port)) {
+          document.getElementById('status').textContent = 'This sign-in link is invalid.'
+          return
+        }
+        const params = new URLSearchParams(source.search)
+        params.delete('port')
+        params.delete('_rdc')
+        params.delete('_rdr')
+        location.replace(`http://127.0.0.1:${port}/callback?${params.toString()}${source.hash}`)
+      })()
+    </script>
+  </body>
+</html>

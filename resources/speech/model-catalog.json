@@ -20,48 +20,35 @@
       "capability": "asr",
       "label": "Whisper",
       "description": "Multilingual local transcription with separately qualified MLX and sherpa-onnx artifacts.",
-      "artifactIds": [
-        "whisper-base-sherpa-int8",
-        "whisper-base-mlx-4bit"
-      ]
+      "artifactIds": ["whisper-base-sherpa-int8", "whisper-base-mlx-4bit"]
     },
     {
       "id": "kokoro",
       "capability": "tts",
       "label": "Kokoro",
       "description": "Local speech synthesis with runtime-specific model and voice artifacts.",
-      "artifactIds": [
-        "kokoro-en-sherpa-v0-19",
-        "kokoro-en-mlx-8bit"
-      ]
+      "artifactIds": ["kokoro-en-sherpa-v0-19", "kokoro-en-mlx-8bit"]
     },
     {
       "id": "qwen-cleanup",
       "capability": "cleanup",
       "label": "Qwen3 instruct cleanup",
       "description": "Compact Qwen3 instruct models that format transcripts and drive correction learning through a discovered or downloaded llama.cpp runtime.",
-      "artifactIds": [
-        "qwen3-cleanup-gguf-1-7b",
-        "qwen3-cleanup-gguf-0-6b"
-      ]
+      "artifactIds": ["qwen3-cleanup-gguf-1-7b", "qwen3-cleanup-gguf-0-6b"]
     },
     {
       "id": "s1-cleanup",
       "capability": "cleanup",
       "label": "S1 mini normalizer",
       "description": "superwhisper S1 mini   a 0.6B ASR-output text normalizer (punctuation, truecasing, filler removal, inverse text normalization) with a fixed control-line protocol. Cleanup only; it cannot perform lesson learning.",
-      "artifactIds": [
-        "s1-mini-cleanup-gguf-q4"
-      ]
+      "artifactIds": ["s1-mini-cleanup-gguf-q4"]
     },
     {
       "id": "cohere-transcribe",
       "capability": "asr",
       "label": "Cohere Transcribe",
       "description": "Cohere Labs encoder-decoder transcription models, converted to Core ML for Apple Silicon: 14 languages with language detection, and word timestamps from the checkpoint alignment heads.",
-      "artifactIds": [
-        "cohere-transcribe-2-0-nano-coreml"
-      ]
+      "artifactIds": ["cohere-transcribe-2-0-nano-coreml"]
     }
   ],
   "artifacts": [
@@ -75,18 +62,9 @@
       "tier": "quality",
       "version": "v2-0.6b",
       "repositoryRevision": "1ab9323565ddb038682214b292f588070a538ce2",
-      "platforms": [
-        "darwin",
-        "win32",
-        "linux"
-      ],
-      "architectures": [
-        "arm64",
-        "x64"
-      ],
-      "languages": [
-        "en"
-      ],
+      "platforms": ["darwin", "win32", "linux"],
+      "architectures": ["arm64", "x64"],
+      "languages": ["en"],
       "voices": [],
       "files": [
         {
@@ -140,19 +118,9 @@
       "tier": "quality",
       "version": "v3-0.6b",
       "repositoryRevision": "2bda32ec70b097a55adaa07d9a7173915b43cc78",
-      "platforms": [
-        "darwin",
-        "win32",
-        "linux"
-      ],
-      "architectures": [
-        "arm64",
-        "x64"
-      ],
-      "languages": [
-        "multilingual",
-        "auto"
-      ],
+      "platforms": ["darwin", "win32", "linux"],
+      "architectures": ["arm64", "x64"],
+      "languages": ["multilingual", "auto"],
       "voices": [],
       "files": [
         {
@@ -206,15 +174,9 @@
       "tier": "quality",
       "version": "v2-0.6b",
       "repositoryRevision": "ee09c569f73759e6d44c9bd16766f477b2b36d39",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "en"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["en"],
       "voices": [],
       "files": [
         {
@@ -370,16 +332,9 @@
       "tier": "quality",
       "version": "v3-0.6b",
       "repositoryRevision": "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "multilingual",
-        "auto"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["multilingual", "auto"],
       "voices": [],
       "files": [
         {
@@ -535,15 +490,9 @@
       "tier": "quality",
       "version": "v1.1.0",
       "repositoryRevision": "d81c3160dfe5a5e1f8f7267164a07d30617a3a1a",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "en"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["en"],
       "voices": [],
       "files": [
         {
@@ -709,19 +658,9 @@
       "tier": "balanced",
       "version": "bb53ee2",
       "repositoryRevision": "bb53ee204431c90d314c1cc08d28d23e5b7927cc",
-      "platforms": [
-        "darwin",
-        "win32",
-        "linux"
-      ],
-      "architectures": [
-        "arm64",
-        "x64"
-      ],
-      "languages": [
-        "multilingual",
-        "auto"
-      ],
+      "platforms": ["darwin", "win32", "linux"],
+      "architectures": ["arm64", "x64"],
+      "languages": ["multilingual", "auto"],
       "voices": [],
       "files": [
         {
@@ -769,16 +708,9 @@
       "tier": "balanced",
       "version": "e37978b",
       "repositoryRevision": "e37978b90ca9030d5170a5c07aadb050351a65bb",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "multilingual",
-        "auto"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["multilingual", "auto"],
       "voices": [],
       "files": [
         {
@@ -877,18 +809,9 @@
       "tier": "balanced",
       "version": "v0.19",
       "repositoryRevision": "92805c485745946a0d945562d3aba19e7cbb2104",
-      "platforms": [
-        "darwin",
-        "win32",
-        "linux"
-      ],
-      "architectures": [
-        "arm64",
-        "x64"
-      ],
-      "languages": [
-        "en"
-      ],
+      "platforms": ["darwin", "win32", "linux"],
+      "architectures": ["arm64", "x64"],
+      "languages": ["en"],
       "voices": [
         "af",
         "af_bella",
@@ -896,7 +819,11 @@
         "af_sarah",
         "af_sky",
         "am_adam",
-        "am_michael"
+        "am_michael",
+        "bf_emma",
+        "bf_isabella",
+        "bm_george",
+        "bm_lewis"
       ],
       "files": [
         {
@@ -940,21 +867,22 @@
       "capability": "tts",
       "runtime": "mlx",
       "label": "Kokoro English · MLX BF16",
-      "description": "Apple Silicon Kokoro BF16 with one curated voice and a pinned offline English phonemizer.",
+      "description": "Apple Silicon Kokoro BF16 with eight curated voices and a pinned offline English phonemizer.",
       "tier": "balanced",
       "version": "a71e4d3",
       "repositoryRevision": "a71e4d38b236d968966a2002c4c895dbd12b1c3c",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "en"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["en"],
       "voices": [
-        "af_heart"
+        "af_heart",
+        "af_bella",
+        "af_nicole",
+        "af_sky",
+        "am_adam",
+        "am_michael",
+        "bf_emma",
+        "bm_george"
       ],
       "files": [
         {
@@ -968,12 +896,6 @@
           "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/kokoro-v1_0.safetensors",
           "byteSize": 327115152,
           "sha256": "4e9ecdf03b8b6cf906070390237feda473dc13327cb8d56a43deaa374c02acd8"
-        },
-        {
-          "path": "voices/af_heart.safetensors",
-          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/af_heart.safetensors",
-          "byteSize": 522320,
-          "sha256": "2c1c733b0e6576c810e268d3e440c21dea4e0f0131a3ba4cfc98d7fe6136d094"
         },
         {
           "path": "mlx-cache/mlx-audio/beshkenadze_kitten-tts-g2p/us_bart.safetensors",
@@ -1004,9 +926,57 @@
           "sourceUrl": "https://huggingface.co/beshkenadze/kitten-tts-g2p/resolve/9c692b92682d959d9013a9cfe6a49541997add18/us_silver.json",
           "byteSize": 3105352,
           "sha256": "ea0e1abca0c9b18fb0d3402034633a337154a3153e9a9f49f97d668c908e140c"
+        },
+        {
+          "path": "voices/af_heart.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/af_heart.safetensors",
+          "byteSize": 522320,
+          "sha256": "2c1c733b0e6576c810e268d3e440c21dea4e0f0131a3ba4cfc98d7fe6136d094"
+        },
+        {
+          "path": "voices/af_bella.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/af_bella.safetensors",
+          "byteSize": 522320,
+          "sha256": "112d310468cbb3cf23404d3d0b50ad3adf017b87bf38bf9edd15f4ad572df6a3"
+        },
+        {
+          "path": "voices/af_nicole.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/af_nicole.safetensors",
+          "byteSize": 522320,
+          "sha256": "574656386022c81a029e9a72558191925f44c3de2dad2fa2e45751938557d062"
+        },
+        {
+          "path": "voices/af_sky.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/af_sky.safetensors",
+          "byteSize": 522320,
+          "sha256": "957af332330db8e9bd7f9dc449475a946cb0d7d689afef64b91007bbbf20eaa0"
+        },
+        {
+          "path": "voices/am_adam.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/am_adam.safetensors",
+          "byteSize": 522320,
+          "sha256": "a4f60a3b9c20353c2604a17485ba53260502a758681a84d41e8af53cc559d929"
+        },
+        {
+          "path": "voices/am_michael.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/am_michael.safetensors",
+          "byteSize": 522320,
+          "sha256": "3940147ded35deba0bb52e8132f89b719298e0520258c34584358aa5a24da2ea"
+        },
+        {
+          "path": "voices/bf_emma.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/bf_emma.safetensors",
+          "byteSize": 522320,
+          "sha256": "8878a75a6661305849eeb1d6293a7177250193616e161b4c3100636434dfe69f"
+        },
+        {
+          "path": "voices/bm_george.safetensors",
+          "sourceUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/a71e4d38b236d968966a2002c4c895dbd12b1c3c/voices/bm_george.safetensors",
+          "byteSize": 522320,
+          "sha256": "a3d9b8995cbbe5536f954b6be2a0f1f312f077118ba0d4d2178fc41dc8306672"
         }
       ],
-      "byteSize": 336760577,
+      "byteSize": 340416817,
       "license": "Apache-2.0 model; MIT phonemizer data",
       "attribution": "Kokoro weights converted by mlx-community; English G2P resources by beshkenadze.",
       "sourcePageUrl": "https://huggingface.co/mlx-community/Kokoro-82M-bf16",
@@ -1041,15 +1011,9 @@
       "tier": "balanced",
       "version": "Q8_0",
       "repositoryRevision": "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "multilingual"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["multilingual"],
       "voices": [],
       "files": [
         {
@@ -1085,15 +1049,9 @@
       "tier": "lightweight",
       "version": "q4_k_m",
       "repositoryRevision": "ee2c0f56e56345f475749a44ff2893e21c3cb292",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "en"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["en"],
       "voices": [],
       "files": [
         {
@@ -1129,15 +1087,9 @@
       "tier": "lightweight",
       "version": "Q8_0",
       "repositoryRevision": "23749fefcc72300e3a2ad315e1317431b06b590a",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "multilingual"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["multilingual"],
       "voices": [],
       "files": [
         {
@@ -1173,16 +1125,9 @@
       "tier": "balanced",
       "version": "2.0-nano",
       "repositoryRevision": "79acae34e5ca9a7f6c21615788db8fd67305423e",
-      "platforms": [
-        "darwin"
-      ],
-      "architectures": [
-        "arm64"
-      ],
-      "languages": [
-        "multilingual",
-        "auto"
-      ],
+      "platforms": ["darwin"],
+      "architectures": ["arm64"],
+      "languages": ["multilingual", "auto"],
       "voices": [],
       "files": [
         {

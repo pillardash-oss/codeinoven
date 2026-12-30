@@ -1,5 +1,11 @@
 import type { WebContents } from 'electron'
-import { MAX_SPEECH_CHUNK_BYTES } from '../../lib/speech/types'
+import {
+  MAX_SPEECH_CHUNK_BYTES,
+  TTS_CADENCE_MAX,
+  TTS_CADENCE_MIN,
+  TTS_SPEED_MAX,
+  TTS_SPEED_MIN
+} from '../../lib/speech/types'
 import type {
   SpeechCapability,
   SpeechDownloadMode,
@@ -142,6 +148,13 @@ function boundedString(value: unknown, label: string, maxLength: number): string
 
 function boundedInteger(value: unknown, label: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(`${label} is invalid.`)
+  }
+  return value
+}
+
+function boundedNumber(value: unknown, label: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
     throw new RangeError(`${label} is invalid.`)
   }
   return value
@@ -497,7 +510,9 @@ export function registerSpeechIpc(
       rawSegmentIndex: unknown,
       rawRuntime: unknown,
       rawArtifactId: unknown,
-      rawVoiceId: unknown
+      rawVoiceId: unknown,
+      rawSpeed: unknown,
+      rawCadence: unknown
     ) =>
       speechResult(() =>
         service.synthesizePlaybackSegment(
@@ -505,7 +520,9 @@ export function registerSpeechIpc(
           boundedInteger(rawSegmentIndex, 'Segment index', 0, 10_000),
           runtime(rawRuntime),
           entityId(rawArtifactId, 'Artifact id'),
-          boundedString(rawVoiceId, 'Voice id', 128)
+          boundedString(rawVoiceId, 'Voice id', 128),
+          boundedNumber(rawSpeed, 'Speech speed', TTS_SPEED_MIN, TTS_SPEED_MAX),
+          boundedNumber(rawCadence, 'Speech cadence', TTS_CADENCE_MIN, TTS_CADENCE_MAX)
         )
       )
   )

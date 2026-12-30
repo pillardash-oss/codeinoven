@@ -237,7 +237,18 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     group: 'app',
     title: 'Sound',
     description: 'Local speech models, dictation, cleanup, history, and spoken responses.',
-    keywords: ['microphone', 'voice', 'asr', 'tts', 'recording', 'models', 'import', 'cleanup'],
+    keywords: [
+      'microphone',
+      'voice',
+      'asr',
+      'tts',
+      'recording',
+      'models',
+      'import',
+      'cleanup',
+      'speed',
+      'cadence'
+    ],
     icon: CioVolume
   },
   {

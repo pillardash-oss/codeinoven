@@ -203,15 +203,20 @@ export class ChatEngineTurnsSessionIdle {
         sessionId
       )
       const reconcileExchange = taskReconcileExchange(classifiedAll, reconcileAnswerId)
-      const reconcileKeepsAnswer = reconcileExchange !== null && !reconcileExchange.addedWork
-      if (reconcileKeepsAnswer) {
-        const keptAnswer = taskReconcileAnswer(classifiedAll, reconcileExchange.boundaryId, mirror)
-        if (keptAnswer) terminalAssistant = keptAnswer
-      }
+      // Only demote the reconcile exchange when there is an earlier answer in
+      // this same turn to keep. A turn whose list lagged before the agent ever
+      // answered has no earlier answer; its reconcile reply is the only answer
+      // the user will get, so it must stay in the conversation.
+      const keptAnswer =
+        reconcileExchange !== null && !reconcileExchange.addedWork
+          ? taskReconcileAnswer(classifiedAll, reconcileExchange.boundaryId, mirror)
+          : undefined
+      const reconcileKeepsAnswer = keptAnswer !== undefined
+      if (keptAnswer) terminalAssistant = keptAnswer
       let classifiedMessages = classifiedAll.filter(
         (message) => !(message.role === 'user' && message.visibility === 'hidden')
       )
-      if (reconcileKeepsAnswer) {
+      if (reconcileKeepsAnswer && reconcileExchange !== null) {
         classifiedMessages = demoteTaskReconcileAnswer(
           classifiedMessages,
           reconcileExchange.boundaryId

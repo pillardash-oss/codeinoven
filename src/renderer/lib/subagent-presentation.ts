@@ -120,3 +120,15 @@ export function subagentModeTitle(background: boolean): string {
     ? 'Background sub-agent: it keeps running while the parent agent continues'
     : 'Inline sub-agent: the parent agent waits for it to finish'
 }
+
+/** Visible kind label for a delegated worker: a pawn thread or a nested sub-agent. */
+export function workerKindLabel(activity: AgentSubagentActivity): 'Pawn' | 'Sub-agent' {
+  return activity.pawn === true ? 'Pawn' : 'Sub-agent'
+}
+
+/** Tooltip for the worker kind label. */
+export function workerKindTitle(activity: AgentSubagentActivity): string {
+  return activity.pawn === true
+    ? 'Pawn agent: an independent worker thread that opens its own thread'
+    : 'Sub-agent: a nested worker confined to the turn that spawned it'
+}

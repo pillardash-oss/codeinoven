@@ -1323,6 +1323,7 @@ export class SidebarTabContexts {
     partId: string,
     activity: AgentSubagentActivity
   ): void {
+    if (activity.pawn === true) return
     const context = this.ensureContext(projectId, threadId)
     const id = `subagent:${projectId}:${threadId}:${activity.childSessionId ?? partId}`
     const existingIndex = context.tabs.findIndex(
@@ -1360,6 +1361,7 @@ export class SidebarTabContexts {
     partId: string,
     activity: AgentSubagentActivity
   ): void {
+    if (activity.pawn === true) return
     const context = this.contextFor(projectId, threadId)
     if (!context) return
     const index = context.tabs.findIndex(

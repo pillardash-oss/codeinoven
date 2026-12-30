@@ -127,6 +127,38 @@ export type ToastOverlayKind = 'default' | 'success' | 'error' | 'warning' | 'in
  */
 export type ToastOverlayIcon = 'memory' | 'clipboard'
 
+/** The status glyph a notification card leads with. */
+export type ToastOverlayStatusKind =
+  | 'completed'
+  | 'chat-completed'
+  | 'attention'
+  | 'spec'
+  | 'error'
+  | 'working'
+  | 'missed'
+  | 'system-error'
+  | 'system-warning'
+
+/** The source mark a notification card puts beside its origin name. */
+export type ToastOverlaySubjectKind =
+  'project' | 'chat' | 'assistant' | 'browser' | 'memory' | 'system'
+
+export interface ToastOverlaySubject {
+  kind: ToastOverlaySubjectKind
+  name: string
+  iconUrl?: string | null
+  color?: string
+}
+
+/** The complete custom notification card the overlay draws. */
+export interface ToastOverlayNotification {
+  status: ToastOverlayStatusKind
+  title: string
+  body: string
+  details?: string
+  subject: ToastOverlaySubject
+}
+
 /**
  * One toast, reduced to what the overlay can draw.
  *
@@ -144,6 +176,8 @@ export interface ToastOverlayToast {
   duration?: number
   /** CSS custom properties sonner honours, used by the agent-notification accent. */
   style?: string
+  /** Structured notification content, drawn as the dedicated notification card. */
+  notification?: ToastOverlayNotification
   closeButton?: boolean
   dismissible?: boolean
   action?: { label: string }

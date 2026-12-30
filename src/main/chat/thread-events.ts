@@ -307,6 +307,23 @@ export function broadcastThreadBackgroundWork(
   }
 }
 
+/**
+ * Tell renderers whether one thread's live turn is blocked on a sub-agent wait.
+ *
+ * Broad-detail event like background work: the thread row wears the robot
+ * instead of the working spinner, independent of whether its transcript is
+ * cached or frozen.
+ */
+export function broadcastThreadSubagentWait(
+  projectId: string,
+  threadId: string,
+  waiting: boolean
+): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    sendToRenderer(win.webContents, 'agent:subagentWait', projectId, threadId, waiting)
+  }
+}
+
 /** Notify renderers that the app-wide task manager process list changed. */
 export function broadcastTaskManagerProcessesChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {

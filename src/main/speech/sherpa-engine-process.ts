@@ -76,10 +76,15 @@ interface SherpaTtsConstructor {
   createAsync: (config: Record<string, unknown>) => Promise<SherpaTts>
 }
 
+interface SherpaGenerationConfigConstructor {
+  new (config: Record<string, unknown>): Record<string, unknown>
+}
+
 interface SherpaModule {
   OfflineRecognizer: SherpaRecognizerConstructor
   OfflinePunctuation: SherpaPunctuationConstructor
   OfflineTts: SherpaTtsConstructor
+  GenerationConfig: SherpaGenerationConfigConstructor
   writeWave: (path: string, wave: SherpaWave) => void
 }
 
@@ -420,11 +425,17 @@ async function synthesize(
   if (pieces.length === 0) throw new Error('The synthesis request has no readable text.')
   const parts: Float32Array[] = []
   let sampleRate = 0
+  const speed = Math.min(2, Math.max(0.5, request.speed))
+  const silenceScale = Math.min(2, Math.max(0.5, request.silenceScale))
+  const generationConfig = new runtime.GenerationConfig({
+    sid: request.speakerId,
+    speed,
+    silenceScale
+  })
   for (const piece of pieces) {
     const audio = await tts.generateAsync({
       text: piece,
-      sid: request.speakerId,
-      speed: 1,
+      generationConfig,
       enableExternalBuffer: false
     })
     parts.push(audio.samples)

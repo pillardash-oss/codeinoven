@@ -30,6 +30,7 @@ import type {
   AgentDefaultsConfig,
   AgentModelSelection,
   AgentQuestion,
+  PermissionRequest,
   SpecGenerationTraceUpdate,
   AssignmentGenerationTraceUpdate,
   AssignmentModelSelection,
@@ -847,11 +848,76 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
     )
   }
 
+  /** Open the explain side chat for a whole secret request, so the user can
+   *  understand every secret the agent asked for before filling the card. */
+  handleSecretExplain(requestId: string, request: PendingAgentQuestionRequest): void {
+    contextSidebarState.openTemporaryChat(
+      this.root.handleAgentEvent.thread.projectId,
+      this.root.handleAgentEvent.thread.id,
+      'elaborate',
+      this.formatSecretRequestForTemporaryChat(request),
+      this.temporaryConversationContext(),
+      this.sideChatSettings(),
+      true,
+      this.EXPLAIN_SECRET_PROMPT,
+      requestId
+    )
+  }
+
+  /** Open a quick chat about the whole secret request. */
+  handleSecretQuickChat(requestId: string, request: PendingAgentQuestionRequest): void {
+    contextSidebarState.openTemporaryChat(
+      this.root.handleAgentEvent.thread.projectId,
+      this.root.handleAgentEvent.thread.id,
+      'quick',
+      this.formatSecretRequestForTemporaryChat(request),
+      this.temporaryConversationContext(),
+      this.sideChatSettings(),
+      true,
+      undefined,
+      requestId
+    )
+  }
+
+  /** Open the explain side chat for a permission request, attaching the actual
+   *  tool call so the agent can explain whether it is safe to allow. */
+  handlePermissionExplain(requestId: string, request: PermissionRequest): void {
+    contextSidebarState.openTemporaryChat(
+      this.root.handleAgentEvent.thread.projectId,
+      this.root.handleAgentEvent.thread.id,
+      'elaborate',
+      this.formatPermissionForTemporaryChat(request),
+      this.temporaryConversationContext(),
+      this.sideChatSettings(),
+      true,
+      this.EXPLAIN_PERMISSION_PROMPT,
+      requestId
+    )
+  }
+
+  /** Open a quick chat about a permission request and its actual tool call. */
+  handlePermissionQuickChat(requestId: string, request: PermissionRequest): void {
+    contextSidebarState.openTemporaryChat(
+      this.root.handleAgentEvent.thread.projectId,
+      this.root.handleAgentEvent.thread.id,
+      'quick',
+      this.formatPermissionForTemporaryChat(request),
+      this.temporaryConversationContext(),
+      this.sideChatSettings(),
+      true,
+      undefined,
+      requestId
+    )
+  }
+
   EXPLAIN_QUESTION_PROMPT =
     'Explain this question and all of its options clearly so the user can understand it and make a more informed decision. Base the explanation on the surrounding context. Use simple, everyday language and avoid unnecessary technical jargon unless it is truly needed. Be clear, concise, and neutral   do not recommend a specific answer. Do not perform any execution, make code changes, run tests, or do anything beyond: read-only explanation focused only on this question and its options.'
 
   EXPLAIN_SECRET_PROMPT =
     'Explain this secret request clearly so the user can understand what the agent needs, why it needs it, and where the user can obtain or create it, based on the surrounding context. Use simple, everyday language and avoid unnecessary technical jargon unless it is truly needed. Be clear, concise, and neutral: never invent, guess, or suggest an actual secret value, and do not recommend a specific provider or credential unless the context already names one. Do not perform any execution, make code changes, run tests, or do anything beyond: read-only explanation focused only on this secret request.'
+
+  EXPLAIN_PERMISSION_PROMPT =
+    'The user is deciding whether to allow the permission request attached as the selection. Explain clearly what the requested tool call does, what it affects, and whether it is safe to allow in this context. Tell the user whether they should allow it once, allow it always, reject it, or provide an alternative instruction, and if an alternative is better, say briefly what the instruction should ask for. Base the explanation on the surrounding context. Use simple, everyday language and avoid unnecessary technical jargon unless it is truly needed. Be clear and concise. Never approve, reject, or run anything yourself. Do not perform any execution, make code changes, run tests, or do anything beyond: read-only explanation and safety recommendation focused only on this permission request.'
 
   formatQuestionForTemporaryChat(question: AgentQuestion): string {
     const parts: string[] = []
@@ -886,5 +952,73 @@ export class ThreadViewSources extends BoardUnit<ThreadView> {
     }
     if (question.multiple) parts.push('(The user may select more than one option.)')
     return parts.join('\n\n')
+  }
+
+  /**
+   * Plain-text form of a whole secret request for a side chat. Draft values are
+   * deliberately excluded: a secret the user typed never leaves the card.
+   */
+  formatSecretRequestForTemporaryChat(request: PendingAgentQuestionRequest): string {
+    const parts: string[] = []
+    for (const [index, question] of request.questions.entries()) {
+      const entry: string[] = []
+      if (question.header) entry.push(`Secret: ${question.header}`)
+      if (question.prompt) entry.push(`Prompt: ${question.prompt}`)
+      if (question.description) entry.push(`Description: ${question.description}`)
+      if (question.secretEnvironmentVariable) {
+        entry.push(`Exposed to the agent as: ${question.secretEnvironmentVariable}`)
+      }
+      if (question.secretUtilityId) entry.push(`Bound to utility: ${question.secretUtilityId}`)
+      entry.push(
+        '(The user pastes the value; it is stored in the encrypted vault and is never sent to the model.)'
+      )
+      parts.push(
+        request.questions.length > 1
+          ? `Secret ${index + 1}:\n${entry.join('\n')}`
+          : entry.join('\n')
+      )
+    }
+    return parts.join('\n\n')
+  }
+
+  /** The actual tool call behind a permission request, in plain readable form. */
+  formatPermissionForTemporaryChat(request: PermissionRequest): string {
+    const parts: string[] = []
+    parts.push(`Permission: ${request.permission}`)
+    const metadataEntries = Object.entries(request.metadata).filter(
+      ([key]) => key !== 'matchedPatterns'
+    )
+    if (metadataEntries.length > 0) {
+      parts.push(
+        'Tool call details:\n' +
+          metadataEntries
+            .map(([key, value]) => `${key}: ${this.formatPermissionMetadata(value)}`)
+            .join('\n')
+      )
+    }
+    if (request.patterns.length > 0) {
+      parts.push(`Requested resources:\n${request.patterns.map((path) => `- ${path}`).join('\n')}`)
+    }
+    if (request.policy) {
+      const policy: string[] = [`Risk: ${request.policy.risk}`]
+      if (request.policy.reason) policy.push(`Policy reason: ${request.policy.reason}`)
+      if (request.policy.scopedPaths.length > 0) {
+        policy.push(
+          `Resolved scope:\n${request.policy.scopedPaths.map((path) => `- ${path}`).join('\n')}`
+        )
+      }
+      parts.push(policy.join('\n'))
+    }
+    return parts.join('\n\n')
+  }
+
+  formatPermissionMetadata(value: unknown): string {
+    if (typeof value === 'string') return value
+    if (value === undefined) return 'undefined'
+    try {
+      return JSON.stringify(value, null, 2)
+    } catch {
+      return String(value)
+    }
   }
 }

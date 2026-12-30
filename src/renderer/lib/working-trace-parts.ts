@@ -1,4 +1,4 @@
-import type { AgentPart } from '$shared/types'
+import { isPawnSubagentPart, type AgentPart } from '$shared/types'
 import { isCodeModeToolName } from '$shared/agent-interactions'
 import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
@@ -8,7 +8,11 @@ import { isTodoToolPart } from '$lib/agent-todos'
 export type SubagentPart = Extract<AgentPart, { type: 'subagent' }>
 export type TraceTextPart = Extract<AgentPart, { type: 'text' }>
 
-/** True when a part is a sub-agent step, so a list can be narrowed in one pass. */
+/**
+ * True when a part is a sub-agent step (a nested worker or a pawn), so a list
+ * can be narrowed in one pass. Pawns are distinguished separately through
+ * `isPawnSubagentPart` so they keep their own labels and navigation.
+ */
 export function isSubagentPart(part: AgentPart): part is SubagentPart {
   return part.type === 'subagent'
 }
@@ -188,22 +192,25 @@ export function traceChainSpan(chain: TraceChain): TraceChainSpan | null {
  */
 export interface TraceChainMarkers {
   compacted: boolean
+  pawnCount: number
   subagentCount: number
   codeMode: boolean
 }
 
 export function traceChainMarkers(chain: TraceChain): TraceChainMarkers {
   let compacted = false
+  let pawnCount = 0
   let subagentCount = 0
   let codeMode = false
   for (const step of chain.steps) {
     if (isCompactionPart(step)) compacted = true
+    else if (isPawnSubagentPart(step)) pawnCount += 1
     else if (step.type === 'subagent') subagentCount += 1
     else if (step.type === 'tool' && (step.codeMode === true || isCodeModeToolName(step.tool))) {
       codeMode = true
     }
   }
-  return { compacted, subagentCount, codeMode }
+  return { compacted, pawnCount, subagentCount, codeMode }
 }
 
 /**

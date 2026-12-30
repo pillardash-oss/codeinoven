@@ -357,7 +357,7 @@ describe('CheckpointManager', () => {
     await manager.completeTurn('project1', 'thread1', checkpoint.id, projectRoot, 'completed')
 
     const row = database.get<{ data: string }>(
-      'SELECT data FROM turn_checkpoints WHERE turn_id = ?',
+      'SELECT json(data) AS data FROM turn_checkpoints WHERE turn_id = ?',
       checkpoint.id
     )
     if (!row) throw new Error('Expected persisted checkpoint row')

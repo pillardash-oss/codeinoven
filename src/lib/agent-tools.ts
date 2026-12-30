@@ -18,7 +18,7 @@ import {
 } from './agent-tool-names'
 
 export * from './agent-tool-names'
-export { PROPOSE_MEMORY_SCHEMA } from './memory-tools'
+export { GET_MEMORIES_SCHEMA, PROPOSE_MEMORY_SCHEMA } from './memory-tools'
 
 /** Exact response schema supplied to the harness for specification generation. */
 export const SPEC_GENERATION_SCHEMA: Record<string, unknown> = {

@@ -24,7 +24,6 @@
     durationSeconds: number | null
     hasCompaction: boolean
     subagentCount: number
-    activeSubagentCount: number
     subagentParts: SubagentPart[]
     /** Touch devices get the bottom sheet instead of the hover dropdown. */
     coarsePointer: boolean
@@ -70,7 +69,6 @@
     durationSeconds,
     hasCompaction,
     subagentCount,
-    activeSubagentCount,
     subagentParts,
     coarsePointer,
     headerLabel,
@@ -171,8 +169,6 @@
               {coarsePointer}
               {title}
               {label}
-              {subagentCount}
-              {activeSubagentCount}
               parts={subagentParts}
               {elapsedFor}
               {onOpen}

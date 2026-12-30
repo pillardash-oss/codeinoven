@@ -15,6 +15,7 @@ import { ipcErrorMessage } from '$lib/ipc-errors'
 import { composeMarkAttachments } from '$lib/annotation-composite'
 import { agentRuns } from '$lib/stores/agent-runs.svelte'
 import { turnWaitsOnSubagents } from '$lib/subagent-wait'
+import { subagentWait } from '$lib/stores/subagent-wait.svelte'
 import { messageId as createMessageId } from '$shared/id'
 import { classifyProviderIssue, parseUsageResetAt } from '$shared/provider-issue'
 import { ThreadMessagesCache } from './thread-messages-cache.svelte'
@@ -236,6 +237,8 @@ class ThreadMessagesStore {
    * answers false.
    */
   waitsOnSubagents(projectId: string, threadId: string): boolean {
+    const live = subagentWait.state(threadId)
+    if (live !== null) return live
     return turnWaitsOnSubagents(this.cache.messages(projectId, threadId))
   }
 

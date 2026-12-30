@@ -93,8 +93,11 @@
   }
 
   async function addLocalFolder(): Promise<void> {
-    closeChooser()
+    // Open the native picker before dismissing the chooser: on macOS the sheet
+    // is attached to the window, and closing a modal in the same turn cancels
+    // the picker instead of showing it.
     const folder = await invoke('dialog:pickFolder')
+    closeChooser()
     if (!folder) return
 
     // The main process is the authority on whether this folder is already a

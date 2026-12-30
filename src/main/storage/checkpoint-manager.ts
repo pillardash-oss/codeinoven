@@ -368,7 +368,7 @@ export class CheckpointManager {
     sourceMessageId: string
   ): Promise<TurnCheckpoint | null> {
     const rows = await this.queryRows(
-      `SELECT data FROM turn_checkpoints
+      `SELECT json(data) AS data FROM turn_checkpoints
         WHERE project_id = ? AND thread_id = ?
           AND json_extract(data, '$.sourceMessageId') = ?
           AND json_extract(data, '$.status') IN ('failed', 'interrupted')
@@ -554,6 +554,8 @@ export class CheckpointManager {
       })
       if (checkpoint.journalDriven) {
         const entries = await readTurnJournalEntries(projectId, threadId, turnId)
+        const foreign =
+          entries.length > 0 ? await this.foreignClaimedPaths(checkpoint, options) : undefined
         const updated = await applyJournalTurnCompletion({
           checkpoint,
           after,
@@ -561,7 +563,8 @@ export class CheckpointManager {
           status,
           failure,
           stopReason,
-          tracker
+          tracker,
+          foreign
         })
         await this.save(updated)
         await this.writeRow('DELETE FROM active_turns WHERE project_id = ? AND thread_id = ?', [
@@ -1350,7 +1353,7 @@ export class CheckpointManager {
     assertId(projectId)
     assertId(threadId)
     const rows = await this.queryRows(
-      'SELECT data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
+      'SELECT json(data) AS data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
       [projectId, threadId],
       10_000
     )
@@ -1435,7 +1438,7 @@ export class CheckpointManager {
     assertId(threadId)
     return this.withBlobLock(projectId, async () => {
       const rows = await this.queryRows(
-        `SELECT turn_id, data FROM turn_checkpoints
+        `SELECT turn_id, json(data) AS data FROM turn_checkpoints
          WHERE project_id = ? AND thread_id = ?
            AND json_extract(data, '$.status') IN ('completed', 'failed')
            AND json_extract(data, '$.completedAt') >= ?
@@ -1518,7 +1521,7 @@ export class CheckpointManager {
     // failed.
     const viaWorker = await this.db
       .queryCheckpointSummariesViaWorker(
-        'SELECT data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
+        'SELECT json(data) AS data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
         [projectId, threadId],
         rows
       )
@@ -1608,7 +1611,7 @@ export class CheckpointManager {
   async latestSummary(projectId: string, threadId: string): Promise<TurnCheckpointSummary | null> {
     assertId(projectId)
     assertId(threadId)
-    const latestSql = `SELECT data FROM turn_checkpoints
+    const latestSql = `SELECT json(data) AS data FROM turn_checkpoints
        WHERE project_id = ? AND thread_id = ?
          AND json_extract(data, '$.status') != 'active'
        ORDER BY created_at DESC LIMIT 1`
@@ -1648,7 +1651,7 @@ export class CheckpointManager {
     if (prompts.length === 0) return summaries
     const rows = await this.db
       .queryCheckpointSummariesViaWorker(
-        `SELECT data FROM turn_checkpoints
+        `SELECT json(data) AS data FROM turn_checkpoints
           WHERE project_id = ? AND thread_id = ?
             AND json_extract(data, '$.sourceMessageId') = ?
             AND json_extract(data, '$.status') IN ('failed', 'interrupted', 'completed')
@@ -1704,7 +1707,7 @@ export class CheckpointManager {
     assertId(threadId)
     assertId(turnId)
     const rows = await this.queryRows(
-      'SELECT data FROM turn_checkpoints WHERE turn_id = ?',
+      'SELECT json(data) AS data FROM turn_checkpoints WHERE turn_id = ?',
       [turnId],
       2
     )
@@ -1721,7 +1724,7 @@ export class CheckpointManager {
     assertId(projectId)
     assertId(threadId)
     const rows = await this.queryRows(
-      `SELECT data FROM turn_checkpoints
+      `SELECT json(data) AS data FROM turn_checkpoints
        WHERE project_id = ? AND thread_id = ? AND json_extract(data, '$.status') != 'active'
        ORDER BY json_extract(data, '$.createdAt') DESC`,
       [projectId, threadId],
@@ -1913,7 +1916,7 @@ export class CheckpointManager {
   /** Write one checkpoint row exactly as given. The caller owns compaction. */
   private async writeCheckpoint(stored: TurnCheckpoint): Promise<void> {
     await this.writeRow(
-      'INSERT OR REPLACE INTO turn_checkpoints(turn_id, project_id, thread_id, data, created_at) VALUES(?, ?, ?, ?, ?)',
+      'INSERT OR REPLACE INTO turn_checkpoints(turn_id, project_id, thread_id, data, created_at) VALUES(?, ?, ?, jsonb(?), ?)',
       [stored.id, stored.projectId, stored.threadId, JSON.stringify(stored), stored.createdAt]
     )
   }

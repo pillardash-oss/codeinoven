@@ -39,6 +39,7 @@ import type { Database } from '../database/database'
 import { StorageEngine } from '../storage/storage-engine'
 import {
   backfillChangeProvenanceOnLaunch,
+  convertCheckpointDataToJsonb,
   prepareCheckpointIndexes,
   prepareBackgroundCheckpointIndexes,
   runOneTimeCheckpointRepairs,
@@ -1861,6 +1862,11 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
           Logger.error('Restart recovery failed (non-fatal):', error)
         }
 
+        // Convert legacy text checkpoints to stored JSONB in the background so
+        // JSON queries traverse them in place instead of allocating a JSONB
+        // copy of every multi-megabyte row on every turn completion.
+        scheduleCheckpointJsonbConversion(database)
+
         // Legacy checkpoint repairs, in order on the database worker. A pass that
         // has already finished is skipped instead of rescanning every checkpoint.
         await runOneTimeCheckpointRepairs(database)
@@ -1940,6 +1946,24 @@ const CHECKPOINT_TRIM_INTERVAL_MS = 30 * 60 * 1000
  * Unreferenced, so it never keeps the process alive, and re-armed from `finally`
  * so one failure does not end the schedule.
  */
+const CHECKPOINT_JSONB_RETRY_MS = 2_000
+
+/** Keep converting legacy checkpoint rows in short background slices until none remain. */
+function scheduleCheckpointJsonbConversion(database: Database): void {
+  void convertCheckpointDataToJsonb(database)
+    .then((converted) => {
+      if (converted === 0) return
+      const timer = setTimeout(
+        () => scheduleCheckpointJsonbConversion(database),
+        CHECKPOINT_JSONB_RETRY_MS
+      )
+      timer.unref?.()
+    })
+    .catch((error: unknown) => {
+      Logger.dev('Checkpoint JSONB conversion failed (non-fatal):', error)
+    })
+}
+
 function scheduleCheckpointTrim(database: Database): void {
   const timer = setTimeout(() => {
     void trimHistoricalCheckpointMapsOnLaunch(database)
