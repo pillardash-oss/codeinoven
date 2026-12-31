@@ -1187,7 +1187,8 @@ export class ChatEngineTurnsSendPrompt {
                 origin === 'internal' && previous?.sourceMessageId
                   ? previous.sourceMessageId
                   : messageId,
-                true
+                true,
+                origin === 'internal'
               )
             )
             .then((checkpoint) => checkpoint.id)
