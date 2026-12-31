@@ -1330,12 +1330,14 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       { ProjectEnvStore },
       { ProjectEnvService },
       { registerProjectEnvIpc },
+      { registerAgentSecretsIpc },
       { projectEnvTerminalHook },
       { resolveCommandEnvironment }
     ] = await Promise.all([
       import('../secrets/project-env-store'),
       import('../secrets/project-env-service'),
       import('../secrets/project-env-ipc'),
+      import('../secrets/agent-secrets-ipc'),
       import('../secrets/project-env-terminal-hook'),
       import('../secrets/project-env-command')
     ])
@@ -1348,6 +1350,24 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       }
     })
     registerProjectEnvIpc(projectEnvService)
+    // Secrets a thread collected through a `cio_ask_secret` card live in the same
+    // vault as project env values, but their refs sit in a per-thread registry.
+    // This boundary lists them for the Secrets page and lets their owner roll or
+    // remove one; capability-bound ones are managed under Utilities.
+    const agentSecretThreads = new ThreadRepo(database)
+    const agentSecretProjects = new ProjectRepo(database)
+    registerAgentSecretsIpc(() => state.chatEngine?.state.agentSecrets ?? null, {
+      describeThread: async (threadId) => {
+        const thread = await agentSecretThreads.getViaWorker(threadId).catch(() => null)
+        if (!thread) return null
+        const project = await agentSecretProjects.getViaWorker(thread.projectId).catch(() => null)
+        return {
+          ...(thread.title ? { threadTitle: thread.title } : {}),
+          projectId: thread.projectId,
+          ...(project?.name ? { projectName: project.name } : {})
+        }
+      }
+    })
     // An agent's shell starts at the project root and moves into packages the way
     // an action script does, so it sees the root env and then every group's env,
     // deeper groups last so the nearest value wins.

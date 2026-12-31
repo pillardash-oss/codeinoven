@@ -92,12 +92,15 @@ const DESTRUCTIVE_KEYWORDS = [
 /**
  * Channels an agent may never drive, even though the renderer may.
  *
- * The env value read exists so the app's own editor can show a stored value back to
- * the person who stored it. Handing it to an agent would put every project secret
- * into an agent's context, which is the one thing this feature is built to prevent,
- * so it is removed from the catalog and refused by name below.
+ * The value reads exist so the app's own editors can show a stored value back to
+ * the person who stored it. Handing them to an agent would put project and thread
+ * secrets into an agent's context, which is the one thing this feature is built to
+ * prevent, so they are removed from the catalog and refused by name below.
  */
-const AGENT_FORBIDDEN_CHANNELS: ReadonlySet<string> = new Set(['secrets:envValues'])
+const AGENT_FORBIDDEN_CHANNELS: ReadonlySet<string> = new Set([
+  'secrets:envValues',
+  'secrets:agentValue'
+])
 
 const CHANNEL_NAMES: readonly string[] = Object.keys(IPC_INVOKE_CONTRACT).filter(
   (channel) => !AGENT_FORBIDDEN_CHANNELS.has(channel)

@@ -1,5 +1,6 @@
 <script lang="ts">
   import CioSpinner from '@pdslng/cio-icon/CioSpinner.svelte'
+  import { onMount } from 'svelte'
   import Modal from '../../ui/Modal.svelte'
   import SecretVisibilityButton from '../../shared/SecretVisibilityButton.svelte'
 
@@ -40,8 +41,13 @@
   /** The key being edited owns the name; a new key types it. */
   let draftName = $state('')
   const name = $derived(existing ? existing.name : draftName)
-  let value = $state(initialValue)
+  let value = $state('')
   let revealed = $state(false)
+
+  onMount(() => {
+    // Each edit mounts a fresh modal, so the stored value is filled in on open.
+    value = initialValue
+  })
 
   const target = $derived(`${group || '.'}/${fileName}`)
   const canSubmit = $derived(name.trim().length > 0 && value.length > 0 && !busy)

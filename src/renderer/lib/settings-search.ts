@@ -333,7 +333,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: 'secrets',
     group: 'data',
     title: 'Secrets',
-    description: 'Every stored credential, with replace and revoke.',
+    description: 'Project env files and secrets collected by agents, with roll and revoke.',
     keywords: ['secrets', 'vault', 'credentials', 'api key', 'tokens', 'keyring', 'encrypted'],
     icon: CioKey
   },
