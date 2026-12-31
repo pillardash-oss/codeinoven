@@ -12,6 +12,8 @@
   interface Props {
     /** The key being edited, or null when adding a new one. */
     existing: { name: string } | null
+    /** The current value when editing, so its owner can look at it before changing it. */
+    initialValue?: string
     /** File the value is being written to, shown so the target is never a guess. */
     group: string
     fileName: string
@@ -25,6 +27,7 @@
 
   let {
     existing,
+    initialValue = '',
     group,
     fileName,
     description,
@@ -37,7 +40,7 @@
   /** The key being edited owns the name; a new key types it. */
   let draftName = $state('')
   const name = $derived(existing ? existing.name : draftName)
-  let value = $state('')
+  let value = $state(initialValue)
   let revealed = $state(false)
 
   const target = $derived(`${group || '.'}/${fileName}`)
@@ -54,9 +57,12 @@
     <p class="text-xs text-muted">
       {#if description}
         {description}
+      {:else if existing}
+        Changing the value for <span class="font-mono text-foreground">{target}</span>. The new
+        value replaces the encrypted one in the vault.
       {:else}
         Written to <span class="font-mono text-foreground">{target}</span>. The file keeps a
-        reference; the value stays encrypted and is never shown again.
+        reference; the value stays encrypted in the vault and is only readable here.
       {/if}
     </p>
 
