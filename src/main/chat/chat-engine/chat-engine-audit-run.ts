@@ -557,7 +557,7 @@ export class ChatEngineAuditRun {
         coordinatorThreadId,
         'completed'
       )
-      Logger.error('Independent audit persisted with unvalidated evidence', {
+      Logger.info('Independent audit persisted with unvalidated evidence', {
         projectId,
         threadId: coordinatorThreadId,
         reportId: report.id,
@@ -1095,7 +1095,7 @@ export class ChatEngineAuditRun {
         evidenceValidation: 'partial',
         evidenceIssues: [...partialCandidate.issues, ...worktreeIssues]
       })
-      Logger.error('Assignment audit persisted with unvalidated evidence', {
+      Logger.info('Assignment audit persisted with unvalidated evidence', {
         projectId,
         threadId: coordinatorThreadId,
         reportId: completed.report.id,

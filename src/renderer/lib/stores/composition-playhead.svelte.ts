@@ -159,7 +159,7 @@ class CompositionPlayhead {
     if (expected) this.apply(expected)
     try {
       const next = await invoke('browser:transport', this.tabId, command, value)
-      if (next && this.rearmedUnderneath(before, next, command)) return this.playback
+      if (next && this.rearmedUnderneath(before, next, command, value)) return this.playback
       this.apply(next)
       return next
     } catch {
@@ -306,13 +306,17 @@ class CompositionPlayhead {
   ): BrowserCompositionPlayback | null {
     if (!before) return null
     const playing = before.playing
+    // A play that starts from the end restarts the film at the beginning. The
+    // bar has to show that second right away, or a poll answering from the same
+    // restart looks like a reset and sends the page back to the end.
+    const restarts = !playing && before.duration > 0 && before.time >= before.duration - 0.25
     switch (command) {
       case 'play':
-        return playing ? null : { ...before, playing: true }
+        return playing ? null : { ...before, playing: true, ...(restarts ? { time: 0 } : {}) }
       case 'pause':
         return playing ? { ...before, playing: false } : null
       case 'toggle':
-        return { ...before, playing: !playing }
+        return restarts ? { ...before, playing: true, time: 0 } : { ...before, playing: !playing }
       case 'stop':
         return playing || before.time !== 0 ? { ...before, playing: false, time: 0 } : null
       case 'seek':
@@ -340,11 +344,24 @@ class CompositionPlayhead {
   private rearmedUnderneath(
     before: BrowserCompositionPlayback | null,
     next: BrowserCompositionPlayback,
-    command: BrowserTransportCommand
+    command: BrowserTransportCommand,
+    value: number | boolean
   ): boolean {
     if (command === 'stop') return false
     if (next.time > 0.25) return false
     if (!before || before.time <= 0.25) return false
+    // A play from the end answers from zero because that is where playback
+    // restarts, not because the document was re-armed underneath the user.
+    if (
+      !before.playing &&
+      (command === 'play' || command === 'toggle') &&
+      before.duration > 0 &&
+      before.time >= before.duration - 0.25
+    )
+      return false
+    // An explicit seek to the start is the same kind of intended zero, not a lost
+    // runtime that has to be dragged back to where the film was.
+    if (command === 'seek' && typeof value === 'number' && value <= 0.25) return false
     this.apply({ ...next, time: before.time })
     this.request('seek', before.time)
     return true

@@ -452,6 +452,58 @@ export class ChatEngineTranscripts {
     return undefined
   }
 
+  /** Last-known native context window for the thread's session. Mirrors
+   *  lastSessionContextUsed: the renderer-committed snapshot for the same
+   *  session/model wins, then the newest mirrored assistant message from that
+   *  session. Used when the provider catalog carries no window for the model. */
+  async lastSessionContextWindow(
+    projectId: string,
+    threadId: string,
+    harnessId: string,
+    providerId: string,
+    modelId: string | undefined,
+    sessionId?: string
+  ): Promise<number | undefined> {
+    try {
+      const thread = await this.host.threadManager.getThread(projectId, threadId)
+      const stored = thread?.contextUsage
+      if (
+        stored?.harnessId === harnessId &&
+        stored.providerId === providerId &&
+        (modelId === undefined || stored.modelId === undefined || stored.modelId === modelId) &&
+        (sessionId === undefined || stored.sessionId === sessionId)
+      ) {
+        if (typeof stored.contextWindow === 'number' && stored.contextWindow > 0) {
+          return stored.contextWindow
+        }
+      }
+    } catch {
+      // Fall through to the mirrored transcript.
+    }
+    try {
+      let since: number | undefined
+      if (sessionId !== undefined) {
+        const opening = await this.host.checkpoints
+          .openedByViaWorker(sessionId)
+          .catch(() => undefined)
+        since = opening?.closedAt ?? opening?.createdAt
+      }
+      const records = await this.host.threadManager.loadMessageRecords(projectId, threadId)
+      for (const message of [...records].reverse()) {
+        if (message.role !== 'assistant') continue
+        if (since !== undefined && message.createdAt <= since) continue
+        if (message.providerId && message.providerId !== providerId) continue
+        if (modelId && message.modelId && message.modelId !== modelId) continue
+        if (typeof message.contextWindow === 'number' && message.contextWindow > 0) {
+          return message.contextWindow
+        }
+      }
+    } catch {
+      // No usable window signal   fall back to the catalog or default.
+    }
+    return undefined
+  }
+
   /** Context window of a provider/model from the cached provider catalog. */
   modelContextWindow(
     projectId: string,
@@ -515,6 +567,7 @@ export class ChatEngineTranscripts {
     const activeTurnThreadIds = await this.host.checkpointManager
       .activeTurnThreadIds(info.projectId)
       .catch(() => undefined)
+    if (info.activeTurnId !== turnId) return
     const foreignLive = this.host.units['runtime-connectivity'].liveForeignClaimedPaths(
       info,
       ownThreadIds,
@@ -530,7 +583,7 @@ export class ChatEngineTranscripts {
       const checkpoint = await this.host.checkpointManager.completeTurn(
         info.projectId,
         info.threadId,
-        info.activeTurnId,
+        turnId,
         info.projectPath,
         status,
         failure,

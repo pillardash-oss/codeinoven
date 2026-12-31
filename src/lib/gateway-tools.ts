@@ -6,6 +6,9 @@ import { APP_CONTROL_TOOLS } from './app-control-tools'
 import { ENGINEERING_TOOLS } from './engineering-tools'
 import { EXT_SIMULATION_TOOLS } from './simulation-tools'
 import { PAWN_TOOLS } from './pawn-tools'
+import { MEMORY_TOOLS } from './memory-tools'
+import { GET_MEMORIES_TOOL_NAME, PROPOSE_MEMORY_TOOL_NAME } from './agent-tool-names'
+export { GET_MEMORIES_TOOL_NAME, PROPOSE_MEMORY_TOOL_NAME } from './agent-tool-names'
 
 import {
   UTILITY_SEARCH_TOOL_NAME,
@@ -45,7 +48,9 @@ export const CORE_GATEWAY_TOOL_NAMES: ReadonlySet<string> = new Set([
   UTILITY_DIAGNOSTICS_TOOL_NAME,
   PROCESS_LIST_TOOL_NAME,
   PROCESS_START_TOOL_NAME,
-  PROCESS_STOP_TOOL_NAME
+  PROCESS_STOP_TOOL_NAME,
+  PROPOSE_MEMORY_TOOL_NAME,
+  GET_MEMORIES_TOOL_NAME
 ])
 export const GATEWAY_DISCOVERY_INSTRUCTION =
   'Optional app, workstation, engineering and utility-setup tools are available through the built-in cio:gateway capability, already active. Use cio_util_use with utility_id "cio:gateway", operation "catalog", and input {names:["tool_name"]} to load only the needed schemas, or input {} for a compact index. Then operation "call" with input {tool:"tool_name",arguments:{...}} executes it with the original permissions. Operation "batch" takes input {calls:[...]} with up to eight entries in one round trip: {tool,arguments} for any gateway tool, or {utility_id,operation,input} for an activated or banked utility. Entries settle in your order, so an activation can precede the call that needs it, and a permission-gated call still raises its own card. Do not call optional tool names directly or use shell gateway requests.'
@@ -343,6 +348,7 @@ export const GATEWAY_TOOLS: GatewayToolDefinition[] = [
   ...ORCHESTRATION_TOOLS,
   ...DON_TOOLS,
   ...APP_CONTROL_TOOLS,
+  ...MEMORY_TOOLS,
   ...EXT_SIMULATION_TOOLS,
   ...ENGINEERING_TOOLS,
   ...PAWN_TOOLS,

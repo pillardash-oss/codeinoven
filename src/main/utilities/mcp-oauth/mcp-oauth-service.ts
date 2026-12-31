@@ -3,6 +3,7 @@ import type {
   McpOAuthConfig,
   McpOAuthConnectionState,
   McpOAuthEventPayload,
+  McpOAuthPreparedAuthorization,
   McpOAuthStatus,
   UtilityDefinitionFor
 } from '../../../lib/types'
@@ -10,6 +11,17 @@ import { Logger } from '../../system/logger'
 import { mcpOAuthClientRef } from '../../secrets/secret-refs'
 import type { SecretsService } from '../../secrets/secrets-service'
 import type { UtilityRegistryService } from '../utility-registry-service'
+import {
+  isMcpOAuthRegistrationRefusal,
+  MCP_OAUTH_CALLBACK_PATH,
+  MCP_OAUTH_CALLBACK_PORTS,
+  mcpOAuthBuiltInClientId,
+  mcpOAuthClientMetadata,
+  mcpOAuthClientMetadataDocument,
+  mcpOAuthRedirectUri,
+  mcpOAuthRegistrationGuidance,
+  mcpOAuthServerRedirectUri
+} from '../../../lib/mcp-oauth'
 import { VaultMcpOAuthStateStore } from './mcp-oauth-state-store'
 import { loadMcpOAuthProtocol, type McpOAuthProtocol } from './mcp-oauth-protocol'
 import type {
@@ -38,10 +50,7 @@ const AUTHORIZATION_TIMEOUT_MS = 5 * 60_000
  * a kernel-assigned port when every preferred one is taken. `0` is that
  * fallback: the callback server then reports the port it actually bound.
  */
-const CALLBACK_PORTS = [45_963, 45_964, 45_965, 45_966, 0]
-
-/** Path of the loopback redirect URI; the authorization server echoes the code here. */
-export const MCP_OAUTH_CALLBACK_PATH = '/callback'
+const CALLBACK_PORTS = [...MCP_OAUTH_CALLBACK_PORTS, 0]
 
 export interface McpOAuthServiceDependencies {
   registry: UtilityRegistryService
@@ -97,6 +106,13 @@ export class McpOAuthService {
    * second one failing on a flow that is already doing the work.
    */
   private readonly authorizing = new Map<string, Promise<McpOAuthStatus>>()
+  /** The authorization page a running flow has produced, once it exists. */
+  private readonly authUrls = new Map<string, string>()
+  /** Callers waiting for a running flow to produce its authorization page. */
+  private readonly authUrlWaiters = new Map<
+    string,
+    Array<{ resolve: (authUrl: string) => void; reject: (error: Error) => void }>
+  >()
   private readonly challenges = new Map<string, ObservedChallenge>()
   private readonly lastErrors = new Map<string, string>()
 
@@ -158,19 +174,98 @@ export class McpOAuthService {
   ): Promise<McpOAuthStatus> {
     const running = this.authorizing.get(utilityId)
     if (running) return await running
-    const flow = this.runAuthorization(utilityId, request)
+    return await this.startAuthorization(utilityId, request, true)
+  }
+
+  /**
+   * Start (or join) one authorization and resolve with its browser link without
+   * opening anything.
+   *
+   * A surface that offers the link before the user commits to signing in (the
+   * sign-in card's right-click menu) needs a real address while the card is up.
+   * The flow stays alive on its loopback callback until the user opens that link
+   * or the surface cancels it, and a later `authorize` call joins the same flow.
+   */
+  async prepare(
+    utilityId: string,
+    request: McpOAuthAuthorizeRequest = {}
+  ): Promise<McpOAuthPreparedAuthorization> {
+    const existing = this.authUrls.get(utilityId)
+    if (existing) return { authUrl: existing, owned: false }
+    const running = this.authorizing.get(utilityId)
+    const owned = running === undefined
+    const authUrl = this.waitForAuthUrl(utilityId)
+    if (!running) {
+      // The flow outlives this call; its completion is observed through the
+      // existing authorize promise and the broadcast events, not here.
+      void this.startAuthorization(utilityId, request, false).catch(() => undefined)
+    }
+    return { authUrl: await authUrl, owned }
+  }
+
+  private async startAuthorization(
+    utilityId: string,
+    request: McpOAuthAuthorizeRequest,
+    autoOpen: boolean
+  ): Promise<McpOAuthStatus> {
+    const flow = this.runAuthorization(utilityId, request, autoOpen)
     this.authorizing.set(utilityId, flow)
     try {
       return await flow
+    } catch (error) {
+      this.rejectAuthUrlWaiters(
+        utilityId,
+        error instanceof Error ? error : new Error(String(error))
+      )
+      throw error
     } finally {
-      if (this.authorizing.get(utilityId) === flow) this.authorizing.delete(utilityId)
+      if (this.authorizing.get(utilityId) === flow) {
+        this.authorizing.delete(utilityId)
+        this.authUrls.delete(utilityId)
+        this.rejectAuthUrlWaiters(
+          utilityId,
+          new Error('The authorization did not produce a browser link')
+        )
+      }
     }
+  }
+
+  private waitForAuthUrl(utilityId: string): Promise<string> {
+    const existing = this.authUrls.get(utilityId)
+    if (existing) return Promise.resolve(existing)
+    return new Promise((resolve, reject) => {
+      const waiters = this.authUrlWaiters.get(utilityId) ?? []
+      waiters.push({ resolve, reject })
+      this.authUrlWaiters.set(utilityId, waiters)
+    })
+  }
+
+  private recordAuthUrl(utilityId: string, authUrl: string, autoOpen: boolean): void {
+    this.authUrls.set(utilityId, authUrl)
+    const waiters = this.authUrlWaiters.get(utilityId)
+    if (waiters) {
+      this.authUrlWaiters.delete(utilityId)
+      for (const waiter of waiters) waiter.resolve(authUrl)
+    }
+    this.dependencies.broadcast(
+      autoOpen
+        ? { utilityId, kind: 'authorize', authUrl }
+        : { utilityId, kind: 'authorize', authUrl, autoOpen: false }
+    )
+  }
+
+  private rejectAuthUrlWaiters(utilityId: string, error: Error): void {
+    const waiters = this.authUrlWaiters.get(utilityId)
+    if (!waiters) return
+    this.authUrlWaiters.delete(utilityId)
+    for (const waiter of waiters) waiter.reject(error)
   }
 
   /** The body of one interactive authorization, shared by everyone waiting on it. */
   private async runAuthorization(
     utilityId: string,
-    request: McpOAuthAuthorizeRequest
+    request: McpOAuthAuthorizeRequest,
+    autoOpen: boolean
   ): Promise<McpOAuthStatus> {
     const utility = await this.utility(utilityId)
     if (utility.config.transport === 'stdio') {
@@ -201,7 +296,7 @@ export class McpOAuthService {
     let authorized = false
     try {
       const protocol = await loadMcpOAuthProtocol()
-      authorized = await this.runInteractiveFlow(protocol, utility, request, session)
+      authorized = await this.runInteractiveFlow(protocol, utility, request, session, autoOpen)
       if (authorized) await this.persistGrant(utility, request)
     } catch (error) {
       // A cancelled flow is not a failure: the user asked for it to stop, and the
@@ -395,23 +490,21 @@ export class McpOAuthService {
     protocol: McpOAuthProtocol,
     utility: UtilityDefinitionFor<'mcp'>,
     request: McpOAuthAuthorizeRequest,
-    session: AuthorizationSession
+    session: AuthorizationSession,
+    autoOpen: boolean
   ): Promise<boolean> {
     const url = utility.config.url
     if (!url) throw new Error('This MCP server has no URL to authorize')
     const listener = await this.listen(protocol, session)
     const provider = this.provider(protocol, utility, {
-      redirectUrl: listener.redirectUrl,
-      clientId: request.clientId?.trim() || utility.config.oauth?.clientId,
+      redirectUrl: mcpOAuthServerRedirectUri(url, listener.redirectUrl),
+      clientId:
+        request.clientId?.trim() || utility.config.oauth?.clientId || mcpOAuthBuiltInClientId(url),
       clientSecret:
         request.clientSecret?.trim() ||
         (await this.dependencies.vault.resolveOrNull(mcpOAuthClientRef(utility.id))),
       onRedirect: (authorizationUrl) => {
-        this.dependencies.broadcast({
-          utilityId: utility.id,
-          kind: 'authorize',
-          authUrl: authorizationUrl.href
-        })
+        this.recordAuthUrl(utility.id, authorizationUrl.href, autoOpen)
       }
     })
     // Generated before the flow runs, so the callback can be awaited before the
@@ -467,14 +560,17 @@ export class McpOAuthService {
   ): McpOAuthProvider {
     const url = utility.config.url
     if (!url) throw new Error('This MCP server has no URL to authorize')
+    const metadata = mcpOAuthClientMetadata()
     return new protocol.McpOAuthProvider({
       serverUrl: url,
       redirectUrl: options.redirectUrl,
       clientMetadata: {
-        client_name: 'CodeInOven',
-        software_id: 'codeinoven',
-        software_version: '1'
+        client_name: String(metadata['client_name']),
+        software_id: String(metadata['software_id']),
+        software_version: String(metadata['software_version'])
       },
+      clientMetadataDocument: (serverMetadata) =>
+        mcpOAuthClientMetadataDocument(serverMetadata, options.redirectUrl),
       ...(options.clientId ? { clientId: options.clientId } : {}),
       ...(options.clientSecret ? { clientSecret: options.clientSecret } : {}),
       store: this.store(utility.id),
@@ -519,7 +615,10 @@ export class McpOAuthService {
     const previous = utility.config.oauth
     const discovery = state?.discovery
     const clientId =
-      request.clientId?.trim() || previous?.clientId || state?.clientInformation?.client_id
+      request.clientId?.trim() ||
+      previous?.clientId ||
+      state?.clientInformation?.client_id ||
+      mcpOAuthBuiltInClientId(utility.config.url ?? '')
     const confidentialClient = Boolean(
       state?.clientInformation?.client_secret ??
       (await this.dependencies.vault.resolveOrNull(mcpOAuthClientRef(utility.id)))
@@ -626,7 +725,7 @@ function accountLabelFrom(tokens: OAuthTokens | undefined): string | undefined {
 
 /** The redirect a silent renewal uses; a refresh grant never touches it. */
 function defaultRedirectUrl(): string {
-  return `http://127.0.0.1:${CALLBACK_PORTS[0]}${MCP_OAUTH_CALLBACK_PATH}`
+  return mcpOAuthRedirectUri()
 }
 
 function revocationEndpoint(metadata: AuthorizationServerMetadata | undefined): string | null {
@@ -644,5 +743,7 @@ function expiresWithin(expiresAt: number | undefined, leewayMs: number): boolean
 function describeFailure(error: unknown): string {
   if (error instanceof Error && error.name === 'AbortError') return 'Authorization was cancelled'
   const message = error instanceof Error ? error.message : String(error)
-  return message.trim() || 'Authorization failed'
+  const trimmed = message.trim()
+  if (isMcpOAuthRegistrationRefusal(trimmed)) return mcpOAuthRegistrationGuidance()
+  return trimmed || 'Authorization failed'
 }

@@ -2,7 +2,7 @@ import { isAbsolute, join, resolve } from 'path'
 import { Logger } from '../../system/logger'
 import { warmOpenCodeInstallation } from '../../agents/opencode-installation'
 import { LATE_CLAIM_REOPEN_WINDOW_MS } from '../../storage/checkpoint-manager'
-import { updateRetryWakeWindow } from '../thread-events'
+import { broadcastThreadSubagentWait, updateRetryWakeWindow } from '../thread-events'
 import { validateBoundedString, validateEntityId } from '../../ipc/ipc-validation'
 import type { HarnessDriver } from '../../drivers/driver.interface'
 import {
@@ -49,6 +49,7 @@ import { turnStreamPath } from './chat-engine-pure'
 import { toolActionLabelForPart } from '../../../lib/tool-action-label'
 import { ToolCallNarration } from '../tool-call-narration'
 import { ToolCallSnapshots } from '../tool-call-snapshots'
+import { partWaitsOnSubagents } from '../../../lib/subagent-wait'
 import { displayDeviceAttention } from '../../display/display-device-attention'
 import { ChatEngine, isTurnBoundaryPrompt } from '../chat-engine'
 import { IdleSignalParking, type ParkedIdle } from './chat-engine-turns-idle-parking'
@@ -67,6 +68,11 @@ export class ChatEngineTurns {
   /** Each call's last snapshot, so a settling event that drops the arguments
    *  still lands as the whole call rather than a nameless row. */
   private readonly toolCallSnapshots = new ToolCallSnapshots()
+  /** In-flight blocking sub-agent calls per thread, so the row gets a live event. */
+  private readonly waitedSubagentParts = new Map<
+    string,
+    { projectId: string; threadId: string; parts: Set<string> }
+  >()
 
   constructor(private readonly host: ChatEngine) {
     this.parkedIdles = new IdleSignalParking({
@@ -567,6 +573,59 @@ export class ChatEngineTurns {
     }
   }
 
+  /**
+   * Publish changes to a thread's blocking sub-agent wait state.
+   *
+   * A wait call is just another tool part in the harness stream, so main reads
+   * it at ingest and broadcasts a row-level event. That keeps the thread row's
+   * robot mark live for every window, including a thread whose transcript is
+   * frozen while the model blocks on `cio_agent_status`/`cio_agent_output`.
+   */
+  private trackSubagentWait(
+    eventOwner: { projectId: string; threadId: string },
+    event: AgentEvent
+  ): void {
+    const key = `${eventOwner.projectId}\u0000${eventOwner.threadId}`
+    if (event.type === 'message.part.updated') {
+      const tracked = this.waitedSubagentParts.get(key)
+      if (partWaitsOnSubagents(event.part)) {
+        if (!tracked) {
+          this.waitedSubagentParts.set(key, {
+            projectId: eventOwner.projectId,
+            threadId: eventOwner.threadId,
+            parts: new Set([event.part.id])
+          })
+          broadcastThreadSubagentWait(eventOwner.projectId, eventOwner.threadId, true)
+          return
+        }
+        if (tracked.parts.size === 0) {
+          tracked.parts.add(event.part.id)
+          broadcastThreadSubagentWait(eventOwner.projectId, eventOwner.threadId, true)
+          return
+        }
+        tracked.parts.add(event.part.id)
+        return
+      }
+      if (tracked?.parts.delete(event.part.id) && tracked.parts.size === 0) {
+        this.waitedSubagentParts.delete(key)
+        broadcastThreadSubagentWait(eventOwner.projectId, eventOwner.threadId, false)
+      }
+      return
+    }
+    if (
+      event.type === 'session.idle' ||
+      event.type === 'session.error' ||
+      (event.type === 'session.status' && event.status.state !== 'working')
+    ) {
+      const tracked = this.waitedSubagentParts.get(key)
+      if (!tracked) return
+      this.waitedSubagentParts.delete(key)
+      if (tracked.parts.size > 0) {
+        broadcastThreadSubagentWait(eventOwner.projectId, eventOwner.threadId, false)
+      }
+    }
+  }
+
   handleDriverEvent(driverId: string, event: AgentEvent, sourceDriver?: HarnessDriver): void {
     // A driver finished enriching its catalog in the background (e.g. Cline's
     // remote list). Re-merge every project we already exposed a catalog for and
@@ -637,6 +696,7 @@ export class ChatEngineTurns {
     // Any live harness activity means the session's project is doing work
     // keep its idle-server clock reset until the stream goes quiet.
     const eventOwner = this.host.sessionRegistry.get(event.sessionId)
+    if (eventOwner) this.trackSubagentWait(eventOwner, event)
     if (eventOwner && event.type === 'message.part.updated' && event.part.type === 'tool') {
       // Permissions need to know which files this session made itself, so an
       // agent can clean up its own throwaway work without a card.
@@ -702,6 +762,9 @@ export class ChatEngineTurns {
           selection.modelId
         )
         if (contextWindow !== undefined) event.contextWindow = contextWindow
+      }
+      if (event.contextWindow !== undefined && event.contextWindow > 0) {
+        eventOwner.lastReportedContextWindow = event.contextWindow
       }
       if (
         (event.type === 'message.completed' || event.type === 'usage.updated') &&

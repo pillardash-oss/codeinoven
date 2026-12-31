@@ -950,16 +950,31 @@ export class AssignmentEngine {
     return this.persistPlan(updated, active.version)
   }
 
+  /**
+   * Add a task to the signed Assignment without a new sign-off. An Assignment is
+   * a batch of work over a large surface area, and the user can add new work at
+   * any point while it is active or finished. The graph decides what waits: a
+   * task whose dependencies are already complete becomes ready, otherwise it is
+   * blocked until they complete, and independent tasks run in parallel.
+   */
   async appendFollowUpTask(
     projectId: string,
     coordinatorThreadId: string,
     input: AssignmentFollowUpTaskInput
   ): Promise<AssignmentPlan> {
-    const active = await this.requireReopenable(
-      await this.requireActive(projectId, coordinatorThreadId)
-    )
-    const reworkCycle = active.auditCycle?.reworkCycle ?? 1
-    const task = buildFollowUpTask(input, reworkCycle, active.version)
+    let active = await this.requireActive(projectId, coordinatorThreadId)
+    const auditRework =
+      active.auditCycle?.status === 'planning_rework' || active.auditCycle?.status === 'reworking'
+    if (auditRework) {
+      active = await this.requireAuditRework(active)
+    } else if (!['approved', 'running', 'attention', 'completed'].includes(active.status)) {
+      throw new AssignmentEngineError(
+        'invalid_transition',
+        `Tasks cannot be added to a ${active.status} Assignment`
+      )
+    }
+    const reworkCycle = auditRework ? (active.auditCycle?.reworkCycle ?? 1) : undefined
+    const task = buildFollowUpTask(input, active.version, reworkCycle)
     const validation = validateAssignment({
       ...active.content,
       tasks: [...active.content.tasks, task]
@@ -973,7 +988,7 @@ export class AssignmentEngine {
     const status = dependencyStatus(task.dependsOn, completedTaskIds(active.content.tasks))
     const updated: AssignmentPlan = {
       ...active,
-      status: 'running',
+      status: active.status === 'attention' ? 'attention' : 'running',
       completedAt: undefined,
       content: { ...active.content, tasks: [...active.content.tasks, { ...task, status }] },
       updatedAt: this.now()
@@ -1305,6 +1320,81 @@ export class AssignmentEngine {
     }
     this.repo.completeOperation(operationKey, assignmentId, 'review_task', result)
     return result
+  }
+
+  /**
+   * Settle a worker task whose thread has already finished as completed.
+   *
+   * A worker with reporting switched off finishes its turn without submitting a
+   * report, so its task stays `running` in the Assignment lifecycle. When the
+   * user switches reporting back on for that already-finished worker there is
+   * no report to wait for: leaving the task `running` makes the coordinator
+   * panel wait on a thread that will never produce another report. Settle the
+   * task and any now-unblocked dependents here instead.
+   */
+  async completeFinishedWorkerTask(
+    assignmentId: string,
+    workerThreadId: string
+  ): Promise<AssignmentPlan> {
+    const active = await this.requireById(assignmentId)
+    if (active.status === 'stopped') return active
+    const task = active.content.tasks.find(
+      (candidate) => candidate.owner === 'worker' && candidate.threadId === workerThreadId
+    )
+    if (!task || task.status !== 'running') return active
+    if (task.report && (!task.startedAt || task.report.reportedAt >= task.startedAt)) {
+      return active
+    }
+    const now = this.now()
+    const report: AssignmentTaskReport = {
+      status: 'ready_for_audit',
+      summary: 'The worker finished its turn while reporting to the Sr. Engineer was switched off.',
+      evidence: [],
+      reportedAt: now
+    }
+    const reviewedTask: AssignmentTask = {
+      ...task,
+      status: 'completed',
+      report,
+      review: {
+        decision: 'pass',
+        checklistResults: [],
+        notes: 'Settled as completed when reporting was switched back on for the finished worker.',
+        reviewedAt: now
+      },
+      completedAt: now
+    }
+    const tasks = active.content.tasks.map((candidate) =>
+      candidate.id === task.id ? reviewedTask : candidate
+    )
+    const unblocked = unblockDependentTasks(tasks)
+    const allComplete = allTasksCompleted(unblocked)
+    const hasFailed = anyTaskFailed(unblocked)
+    const activeReworkCycle =
+      active.auditCycle?.status === 'reworking' ? (active.auditCycle.reworkCycle ?? 1) : undefined
+    const updated: AssignmentPlan = {
+      ...active,
+      status: allComplete ? 'completed' : hasFailed ? 'attention' : 'running',
+      content: { ...active.content, tasks: unblocked },
+      ...(allComplete
+        ? {
+            auditCycle: {
+              ...active.auditCycle,
+              ...(activeReworkCycle ? { reworkCycle: activeReworkCycle } : {}),
+              status: 'available',
+              availableAt: now,
+              startedAt: undefined,
+              reportedAt: undefined,
+              completedAt: undefined
+            }
+          }
+        : {}),
+      updatedAt: now,
+      completedAt: allComplete ? now : undefined
+    }
+    const saved = await this.persistPlan(updated, active.version)
+    if (allComplete) this.removeWorkerApiCapabilitiesForAssignment(active.id)
+    return saved
   }
 
   async stopWorker(assignmentId: string, workerThreadId: string): Promise<AssignmentPlan> {

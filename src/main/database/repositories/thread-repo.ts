@@ -166,11 +166,12 @@ const THREAD_UPSERT_SQL = `INSERT INTO threads(
   assistant_id, assistant_icon_type, assistant_icon, schedule_override, scheduled, last_run_at, last_dispatched_at, last_success_at,
   assistant_getting_started,
   assistant_task_id,
+  assistant_scheduled_run,
   group_participants, group_title,
   last_error, last_error_at, last_outcome,
   created_at, updated_at, last_activity, working_directory
 
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET
   project_id=excluded.project_id,
   provider_id=excluded.provider_id,
@@ -226,6 +227,7 @@ ON CONFLICT(id) DO UPDATE SET
   last_success_at=excluded.last_success_at,
   assistant_getting_started=excluded.assistant_getting_started,
   assistant_task_id=excluded.assistant_task_id,
+  assistant_scheduled_run=excluded.assistant_scheduled_run,
   group_participants=excluded.group_participants,
   group_title=excluded.group_title,
   last_error=excluded.last_error,
@@ -294,6 +296,7 @@ function threadUpsertParams(thread: Thread): unknown[] {
     thread.lastSuccessAt ?? null,
     thread.assistantGettingStarted ? 1 : 0,
     thread.assistantTaskId ?? null,
+    thread.assistantScheduledRun ? 1 : 0,
     serializeGroupParticipants(thread.groupParticipants),
     thread.groupTitle ?? null,
     thread.lastError ?? null,

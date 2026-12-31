@@ -173,6 +173,7 @@ export class ThreadCreationService {
       // A run thread carries the task it runs from creation: the creation
       // broadcast is what the sidebar nests rows from.
       ...(input.assistantTaskId ? { assistantTaskId: input.assistantTaskId } : {}),
+      ...(input.assistantScheduledRun ? { assistantScheduledRun: true } : {}),
       // The repository stores an absent override as NULL and reads it back as
       // `undefined`, so the in-memory row must use the same shape.
       scheduleOverride: input.scheduleOverride ?? undefined,

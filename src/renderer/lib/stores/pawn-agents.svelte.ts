@@ -1,4 +1,9 @@
-import { isPawnWorkerThread, isThreadWorking, type Thread } from '$shared/types'
+import {
+  isPawnWorkerThread,
+  isThreadWorking,
+  type AgentSubagentActivity,
+  type Thread
+} from '$shared/types'
 import { scopeState } from './scope.svelte'
 
 /**
@@ -47,6 +52,22 @@ class PawnAgentsState {
   /** How many of a spawner's pawns are still working. */
   runningCount(threadId: string): number {
     return this.workersOf(threadId).filter((worker) => isThreadWorking(worker)).length
+  }
+
+  /** Resolve the pawn thread a trace activity describes, for direct opening. */
+  threadIdForActivity(spawnerThreadId: string, activity: AgentSubagentActivity): string | null {
+    if (activity.pawn !== true) return null
+    const explicit = activity.childThreadId?.trim()
+    if (explicit) return explicit
+    const sessionId = activity.childSessionId
+    if (!sessionId) return null
+    const local = this.workersOf(spawnerThreadId).find((worker) => worker.sessionId === sessionId)
+    if (local) return local.id
+    return (
+      scopeState.allScopeThreads.find(
+        (thread) => thread.sessionId === sessionId && isPawnWorkerThread(thread, spawnerThreadId)
+      )?.id ?? null
+    )
   }
 }
 

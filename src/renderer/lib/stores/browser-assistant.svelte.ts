@@ -62,6 +62,9 @@ class BrowserAssistantState {
   /** The conversation still being resolved for a tab, so a second ask while the
    *  first is in flight reuses it instead of creating a second thread. */
   private readonly pending = new Map<string, Promise<BrowserAssistantChat>>()
+  /** Conversations with a mark-read request already in flight, so a burst of
+   *  thread updates while a chat is on screen sends one request rather than many. */
+  private readonly readPending = new Set<string>()
   artifactThreadId = $state<string | null>(null)
   showArtifacts(threadId: string): void {
     this.artifactThreadId = threadId
@@ -344,6 +347,30 @@ class BrowserAssistantState {
         )
       })
     )
+  }
+
+  /**
+   * Mark one conversation read because it is on screen.
+   *
+   * A browser tab's assistant conversation is a real thread of the hidden browser
+   * project, so it carries the same `read` flag every workspace thread does. Its
+   * only surface is the browser's own rail, which used to display it without ever
+   * settling that flag: a finished turn stayed unread, and its notice stayed on
+   * the rail and in the inbox until dismissed by hand. The local row flips first
+   * so the UI settles in the same tick, and main's confirmed broadcast reconciles
+   * the durable flag and dismisses the delivered notification.
+   */
+  markChatRead(threadId: string): void {
+    const chat = this.byThread.get(threadId)
+    if (!chat || chat.thread.read || this.readPending.has(threadId)) return
+    this.readPending.add(threadId)
+    this.applyThreadUpdate({ ...chat.thread, read: true })
+    void invoke('thread:markRead', GLOBAL_BROWSER_PROJECT_ID, threadId)
+      .then((updated) => {
+        if (updated && this.byThread.has(threadId)) this.applyThreadUpdate(updated)
+      })
+      .catch(() => undefined)
+      .finally(() => this.readPending.delete(threadId))
   }
 
   /** Rename one conversation. The user's own title is manual, so the model never

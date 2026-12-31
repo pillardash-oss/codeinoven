@@ -14,11 +14,11 @@ import {
   PRODUCT_REQUIREMENTS_DOCUMENT_TOOL_NAME,
   ASSIGNMENT_PLAN_TOOL_NAME,
   FEATURE_AUDIT_TOOL_NAME,
-  AUDIT_REPORT_TOOL_NAME,
-  PROPOSE_MEMORY_TOOL_NAME
+  AUDIT_REPORT_TOOL_NAME
 } from './agent-tool-names'
 
 export * from './agent-tool-names'
+export { GET_MEMORIES_SCHEMA, PROPOSE_MEMORY_SCHEMA } from './memory-tools'
 
 /** Exact response schema supplied to the harness for specification generation. */
 export const SPEC_GENERATION_SCHEMA: Record<string, unknown> = {
@@ -234,55 +234,8 @@ export const FEATURE_AUDIT_SCHEMA: Record<string, unknown> = {
   required: ['summary']
 }
 
-export const PROPOSE_MEMORY_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    propose: {
-      type: 'boolean',
-      description:
-        'True only when the user stated something lasting that must govern future turns after the current task ends. False for one-off requests, for a request the user repeated in this task because earlier attempts missed it, and for frustration with no lasting rule in it.'
-    },
-    title: {
-      type: 'string',
-      maxLength: 80,
-      description: 'A concise title when propose is true; otherwise an empty string.'
-    },
-    content: {
-      type: 'string',
-      maxLength: 4_096,
-      description:
-        'Self-contained lasting information when propose is true; otherwise empty. Never store the artifact the user was requesting.'
-    },
-    category: {
-      type: 'string',
-      enum: ['behavioral', 'project-rule', 'identity', 'preference', 'models'],
-      description: 'The semantic kind of durable information.'
-    },
-    priority: {
-      type: 'string',
-      enum: ['critical', 'high', 'medium', 'low'],
-      description: 'How important it is to preserve and consistently apply this memory.'
-    },
-    scope: {
-      type: 'string',
-      enum: ['global', 'projects', 'project', 'thread', 'chat'],
-      description: 'Where the memory should apply. The extraction prompt supplies valid scopes.'
-    }
-  },
-  required: ['propose', 'title', 'content', 'category', 'priority', 'scope']
-}
-
 /** App-owned tools/contracts added independently of the harness's built-ins. */
 export const APPLICATION_AGENT_TOOLS: ApplicationAgentToolDefinition[] = [
-  {
-    name: PROPOSE_MEMORY_TOOL_NAME,
-    transportName: 'StructuredOutput',
-    description: `Evaluate whether a user message states lasting ${APP_NAME} information worth proposing for persistent memory, and weight the user's wording: remember, from now on, always, never, every time, "I have told you before", or "why do you always" count only when they point at a rule that outlives the current task. Propose only recurring standing preferences, reusable rules, or stable facts. Never propose a one-off request, a conversational continuation, a confirmation, a question, or a request the user repeated in this task because earlier attempts missed it, and never turn frustration into memory. When uncertain, do not propose. This is an isolated application workflow: never announce or discuss it in the task agent's user-facing response. The application validates affirmative proposals and requests approval separately before persistence.`,
-    inputSchema: PROPOSE_MEMORY_SCHEMA,
-    source: 'application',
-    sentWhen: 'An isolated agent decision after each completed user-and-assistant turn'
-  },
   ...GATEWAY_TOOLS.map(({ name, description, inputSchema, sentWhen }) => ({
     name,
     description,

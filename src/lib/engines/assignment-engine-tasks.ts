@@ -296,16 +296,20 @@ export function buildReworkDraftTasks(
   )
 }
 
-/** A follow-up task carrying the audit cycle's rework identity. */
+/**
+ * A task appended to an approved Assignment. It is initial work at the current
+ * Assignment version unless the Assignment is in an audit rework cycle, where
+ * the task carries that cycle's rework identity.
+ */
 export function buildFollowUpTask(
   input: AssignmentFollowUpTaskInput,
-  reworkCycle: number,
-  assignmentVersion: number
+  assignmentVersion: number,
+  reworkCycle?: number
 ): AssignmentTask {
   return {
     ...structuredClone(input),
-    workKind: 'rework',
-    reworkCycle,
+    workKind: reworkCycle === undefined ? 'initial' : 'rework',
+    ...(reworkCycle === undefined ? {} : { reworkCycle }),
     workAssignmentVersion: assignmentVersion,
     status: 'planned'
   }

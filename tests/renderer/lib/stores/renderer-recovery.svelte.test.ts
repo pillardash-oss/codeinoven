@@ -42,6 +42,31 @@ class UnavailableStorage implements RecoveryStorage {
 }
 
 describe('RendererRecoveryStore', () => {
+  it('never reopens a settings page after a restart', () => {
+    const storage = new MemoryStorage()
+    persistRendererRecoveryState(storage, {
+      version: 1,
+      activeView: 'settings-computer-use',
+      lastContentView: 'assistant',
+      lastViewBeforeSettings: 'assistant',
+      selectedProjectId: null,
+      selectedThread: null,
+      composerDrafts: {},
+      queuedMessages: {},
+      collapsedFolders: [],
+      favoriteModels: [],
+      recentModels: [],
+      chatFavoriteModels: [],
+      chatRecentModels: [],
+      assistantFavoriteModels: [],
+      assistantRecentModels: []
+    })
+
+    const store = new RendererRecoveryStore(storage)
+    expect(store.activeView).toBe('assistant')
+    expect(store.lastViewBeforeSettings).toBe('assistant')
+  })
+
   it('persists navigation and per-thread drafts across loads', () => {
     const storage = new MemoryStorage()
     const draftKey = recoveryDraftKey('project-1', 'thread-1')

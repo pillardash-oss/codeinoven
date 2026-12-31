@@ -31,6 +31,7 @@ import type { BrowserService } from '../browser-service'
 export interface TransportHost {
   readonly compositionArming: BrowserService['compositionArming']
   readonly mutedCompositions: BrowserService['mutedCompositions']
+  readonly unmutedCompositions: BrowserService['unmutedCompositions']
   readonly playheads: BrowserService['playheads']
   readonly publishState: BrowserService['publishState']
   readonly readPlayhead: BrowserService['readPlayhead']
@@ -339,6 +340,17 @@ export class BrowserServiceTransport {
         this.host.publishState(tabId)
       }
       tab.transportMuted = false
+      return
+    }
+    // The user asked for this composition to be audible. Auto-muting a paused
+    // composition is only a safety net for sound the page starts on its own; it
+    // must not undo an explicit unmute on the next pause, seek or reload.
+    if (this.host.unmutedCompositions.has(tab.composition?.directory ?? '')) {
+      tab.transportMuted = false
+      if (contents.isAudioMuted()) {
+        contents.setAudioMuted(false)
+        this.host.publishState(tabId)
+      }
       return
     }
     if (contents.isAudioMuted()) return

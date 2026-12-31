@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import CioKey from '@pdslng/cio-icon/CioKey.svelte'
   import CioShieldCheck from '@pdslng/cio-icon/CioShieldCheck.svelte'
   import { onDestroy } from 'svelte'
@@ -27,7 +28,6 @@
   import AgentCardChatActions from './AgentCardChatActions.svelte'
   import type { SpeechScope } from '../../../../lib/speech/types'
   import type {
-    AgentQuestion,
     AgentSecretDraft,
     AgentSecretSubmission,
     PendingAgentQuestionRequest
@@ -39,10 +39,10 @@
     onSubmit: (requestId: string, secrets: AgentSecretSubmission[]) => Promise<void>
     onDismiss: (requestId: string) => Promise<void>
     scope: SpeechScope
-    /** Opens the explain side chat for the current secret, pausing its timeout. */
-    onExplain?: (requestId: string, question: AgentQuestion) => void
-    /** Opens a quick chat for the current secret, pausing its timeout. */
-    onQuickChat?: (requestId: string, question: AgentQuestion) => void
+    /** Opens the explain side chat for this secret request, pausing its timeout. */
+    onExplain?: (requestId: string, request: PendingAgentQuestionRequest) => void
+    /** Opens a quick chat for this secret request, pausing its timeout. */
+    onQuickChat?: (requestId: string, request: PendingAgentQuestionRequest) => void
     /**
      * Holds the request countdown while the user works on the card: filling the
      * value in, opening a temporary chat, or writing an alternative. Resolves
@@ -111,6 +111,22 @@
 
   let filledCount = $derived(request.questions.filter((_, index) => entryAnswered(index)).length)
   let allFilled = $derived(filledCount === total)
+  // The card's one truthy action steps through a multi-secret request the same
+  // way the question card's does: next while there are secrets after this one,
+  // and submit on the last. Stepping is gated on the entry on screen being
+  // answered, while the footer arrows stay free navigation.
+  let lastSecret = $derived(currentIndex >= total - 1)
+  let stepsForward = $derived(total > 1 && !lastSecret)
+  let footActionLabel = $derived(
+    stepsForward ? 'Next secret' : total > 1 ? 'Submit secrets' : 'Submit'
+  )
+  let footActionTitle = $derived(
+    stepsForward ? 'Go to the next secret' : 'Store the secret and answer the agent'
+  )
+  let footActionIcon = $derived(stepsForward ? CioForward : CioShieldCheck)
+  let footActionDisabled = $derived(
+    working || (stepsForward ? !entryAnswered(currentIndex) : !allFilled)
+  )
   // The close in the head ends the whole request, never the entry on screen.
   let dismissTitle = $derived(total > 1 ? 'Dismiss all secrets' : 'Dismiss this request')
   // The send key resolved through the user's keymap overrides, so the stepper's
@@ -156,9 +172,9 @@
    * full wording exposed through its tooltip.
    */
   let alternativeNote = $derived(
-    `No value is stored for this secret. Whatever the device already holds for ${
+    `Reuses ${
       question.secretEnvironmentVariable ? `$${question.secretEnvironmentVariable}` : 'this secret'
-    } is reused from your encrypted vault and handed to the agent, and your instruction reaches it as written.`
+    } from your vault if already stored; no new value is kept.`
   )
 
   function alternativeSpeechTarget() {
@@ -259,10 +275,12 @@
    * (the same interaction the question card makes) so the card cannot expire
    * while the user reads the chat.
    */
-  function openSecretChat(onOpen: (requestId: string, question: AgentQuestion) => void): void {
+  function openSecretChat(
+    onOpen: (requestId: string, request: PendingAgentQuestionRequest) => void
+  ): void {
     if (working) return
     pauseCountdown()
-    onOpen(request.requestId, question)
+    onOpen(request.requestId, request)
   }
 
   /**
@@ -313,6 +331,16 @@
     if (event.isComposing || !keymapState.matches('chat-send', event)) return
     event.preventDefault()
     advance()
+  }
+
+  /** The foot's one truthy action: step forward while secrets remain, submit
+   *  the whole set on the last one. */
+  function handleFootAction(): void {
+    if (stepsForward) {
+      showEntry(currentIndex + 1)
+      return
+    }
+    void handleSubmit()
   }
 
   function toggleReveal(): void {
@@ -431,7 +459,7 @@
                   bind:value={alternatives[currentIndex]}
                   autofocus
                   disabled={working}
-                  placeholder="Say what the agent should use instead, or name the variable you already provided…"
+                  placeholder="Say what the agent should use instead…"
                   onValueChange={handleAlternativeInput}
                   class="min-h-20 w-full resize-y overflow-y-auto  border bg-elevated px-3.5 pt-3 pb-2 text-sm leading-5 text-foreground outline-none transition-colors focus:border-primary disabled:opacity-50"
                   containerClass="min-w-0 flex-1"
@@ -446,7 +474,7 @@
                 />
               </div>
               <p class="line-clamp-2 text-xs text-dimmed" title={alternativeNote}>
-                No value is stored for this secret. Whatever the device already holds for
+                Reuses
                 {#if question.secretEnvironmentVariable}
                   <span class="font-mono text-foreground"
                     >${question.secretEnvironmentVariable}</span
@@ -454,8 +482,7 @@
                 {:else}
                   this secret
                 {/if}
-                is reused from your encrypted vault and handed to the agent, and your instruction reaches
-                it as written.
+                from your vault if already stored.
               </p>
             </div>
           {:else}
@@ -554,13 +581,13 @@
         onclick={toggleAlternativeMode}
       />
       <CardButton
-        label={working ? 'Storing…' : 'Submit'}
-        title="Store the secret and answer the agent"
-        icon={CioShieldCheck}
+        label={working ? 'Storing…' : footActionLabel}
+        title={footActionTitle}
+        icon={footActionIcon}
         variant="primary"
         loading={working}
-        disabled={working || !allFilled}
-        onclick={() => void handleSubmit()}
+        disabled={footActionDisabled}
+        onclick={handleFootAction}
       />
     {/snippet}
   </CardFoot>

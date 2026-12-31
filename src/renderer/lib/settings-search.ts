@@ -209,8 +209,8 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: 'audits',
     blockId: 'harnesses-auxiliary',
     title: 'Auxiliary agents',
-    description: 'The model each harness uses for titles, memory proposals and search summaries.',
-    keywords: ['auxiliary', 'background', 'title', 'memory', 'summary', 'model', 'harness'],
+    description: 'The model each harness uses for titles and search summaries.',
+    keywords: ['auxiliary', 'background', 'title', 'summary', 'model', 'harness'],
     icon: CioCpu
   },
   {
@@ -237,7 +237,18 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     group: 'app',
     title: 'Sound',
     description: 'Local speech models, dictation, cleanup, history, and spoken responses.',
-    keywords: ['microphone', 'voice', 'asr', 'tts', 'recording', 'models', 'import', 'cleanup'],
+    keywords: [
+      'microphone',
+      'voice',
+      'asr',
+      'tts',
+      'recording',
+      'models',
+      'import',
+      'cleanup',
+      'speed',
+      'cadence'
+    ],
     icon: CioVolume
   },
   {
@@ -322,7 +333,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     section: 'secrets',
     group: 'data',
     title: 'Secrets',
-    description: 'Every stored credential, with replace and revoke.',
+    description: 'Project env files and secrets collected by agents, with roll and revoke.',
     keywords: ['secrets', 'vault', 'credentials', 'api key', 'tokens', 'keyring', 'encrypted'],
     icon: CioKey
   },

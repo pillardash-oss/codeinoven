@@ -3,6 +3,7 @@
   import CioCode from '@pdslng/cio-icon/CioCode.svelte'
   import CioForward from '@pdslng/cio-icon/CioForward.svelte'
   import CioSubagent from '@pdslng/cio-icon/CioSubagent.svelte'
+  import AssistantIcon from '../icons/cio/AssistantIcon.svelte'
   import { slide } from 'svelte/transition'
   import { foldSlide } from '$lib/components/shared/card-motion'
   import { ElapsedTimer } from '$lib/elapsed.svelte'
@@ -107,16 +108,13 @@
   /**
    * Whether this chain's text is drawn as prose.
    *
-   * Never while the turn is still working. The words an agent writes mid-run are
-   * a report on work in flight, and drawing them in the trace body put a
-   * finished-looking answer under a trace that was demonstrably still running:
-   * a long analysis paragraph sat below the live step list while the clock
-   * counted, reading as the answer to a turn that had not answered yet. While a
-   * turn runs, the trace shows its work; the running turn's newest paragraph is
-   * the folded trace's writing line, and the answer appears in the transcript
-   * when the turn actually hands it over.
+   * Whenever the chain produced text, including between tool calls while the
+   * turn is still working. Those words are the agent's message to the reader
+   * about work in flight; hiding them left a reader deciding a question or a
+   * proposal without the agent's explanation. The trace header states that the
+   * turn is working, and the transcript still owns the closing answer.
    */
-  const outputVisible = $derived(traceChainShowsOutput({ chain, busy }))
+  const outputVisible = $derived(traceChainShowsOutput({ chain }))
   // A chain reads open whenever the trace itself is open: the rows are the work
   // the reader came to scroll through. A reader who folds a chain keeps that
   // choice until the chain is gone; paging an older page into it must not fold
@@ -216,7 +214,7 @@
         {#if durationLabel}
           <span class="tabular-nums">· {durationLabel}</span>
         {/if}
-        {#if markers.compacted || markers.subagentCount > 0 || markers.codeMode}
+        {#if markers.compacted || markers.pawnCount > 0 || markers.subagentCount > 0 || markers.codeMode}
           <span class="flex items-center gap-1.5">
             {#if markers.compacted}
               <span
@@ -225,6 +223,17 @@
               >
                 <CioArchive size={10} />
                 Compacted
+              </span>
+            {/if}
+            {#if markers.pawnCount > 0}
+              <span
+                class="flex items-center gap-1 border border-border bg-dimmed/10 px-1.5 py-0.5 text-[0.5625rem] font-semibold tracking-wide tabular-nums uppercase"
+                title={`This step delegated work to ${markers.pawnCount} pawn${
+                  markers.pawnCount === 1 ? '' : 's'
+                }.`}
+              >
+                <AssistantIcon size={10} />
+                {markers.pawnCount}
               </span>
             {/if}
             {#if markers.subagentCount > 0}

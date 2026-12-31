@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { StorageEngine } from '../../src/main/storage/storage-engine'
 import { NotificationInboxStore } from '../../src/main/notifications/notification-inbox-store'
-import { ASSISTANT_SPACE_ID, INBOX_PROJECT_ID } from '../../src/lib/types'
+import {
+  ASSISTANT_SPACE_ID,
+  GLOBAL_BROWSER_PROJECT_ID,
+  INBOX_PROJECT_ID
+} from '../../src/lib/types'
 import type {
   AgentNotificationPayload,
   NotificationFamily,
@@ -251,7 +255,11 @@ describe('NotificationInboxStore family grouping', () => {
       // A payload that predates the chat source still reads as a chat by project.
       [{ source: 'project', projectId: INBOX_PROJECT_ID }, 'chat'],
       [{ source: 'assistant', projectId: ASSISTANT_SPACE_ID }, 'assistant'],
-      [{ source: 'project', projectId: ASSISTANT_SPACE_ID }, 'assistant']
+      [{ source: 'project', projectId: ASSISTANT_SPACE_ID }, 'assistant'],
+      // Browser assistant conversations group on the browser, never the projects.
+      [{ source: 'browser', projectId: GLOBAL_BROWSER_PROJECT_ID }, 'browser'],
+      [{ source: 'project', projectId: GLOBAL_BROWSER_PROJECT_ID }, 'browser'],
+      [{ source: 'temporary-chat', projectId: GLOBAL_BROWSER_PROJECT_ID }, 'browser']
     ]
     for (const [payload, family] of cases) {
       const store = makeStore()

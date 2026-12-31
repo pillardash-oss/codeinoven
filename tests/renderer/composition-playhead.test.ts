@@ -86,6 +86,33 @@ describe('a command answered from the start of the film', () => {
     expect(playhead.time).toBe(0)
   })
 
+  it('lets a play from the end restart instead of seeking back to the end', async () => {
+    const playhead = freshPlayhead()
+    answer = () => playback(70, false)
+    await playhead.command('pause')
+    expect(playhead.time).toBe(70)
+
+    // The page's play resets an ended film to zero and starts it, exactly as the
+    // transport does. That answer is a restart, not a document that re-armed.
+    answer = (command, value) => (command === 'seek' ? playback(Number(value)) : playback(0, true))
+    const restarted = await playhead.command('toggle')
+    expect(restarted?.playing).toBe(true)
+    expect(playhead.time).toBe(0)
+    await settle()
+    expect(calls.some((call) => call.command === 'seek' && call.value === 70)).toBe(false)
+  })
+
+  it('lets an explicit play from the end restart the film', async () => {
+    const playhead = freshPlayhead()
+    answer = () => playback(70, false)
+    await playhead.command('pause')
+
+    answer = () => playback(0, true)
+    await playhead.command('play')
+    expect(playhead.time).toBe(0)
+    expect(playhead.playing).toBe(true)
+  })
+
   it('takes an answer that carries the second as it is', async () => {
     const playhead = freshPlayhead()
     answer = () => playback(12)

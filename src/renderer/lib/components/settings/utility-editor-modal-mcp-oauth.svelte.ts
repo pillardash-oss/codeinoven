@@ -57,6 +57,13 @@ export class McpOAuthController {
    * browser, which is what a runner that cannot open the built-in one needs.
    */
   authUrl = $state<string | null>(null)
+  /**
+   * A running flow whose link was prepared before the user asked to sign in.
+   *
+   * The card stays in its choice state while this is true: the link is ready
+   * for a click or the link context menu, but no browser has been opened yet.
+   */
+  prepared = $state(false)
   error = $state<string | null>(null)
   clientId = $state('')
   clientSecret = $state('')
@@ -68,6 +75,10 @@ export class McpOAuthController {
   #unsubscribe: () => void
   /** The server whose status is on screen; a stale reply for another one is dropped. */
   #utilityId: string | null = null
+  #preparePromise: Promise<void> | null = null
+  #prepareToken = 0
+  #ownedPreparedFlow = false
+  #disposed = false
 
   constructor(host: McpOAuthHost) {
     this.#host = host
@@ -76,6 +87,7 @@ export class McpOAuthController {
 
   /** Read the current grant for one server. A later load for another server wins. */
   async load(utilityId: string): Promise<void> {
+    if (this.#utilityId && this.#utilityId !== utilityId) this.cancelPrepared()
     this.#utilityId = utilityId
     this.loading = true
     this.error = null
@@ -96,15 +108,80 @@ export class McpOAuthController {
     }
   }
 
-  /** Start the browser flow and resolve when it finishes, fails, or is cancelled. */
+  /**
+   * Start the browser flow without opening it, so the authorization page has a
+   * real link ready for the user to open in the browser they choose.
+   *
+   * The link is recorded as soon as the server produces it; the flow stays alive
+   * on its callback until the user opens it, declines, or the surface disappears.
+   */
+  prepare(): Promise<void> {
+    if (this.#disposed) return Promise.resolve()
+    if (this.#preparePromise) return this.#preparePromise
+    const utilityId = this.#utilityId
+    if (!utilityId) return Promise.resolve()
+    const token = ++this.#prepareToken
+    const run = this.#prepareFlow(utilityId, token)
+    this.#preparePromise = run
+    void run.finally(() => {
+      if (this.#preparePromise === run) this.#preparePromise = null
+    })
+    return run
+  }
+
+  async #prepareFlow(utilityId: string, token: number): Promise<void> {
+    try {
+      const prepared = await invoke(
+        'utilities:prepareMcpOAuth',
+        utilityId,
+        this.#authorizeRequest()
+      )
+      if (this.#disposed || this.#utilityId !== utilityId || this.#prepareToken !== token) {
+        if (prepared.owned) void this.#cancelUtility(utilityId)
+        return
+      }
+      this.#ownedPreparedFlow = prepared.owned
+      this.authUrl = prepared.authUrl
+      this.prepared = true
+    } catch (prepareError) {
+      if (this.#disposed || this.#utilityId !== utilityId || this.#prepareToken !== token) return
+      this.error = ipcErrorMessage(prepareError, 'The authorization page could not be prepared.')
+    }
+  }
+
+  /** Release a prepared flow this surface owns and never opened. */
+  cancelPrepared(): void {
+    this.#prepareToken++
+    const utilityId = this.#utilityId
+    const owned = this.#ownedPreparedFlow
+    this.#ownedPreparedFlow = false
+    this.prepared = false
+    this.authUrl = null
+    if (utilityId && owned) void this.#cancelUtility(utilityId)
+  }
+
+  async #cancelUtility(utilityId: string): Promise<void> {
+    try {
+      await invoke('utilities:cancelMcpOAuth', utilityId)
+    } catch {
+      // Cancelling is cleanup; a flow already gone is the same outcome.
+    }
+  }
+
+  /** Start (or open) the browser flow and resolve when it finishes, fails, or is cancelled. */
   async authorize(): Promise<void> {
+    if (this.#preparePromise) await this.#preparePromise
     const utilityId = this.#utilityId
     if (!utilityId || this.busy) return
+    const preparedUrl = this.prepared ? this.authUrl : null
     this.busy = true
     this.error = null
-    this.authUrl = null
-    this.progress = 'Starting authorization…'
+    if (!preparedUrl) this.authUrl = null
+    this.progress = preparedUrl ? null : 'Starting authorization…'
+    this.prepared = false
+    this.#ownedPreparedFlow = false
     if (this.status) this.status = { ...this.status, state: 'authorizing' }
+    if (preparedUrl) void this.#openAuthPage(preparedUrl)
     try {
       const request = this.#authorizeRequest()
       const status = await invoke('utilities:authorizeMcpOAuth', utilityId, request)
@@ -127,6 +204,9 @@ export class McpOAuthController {
   async cancel(): Promise<void> {
     const utilityId = this.#utilityId
     if (!utilityId) return
+    this.#prepareToken++
+    this.#ownedPreparedFlow = false
+    this.prepared = false
     this.authUrl = null
     try {
       const status = await invoke('utilities:cancelMcpOAuth', utilityId)
@@ -193,7 +273,12 @@ export class McpOAuthController {
         // Recorded before the page is opened, so the address survives a browser
         // the user closed, blocked, or would rather replace with their own.
         this.authUrl = payload.authUrl
-        void this.#openAuthPage(payload.authUrl)
+        if (payload.autoOpen === false) {
+          this.prepared = true
+        } else {
+          this.prepared = false
+          void this.#openAuthPage(payload.authUrl)
+        }
         break
       case 'progress':
         this.progress = payload.message
@@ -202,6 +287,8 @@ export class McpOAuthController {
         this.status = payload.status
         this.busy = false
         this.progress = null
+        this.#ownedPreparedFlow = false
+        this.prepared = false
         this.authUrl = null
         this.error = null
         this.#host.onConnected?.(payload.status)
@@ -210,12 +297,17 @@ export class McpOAuthController {
         this.error = payload.error
         this.busy = false
         this.progress = null
+        this.#ownedPreparedFlow = false
+        this.prepared = false
+        this.authUrl = null
         break
     }
   }
 
   dispose(): void {
+    this.#disposed = true
     this.#unsubscribe()
+    this.cancelPrepared()
   }
 
   /** The request carries only what the user typed; omitted fields fall back server-side. */

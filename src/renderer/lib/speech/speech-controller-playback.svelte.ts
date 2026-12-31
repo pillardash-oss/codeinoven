@@ -186,11 +186,18 @@ export class SpeechPlaybackEngine {
         sound.includeCodeBlocksInSpeech
       )
       if (!prepared.ok) throw new Error(prepared.error.message)
+      const voices = selection.artifact.voices
+      const chosenVoice =
+        sound.ttsVoiceId && voices.includes(sound.ttsVoiceId)
+          ? sound.ttsVoiceId
+          : (voices[0] ?? '0')
       const playback: ActivePlayback = {
         prepared: prepared.value,
         runtime: selection.runtime,
         artifact: selection.artifact,
-        voiceId: sound.ttsVoiceId ?? selection.artifact.voices[0] ?? '0',
+        voiceId: chosenVoice,
+        speed: sound.ttsSpeed,
+        cadence: sound.ttsCadence,
         audio: null,
         retainedUrls: [],
         durations: [],
@@ -299,7 +306,9 @@ export class SpeechPlaybackEngine {
       index,
       playback.runtime,
       playback.artifact.id,
-      playback.voiceId
+      playback.voiceId,
+      playback.speed,
+      playback.cadence
     ).then((result) => {
       if (!result.ok) throw new Error(result.error.message)
       return result.value

@@ -22,6 +22,7 @@ import { recentVisits } from '$lib/stores/recent-visits.svelte'
 import { boardProjectId } from '$lib/threads/thread-scope'
 import { contextSidebarState } from '$lib/stores/context-sidebar.svelte'
 import { openThreadBrowserFor } from '$lib/stores/thread-browser-open'
+import { browserAssistant } from '$lib/stores/browser-assistant.svelte'
 import { settingsRouteState } from '$lib/stores/settings-route.svelte'
 import { loadBrowser, withBrowser } from '$lib/stores/browser-access.svelte'
 import { sidebarState } from '$lib/stores/sidebar.svelte'
@@ -401,6 +402,7 @@ export class AppOnKeydown extends BoardUnit<App> {
       // no view owns, which is the dead button this branch exists to avoid.
       this.navigate('browser')
       await withBrowser((store) => store.revealAssistantChat(thread.id))
+      browserAssistant.markChatRead(thread.id)
       return
     }
 

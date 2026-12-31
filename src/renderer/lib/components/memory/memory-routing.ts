@@ -48,6 +48,8 @@ export interface MemoryScopeOption {
   needsThread: boolean
   /** The entry stores a chosen assistant on itself. */
   needsAssistant: boolean
+  /** The entry stores a chosen task thread on itself. */
+  needsTask: boolean
   /** The entry stores a chosen project feature scope on itself. */
   needsScope: boolean
 }
@@ -62,6 +64,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -71,6 +74,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -80,6 +84,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -89,6 +94,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     }
   ],
@@ -100,6 +106,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -109,6 +116,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: true,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -118,6 +126,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: true,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: true
     },
     {
@@ -127,6 +136,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: true,
       needsThread: true,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     }
   ],
@@ -138,6 +148,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -147,6 +158,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     }
   ],
@@ -158,6 +170,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -167,6 +180,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     }
   ],
@@ -178,6 +192,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -187,6 +202,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: true,
+      needsTask: false,
       needsScope: false
     },
     {
@@ -196,6 +212,7 @@ export const MEMORY_SCOPE_OPTIONS: Record<MemoryPanelSurface, readonly MemorySco
       needsProject: false,
       needsThread: false,
       needsAssistant: false,
+      needsTask: true,
       needsScope: false
     }
   ]

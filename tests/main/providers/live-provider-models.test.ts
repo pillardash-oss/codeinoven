@@ -24,12 +24,13 @@ function catalogWithDeepSeek(): ProviderCatalog {
         maxOutputTokens: 384000
       },
       {
-        id: 'pi-only-model',
+        id: 'removed-upstream-model',
         providerId: 'opencode-go',
-        name: 'Pi Only',
+        name: 'Removed Upstream Model',
         reasoning: false,
         attachment: false,
-        toolcall: true
+        toolcall: true,
+        free: true
       }
     ]
   }
@@ -45,7 +46,13 @@ function liveResponse(): Response {
           name: 'DeepSeek V4.1 Flash 1214',
           modalities: { input: ['text', 'image/jpeg'] },
           capabilities: { reasoning: { supported: true } },
-          limit: { context: 1048576, output: 131072 }
+          limit: { context: 1048576, output: 131072 },
+          cost: {
+            text: {
+              input: { price: 0.15 },
+              output: { price: 0.6 }
+            }
+          }
         },
         {
           id: 'new-upstream-model',
@@ -81,11 +88,37 @@ describe('overlayLiveProviderModels', () => {
     expect(model?.contextWindow).toBe(1048576)
     expect(model?.maxOutputTokens).toBe(131072)
     expect(model?.attachment).toBe(true)
+    expect(model?.free).toBeUndefined()
     // A model only the live endpoint reports is not added because Pi cannot
     // dispatch an id outside its own provider configuration.
     expect(catalog?.models.some((entry) => entry.id === 'new-upstream-model')).toBe(false)
-    // Models the live endpoint does not mention stay as Pi discovered them.
-    expect(catalog?.models.find((entry) => entry.id === 'pi-only-model')?.name).toBe('Pi Only')
+    // A model the live endpoint no longer lists (an expired free variant) is
+    // removed instead of lingering in the picker with a stale free badge.
+    expect(catalog?.models.some((entry) => entry.id === 'removed-upstream-model')).toBe(false)
+  })
+
+  it('marks a model free only when the live endpoint prices it at zero', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'deepseek-v4.1-flash',
+                  name: 'DeepSeek V4.1 Flash 1214',
+                  cost: { text: { input: { price: 0 }, output: { price: 0 } } }
+                }
+              ]
+            }),
+            { status: 200 }
+          )
+      )
+    )
+    const [catalog] = await overlayLiveProviderModels([catalogWithDeepSeek()], noKey)
+    const model = catalog?.models.find((entry) => entry.id === 'deepseek-v4.1-flash')
+    expect(model?.free).toBe(true)
   })
 
   it('sends the stored provider API key when available', async () => {

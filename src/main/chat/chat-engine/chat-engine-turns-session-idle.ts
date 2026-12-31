@@ -28,6 +28,7 @@ import {
   stripCapacityContinueErrors
 } from '../../../lib/capacity-continue'
 import {
+  userRequestTextForVisualGuard,
   visualDeliverableRepairPrompt,
   visualDeliverableRequest
 } from '../visual-deliverable-guard'
@@ -43,15 +44,13 @@ import {
 } from './chat-engine-message-merge'
 import {
   assistantAdmitsIncompleteSpec,
-  assistantMemoryDecisionContext,
   assistantText,
   hasTerminalSpecContractMarker,
   mermaidValidationFailureMessage,
   mermaidValidationNotice,
   rejectedAnswerMessage,
   rejectedMermaidMessage,
-  terminalAssistantMessage,
-  textForMessage
+  terminalAssistantMessage
 } from './chat-engine-message-text'
 import {
   demoteTaskReconcileAnswer,
@@ -81,10 +80,6 @@ export class ChatEngineTurnsSessionIdle {
     if (!info) return
     if (info.ephemeral) return
     const completedGatewayId = this.host.state.utilityTurns.get(sessionId)?.gateway.id
-    const pendingMemory = this.host.state.pendingMemoryDecisions.get(sessionId)
-    this.host.state.pendingMemoryDecisions.delete(sessionId)
-    let assistantResponse = ''
-    let memoryParentTurnId: string | null = null
     let turnUtilitiesCleaned = false
     let userAborted = false
     let assignmentContinuation: {
@@ -208,15 +203,20 @@ export class ChatEngineTurnsSessionIdle {
         sessionId
       )
       const reconcileExchange = taskReconcileExchange(classifiedAll, reconcileAnswerId)
-      const reconcileKeepsAnswer = reconcileExchange !== null && !reconcileExchange.addedWork
-      if (reconcileKeepsAnswer) {
-        const keptAnswer = taskReconcileAnswer(classifiedAll, reconcileExchange.boundaryId, mirror)
-        if (keptAnswer) terminalAssistant = keptAnswer
-      }
+      // Only demote the reconcile exchange when there is an earlier answer in
+      // this same turn to keep. A turn whose list lagged before the agent ever
+      // answered has no earlier answer; its reconcile reply is the only answer
+      // the user will get, so it must stay in the conversation.
+      const keptAnswer =
+        reconcileExchange !== null && !reconcileExchange.addedWork
+          ? taskReconcileAnswer(classifiedAll, reconcileExchange.boundaryId, mirror)
+          : undefined
+      const reconcileKeepsAnswer = keptAnswer !== undefined
+      if (keptAnswer) terminalAssistant = keptAnswer
       let classifiedMessages = classifiedAll.filter(
         (message) => !(message.role === 'user' && message.visibility === 'hidden')
       )
-      if (reconcileKeepsAnswer) {
+      if (reconcileKeepsAnswer && reconcileExchange !== null) {
         classifiedMessages = demoteTaskReconcileAnswer(
           classifiedMessages,
           reconcileExchange.boundaryId
@@ -420,7 +420,6 @@ export class ChatEngineTurnsSessionIdle {
       const parentTurnId =
         merged.findLast((message) => message.role === 'user' && message.origin === 'user')?.id ??
         null
-      memoryParentTurnId = parentTurnId
       if (turnAssistant) {
         // The turn's model responses, in order. A harness answers one user turn
         // with many requests (the tool loop), and each carries its own usage,
@@ -512,7 +511,6 @@ export class ChatEngineTurnsSessionIdle {
             completedGatewayId ?? ''
           )
           turnUtilitiesCleaned = true
-          if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
           try {
             await this.host.sendPrompt(
               info.projectId,
@@ -552,7 +550,6 @@ export class ChatEngineTurnsSessionIdle {
         )
         await this.host.units['utilities'].cleanupTurnUtilities(sessionId, completedGatewayId ?? '')
         turnUtilitiesCleaned = true
-        if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
         try {
           await this.host.sendPrompt(
             info.projectId,
@@ -593,7 +590,6 @@ export class ChatEngineTurnsSessionIdle {
         )
         await this.host.units['utilities'].cleanupTurnUtilities(sessionId, completedGatewayId ?? '')
         turnUtilitiesCleaned = true
-        if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
         try {
           await this.host.sendPrompt(
             info.projectId,
@@ -609,7 +605,6 @@ export class ChatEngineTurnsSessionIdle {
             'internal'
           )
         } catch (error) {
-          this.host.state.pendingMemoryDecisions.delete(sessionId)
           const issue = this.host.units['providers-accounts'].fallbackProviderIssue(
             info.driverId,
             rawErrorMessage(error),
@@ -664,7 +659,6 @@ export class ChatEngineTurnsSessionIdle {
             completedGatewayId ?? ''
           )
           turnUtilitiesCleaned = true
-          if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
           try {
             await this.host.sendPrompt(
               info.projectId,
@@ -680,7 +674,6 @@ export class ChatEngineTurnsSessionIdle {
               'internal'
             )
           } catch (error) {
-            this.host.state.pendingMemoryDecisions.delete(sessionId)
             const issue = this.host.units['providers-accounts'].fallbackProviderIssue(
               info.driverId,
               rawErrorMessage(error),
@@ -732,7 +725,13 @@ export class ChatEngineTurnsSessionIdle {
         (this.host.state.visualDeliverableNudges.get(sessionId) ?? 0) < 1 &&
         latestUserIndex >= 0
       ) {
-        const requestedAsset = visualDeliverableRequest(textForMessage(messages[latestUserIndex]))
+        const latestUserMessage = messages[latestUserIndex]
+        const mirrorLatestUserMessage = mirror.find(
+          (message) => message.id === latestUserMessage.id
+        )
+        const requestedAsset = visualDeliverableRequest(
+          userRequestTextForVisualGuard(mirrorLatestUserMessage ?? latestUserMessage)
+        )
         if (requestedAsset) {
           const reason = `The reply described a ${requestedAsset.noun} without rendering one: no artifact was delivered.`
           this.host.state.visualDeliverableNudges.set(sessionId, 1)
@@ -756,7 +755,6 @@ export class ChatEngineTurnsSessionIdle {
             completedGatewayId ?? ''
           )
           turnUtilitiesCleaned = true
-          if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
           try {
             await this.host.sendPrompt(
               info.projectId,
@@ -772,7 +770,6 @@ export class ChatEngineTurnsSessionIdle {
               'internal'
             )
           } catch (error) {
-            this.host.state.pendingMemoryDecisions.delete(sessionId)
             const issue = this.host.units['providers-accounts'].fallbackProviderIssue(
               info.driverId,
               rawErrorMessage(error),
@@ -810,7 +807,6 @@ export class ChatEngineTurnsSessionIdle {
         )
         await this.host.units['utilities'].cleanupTurnUtilities(sessionId, completedGatewayId ?? '')
         turnUtilitiesCleaned = true
-        if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
         try {
           await this.host.sendPrompt(
             info.projectId,
@@ -826,7 +822,6 @@ export class ChatEngineTurnsSessionIdle {
             'internal'
           )
         } catch (error) {
-          this.host.state.pendingMemoryDecisions.delete(sessionId)
           const issue = this.host.units['providers-accounts'].fallbackProviderIssue(
             info.driverId,
             rawErrorMessage(error),
@@ -854,7 +849,6 @@ export class ChatEngineTurnsSessionIdle {
         )
         await this.host.units['utilities'].cleanupTurnUtilities(sessionId, completedGatewayId ?? '')
         turnUtilitiesCleaned = true
-        if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
         try {
           await this.host.sendPrompt(
             info.projectId,
@@ -870,7 +864,6 @@ export class ChatEngineTurnsSessionIdle {
             'internal'
           )
         } catch (error) {
-          this.host.state.pendingMemoryDecisions.delete(sessionId)
           const issue = this.host.units['providers-accounts'].fallbackProviderIssue(
             info.driverId,
             rawErrorMessage(error),
@@ -1139,7 +1132,6 @@ export class ChatEngineTurnsSessionIdle {
             completedGatewayId ?? ''
           )
           turnUtilitiesCleaned = true
-          if (pendingMemory) this.host.state.pendingMemoryDecisions.set(sessionId, pendingMemory)
           try {
             await this.host.sendPrompt(
               info.projectId,
@@ -1155,7 +1147,6 @@ export class ChatEngineTurnsSessionIdle {
               'internal'
             )
           } catch (error) {
-            this.host.state.pendingMemoryDecisions.delete(sessionId)
             const issue = this.host.units['providers-accounts'].fallbackProviderIssue(
               info.driverId,
               rawErrorMessage(error),
@@ -1466,9 +1457,6 @@ export class ChatEngineTurnsSessionIdle {
           }
         }
       }
-      if (!failure && !contractBlocked && terminalAssistant) {
-        assistantResponse = assistantMemoryDecisionContext(terminalAssistant)
-      }
     } catch (error) {
       Logger.error('history mirror failed:', error)
       if (userAborted || this.host.state.userAbortedSessions.has(sessionId)) return
@@ -1676,27 +1664,6 @@ export class ChatEngineTurnsSessionIdle {
           threadId: info.threadId,
           error: rawErrorMessage(error)
         })
-      }
-    }
-    if (pendingMemory && assistantResponse && memoryParentTurnId) {
-      const driver = this.host.units['turns-dispatch'].driverForRuntime(
-        info.driverId,
-        info.accountId
-      )
-      if (driver) {
-        void this.host.units['memory']
-          .proposeMemoryFromCompletedTurn(
-            pendingMemory.userMessage,
-            assistantResponse,
-            info.projectId,
-            info.threadId,
-            memoryParentTurnId,
-            driver,
-            info.projectPath,
-            pendingMemory.settings,
-            pendingMemory.references
-          )
-          .catch((error) => Logger.error('Memory signal processing failed:', error))
       }
     }
   }

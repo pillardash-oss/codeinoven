@@ -15,11 +15,12 @@
     type ProjectEnvLaunchPreview
   } from '$shared/project-env'
   import type { Project } from '$shared/types'
-  import { SvelteMap } from 'svelte/reactivity'
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import { onMount } from 'svelte'
   import ProjectSelect, { type ProjectSelectOption } from '../../shared/ProjectSelect.svelte'
   import ConfirmDialog from '../../ui/ConfirmDialog.svelte'
   import EmptyState from '../../ui/EmptyState.svelte'
+  import SecretVisibilityButton from '../../shared/SecretVisibilityButton.svelte'
   import Switch from '../../ui/Switch.svelte'
   import CreateEnvFileDialog from './CreateEnvFileDialog.svelte'
   import EnvImportModal from './EnvImportModal.svelte'
@@ -28,9 +29,10 @@
   /**
    * The env files of one project, and what a process started here would receive.
    *
-   * The panel never shows a value: it edits names, shows where each one resolves
-   * from, and reports what a launch would skip. Values are entered once and swapped
-   * later; the vault is the only place they exist.
+   * The panel edits names and shows where each one resolves from, reports what a
+   * launch would skip, and reads a file's values back so its owner can view or
+   * change them here. Values stay in the encrypted vault and are never handed to
+   * an agent.
    */
   interface Props {
     /** Project the page was opened on, when an entry point supplied one. */
@@ -54,7 +56,12 @@
   let selectedGroup = $state('')
   let selectedFileName = $state(DEFAULT_ENV_FILE_NAME)
 
-  let keyTarget = $state<{ existing: { name: string } | null } | null>(null)
+  let keyTarget = $state<{ existing: { name: string; value: string } | null } | null>(null)
+  /** Decrypted values of the selected file, read for its owner the way the project dock does. */
+  const values = new SvelteMap<string, string>()
+  const revealed = new SvelteSet<string>()
+  let valuesRequest = 0
+  let valuesLoading = $state(false)
   let importOpen = $state(false)
   let importPreview = $state<ProjectEnvImportPreview | null>(null)
   let deleteEntry = $state<string | null>(null)
@@ -136,6 +143,39 @@
     selectedGroup = ''
     selectedFileName = DEFAULT_ENV_FILE_NAME
     await load()
+  }
+
+  /** Read the selected file's values, ignoring an answer for a file the user already left. */
+  async function loadValues(): Promise<void> {
+    const file = selectedFile
+    const request = ++valuesRequest
+    if (!projectId || !file) {
+      values.clear()
+      revealed.clear()
+      valuesLoading = false
+      return
+    }
+    valuesLoading = true
+    try {
+      const result = await invoke('secrets:envValues', {
+        projectId,
+        group: file.group,
+        fileName: file.fileName
+      })
+      if (request !== valuesRequest) return
+      values.clear()
+      for (const entry of result.entries) values.set(entry.name, entry.value ?? '')
+      revealed.clear()
+    } catch (cause) {
+      if (request === valuesRequest) report(cause, 'Could not read this env file’s values')
+    } finally {
+      if (request === valuesRequest) valuesLoading = false
+    }
+  }
+
+  function toggleReveal(name: string): void {
+    if (revealed.has(name)) revealed.delete(name)
+    else revealed.add(name)
   }
 
   async function saveValue(input: { name: string; value: string }): Promise<void> {
@@ -295,6 +335,18 @@
     const target = secretsPageState.target
     if (!target?.projectId || target.projectId === projectId) return
     void selectProject(target.projectId)
+  })
+
+  // The selected file owns the visible and editable values, so switching files or
+  // reloading the manifest reads the values that file actually holds.
+  $effect(() => {
+    const file = selectedFile
+    if (!file) {
+      values.clear()
+      revealed.clear()
+      return
+    }
+    void loadValues()
   })
 </script>
 
@@ -487,14 +539,46 @@
                       </p>
                     </div>
                     <div class="flex shrink-0 items-center gap-1">
+                      <div
+                        class="flex h-7 w-40 min-w-0 items-center border bg-elevated pl-2"
+                        title={entry.name}
+                      >
+                        <span
+                          class="min-w-0 flex-1 truncate font-mono text-xs {entry.disabled
+                            ? 'text-muted'
+                            : 'text-foreground'}"
+                        >
+                          {#if entry.missing}
+                            <span class="font-sans text-muted">Missing</span>
+                          {:else if valuesLoading}
+                            <span class="font-sans text-muted">Reading...</span>
+                          {:else if revealed.has(entry.name)}
+                            {values.get(entry.name) ?? ''}
+                          {:else}
+                            {'•'.repeat(8)}
+                          {/if}
+                        </span>
+                        <SecretVisibilityButton
+                          revealed={revealed.has(entry.name)}
+                          title={revealed.has(entry.name)
+                            ? `Hide the value of ${entry.name}`
+                            : `Show the value of ${entry.name}`}
+                          disabled={busy || valuesLoading || entry.missing === true}
+                          onclick={() => toggleReveal(entry.name)}
+                        />
+                      </div>
                       <button
                         type="button"
                         class="h-7 border px-2 text-xs text-muted hover:bg-elevated hover:text-foreground"
-                        disabled={busy}
-                        title="Replace the value of {entry.name}"
-                        onclick={() => (keyTarget = { existing: { name: entry.name } })}
+                        disabled={busy || valuesLoading}
+                        title="Edit the value of {entry.name}"
+                        onclick={() => {
+                          keyTarget = {
+                            existing: { name: entry.name, value: values.get(entry.name) ?? '' }
+                          }
+                        }}
                       >
-                        Replace
+                        Edit
                       </button>
                       <button
                         type="button"
@@ -575,6 +659,7 @@
 {#if keyTarget}
   <EnvKeyModal
     existing={keyTarget.existing}
+    initialValue={keyTarget.existing?.value ?? ''}
     group={selectedGroup}
     fileName={selectedFileName}
     {busy}

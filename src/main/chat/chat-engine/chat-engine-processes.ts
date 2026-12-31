@@ -1,7 +1,7 @@
 import { powerMonitor } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, openSync } from 'node:fs'
+import { accessSync, closeSync, constants, openSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { Logger } from '../../system/logger'
 import { buildProcessEnvironmentAsync } from '../../drivers/cli-environment'
@@ -35,6 +35,33 @@ export interface AgentProcessStarted {
   cwd: string
   label: string | null
   logPath: string
+}
+
+/**
+ * A shell that can actually be executed. `$SHELL` can name a path that no
+ * longer exists (a stale login shell path), and passing that straight to spawn
+ * failed with ENOENT naming the shell instead of the missing executable.
+ */
+function resolveUnixShell(): string {
+  const preferred = process.env['SHELL']?.trim()
+  const candidates = [preferred, '/bin/zsh', '/bin/bash', '/bin/sh'].filter(
+    (candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0
+  )
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // Try the next shell.
+    }
+  }
+  return '/bin/sh'
+}
+
+/** Login shell flags where the shell has them; a plain sh only needs `-c`. */
+function unixShellArgs(shell: string, command: string): string[] {
+  const name = shell.slice(shell.lastIndexOf('/') + 1)
+  return name === 'sh' || name === 'dash' ? ['-c', command] : ['-lc', command]
 }
 
 /** ChatEngine processes: one concern, moved verbatim from the composition root. */
@@ -240,10 +267,22 @@ export class ChatEngineProcesses {
     const environment = await buildProcessEnvironmentAsync()
     environment[OWNED_SESSION_MARKER] = context.sessionId
     const windows = process.platform === 'win32'
+    // A missing shell or working directory makes spawn fail with ENOENT, which
+    // names the shell rather than the real cause. Resolve both up front so the
+    // agent gets an actionable error instead of a bare `spawn /bin/zsh ENOENT`.
+    try {
+      if (!statSync(cwd).isDirectory()) {
+        throw new TypeError(`Working directory is not a directory: ${cwd}`)
+      }
+    } catch (error) {
+      closeSync(logFd)
+      if (error instanceof TypeError) throw error
+      throw new Error(`Working directory does not exist: ${cwd}`, { cause: error })
+    }
     const shell = windows
       ? (process.env['ComSpec'] ?? process.env['COMSPEC'] ?? 'cmd.exe')
-      : (process.env['SHELL']?.trim() ?? '') || '/bin/sh'
-    const args = windows ? ['/d', '/s', '/c', command] : ['-lc', command]
+      : resolveUnixShell()
+    const args = windows ? ['/d', '/s', '/c', command] : unixShellArgs(shell, command)
     let pid: number | undefined
     try {
       const child = spawn(shell, args, {
@@ -254,6 +293,26 @@ export class ChatEngineProcesses {
         windowsHide: true
       })
       pid = child.pid
+      const startupError = await new Promise<Error | null>((resolve) => {
+        let settled = false
+        const finish = (error: Error | null): void => {
+          if (settled) return
+          settled = true
+          child.removeListener('spawn', onSpawn)
+          child.removeListener('error', onError)
+          resolve(error)
+        }
+        const onSpawn = (): void => finish(null)
+        const onError = (error: Error): void => finish(error)
+        child.once('spawn', onSpawn)
+        child.once('error', onError)
+      })
+      if (startupError !== null) {
+        throw new Error(
+          `Could not start background process with ${shell} in ${cwd}: ${startupError.message}`,
+          { cause: startupError }
+        )
+      }
       child.on('error', (error) => {
         Logger.error('A background process the agent asked for failed to start:', error)
       })

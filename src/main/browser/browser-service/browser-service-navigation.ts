@@ -3,7 +3,7 @@ import { type WebContents } from 'electron'
 import type { BrowserLoadError } from '../../../lib/ipc-contract'
 import { Logger } from '../../system/logger'
 import { isAbortedNavigation, rejectedLoadIsNotAFailure } from './browser-navigation-outcome'
-import { validateBrowserUrl } from './browser-validation'
+import { MAX_BROWSER_URL_LENGTH, validateBrowserUrl } from './browser-validation'
 import { liveContents } from './browser-view-contents'
 import type { BrowserService } from '../browser-service'
 
@@ -157,8 +157,10 @@ export class BrowserServiceNavigation {
    * keep the same refusal shape as before.
    */
   validateTabNavigationUrl(projectId: string, boxId: string | null, value: unknown): string {
-    if (typeof value !== 'string' || value.length === 0) {
-      throw new TypeError('Browser URL must be a string of at most 8192 characters')
+    if (typeof value !== 'string' || value.length === 0 || value.length > MAX_BROWSER_URL_LENGTH) {
+      throw new TypeError(
+        `Browser URL must be a string of at most ${MAX_BROWSER_URL_LENGTH} characters`
+      )
     }
     const candidate = value
     try {

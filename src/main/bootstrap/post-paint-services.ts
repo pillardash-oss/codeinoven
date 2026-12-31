@@ -23,7 +23,6 @@ import {
   withDefaultAssistantPrimary
 } from '../../lib/assistant-agents'
 import { settingsWithAssistantTarget } from '../../lib/assistant-execution'
-import { findBrowserSearchEngine } from '../../lib/browser-search-engines'
 import { prototypeCdnPolicyFromConfig } from '../../lib/prototypes/prototype-cdn'
 import { loadProjectWorkRoots } from '../design/work-roots-state'
 import { installAuthoredWorkScopeRoots } from '../design/authored-work'
@@ -76,16 +75,16 @@ import { trustedIpcMain as ipcMain } from '../ipc/trusted-ipc-main'
 import { sendToRenderer } from '../ipc/renderer-delivery'
 import { acpAgentStore } from '../drivers/acp/acp-agents-store'
 import { startupTelemetry } from '../system/startup-telemetry'
-import { BrowserService } from '../browser/browser-service'
-import { BrowserAgentCursorAppearance } from '../browser/browser-service/browser-agent-cursor-appearance'
-import { BrowserDownloadManager } from '../browser/browser-service/browser-downloads'
-import type { DesignService } from '../design/design-service'
 import { SearchService } from '../search/search-service'
 import { registerSearchSettingsIpc } from '../ipc/search-settings-ipc'
 import { getLlamaServerBinary } from '../speech/backends/llama-backend'
 import { sharedLlamaRuntimeService } from '../speech/llama-runtime-service'
 import { sharedLocalAiRuntimeRegistry } from '../local-ai/local-ai-runtime-registry'
 import type { BootstrapState } from './bootstrap-state'
+import {
+  scheduleCheckpointJsonbConversion,
+  scheduleCheckpointTrim
+} from './post-paint-services/checkpoint-maintenance'
 
 /**
  * Every durable transcript write announces its thread to sibling instances.
@@ -98,136 +97,9 @@ import type { BootstrapState } from './bootstrap-state'
  */
 setTranscriptChangeListener(publishThreadMessagesChanged)
 
-/** Boot-scoped collaborators a per-window browser attach needs. */
-interface BrowserAttachContext {
-  state: BootstrapState
-  storage: StorageEngine
-  database: Database
-  designService: DesignService
-}
+import { attachBrowserService } from './post-paint-services/window-attach'
+export { attachWindowServices } from './post-paint-services/window-attach'
 
-/**
- * Create (or recreate) the window-bound browser service and wire its two
- * collaborators. Called once for the first window and again for every window
- * opened after the previous one was destroyed, so parking to the menu bar and
- * reopening rebuilds exactly the same browser wiring instead of leaving a stale
- * service pointing at a dead window.
- */
-async function attachBrowserService(
-  context: BrowserAttachContext,
-  window: BrowserWindow
-): Promise<void> {
-  const { state, storage, database, designService } = context
-  const chatEngine = state.chatEngine
-  if (!chatEngine) return
-  // The previous window's tabs are about to lose their views, so their stacks
-  // are committed first. This await is what makes the write survive: `dispose()`
-  // closes the views and nothing would be left to read a stack from afterwards.
-  //
-  // The old service is detached and then torn down defensively. A teardown that
-  // throws (a page that already destroyed its own view, a view whose contents are
-  // gone) used to abort this attach entirely, leaving the dead window's service
-  // installed: every later preview, browser call and design open then reached a
-  // destroyed window and the app answered `Object has been destroyed`. Nothing
-  // about an old window may stand between the user and a working new one.
-  if (state.browserService) {
-    const previous = state.browserService
-    state.browserService = null
-    try {
-      await previous.flushTabHistory()
-    } catch (error) {
-      Logger.error('Browser tab history could not be committed before reattach:', error)
-    }
-    try {
-      previous.dispose()
-    } catch (error) {
-      Logger.error('The previous window\u2019s browser could not be torn down:', error)
-    }
-  }
-  // The download manager is deliberately *not* created per window. Downloads
-  // belong to their project's session and keep running while no window shows
-  // them, so the first attach builds it, hydrates the records an earlier run
-  // left behind, and every later window reuses the same one.
-  if (!state.browserDownloads) {
-    state.browserDownloads = new BrowserDownloadManager({
-      persistence: storage,
-      window: () => (state.mainWindow?.isDestroyed() ? null : state.mainWindow)
-    })
-  }
-  await state.browserDownloads.hydrate()
-  const service = new BrowserService(
-    window,
-    database,
-    storage,
-    state.browserDownloads,
-    new BrowserAgentCursorAppearance({
-      getConfig: () => storage.getConfig(),
-      onConfigWrite: (listener) => storage.onWrite('config.json', listener)
-    })
-  )
-  state.browserService = service
-  // Whoever destroys the window, the service stops being this app's browser for
-  // it. The park path detaches first and this then finds nothing to do; a window
-  // that goes away on any other route would otherwise leave a service behind, and
-  // the next click that reached it would be answered with a destroyed object.
-  window.once('closed', () => {
-    if (state.browserService === service) state.browserService = null
-  })
-  // Remembered permission decisions load before the service accepts browser
-  // IPC, so a site is never re-prompted for a permission the user already
-  // granted in this or an earlier run.
-  await service.hydratePermissionMemory()
-  // The stored Back/Forward stacks load before the service accepts browser IPC.
-  // A tab can be shown on the very first frame the renderer is allowed to ask,
-  // and a tab restored from a hibernated row has to find its history already
-  // there: there is no second chance to restore it once it has loaded.
-  await service.hydrateTabHistory()
-  service.register()
-  // The browser's native context menu is built in main, so it needs the address
-  // bar's search engine. The config is read once at attach; the renderer pushes
-  // later changes.
-  void storage
-    .getConfig()
-    .then((config) =>
-      service.setSearchEngine(
-        findBrowserSearchEngine(config.browserSearchEngine, config.browserCustomSearchEngines)
-      )
-    )
-    .catch(() => {})
-  chatEngine.setBrowserUtilityExecutor((operation, input, browserContext) =>
-    service.executeUtility(operation, input, browserContext)
-  )
-  // An agent's upload is the one browser decision a person owns, so it is asked
-  // through the thread's permission card. The app supplies the card because only
-  // the chat engine owns the queue, the thread status and the notification; the
-  // browser never opens a file chooser of its own.
-  service.setUploadApprover((request) => chatEngine.requestBrowserUploadApproval(request))
-  service.setTabMarkRecogniser((projectId, threadId, url) =>
-    designService.observeShownFolder(projectId, threadId, url)
-  )
-}
-
-/**
- * Attach every window-bound service to a newly created window.
- *
- * The core service graph boots once, headlessly if necessary, and the pieces
- * that need a window (the PTY sender, the browser, the `app:featuresReady`
- * signal) are attached here for each window. Running this on every window
- * creation is what makes reopen work: the previous window's renderer is gone,
- * so none of these can be inherited.
- */
-export async function attachWindowServices(
-  state: BootstrapState,
-  window: BrowserWindow
-): Promise<void> {
-  if (window.isDestroyed() || window.webContents.isDestroyed()) return
-  if (!state.chatEngine) return
-  state.ptyService?.attach(window.webContents)
-  await state.attachBrowserToWindow?.(window)
-  if (state.featuresReady) {
-    sendToRenderer(window.webContents, 'app:featuresReady')
-  }
-}
 import { reconcileInterruptedWork, watchForInstanceTakeOver } from './interrupted-work-recovery'
 import { installProbeControl } from './probe-control'
 
@@ -549,7 +421,7 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
     // Every run executes on a fresh thread: a scheduled fire and a manual
     // "Run now" both create one, so a run never lands in the task's own
     // conversation. Only an assistant's Getting started thread hosts authoring.
-    createRunThread: (task, assistant) => {
+    createRunThread: (task, assistant, automatic) => {
       const chatEngine = state.chatEngine
       if (!chatEngine) throw new Error('The chat engine is not available')
       // A scheduled run needs a bound model; a task that was never configured
@@ -566,7 +438,8 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       return chatEngine.createAssistantRunThread({
         task,
         settings: runSettings,
-        title: assistantRunTitle(Date.now())
+        title: assistantRunTitle(Date.now()),
+        automatic
       })
     },
     dispatch: (run, task, assistant) => {
@@ -1328,12 +1201,14 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       { ProjectEnvStore },
       { ProjectEnvService },
       { registerProjectEnvIpc },
+      { registerAgentSecretsIpc },
       { projectEnvTerminalHook },
       { resolveCommandEnvironment }
     ] = await Promise.all([
       import('../secrets/project-env-store'),
       import('../secrets/project-env-service'),
       import('../secrets/project-env-ipc'),
+      import('../secrets/agent-secrets-ipc'),
       import('../secrets/project-env-terminal-hook'),
       import('../secrets/project-env-command')
     ])
@@ -1346,6 +1221,24 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
       }
     })
     registerProjectEnvIpc(projectEnvService)
+    // Secrets a thread collected through a `cio_ask_secret` card live in the same
+    // vault as project env values, but their refs sit in a per-thread registry.
+    // This boundary lists them for the Secrets page and lets their owner roll or
+    // remove one; capability-bound ones are managed under Utilities.
+    const agentSecretThreads = new ThreadRepo(database)
+    const agentSecretProjects = new ProjectRepo(database)
+    registerAgentSecretsIpc(() => state.chatEngine?.state.agentSecrets ?? null, {
+      describeThread: async (threadId) => {
+        const thread = await agentSecretThreads.getViaWorker(threadId).catch(() => null)
+        if (!thread) return null
+        const project = await agentSecretProjects.getViaWorker(thread.projectId).catch(() => null)
+        return {
+          ...(thread.title ? { threadTitle: thread.title } : {}),
+          projectId: thread.projectId,
+          ...(project?.name ? { projectName: project.name } : {})
+        }
+      }
+    })
     // An agent's shell starts at the project root and moves into packages the way
     // an action script does, so it sees the root env and then every group's env,
     // deeper groups last so the nearest value wins.
@@ -1860,6 +1753,11 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
           Logger.error('Restart recovery failed (non-fatal):', error)
         }
 
+        // Convert legacy text checkpoints to stored JSONB in the background so
+        // JSON queries traverse them in place instead of allocating a JSONB
+        // copy of every multi-megabyte row on every turn completion.
+        scheduleCheckpointJsonbConversion(database)
+
         // Legacy checkpoint repairs, in order on the database worker. A pass that
         // has already finished is skipped instead of rescanning every checkpoint.
         await runOneTimeCheckpointRepairs(database)
@@ -1924,38 +1822,4 @@ export async function bootPostPaintServices(context: PostPaintBootContext): Prom
         .catch((error: unknown) => Logger.dev('Browser profile sweep failed:', error))
     }, 25_000)
   })()
-}
-
-/** How often an open session re-checks the checkpoint table it keeps growing. */
-const CHECKPOINT_TRIM_INTERVAL_MS = 30 * 60 * 1000
-
-/**
- * Re-run the bounded checkpoint trim while the app stays open.
- *
- * The launch pass cannot trim a turn that finished minutes ago (a checkpoint
- * keeps its whole-project maps through the retry window), so a long session that
- * never restarts would hold every map it ever wrote. This timer repeats the same
- * bounded pass, which reads and writes only the database worker's connection.
- * Unreferenced, so it never keeps the process alive, and re-armed from `finally`
- * so one failure does not end the schedule.
- */
-function scheduleCheckpointTrim(database: Database): void {
-  const timer = setTimeout(() => {
-    void trimHistoricalCheckpointMapsOnLaunch(database)
-      .catch((error: unknown) => {
-        Logger.dev('Checkpoint trim failed (non-fatal):', error)
-        return 0
-      })
-      .then(() =>
-        // The same tick reads the provenance of the turns that finished since the
-        // last one: their tool calls are mirrored after the checkpoint settles,
-        // which is why their cards read `Detected` on every file.
-        backfillChangeProvenanceOnLaunch(database).catch((error: unknown) => {
-          Logger.dev('Change provenance backfill failed (non-fatal):', error)
-          return 0
-        })
-      )
-      .finally(() => scheduleCheckpointTrim(database))
-  }, CHECKPOINT_TRIM_INTERVAL_MS)
-  timer.unref?.()
 }

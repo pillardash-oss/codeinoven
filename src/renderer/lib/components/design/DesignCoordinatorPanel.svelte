@@ -41,6 +41,7 @@
   import VideoEditWorkspace from '$lib/components/design/VideoEditWorkspace.svelte'
   import { usesThreadWorkspaceMount } from '$shared/types'
   import { openInBrowser } from '$lib/open-in-browser'
+  import { projectFilePreviewUrl } from '$lib/file-preview'
   import { DESIGN_EXPORT_FORMATS } from '$shared/design/design-export'
   import type { DesignScreenShot } from '$shared/ipc-contract'
   import WorkDetailsDialog from './WorkDetailsDialog.svelte'
@@ -181,7 +182,11 @@
           <video
             {@attach board.state.attachExport}
             class="min-h-0 flex-1 object-contain"
-            src={`appfile://project/${board.props.projectId}/${board.studio.exportPath}`}
+            src={projectFilePreviewUrl(
+              board.props.projectId,
+              board.studio.exportPath,
+              board.gallery.selectionThreadId
+            )}
             controls
             playsinline
             preload="metadata"

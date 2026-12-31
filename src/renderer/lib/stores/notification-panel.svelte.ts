@@ -10,6 +10,7 @@ import type {
 import type { BackgroundRun, BackgroundRunOutcome, MissedRun } from '$shared/types'
 import {
   ASSISTANT_SPACE_ID,
+  GLOBAL_BROWSER_PROJECT_ID,
   INBOX_PROJECT_ID,
   isAssistantSetupThread,
   isOrchestrationChildThread,
@@ -37,7 +38,7 @@ export type NotificationSubFilter = 'all' | 'attention' | 'done' | 'spec' | 'exc
  * Every family shares one list now, so `all` is the default and the three
  * narrowings exist only for when the user wants one family alone.
  */
-export type NotificationSourceFilter = 'all' | 'projects' | 'chats' | 'assistants'
+export type NotificationSourceFilter = 'all' | 'projects' | 'chats' | 'assistants' | 'browser'
 
 export interface InAppNotification {
   id: string
@@ -241,6 +242,14 @@ class NotificationPanelState {
     return n.source === 'assistant' || n.projectId === ASSISTANT_SPACE_ID
   }
 
+  /** Browser notices come from the hidden global-browser container (a browser
+   *  tab's assistant conversation). The project id covers entries written before
+   *  the browser source existed, so an old notice cannot stay on the project
+   *  rail. */
+  private isBrowser(n: InAppNotification): boolean {
+    return n.source === 'browser' || n.projectId === GLOBAL_BROWSER_PROJECT_ID
+  }
+
   /**
    * The colour a notification wears on its leading dot and its card border: a
    * status kind always takes its canonical status colour, an activity notice the
@@ -259,11 +268,13 @@ class NotificationPanelState {
   private matchesSource(n: InAppNotification, source: NotificationSourceFilter): boolean {
     switch (source) {
       case 'projects':
-        return !this.isChat(n) && !this.isAssistant(n)
+        return !this.isChat(n) && !this.isAssistant(n) && !this.isBrowser(n)
       case 'chats':
         return this.isChat(n)
       case 'assistants':
         return this.isAssistant(n)
+      case 'browser':
+        return this.isBrowser(n)
       case 'all':
         return true
     }
@@ -287,7 +298,9 @@ class NotificationPanelState {
   }
 
   get projectNotifications(): InAppNotification[] {
-    return this._notifications.filter((n) => !this.isChat(n) && !this.isAssistant(n))
+    return this._notifications.filter(
+      (n) => !this.isChat(n) && !this.isAssistant(n) && !this.isBrowser(n)
+    )
   }
 
   get chatNotifications(): InAppNotification[] {
@@ -298,6 +311,12 @@ class NotificationPanelState {
    *  scheduled missed runs, which live in the assistant store rather than here. */
   get assistantNotifications(): InAppNotification[] {
     return this._notifications.filter((n) => this.isAssistant(n))
+  }
+
+  /** Browser assistant notices, held apart from the project family they live in
+   *  by hidden-container id only. */
+  get browserNotifications(): InAppNotification[] {
+    return this._notifications.filter((n) => this.isBrowser(n))
   }
 
   /**
@@ -428,14 +447,21 @@ class NotificationPanelState {
    *  that answered on it, and the rail must still read one unread thread. The
    *  accents are deduped by colour rather than by thread, because one thread can
    *  legitimately carry two of them. */
-  unreadRailSummary(family: 'projects' | 'chats' | 'assistant'): UnreadRailSummary | null {
+  unreadRailSummary(
+    family: 'projects' | 'chats' | 'assistant' | 'browser'
+  ): UnreadRailSummary | null {
     const entries = this._notifications.filter((notification) => {
       if (notification.kind !== 'completed' && notification.kind !== 'chat-completed') {
         return false
       }
       if (family === 'projects')
-        return !this.isChat(notification) && !this.isAssistant(notification)
+        return (
+          !this.isChat(notification) &&
+          !this.isAssistant(notification) &&
+          !this.isBrowser(notification)
+        )
       if (family === 'chats') return this.isChat(notification)
+      if (family === 'browser') return this.isBrowser(notification)
       return this.isAssistant(notification)
     })
     const threadIds = [...new Set(entries.map((entry) => entry.threadId))]
@@ -454,7 +480,13 @@ class NotificationPanelState {
       if (!colors.includes(color)) colors.push(color)
     }
     const familyLabel =
-      family === 'projects' ? 'project' : family === 'chats' ? 'chat' : 'assistant'
+      family === 'projects'
+        ? 'project'
+        : family === 'chats'
+          ? 'chat'
+          : family === 'browser'
+            ? 'browser chat'
+            : 'assistant'
     return {
       count,
       threadIds,
@@ -477,12 +509,19 @@ class NotificationPanelState {
    * A background run whose thread already raised a notice is excluded so one
    * waiting run is never counted twice.
    */
-  attentionRailSummary(family: 'projects' | 'chats' | 'assistant'): RailAttentionSummary | null {
+  attentionRailSummary(
+    family: 'projects' | 'chats' | 'assistant' | 'browser'
+  ): RailAttentionSummary | null {
     let count = this._notifications.filter((notification) => {
       if (notification.kind !== 'attention') return false
       if (family === 'projects')
-        return !this.isChat(notification) && !this.isAssistant(notification)
+        return (
+          !this.isChat(notification) &&
+          !this.isAssistant(notification) &&
+          !this.isBrowser(notification)
+        )
       if (family === 'chats') return this.isChat(notification)
+      if (family === 'browser') return this.isBrowser(notification)
       return this.isAssistant(notification)
     }).length
     if (family === 'assistant') {
@@ -490,7 +529,13 @@ class NotificationPanelState {
     }
     if (count === 0) return null
     const noun =
-      family === 'projects' ? 'project thread' : family === 'chats' ? 'chat' : 'assistant run'
+      family === 'projects'
+        ? 'project thread'
+        : family === 'chats'
+          ? 'chat'
+          : family === 'browser'
+            ? 'browser chat'
+            : 'assistant run'
     return {
       count,
       label: `${count} ${noun}${count === 1 ? '' : 's'} ${count === 1 ? 'needs' : 'need'} attention`
@@ -825,6 +870,7 @@ class NotificationPanelState {
 
       const project = projectById.get(thread.projectId)
       const isChat = thread.projectId === INBOX_PROJECT_ID
+      const isBrowser = thread.projectId === GLOBAL_BROWSER_PROJECT_ID
 
       // A run that settled `failed` while no window was open keeps its
       // persisted diagnostic on the thread row. Rehydrate it as an error entry
@@ -835,7 +881,9 @@ class NotificationPanelState {
           ? 'Chat'
           : isAssistant
             ? this.assistantThreadSubject(thread, threads) || 'Assistant'
-            : (project?.name ?? thread.title)
+            : isBrowser
+              ? 'Browser'
+              : (project?.name ?? thread.title)
         const errorDetail = thread.lastError?.trim() || undefined
         const errorHeadline = errorDetail?.split('\n', 1)[0]?.trim() || undefined
         this.add({
@@ -847,7 +895,7 @@ class NotificationPanelState {
           projectId: thread.projectId,
           threadId: thread.id,
           ...(thread.assistantId ? { assistantId: thread.assistantId } : {}),
-          source: isChat ? 'chat' : isAssistant ? 'assistant' : 'project',
+          source: isChat ? 'chat' : isAssistant ? 'assistant' : isBrowser ? 'browser' : 'project',
           projectName: project?.name ?? '',
           projectColor: project?.color
         })
@@ -859,7 +907,7 @@ class NotificationPanelState {
       // second "spec is ready" entry would report that one moment twice.
       if (threadAwaitsIndependentAuditReview(thread)) continue
       if (thread.status === 'awaiting_approval' || thread.status === 'spec') {
-        const sourceName = isChat ? 'Chat' : (project?.name ?? thread.title)
+        const sourceName = isChat ? 'Chat' : isBrowser ? 'Browser' : (project?.name ?? thread.title)
         this.add({
           id: `${APP_SLUG}-${thread.projectId}-${thread.id}-${thread.status}-${thread.updatedAt}`,
           kind: thread.status === 'spec' ? 'spec' : 'attention',
@@ -876,7 +924,7 @@ class NotificationPanelState {
           projectId: thread.projectId,
           threadId: thread.id,
           ...(thread.assistantId ? { assistantId: thread.assistantId } : {}),
-          source: isChat ? 'chat' : 'project',
+          source: isChat ? 'chat' : isBrowser ? 'browser' : 'project',
           projectName: project?.name ?? '',
           projectColor: project?.color
         })

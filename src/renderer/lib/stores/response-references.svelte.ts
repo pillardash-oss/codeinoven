@@ -67,10 +67,11 @@ export interface ResponseReferenceAnchor extends PromptReference {
   /** Media marks: the freehand stroke, every point normalized to 0..1 of the
    *  picture box. A single point is a tap. */
   points?: MarkPoint[]
-  /** Media marks drawn on a video: the second whose frame was on screen when the
-   *  stroke was drawn. Its presence is what makes a mark a frame annotation: the
-   *  send composes the picture from that second rather than from a still, and the
-   *  descriptor names the timecode so the agent knows which moment to change. */
+  /** Media annotations drawn on a video frame or audio recording: the second
+   *  whose frame was on screen when the stroke was drawn, or the second the audio
+   *  comment was placed on. Its presence is what makes a mark a frame annotation
+   *  or an audio note: the send composes the picture or sends the timecode so
+   *  the agent knows which moment to address. */
   markSeconds?: number
   /** Media marks: the colour the stroke was drawn in. Absent on a mark whose
    *  drawer left the colour to the app's accent. */
@@ -121,6 +122,7 @@ export function referenceHasEditableSurface(
     reference.kind === 'design' ||
     reference.kind === 'page' ||
     reference.kind === 'video' ||
+    reference.kind === 'audio' ||
     reference.kind === 'svg' ||
     reference.kind === 'html'
   )
@@ -298,13 +300,15 @@ class ResponseReferencesState {
             ? reference.label
             : reference.kind === 'video'
               ? `Video note ${index + 1}`
-              : reference.kind === 'image'
-                ? `Mark ${index + 1}`
-                : reference.kind === 'page'
-                  ? `Page element ${index + 1}`
-                  : reference.kind === 'svg' || reference.kind === 'html'
-                    ? `Artifact element ${index + 1}`
-                    : `Design element ${index + 1}`
+              : reference.kind === 'audio'
+                ? `Audio note ${index + 1}`
+                : reference.kind === 'image'
+                  ? `Mark ${index + 1}`
+                  : reference.kind === 'page'
+                    ? `Page element ${index + 1}`
+                    : reference.kind === 'svg' || reference.kind === 'html'
+                      ? `Artifact element ${index + 1}`
+                      : `Design element ${index + 1}`
       }))
       this.references[key] = stored
     }

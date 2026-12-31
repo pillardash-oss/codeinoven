@@ -784,6 +784,7 @@
   dragLabel="Drag to move the add provider panel"
   defaultHeight={620}
   claimInitialFocus={claimPanelInitialFocus}
+  flushBody
 >
   {#snippet dock()}
     <DockRow storageKey={PANEL_STORAGE_KEY} label="Move docked provider sign-in">
@@ -850,75 +851,79 @@
     />
   {/snippet}
 
-  <div class="mb-4 flex gap-1 border border-border bg-elevated p-1">
-    <button
-      class="flex h-8 flex-1 items-center justify-center gap-1.5 text-xs font-medium transition-colors {tab ===
-      'connect'
-        ? 'bg-surface text-foreground'
-        : 'text-muted hover:text-foreground'}"
-      type="button"
-      onclick={() => (tab = 'connect')}
-    >
-      <CioPlug size={13} /> Connect provider
-    </button>
-    {#if canAddCustom}
+  <div class="flex min-h-0 flex-1 flex-col p-4">
+    <div class="mb-4 flex shrink-0 gap-1 border border-border bg-elevated p-1">
       <button
         class="flex h-8 flex-1 items-center justify-center gap-1.5 text-xs font-medium transition-colors {tab ===
-        'custom'
+        'connect'
           ? 'bg-surface text-foreground'
           : 'text-muted hover:text-foreground'}"
         type="button"
-        onclick={() => (tab = 'custom')}
+        onclick={() => (tab = 'connect')}
       >
-        <CioServer size={13} /> Custom base URL
+        <CioPlug size={13} /> Connect provider
       </button>
-    {/if}
-  </div>
+      {#if canAddCustom}
+        <button
+          class="flex h-8 flex-1 items-center justify-center gap-1.5 text-xs font-medium transition-colors {tab ===
+          'custom'
+            ? 'bg-surface text-foreground'
+            : 'text-muted hover:text-foreground'}"
+          type="button"
+          onclick={() => (tab = 'custom')}
+        >
+          <CioServer size={13} /> Custom base URL
+        </button>
+      {/if}
+    </div>
 
-  {#if tab === 'connect'}
-    <AddProviderModalConnectTab
-      {harness}
-      {step}
-      {authStatus}
-      {checkingAuth}
-      {actionError}
-      {actionWarning}
-      {notice}
-      {info}
-      {authenticatedProvider}
-      bind:accountLabel
-      {loginHandoff}
-      {terminalId}
-      bind:search
-      {offered}
-      {offeredLoading}
-      {offeredError}
-      {filteredOffered}
-      bind:selectedProvider
-      bind:apiKey
-      {apiKeyEntry}
-      {pickerLogin}
-      {canSignIn}
-      {storingKey}
-      oauthLoginId={oauth.loginId}
-      {hiddenIds}
-      {supportsHide}
-      {togglingHide}
-      {oauth}
-      {accountForConnected}
-      onOpenPicker={openPicker}
-      onCheckAuth={() => void checkAuth()}
-      onSaveAuthenticatedAccount={() => void saveAuthenticatedAccount()}
-      onBackToList={backToList}
-      onConnectWithKey={() => void connectWithKey()}
-      onStartConnect={(provider) => void startConnect(provider)}
-      onLoginExit={(exitCode, output) => void handleLoginExit(exitCode, output)}
-      onRequestDisconnect={(account) => (disconnectTarget = account)}
-      onToggleHidden={(providerId, hidden) => void toggleHidden(providerId, hidden)}
-    />
-  {:else}
-    <AddProviderModalCustomTab {harness} {customProviders} {customCount} {onEditCustom} />
-  {/if}
+    <div class="min-h-0 flex-1 overflow-y-auto">
+      {#if tab === 'connect'}
+        <AddProviderModalConnectTab
+          {harness}
+          {step}
+          {authStatus}
+          {checkingAuth}
+          {actionError}
+          {actionWarning}
+          {notice}
+          {info}
+          {authenticatedProvider}
+          bind:accountLabel
+          {loginHandoff}
+          {terminalId}
+          bind:search
+          {offered}
+          {offeredLoading}
+          {offeredError}
+          {filteredOffered}
+          bind:selectedProvider
+          bind:apiKey
+          {apiKeyEntry}
+          {pickerLogin}
+          {canSignIn}
+          {storingKey}
+          oauthLoginId={oauth.loginId}
+          {hiddenIds}
+          {supportsHide}
+          {togglingHide}
+          {oauth}
+          {accountForConnected}
+          onOpenPicker={openPicker}
+          onCheckAuth={() => void checkAuth()}
+          onSaveAuthenticatedAccount={() => void saveAuthenticatedAccount()}
+          onBackToList={backToList}
+          onConnectWithKey={() => void connectWithKey()}
+          onStartConnect={(provider) => void startConnect(provider)}
+          onLoginExit={(exitCode, output) => void handleLoginExit(exitCode, output)}
+          onRequestDisconnect={(account) => (disconnectTarget = account)}
+          onToggleHidden={(providerId, hidden) => void toggleHidden(providerId, hidden)}
+        />
+      {:else}
+        <AddProviderModalCustomTab {harness} {customProviders} {customCount} {onEditCustom} />
+      {/if}
+    </div>
+  </div>
 </DockableModal>
 
 <ConfirmDialog

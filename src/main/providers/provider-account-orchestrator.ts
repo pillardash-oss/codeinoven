@@ -83,6 +83,18 @@ interface CommandResult {
   exitCode?: number
 }
 
+/**
+ * OpenAI's new Sign in with ChatGPT token exchange can reject a freshly issued,
+ * PKCE-valid authorization grant with `invalid_grant` on its own side (the same
+ * refusal is open upstream in OpenAI's own sign-in devkit). Point the user at
+ * the legacy OpenAI Codex sign-in or an API key instead of leaving the raw 400.
+ */
+function openAIOAuthFailureMessage(providerId: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (providerId !== 'openai' || !message.includes('invalid_grant')) return message
+  return `${message}\nOpenAI rejected the new "Sign in with ChatGPT" grant on its side. Use the "OpenAI Codex" provider sign-in instead, or sign in with an OpenAI API key.`
+}
+
 const READ_AND_HANDOFF_ONLY: HarnessAuthCapabilities = {
   status: true,
   loginHandoff: true,
@@ -291,7 +303,7 @@ export class ProviderAccountOrchestrator {
       .catch((error: unknown) => {
         this.broadcastOAuthEvent(loginId, {
           kind: 'failed',
-          error: error instanceof Error ? error.message : String(error)
+          error: openAIOAuthFailureMessage(providerId, error)
         })
       })
       .finally(() => this.oauthSessions.delete(loginId))

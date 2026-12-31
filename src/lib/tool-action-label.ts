@@ -53,6 +53,8 @@ const APP_TOOL_ACTIONS: Record<string, string> = {
   cio_util_docs_lookup: 'read capability docs',
   cio_util_diagnose: 'checked app diagnostics',
   cio_util_suggest: 'offered a capability',
+  cio_propose_memory: 'proposed a memory',
+  cio_get_memories: 'checked persistent memories',
   cio_util_manage: 'installed a capability',
   cio_create_brainstorm: 'drafted a brainstorm',
   cio_create_prd: 'drafted a PRD',

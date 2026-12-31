@@ -22,7 +22,7 @@
   import CodexBankedResetConfirm from '../ui/CodexBankedResetConfirm.svelte'
   import EngineeringFlowCancelModal from './EngineeringFlowCancelModal.svelte'
   import { findNavState } from '$lib/stores/find-nav.svelte'
-  import { isVideoMime } from '$lib/mime'
+  import { isAudioMime, isVideoMime } from '$lib/mime'
   import type { ActionDefinition } from '$lib/actions'
   import { loadCachedPanelModule, PANEL_KEYS } from '$lib/lazy-panel'
   import { logRendererError } from '$lib/system/renderer-logger'
@@ -823,9 +823,10 @@
 
 <!-- The annotatable surface the lightbox draws in place of the plain media
      element: an artifact picture or video with its marks, its pen and its
-     numbered badges. The conversation itself shows the artifact plain, because
-     the pen and the badges are decisions about the picture and belong where the
-     picture is big enough to make them. -->
+     numbered badges, or an audio recording with its timestamped notes. The
+     conversation itself shows the artifact plain, because the pen and the badges
+     are decisions about the picture and belong where the picture is big enough
+     to make them. -->
 {#snippet viewerAnnotationSurface()}
   {@const item = board.studioTemporaryChatContext.viewerAnnotatableItem}
   {#if item}
@@ -839,6 +840,22 @@
           filename={item.filename}
           startAt={board.studioTemporaryChatContext.messageViewer?.startAt}
           autoPlay={board.studioTemporaryChatContext.messageViewer?.playing ?? false}
+          messageId={item.messageId}
+          marks={board.composerScope.marksFor(item.url)}
+          editingId={board.unmirroredTraceStartTime.imageMarkEditorId}
+          onEditClosed={board.unmirroredTraceStartTime.clearImageMarkEditor}
+          onLoadError={(element) =>
+            void board.state.imageUrls.bindMedia(item.url, item.mime, element)}
+        />
+      {/await}
+    {:else if isAudioMime(item.mime)}
+      {#await loadCachedPanelModule('module:lib/components/threads/ArtifactAudioAnnotator.svelte', () => import('./ArtifactAudioAnnotator.svelte')) then { default: ArtifactAudioAnnotator }}
+        <ArtifactAudioAnnotator
+          projectId={board.handleAgentEvent.thread.projectId}
+          threadId={board.handleAgentEvent.thread.id}
+          url={item.url}
+          src={board.state.imageUrls.getUrl(item.url)}
+          filename={item.filename}
           messageId={item.messageId}
           marks={board.composerScope.marksFor(item.url)}
           editingId={board.unmirroredTraceStartTime.imageMarkEditorId}

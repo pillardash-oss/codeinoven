@@ -670,9 +670,9 @@ export class WorkspaceCreateThreadInProject extends BoardUnit<Workspace> {
       // above), so a reused blank row is put back on demand here too.
       const regroup = assistantId !== undefined && existing.assistantId !== assistantId
       const needsSetupPatch = gettingStarted && existing.assistantGettingStarted !== true
-      // A task created inside an assistant always adopts the assistant's own
-      // settings on reuse, including its primary model, so a blank row left from
-      // earlier can never open on a model different from the one it will run.
+      // A task created inside an assistant adopts the inherited settings on
+      // reuse (the focused task's, else the assistant's configured primary,
+      // model), so a blank row left from earlier can never open on a stale model.
       const needsSettingsUpdate =
         assistantId !== undefined || Boolean(activeThread?.settings) || Boolean(project.ovenId)
       const optimistic: Thread = {

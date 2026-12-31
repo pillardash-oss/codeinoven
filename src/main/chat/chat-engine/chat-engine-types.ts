@@ -121,6 +121,9 @@ export interface SessionInfo {
   /** Last real context occupancy reported for this session, used to checkpoint
    *  a turn before the harness can summarize it. */
   lastReportedContextUsed?: number
+  /** Last context window the session reported, used as the checkpoint budget
+   *  when the provider catalog carries no window for the selected model. */
+  lastReportedContextWindow?: number
   /** True once this session's provider reported a real per-turn token usage
    *  total. Providers that report usage make the composed-send estimate
    *  (which measures only the composed text layers, never the harness
@@ -526,12 +529,6 @@ export interface SessionCompletionWaiter {
   timer?: ReturnType<typeof setTimeout>
   /** Re-arm the inactivity deadline so slow-but-active sessions are not killed. */
   refresh: () => void
-}
-
-export interface PendingMemoryDecision {
-  userMessage: string
-  settings: ThreadSettings
-  references: PromptReference[]
 }
 
 export interface QueuedCoordinatorHandoff {

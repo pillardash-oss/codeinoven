@@ -1100,7 +1100,13 @@ export class PiDriver extends PersistentCliDriver {
       // registration left behind is stale and must not keep the engine
       // ignoring this session's idles as if a turn were still live.
       this.turns.removeActiveTurn(sessionId)
-      if (!transfer) this.subagentStreams.settleChildStreams(sessionId, 'aborted')
+      if (!transfer) {
+        this.subagentStreams.settleChildStreams(sessionId, 'aborted')
+        // The background shells died with the process, so their stale status
+        // snapshot must not keep the session listed as background work (and
+        // block a quit or an update install forever).
+        this.backgroundShells.clearSession(sessionId)
+      }
       return
     }
     // Disarm pi's automatic retry before the abort, and wait for the answer. A
@@ -1146,7 +1152,15 @@ export class PiDriver extends PersistentCliDriver {
     // the exception: those cards belong to work that continues elsewhere, and
     // stamping them here would make every later update from the adopting
     // instance land on a card the app already treats as closed.
-    if (!transfer) this.subagentStreams.settleChildStreams(sessionId, 'aborted')
+    if (!transfer) {
+      this.subagentStreams.settleChildStreams(sessionId, 'aborted')
+      // A user stop ends the session's background commands too. The extension's
+      // stop flag kills them, but its final empty status snapshot may never be
+      // delivered when the process is terminated or the abort lands late;
+      // leaving the old snapshot here keeps the session counted as active work
+      // and holds the update gate open with nothing running.
+      this.backgroundShells.clearSession(sessionId)
+    }
     void this.enforceStoppedSession(projectPath, sessionId)
   }
 

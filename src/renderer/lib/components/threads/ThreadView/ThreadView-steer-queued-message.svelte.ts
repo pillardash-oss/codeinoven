@@ -289,8 +289,12 @@ export class ThreadViewSteerQueuedMessage extends BoardUnit<ThreadView> {
     // the comment: the reference has no text range to jump to. A mark drawn on a
     // captured composition frame has no part to bring back, so it opens the
     // composition at its moment instead.
-    if (reference.kind === 'image') {
-      if (reference.markSeconds !== undefined && (reference.directory ?? '') !== '') {
+    if (reference.kind === 'image' || reference.kind === 'audio') {
+      if (
+        reference.kind === 'image' &&
+        reference.markSeconds !== undefined &&
+        (reference.directory ?? '') !== ''
+      ) {
         this.root.editVideoNote.editCompositionFrameMark(reference)
         return
       }

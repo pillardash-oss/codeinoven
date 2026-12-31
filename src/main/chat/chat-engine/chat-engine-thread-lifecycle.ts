@@ -429,7 +429,12 @@ export class ChatEngineThreadLifecycle {
    */
   async resumeThreadFromPersistedSession(
     thread: Thread,
-    options: { force?: boolean; note?: string; allowAgentOwnedThread?: boolean } = {}
+    options: {
+      force?: boolean
+      note?: string
+      allowAgentOwnedThread?: boolean
+      onBusy?: () => void
+    } = {}
   ): Promise<boolean> {
     const force = options.force === true
     if (thread.archived) return false
@@ -465,6 +470,7 @@ export class ChatEngineThreadLifecycle {
           driver.driver.isSessionBusy &&
           (await driver.driver.isSessionBusy(driver.projectPath, thread.sessionId))
         ) {
+          options.onBusy?.()
           return false
         }
       } catch (error) {
@@ -1044,7 +1050,13 @@ export class ChatEngineThreadLifecycle {
       modelId: thread.settings.modelId,
       previousHarnessId: thread.sessionHarnessId ?? null
     })
-    const dispatched = await this.resumeThreadFromPersistedSession(thread)
+    let busy = false
+    const dispatched = await this.resumeThreadFromPersistedSession(thread, {
+      onBusy: () => {
+        busy = true
+      }
+    })
+    if (busy) return 'busy'
     return dispatched ? 'dispatched' : 'refused'
   }
 

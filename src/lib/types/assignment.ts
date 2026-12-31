@@ -212,7 +212,11 @@ export interface AssignmentAuditCycle {
   completedAt?: number
 }
 
-/** A post-audit workload appended to an approved Assignment. */
+/**
+ * A task appended to an approved Assignment at any time. New user-requested work
+ * joins the same signed Assignment and follows its dependency graph; it never
+ * requires a new sign-off. Audit-cycle rework tasks carry the rework identity.
+ */
 export interface AssignmentFollowUpTaskInput {
   id: string
   phaseId: string

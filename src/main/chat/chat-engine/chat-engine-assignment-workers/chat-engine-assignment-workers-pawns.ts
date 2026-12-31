@@ -159,12 +159,10 @@ export class ChatEnginePawnAgents {
   /**
    * Publish a pawn agent's activity onto the thread that spawned it.
    *
-   * A pawn is a real thread, so its own transcript lives on that thread; the
-   * spawning conversation gets the same card a nested sub-agent gets, carrying
-   * the prompt the agent gave, the pawn's own session id (which its transcript
-   * view loads) and, when it settles, its final report. The part is written to
-   * the thread as a working-trace message and broadcast, so it survives a reopen
-   * and updates live, exactly like a sub-agent part the harness streamed.
+   * A pawn is a real thread, so its own transcript lives on that thread. Its
+   * activity record stays attached to the spawner so the working trace can show
+   * a pawn entry that opens that thread directly, and so run repair, retry task
+   * lookup, and handoff bookkeeping have the prompt and outcome.
    */
   async publishPawnActivity(
     projectId: string,
@@ -661,6 +659,7 @@ export class ChatEnginePawnAgents {
       thinkingLevel: run.settings.thinkingLevel,
       background: run.background,
       pawn: true,
+      childThreadId: run.pawn.id,
       time: { start: run.startedAt, ...(status === 'running' ? {} : { end: Date.now() }) },
       ...patch
     }
@@ -810,6 +809,8 @@ export class ChatEnginePawnAgents {
       if (claimedDone && finalText.length > 0) continue
       const activity: AgentSubagentActivity = {
         ...card,
+        pawn: true,
+        childThreadId: card.childThreadId ?? pawn.id,
         time: { start: card.time?.start ?? pawn.createdAt, end: last?.completedAt ?? Date.now() }
       }
       const settings = pawn.settings ? validateThreadSettings(pawn.settings) : null

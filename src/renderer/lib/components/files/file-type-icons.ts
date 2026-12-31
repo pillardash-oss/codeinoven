@@ -1,4 +1,5 @@
 import { CIO_ICON_DATA_URI, getCioIconMarkup, isCioFolderName } from './cio-folder-icons'
+import { getFileIconOverrideDataUri } from './file-icon-overrides'
 
 type FileExtensionIcons = typeof import('@baybreezy/file-extension-icon')
 
@@ -27,6 +28,11 @@ const inlineFolderCache = new Map<string, string>()
 export async function getFileTypeIconDataUri(path: string): Promise<string | null> {
   const cached = fileCache.get(path)
   if (cached !== undefined) return cached
+  const override = getFileIconOverrideDataUri(path)
+  if (override) {
+    fileCache.set(path, override)
+    return override
+  }
   const { getVSIFileIcon } = await loadIconLibrary()
   const icon = getVSIFileIcon(path)
   const generic = getVSIFileIcon('__codeinoven__no_specific_icon__')
@@ -61,6 +67,11 @@ export async function getFolderTypeIconDataUri(name: string, open = false): Prom
 export async function getInlineFileTypeIconDataUri(path: string): Promise<string> {
   const cached = inlineFileCache.get(path)
   if (cached) return cached
+  const override = getFileIconOverrideDataUri(path)
+  if (override) {
+    inlineFileCache.set(path, override)
+    return override
+  }
   const { getVSIFileIcon } = await loadIconLibrary()
   const icon = getVSIFileIcon(path)
   inlineFileCache.set(path, icon)

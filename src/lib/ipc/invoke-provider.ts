@@ -27,6 +27,7 @@ import type {
   HarnessUpdateStatus,
   McpConnectionTestResult,
   McpOAuthAuthorizeRequest,
+  McpOAuthPreparedAuthorization,
   McpOAuthStatus,
   McpProbeTarget,
   NativeMcpContent,
@@ -285,6 +286,10 @@ export const invokeProviderContract = {
   'utilities:authorizeMcpOAuth': {} as Contract<
     [utilityId: string, request?: McpOAuthAuthorizeRequest],
     McpOAuthStatus
+  >,
+  'utilities:prepareMcpOAuth': {} as Contract<
+    [utilityId: string, request?: McpOAuthAuthorizeRequest],
+    McpOAuthPreparedAuthorization
   >,
   'utilities:cancelMcpOAuth': {} as Contract<[utilityId: string], McpOAuthStatus>,
   'utilities:disconnectMcpOAuth': {} as Contract<[utilityId: string], McpOAuthStatus>,

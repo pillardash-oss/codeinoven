@@ -243,13 +243,14 @@ export interface AgentSubagentActivity {
    * True when the delegated worker is a pawn agent: an independent thread the
    * app spawned for an agent, rather than a session nested inside the harness.
    *
-   * A pawn wears the same card, body and session view as a sub-agent, because
-   * the agent that reads them needs the same three things (the prompt it gave,
-   * the work as it happened, and the final report). Only the mark changes, so
-   * the rail can tell the two apart, and `childSessionId` names a session on the
-   * pawn's own thread rather than one nested under its parent.
+   * A pawn appears in the spawner's working trace and spawned agents board, but
+   * it is labeled as a pawn and opens its own thread directly. Its
+   * `childSessionId` names a session on the pawn's own thread rather than one
+   * nested under its parent, and `childThreadId` names that pawn thread.
    */
   pawn?: boolean
+  /** The pawn thread this activity describes, when it is a pawn. */
+  childThreadId?: string
 }
 
 /** User-facing copy for a turn whose full text is an internal agent instruction. */

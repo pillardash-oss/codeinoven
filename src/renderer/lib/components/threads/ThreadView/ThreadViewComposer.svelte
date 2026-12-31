@@ -734,6 +734,8 @@
               onAllowAlways={board.abortRun.allowPermissionAlways}
               onReject={board.abortRun.rejectPermission}
               onAlternative={board.abortRun.providePermissionAlternative}
+              onExplain={board.sources.handlePermissionExplain}
+              onQuickChat={board.sources.handlePermissionQuickChat}
             />
           {/key}
         {:else if board.handleAgentEvent.pendingQuestionRequests.length > 0 && !board.composerScope.assistantRecapSupersedesQuestion && (!board.submitBrainstormDecision.achievementAutonomous || board.handleAgentEvent.pendingQuestionRequests[0].questions.some((question) => question.secretRequest === true))}
@@ -763,8 +765,8 @@
                 }}
                 onSubmit={board.composerScope.handleSecretSubmit}
                 onDismiss={board.unmirroredTraceStartTime.handleQuestionDismiss}
-                onExplain={board.sources.handleQuestionExplain}
-                onQuickChat={board.sources.handleQuestionQuickChat}
+                onExplain={board.sources.handleSecretExplain}
+                onQuickChat={board.sources.handleSecretQuickChat}
                 onPause={board.composerScope.handleSecretPause}
                 onDraft={board.composerScope.handleSecretDraft}
               />
@@ -1117,7 +1119,7 @@
                 threadId={board.handleAgentEvent.thread.id}
               />
             {:else if board.switchProject.assistantComposerCovered}
-              {#if board.switchProject.assistantBehaviorSession && board.props.active}
+              {#if board.switchProject.assistantBehaviorSession && !board.switchProject.assistantBehaviorSession.saved && board.props.active}
                 {#key `${board.handleAgentEvent.thread.id}:${board.switchProject.assistantBehaviorSession.startedAt}:${board.switchProject.assistantBehaviorSession.dismissals}`}
                   <AssistantSessionQuestion
                     projectId={board.handleAgentEvent.thread.projectId}

@@ -138,7 +138,7 @@
   })
 </script>
 
-<div class="space-y-4">
+<div class={step === 'picking' ? 'flex h-full min-h-0 flex-col gap-3' : 'space-y-4'}>
   {#if step === 'idle'}
     <div class="flex items-center justify-between gap-3 border bg-surface px-3 py-2.5">
       <div class="flex min-w-0 items-center gap-2">
@@ -292,7 +292,7 @@
       <p class="text-[0.6875rem] text-dimmed">Reading the new credential into this account.</p>
     </div>
   {:else if step === 'picking'}
-    <div class="space-y-2">
+    <div class="flex min-h-0 flex-1 flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
         <p class="text-[0.6875rem] font-medium text-dimmed">Providers {harness.name} offers</p>
         <button
@@ -336,7 +336,7 @@
           </p>
         </div>
       {:else}
-        <div class="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
+        <div class="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto pr-0.5">
           {#each filteredOffered as provider (provider.id)}
             <button
               type="button"

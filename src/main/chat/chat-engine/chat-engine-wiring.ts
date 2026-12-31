@@ -262,6 +262,18 @@ export function wireChatEngine(
     // settings through the same gateway. The engine owns the gateway, so it
     // supplies this executor too.
     engine.state.utilityOrchestration.setAppControlExecutor(createAppControlExecutor())
+    // The persistent-memory proposal tool: the model proposes while its turn is
+    // running and the app queues the approval card. The engine owns the thread's
+    // memory service and the proposal broadcast, so it supplies this executor.
+    engine.state.utilityOrchestration.setMemoryProposalExecutor((input, context) =>
+      engine.runMemoryProposalTool(input, context)
+    )
+    // The persistent-memory retrieval tool: an agent checks what it already
+    // remembers in its own context before proposing a duplicate or a priority
+    // raise. It shares the proposal executor's thread-scoped context.
+    engine.state.utilityOrchestration.setMemoryRetrievalExecutor((input, context) =>
+      engine.runMemoryRetrievalTool(input, context)
+    )
     // The engineering artifact tools: creating the thread's Brainstorm, PRD,
     // specification and Assignment through the same gateway. The engine owns the
     // engines, the isolated generation sessions and the review surfaces, so it

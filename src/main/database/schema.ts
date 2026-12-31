@@ -37,7 +37,7 @@ const USAGE_EVENT_FEATURE_LIST_SQL = USAGE_EVENT_FEATURES.map((feature) => `'${f
  * already on disk. A data repair that has to run exactly once per install earns
  * a version the same way, with no DDL in it.
  */
-export const DATABASE_SCHEMA_VERSION = 17
+export const DATABASE_SCHEMA_VERSION = 18
 
 export const SCHEMA_SQL = `
 -- ─── Metadata ────────────────────────────────────────────────────────────
@@ -175,6 +175,7 @@ export function threadsTableSql(tableName: 'threads' | 'threads_new'): string {
   last_success_at      INTEGER,
   assistant_getting_started INTEGER NOT NULL DEFAULT 0,
   assistant_task_id    TEXT,
+  assistant_scheduled_run INTEGER NOT NULL DEFAULT 0,
   group_participants   TEXT,
   group_title          TEXT,
   last_error           TEXT,

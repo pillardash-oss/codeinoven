@@ -165,6 +165,8 @@ export const IPC_EVENT_CONTRACT = {
    * count. Sparse events keep a busy list cheap: one per change, not per row.
    */
   'agent:backgroundWork': [] as unknown as [projectId: string, threadId: string, count: number],
+  /** Whether one thread's live turn is currently blocked on a sub-agent wait. */
+  'agent:subagentWait': [] as unknown as [projectId: string, threadId: string, waiting: boolean],
   /** Live agent lifecycle/stream event broadcast to every window. */
   'agent:event': [] as unknown as [event: import('../types').AgentEvent],
   /**

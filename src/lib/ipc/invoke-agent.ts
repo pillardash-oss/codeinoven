@@ -505,7 +505,7 @@ export const invokeAgentContract = {
   >,
   'agent:getTemporaryChatStatus': {} as Contract<
     [temporaryChatId: string],
-    { active: boolean; expiresAt?: number }
+    { active: boolean; working?: boolean; expiresAt?: number }
   >,
   'agent:touchTemporaryChat': {} as Contract<
     [temporaryChatId: string],

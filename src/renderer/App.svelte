@@ -29,6 +29,7 @@
   import { agentAssistJobs } from '$lib/components/assist/agent-assist-jobs.svelte'
   import { scopeConfirmations } from '$lib/stores/scope-confirmations.svelte'
   import { cioCleanupStore } from '$lib/stores/cio-cleanup.svelte'
+  import { localAiBrewJobs } from '$lib/stores/local-ai-brew-jobs.svelte'
   import { providerConnectFlow } from '$lib/stores/provider-connect-flow.svelte'
   import { acpAgentsStore } from '$lib/stores/acp-agents.svelte'
   import { baseUrlProviderFlow } from '$lib/stores/base-url-provider-flow.svelte'
@@ -37,6 +38,7 @@
   import { prLifecycleStore } from '$lib/stores/pr-lifecycle.svelte'
   import { prBatchJobs } from '$lib/stores/pr-batch-jobs.svelte'
   import { gitSyncJobs } from '$lib/stores/git-sync-jobs.svelte'
+  import { gitCloneStore } from '$lib/stores/git-clone.svelte'
   import { gitPullJobs } from '$lib/stores/git-pull-jobs.svelte'
   import { githubSignIn } from '$lib/stores/github-sign-in.svelte'
   import { questionWalkthrough } from '$lib/stores/question-walkthrough.svelte'
@@ -220,7 +222,7 @@
       <CommandPalette {...board.spotlightPalette.spotlightPalette} />
     {/await}
   {/if}
-  {#if board.spotlightPalette.newProjectSpotlightOpen}
+  {#if board.spotlightPalette.newProjectSpotlightMounted}
     {#await loadCachedPanelModule('module:lib/components/shared/ProjectCreateControl.svelte', () => import('$lib/components/shared/ProjectCreateControl.svelte')) then { default: ProjectCreateControl }}
       <ProjectCreateControl
         mode="spotlight"
@@ -370,6 +372,16 @@
     {/await}
   {/if}
 
+  {#if gitCloneStore.initialized}
+    {#await loadCachedPanelModule('module:lib/components/shared/GitCloneModal.svelte', () => import('$lib/components/shared/GitCloneModal.svelte')) then { default: GitCloneModal }}
+      <GitCloneModal
+        open={gitCloneStore.open}
+        onClose={() => gitCloneStore.close()}
+        onProjectCreated={(project) => gitCloneStore.handleProjectCreated(project)}
+      />
+    {/await}
+  {/if}
+
   {#if harnessLifecycleStore.runs.length}
     <!-- Floats above every view   survives board.openAssistantFromSearch.navigation while tasks keep running. -->
     {#await loadCachedPanelModule('module:lib/components/providers/HarnessRunModal.svelte', () => import('$lib/components/providers/HarnessRunModal.svelte')) then { default: HarnessRunModal }}
@@ -423,6 +435,13 @@
     <!-- Floats above every view so a manual cleanup keeps reporting while the user works. -->
     {#await loadCachedPanelModule('module:lib/components/cio/CioCleanupDockHost.svelte', () => import('$lib/components/cio/CioCleanupDockHost.svelte')) then { default: CioCleanupDockHost }}
       <CioCleanupDockHost />
+    {/await}
+  {/if}
+
+  {#if localAiBrewJobs.jobs.length}
+    <!-- Floats above every view so a Local AI Homebrew job keeps its panel and PTY while the user leaves settings. -->
+    {#await loadCachedPanelModule('module:lib/components/settings/local-ai/LocalAiBrewDockHost.svelte', () => import('$lib/components/settings/local-ai/LocalAiBrewDockHost.svelte')) then { default: LocalAiBrewDockHost }}
+      <LocalAiBrewDockHost />
     {/await}
   {/if}
 

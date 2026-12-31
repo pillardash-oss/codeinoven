@@ -747,7 +747,7 @@
 <figure
   bind:this={figure}
   class={[
-    'group/md-video relative min-w-0 max-w-full self-start bg-black',
+    'video-player group/md-video @container relative min-w-0 max-w-full self-start overflow-hidden bg-black',
     fit === 'fill' ? 'flex h-full w-full flex-col' : 'w-full',
     layout
   ]}
@@ -799,7 +799,7 @@
          for a control. -->
     <div
       class={[
-        'absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/70 px-2 py-1.5 transition-opacity duration-150',
+        'video-controls absolute inset-x-0 bottom-0 bg-black/70 px-2 py-1.5 transition-opacity duration-150',
         playing && started
           ? 'opacity-0 focus-within:opacity-100 group-hover/md-video:opacity-100'
           : 'opacity-100'
@@ -807,121 +807,176 @@
       role="group"
       aria-label="{label} playback controls"
     >
-      <button
-        type="button"
-        class={CONTROL_BUTTON}
-        aria-label={playing ? `Pause ${label}` : `Play ${label}`}
-        title={playing ? `Pause ${label}` : `Play ${label}`}
-        onclick={() => void togglePlay()}
-      >
-        {#if playing}
-          <CioPause size={13} aria-hidden="true" />
-        {:else}
-          <CioPlay size={13} aria-hidden="true" />
-        {/if}
-      </button>
-
-      <!-- One frame at a time, in both directions: the recording can be studied
-           still, without playing it, which is what a scrub track alone does not
-           give. -->
-      <button
-        type="button"
-        class={CONTROL_BUTTON}
-        disabled={duration === 0}
-        aria-label="Previous frame of {label}"
-        title="Previous frame of {label}"
-        onclick={() => stepFrame(-1)}
-      >
-        <CioSkipBack size={13} aria-hidden="true" />
-      </button>
-
-      <button
-        type="button"
-        class={CONTROL_BUTTON}
-        disabled={duration === 0}
-        aria-label="Next frame of {label}"
-        title="Next frame of {label}"
-        onclick={() => stepFrame(1)}
-      >
-        <CioSkipForward size={13} aria-hidden="true" />
-      </button>
-
-      <span class="shrink-0 font-mono text-[0.6875rem] tabular-nums text-white/85">
-        {timecode(scrubbing ? scrubValue : currentTime)}
-      </span>
-
-      <SeekBar
-        class="block min-w-0 flex-1"
-        value={scrubbing ? scrubValue : currentTime}
-        min={0}
-        max={Math.max(duration, 0.1)}
-        step={frameDuration}
-        arrowStep={frameDuration * ARROW_FRAME_STEP}
-        fineStep={frameDuration}
-        label="Seek {label}"
-        disabled={duration === 0}
-        onScrubStart={(value) => {
-          scrubbing = true
-          scrubValue = value
-          silenceForSeek()
-        }}
-        onScrubEnd={() => {
-          scrubbing = false
-          resumeAfterSeek()
-        }}
-        onInput={previewSeek}
-        onKeyStep={silenceForSeek}
-        onCommit={() => {
-          // The release is the one signal a missed pointerup cannot swallow:
-          // settling here is what returns the readout to the element's own clock.
-          const dragged = scrubbing
-          scrubbing = false
-          seekTo(scrubValue)
-          // A keyboard step commits too, and it must keep the silence its next
-          // press is about to ask for; only a released drag resumes the sound.
-          if (dragged) resumeAfterSeek()
-        }}
-      />
-
-      <span class="shrink-0 font-mono text-[0.6875rem] tabular-nums text-white/70">
-        {clock(duration)}
-      </span>
-
-      <!-- The speed sits beside the sound, which is the pair a reader reaches for
-           once the picture is already playing. -->
-      <PlaybackRate
-        {label}
-        {rate}
-        onRate={(next) => playbackRateState.setRate(src, next)}
-        class="text-white/85 hover:bg-white/10 hover:text-white"
-      />
-
-      <button
-        type="button"
-        class={CONTROL_BUTTON}
-        aria-label={muted ? `Unmute ${label}` : `Mute ${label}`}
-        title={muted ? `Unmute ${label}` : `Mute ${label}`}
-        aria-pressed={muted}
-        onclick={toggleMute}
-      >
-        {#if muted}
-          <CioVolumeX size={13} aria-hidden="true" />
-        {:else}
-          <CioVolume size={13} aria-hidden="true" />
-        {/if}
-      </button>
-
-      {#if onExpand}
+      <div class="video-transport">
         <button
           type="button"
           class={CONTROL_BUTTON}
-          aria-label="Open {label} full screen"
-          title="Open {label} full screen"
-          onclick={handOver}
+          aria-label={playing ? `Pause ${label}` : `Play ${label}`}
+          title={playing ? `Pause ${label}` : `Play ${label}`}
+          onclick={() => void togglePlay()}
         >
-          <CioMaximize size={13} aria-hidden="true" />
+          {#if playing}
+            <CioPause size={13} aria-hidden="true" />
+          {:else}
+            <CioPlay size={13} aria-hidden="true" />
+          {/if}
         </button>
-      {/if}
+
+        <!-- One frame at a time, in both directions: the recording can be studied
+             still, without playing it, which is what a scrub track alone does not
+             give. -->
+        <button
+          type="button"
+          class={CONTROL_BUTTON}
+          disabled={duration === 0}
+          aria-label="Previous frame of {label}"
+          title="Previous frame of {label}"
+          onclick={() => stepFrame(-1)}
+        >
+          <CioSkipBack size={13} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          class={CONTROL_BUTTON}
+          disabled={duration === 0}
+          aria-label="Next frame of {label}"
+          title="Next frame of {label}"
+          onclick={() => stepFrame(1)}
+        >
+          <CioSkipForward size={13} aria-hidden="true" />
+        </button>
+      </div>
+
+      <div class="video-timeline">
+        <span class="shrink-0 font-mono text-[0.6875rem] tabular-nums text-white/85">
+          {timecode(scrubbing ? scrubValue : currentTime)}
+        </span>
+
+        <SeekBar
+          class="block min-w-0 flex-1"
+          value={scrubbing ? scrubValue : currentTime}
+          min={0}
+          max={Math.max(duration, 0.1)}
+          step={frameDuration}
+          arrowStep={frameDuration * ARROW_FRAME_STEP}
+          fineStep={frameDuration}
+          label="Seek {label}"
+          disabled={duration === 0}
+          onScrubStart={(value) => {
+            scrubbing = true
+            scrubValue = value
+            silenceForSeek()
+          }}
+          onScrubEnd={() => {
+            scrubbing = false
+            resumeAfterSeek()
+          }}
+          onInput={previewSeek}
+          onKeyStep={silenceForSeek}
+          onCommit={() => {
+            // The release is the one signal a missed pointerup cannot swallow:
+            // settling here is what returns the readout to the element's own clock.
+            const dragged = scrubbing
+            scrubbing = false
+            seekTo(scrubValue)
+            // A keyboard step commits too, and it must keep the silence its next
+            // press is about to ask for; only a released drag resumes the sound.
+            if (dragged) resumeAfterSeek()
+          }}
+        />
+
+        <span class="shrink-0 font-mono text-[0.6875rem] tabular-nums text-white/70">
+          {clock(duration)}
+        </span>
+      </div>
+
+      <div class="video-options">
+        <!-- The speed sits beside the sound, which is the pair a reader reaches for
+             once the picture is already playing. -->
+        <PlaybackRate
+          {label}
+          {rate}
+          onRate={(next) => playbackRateState.setRate(src, next)}
+          class="text-white/85 hover:bg-white/10 hover:text-white"
+        />
+
+        <button
+          type="button"
+          class={CONTROL_BUTTON}
+          aria-label={muted ? `Unmute ${label}` : `Mute ${label}`}
+          title={muted ? `Unmute ${label}` : `Mute ${label}`}
+          aria-pressed={muted}
+          onclick={toggleMute}
+        >
+          {#if muted}
+            <CioVolumeX size={13} aria-hidden="true" />
+          {:else}
+            <CioVolume size={13} aria-hidden="true" />
+          {/if}
+        </button>
+
+        {#if onExpand}
+          <button
+            type="button"
+            class={CONTROL_BUTTON}
+            aria-label="Open {label} full screen"
+            title="Open {label} full screen"
+            onclick={handOver}
+          >
+            <CioMaximize size={13} aria-hidden="true" />
+          </button>
+        {/if}
+      </div>
     </div>
   {/if}
 </figure>
+
+<style>
+  .video-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .video-transport,
+  .video-timeline,
+  .video-options {
+    display: contents;
+  }
+
+  /* A narrow inline recording (a portrait cut in the conversation) has no room
+     for the whole row: the fixed transport and settings pushed the seek track
+     down to nothing and the controls spilled past the picture. The track gets
+     its own full-width row and the buttons share the row below it, so every
+     control stays visible and inside the figure. */
+  @container (max-width: 420px) {
+    .video-controls {
+      flex-wrap: wrap;
+      gap: 0.25rem 0.375rem;
+      padding: 0.375rem 0.5rem;
+    }
+    .video-transport,
+    .video-timeline,
+    .video-options {
+      display: flex;
+      align-items: center;
+    }
+    .video-transport {
+      gap: 0;
+    }
+    .video-timeline {
+      order: -1;
+      flex: 1 1 100%;
+      min-width: 0;
+      gap: 0.5rem;
+    }
+    .video-options {
+      margin-left: auto;
+      gap: 0;
+    }
+    .video-controls :global(button) {
+      width: 1.5rem;
+      height: 1.5rem;
+    }
+  }
+</style>

@@ -237,22 +237,19 @@ export class ChatEngineQuestions {
       return
     }
 
-    // A sign-in card runs the same absolute countdown as a secret request, and
-    // for the same reason: the user leaves the app to finish the flow in a
-    // browser, so a card that only counted down while they were here would expire
-    // exactly when they are signing in. The card pauses its own countdown the
-    // moment the flow starts, so the window it does have only measures how long an
-    // untouched card is worth keeping open.
+    // A sign-in card holds the same activity pause as a question card: while
+    // the user is active anywhere in the app the countdown stops, and once they
+    // stop the card gets a fresh window. Once they start the browser flow the
+    // card clears the deadline itself, so an authorization that takes longer
+    // than the window is never closed underneath them.
     if (pending.request.questions.some(isMcpSignInQuestion)) {
-      if (pending.request.interactedQuestionIndexes.length > 0) {
+      if (this.host.units['turns'].isUserActive()) {
         pending.request.expiresAt = undefined
-        if (this.host.units['turns'].isUserActive()) {
-          pending.timer = setTimeout(
-            () => this.schedulePendingQuestion(pending),
-            ChatEngine.INACTIVITY_CHECK_INTERVAL_MS
-          )
-          return
-        }
+        pending.timer = setTimeout(
+          () => this.schedulePendingQuestion(pending),
+          ChatEngine.INACTIVITY_CHECK_INTERVAL_MS
+        )
+        return
       }
       const signInExpiresAt = pending.request.expiresAt ?? Date.now() + pending.timeoutMs
       pending.request.expiresAt = signInExpiresAt

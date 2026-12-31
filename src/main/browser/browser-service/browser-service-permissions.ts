@@ -434,8 +434,8 @@ export class BrowserServicePermissions {
     const label = await this.dialogLabel(tab)
     if (!label) return
     const script = dialogContextScript(label)
-    const contents = tab.view.webContents
-    if (this.host.isViewSourceDocument(contents)) return
+    const contents = liveContents(tab.view)
+    if (!contents || this.host.isViewSourceDocument(contents)) return
     if (frame) {
       this.runDialogScript(frame, script)
       return

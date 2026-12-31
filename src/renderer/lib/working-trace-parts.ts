@@ -1,4 +1,4 @@
-import type { AgentPart } from '$shared/types'
+import { isPawnSubagentPart, type AgentPart } from '$shared/types'
 import { isCodeModeToolName } from '$shared/agent-interactions'
 import { keepToolCallDetail } from '$shared/agent-part-merge'
 import { isCompactionPart, traceSpanOfParts, type TraceSpan } from '$shared/working-trace-span'
@@ -8,7 +8,11 @@ import { isTodoToolPart } from '$lib/agent-todos'
 export type SubagentPart = Extract<AgentPart, { type: 'subagent' }>
 export type TraceTextPart = Extract<AgentPart, { type: 'text' }>
 
-/** True when a part is a sub-agent step, so a list can be narrowed in one pass. */
+/**
+ * True when a part is a sub-agent step (a nested worker or a pawn), so a list
+ * can be narrowed in one pass. Pawns are distinguished separately through
+ * `isPawnSubagentPart` so they keep their own labels and navigation.
+ */
 export function isSubagentPart(part: AgentPart): part is SubagentPart {
   return part.type === 'subagent'
 }
@@ -188,39 +192,43 @@ export function traceChainSpan(chain: TraceChain): TraceChainSpan | null {
  */
 export interface TraceChainMarkers {
   compacted: boolean
+  pawnCount: number
   subagentCount: number
   codeMode: boolean
 }
 
 export function traceChainMarkers(chain: TraceChain): TraceChainMarkers {
   let compacted = false
+  let pawnCount = 0
   let subagentCount = 0
   let codeMode = false
   for (const step of chain.steps) {
     if (isCompactionPart(step)) compacted = true
+    else if (isPawnSubagentPart(step)) pawnCount += 1
     else if (step.type === 'subagent') subagentCount += 1
     else if (step.type === 'tool' && (step.codeMode === true || isCodeModeToolName(step.tool))) {
       codeMode = true
     }
   }
-  return { compacted, subagentCount, codeMode }
+  return { compacted, pawnCount, subagentCount, codeMode }
 }
 
 /**
  * Whether a chain's reported text is drawn as prose in the trace body.
  *
- * Never while its turn is still working. The text an agent writes mid-run is a
- * report on work in flight: drawing it put a finished-looking answer under a
- * step list whose clock was still counting (a long analysis paragraph sat below
- * the live steps, reading as the reply to a turn that had not replied yet). A
- * running turn's newest words belong to the folded trace's writing line, and its
- * answer belongs to the transcript, which draws it when the turn hands over.
+ * Always when the chain produced text, whether its turn is still working or has
+ * settled. The words an agent writes between tool calls are its message to the
+ * reader about the work in flight: withholding them while the live trace was
+ * open left a reader who had to answer a question or judge a proposal with no
+ * explanation at all. The trace header still says whether the turn is working,
+ * and the transcript still owns the turn's closing answer.
  *
- * A settled chain keeps its text: there the prose is what the steps produced, and
- * it is the reader's own fold that decides whether the steps above it are open.
+ * A settled chain keeps its text for the same reason: the prose is what the
+ * steps produced, and the reader's own fold decides whether the steps above it
+ * are open.
  */
-export function traceChainShowsOutput(input: { chain: TraceChain; busy: boolean }): boolean {
-  return input.chain.output !== null && !input.busy
+export function traceChainShowsOutput(input: { chain: TraceChain }): boolean {
+  return input.chain.output !== null
 }
 
 /**

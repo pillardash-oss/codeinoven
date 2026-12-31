@@ -32,7 +32,9 @@ export function silenceTabForSeek(tabId: string): void {
   const timer = setTimeout(() => releaseTabSeekSilence(tabId), SILENCE_MS)
   holds.set(tabId, { restoreTo, timer })
   if (restoreTo) return
-  void invoke('browser:setMuted', tabId, true).catch(() => releaseTabSeekSilence(tabId))
+  // A seek's silence is not a mute the user chose: it must never become the
+  // composition's remembered mute state, or the video stays silent afterwards.
+  void invoke('browser:setMuted', tabId, true, true).catch(() => releaseTabSeekSilence(tabId))
 }
 
 /** The head has settled: give the tab back the sound the reader had on it. */
@@ -42,5 +44,5 @@ export function releaseTabSeekSilence(tabId: string): void {
   holds.delete(tabId)
   clearTimeout(holding.timer)
   if (holding.restoreTo) return
-  void invoke('browser:setMuted', tabId, false).catch(() => {})
+  void invoke('browser:setMuted', tabId, false, true).catch(() => {})
 }

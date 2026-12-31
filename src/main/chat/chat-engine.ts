@@ -41,6 +41,7 @@ import type {
   DesignCapabilityExecutor,
   EngineeringToolContext,
   FollowUpExecutor,
+  MemoryProposalToolContext,
   PawnToolContext,
   VideoCapabilityExecutor,
   ScopeToolExecutor,
@@ -980,7 +981,14 @@ export class ChatEngine {
   backgroundWorkSessionIds(): string[] {
     const sessions = new Set<string>()
     for (const driver of this.drivers.values()) {
-      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) sessions.add(sessionId)
+      for (const sessionId of driver.backgroundWorkSessions?.() ?? []) {
+        // A user Stopped session is not work the app still owes. The abort has
+        // already torn its turn down (and the driver releases its tracked
+        // background commands), so a snapshot not yet refreshed must not keep
+        // the update gate counting it as an executing thread.
+        if (this.state.userAbortedSessions.has(sessionId)) continue
+        sessions.add(sessionId)
+      }
     }
     return [...sessions]
   }
@@ -990,6 +998,7 @@ export class ChatEngine {
     const seen = new Set<string>()
     for (const driver of this.drivers.values()) {
       for (const sessionId of driver.backgroundWorkSessions?.() ?? []) {
+        if (this.state.userAbortedSessions.has(sessionId)) continue
         const info = this.sessionRegistry.get(sessionId)
         if (!info || info.ephemeral) continue
         const key = `${info.projectId}:${info.threadId}`
@@ -1192,6 +1201,7 @@ export class ChatEngine {
   }
   getTemporaryChatStatus(temporaryChatId: string): {
     active: boolean
+    working?: boolean
     expiresAt?: number
   } {
     return this.units['temporary-chats'].getTemporaryChatStatus(temporaryChatId)
@@ -1440,6 +1450,18 @@ export class ChatEngine {
     context: EngineeringToolContext
   ): Promise<unknown> {
     return this.units['utilities-tools'].runEngineeringTool(operation, input, context)
+  }
+  async runMemoryProposalTool(
+    input: Record<string, unknown>,
+    context: MemoryProposalToolContext
+  ): Promise<unknown> {
+    return this.units['memory'].runMemoryProposalTool(input, context)
+  }
+  async runMemoryRetrievalTool(
+    input: Record<string, unknown>,
+    context: MemoryProposalToolContext
+  ): Promise<unknown> {
+    return this.units['memory'].runMemoryRetrievalTool(input, context)
   }
   async generateAssignmentDraft(
     projectId: string,
@@ -1741,6 +1763,7 @@ export class ChatEngine {
     task: Thread
     title: string
     settings?: ThreadSettings
+    automatic?: boolean
   }): Promise<Thread> {
     return this.units['assistant-authoring'].createAssistantRunThread(input)
   }

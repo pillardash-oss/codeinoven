@@ -153,6 +153,11 @@ export function cuaMcpArgsFromHelp(helpOutput: string | null): string[] {
     : ['mcp']
 }
 
+function cachedLegacyMcpArgs(binaryPath: string, version: string | undefined): string[] {
+  const key = `${binaryPath}@${version ?? ''}`
+  return legacyMcpSupport.get(key) ? ['mcp', '--legacy-mcp'] : ['mcp']
+}
+
 async function probeLegacyMcpArgs(
   binaryPath: string,
   version: string | undefined
@@ -405,68 +410,6 @@ export class CuaBridgeService {
     return Date.now() - checkedAt > PERMISSION_VERDICT_TTL_MS
   }
 
-  /**
-   * The bridge's state on the prompt's critical path, or null when this turn
-   * must not be offered computer use.
-   *
-   * Three rules keep a capability the user may never touch off the chat's
-   * timeline:
-   *
-   * 1. A bridge that was never enabled is answered from the config alone. No
-   *    install scan, no driver subprocess, no daemon: the capability they did
-   *    not ask for has to cost them nothing.
-   * 2. A warm snapshot is served without waiting, even when it has aged out. A
-   *    stale read refreshes itself in the background for the next turn instead
-   *    of making this one wait for a subprocess.
-   * 3. A cold snapshot (the first turn after launch, before the boot warm-up
-   *    settles) joins the warm-up probe, which happens once per process.
-   */
-  async statusForTurn(): Promise<CuaBridgeStatus | null> {
-    const config = await this.loadConfig()
-    if (!config.enabled) return null
-    const cached = statusCache
-    if (cached) {
-      if (Date.now() - cached.at >= STATUS_CACHE_TTL_MS) this.refreshStatusInBackground()
-      return { ...cached.status }
-    }
-    // A turn never starts a daemon, not even the first one after launch: the boot
-    // warm-up owns establishing the verdict, and it is already on its way.
-    try {
-      return await this.probeStatusShared(false)
-    } catch (error) {
-      Logger.dev('Cua bridge status could not be read for this turn:', error)
-      return null
-    }
-  }
-
-  /**
-   * Probe the bridge once while the app boots.
-   *
-   * Every turn reads the snapshot, so paying for the only probe that may verify
-   * macOS permissions by starting the driver's daemon here is what keeps the
-   * prompt path free of install scans and subprocess spawns. A bridge the user
-   * never enabled is not probed at all.
-   */
-  async warmStatus(): Promise<void> {
-    const config = await this.loadConfig()
-    if (!config.enabled || statusCache !== null) return
-    // A fresh verdict is trusted: permissions change only by the user's own hand,
-    // and verifying them needs a daemon. Only a launch with nothing on record (the
-    // first one after this change) verifies, once.
-    const allowDaemonStart = this.shouldVerifyPermissions(config)
-    await this.probeStatusShared(allowDaemonStart).catch((error: unknown) => {
-      Logger.dev('Cua bridge warm-up probe failed:', error)
-    })
-  }
-
-  /** Refresh a stale snapshot without a daemon, and without making anyone wait. */
-  private refreshStatusInBackground(): void {
-    if (statusInFlight.size > 0) return
-    void this.probeStatusShared(false).catch((error: unknown) => {
-      Logger.dev('Cua bridge status refresh failed:', error)
-    })
-  }
-
   private async probeStatusShared(allowDaemonStart: boolean): Promise<CuaBridgeStatus> {
     const inFlight = statusInFlight.get(allowDaemonStart)
     if (inFlight) return { ...(await inFlight) }
@@ -518,6 +461,9 @@ export class CuaBridgeService {
         this.hasMcpSurface(binaryPath),
         this.daemonRunning(binaryPath)
       ])
+      // Settings is allowed to probe the binary; cache its MCP surface choice
+      // so a later agent turn can resolve without invoking the driver.
+      await probeLegacyMcpArgs(binaryPath, version)
       const platformReady =
         platform === 'macos' ? selected.appBundle && permissionStatus === 'granted' : daemonRunning
       const ready = compatible && mcpAvailable && platformReady
@@ -674,11 +620,11 @@ export class CuaBridgeService {
    * Shared by the status read and the update path so both always agree on which
    * copy an action would touch.
    */
-  private async selectedInstallation(): Promise<{
+  private async selectedInstallation(readVersions = true): Promise<{
     installations: CuaInstallation[]
     selected?: CuaInstallation
   }> {
-    const installations = await discoverCuaInstallations()
+    const installations = await discoverCuaInstallations(readVersions)
     const selected = installations.find((installation) => installation.selected)
     return selected ? { installations, selected } : { installations }
   }
@@ -728,7 +674,8 @@ export class CuaBridgeService {
     try {
       const { stdout, stderr } = await execFileAsync(binaryPath, args, {
         timeout: UPDATE_CHECK_TIMEOUT_MS,
-        maxBuffer: 256_000
+        maxBuffer: 256_000,
+        env: DRIVER_CLI_ENV
       })
       output = `${stdout}\n${stderr}`
     } catch (error) {
@@ -802,10 +749,26 @@ export class CuaBridgeService {
     harnessId: string,
     permissionLevel: PermissionLevel
   ): Promise<ResolvedUtility | null> {
-    const status = await this.statusForTurn()
-    if (!status || !status.ready || !status.binaryPath) return null
+    const cached = statusCache
+    let binaryPath: string
+    let version: string | undefined
+    if (cached) {
+      const status = cached.status
+      if (!status.enabled || !status.ready || !status.binaryPath) return null
+      binaryPath = status.binaryPath
+      version = status.version
+    } else {
+      const config = await this.loadConfig()
+      if (!config.enabled) return null
+      // Filesystem discovery only. The driver itself runs when the agent
+      // actually invokes computer use, never while preparing a turn.
+      const { selected } = await this.selectedInstallation(false)
+      if (!selected) return null
+      binaryPath = selected.realPath
+      version = selected.version
+    }
     const fullAccess = isUnrestrictedLevel(permissionLevel)
-    const mcpArgs = await probeLegacyMcpArgs(status.binaryPath, status.version)
+    const mcpArgs = cachedLegacyMcpArgs(binaryPath, version)
     const now = Date.now()
     const binding: HarnessUtilityBinding = {
       harnessId,
@@ -824,7 +787,7 @@ export class CuaBridgeService {
       scope: { level: 'global' },
       config: {
         transport: 'stdio',
-        command: status.binaryPath,
+        command: binaryPath,
         args: mcpArgs,
         environment: {
           CUA_DRIVER_PERMISSION_MODE: fullAccess ? 'unrestricted' : 'standard',
@@ -1009,7 +972,11 @@ export class CuaBridgeService {
   private async startDaemonTransiently(binaryPath: string): Promise<CuaDaemonReport | null> {
     const args = cuaDriverOpenArgs(appBundleRoot(binaryPath), ['serve'])
     try {
-      await execFileAsync('open', args, { timeout: 8_000, maxBuffer: 128_000 })
+      await execFileAsync('open', args, {
+        timeout: 8_000,
+        maxBuffer: 128_000,
+        env: DRIVER_CLI_ENV
+      })
     } catch {
       return null
     }
@@ -1186,12 +1153,10 @@ export class CuaBridgeService {
   }
 
   /**
-   * Drop one run's claim, and stop a daemon that is still running unrestricted
-   * once nothing needs it.
+   * Drop one run's claim, and stop the daemon once nothing needs it.
    *
-   * A standard daemon is left alone: it is the driver's own default, and keeping
-   * it up costs the next run nothing. An unrestricted one is not, because it
-   * disables every runtime approval prompt for as long as it lives.
+   * The driver must not stay resident between agent invocations: a daemon left
+   * up in any mode keeps Cua running after the run that needed it ended.
    */
   async releaseDaemonClaim(ownerKey: string): Promise<void> {
     const claim = daemonClaims.get(ownerKey)
@@ -1202,51 +1167,10 @@ export class CuaBridgeService {
       mode: claim.mode,
       claims: daemonClaims.size
     })
-    if (daemonClaims.size > 0 || claim.mode === 'standard') return
-    const live = await this.readDaemonMode(claim.binaryPath)
-    if (!live || live.mode === 'standard') return
-    await this.stopDaemon(claim.binaryPath)
-  }
-
-  /**
-   * Stop an unrestricted daemon that outlived the process which asked for its
-   * tier.
-   *
-   * Claims live in memory, so a quit, a crash or a `kill -9` abandons them and the
-   * daemon stays up in the one mode that disables every approval prompt. Startup
-   * is the moment to correct that: no claim of this process can exist yet, so an
-   * unrestricted daemon with no live session is one nobody asked for. A standard
-   * daemon is the driver's own default and is left alone, exactly as
-   * `releaseDaemonClaim` leaves it.
-   */
-  async reapAbandonedDaemon(): Promise<void> {
-    if (platformName() !== 'macos') return
     if (daemonClaims.size > 0) return
-    const { selected } = await this.selectedInstallation()
-    if (!selected) return
-    const binaryPath = selected.realPath
-    await runDaemonWork(async () => {
-      const live = await this.readDaemonReport(binaryPath)
-      // Only a daemon whose mode was actually read as unrestricted is reaped: a
-      // standard, bounded or unreadable one may belong to someone else.
-      if (live && live.pid !== null && live.mode?.mode === 'unrestricted') {
-        // Another CodeInOven instance may be mid-run against this daemon, and its
-        // sessions are the only evidence either process has. This read's own
-        // session is discounted, or the reap could never fire.
-        const sessions = await this.readDaemonSessions(binaryPath)
-        if (sessions !== null && sessions.attributed === 0 && daemonClaims.size === 0) {
-          Logger.info('Stopping a Cua Driver daemon left over from an earlier run', {
-            pid: live.pid,
-            mode: live.mode.mode,
-            source: live.mode.source
-          })
-          await this.stopDaemon(binaryPath)
-        }
-      }
-      // Whatever the report says, duplicates from an earlier launch are still in
-      // the process table and only a sweep can see them.
-      await this.reapStrayDriverProcesses(binaryPath)
-    })
+    const live = await this.readDaemonMode(claim.binaryPath)
+    if (!live) return
+    await this.stopDaemon(claim.binaryPath)
   }
 
   /**
@@ -1296,6 +1220,10 @@ export class CuaBridgeService {
       executablePaths.add(installation.realPath)
       for (const alias of installation.aliases) executablePaths.add(alias)
     }
+    return this.processIdsForExecutablePaths(executablePaths)
+  }
+
+  private async processIdsForExecutablePaths(executablePaths: Set<string>): Promise<number[]> {
     let listing: string
     try {
       const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,command='], {
@@ -1321,6 +1249,26 @@ export class CuaBridgeService {
       pids.push(pid)
     }
     return pids
+  }
+
+  /**
+   * Stop any Cua Driver daemon left serving from an earlier run, without
+   * invoking the driver itself. App boot must leave Cua completely off until
+   * the user opens its settings or an agent invokes computer use.
+   */
+  async reapUnattendedDaemons(): Promise<void> {
+    const installations = await discoverCuaInstallations(false)
+    if (installations.length === 0) return
+    const executablePaths = new Set<string>()
+    for (const installation of installations) {
+      executablePaths.add(installation.path)
+      executablePaths.add(installation.realPath)
+      for (const alias of installation.aliases) executablePaths.add(alias)
+    }
+    const pids = await this.processIdsForExecutablePaths(executablePaths)
+    if (pids.length === 0) return
+    Logger.info('Stopping Cua Driver daemons left from an earlier run', { pids })
+    for (const pid of pids) await terminateProcess(pid)
   }
 
   /**
@@ -1366,7 +1314,11 @@ export class CuaBridgeService {
     const serveArgs = ['serve', '--permission-mode', mode, ...modeArgs(mode)]
     const args = cuaDriverOpenArgs(appBundleRoot(binaryPath), serveArgs)
     try {
-      await execFileAsync('open', args, { timeout: 8_000, maxBuffer: 128_000 })
+      await execFileAsync('open', args, {
+        timeout: 8_000,
+        maxBuffer: 128_000,
+        env: DRIVER_CLI_ENV
+      })
     } catch (error) {
       throw new Error('The Cua Driver daemon could not be started', { cause: error })
     }
@@ -1388,7 +1340,11 @@ export class CuaBridgeService {
 
   private async daemonRunning(binaryPath: string): Promise<boolean> {
     try {
-      await execFileAsync(binaryPath, ['status'], { timeout: 8_000, maxBuffer: 256_000 })
+      await execFileAsync(binaryPath, ['status'], {
+        timeout: 8_000,
+        maxBuffer: 256_000,
+        env: DRIVER_CLI_ENV
+      })
       return true
     } catch {
       return false
@@ -1434,7 +1390,7 @@ export class CuaBridgeService {
   }
 }
 
-async function discoverCuaInstallations(): Promise<CuaInstallation[]> {
+async function discoverCuaInstallations(readVersions = true): Promise<CuaInstallation[]> {
   const executable = process.platform === 'win32' ? 'cua-driver.exe' : 'cua-driver'
   const pathCandidates = (process.env['PATH'] ?? '')
     .split(delimiter)
@@ -1485,14 +1441,14 @@ async function discoverCuaInstallations(): Promise<CuaInstallation[]> {
       const source = groupSource(group, resolvedPath)
       const preferredPath =
         group.find((candidate) => candidate.source === source)?.path ?? aliases[0] ?? resolvedPath
-      const version = await binaryVersion(resolvedPath)
+      const version = readVersions ? await binaryVersion(resolvedPath) : undefined
       return {
         path: preferredPath,
         realPath: resolvedPath,
         aliases,
         source,
         ...(version ? { version } : {}),
-        compatible: version !== undefined && isCompatibleVersion(version),
+        compatible: readVersions ? version !== undefined && isCompatibleVersion(version) : true,
         appBundle: isAppBundlePath(resolvedPath),
         selected: false
       }
@@ -1514,7 +1470,8 @@ async function binaryVersion(binaryPath: string): Promise<string | undefined> {
   try {
     const { stdout, stderr } = await execFileAsync(binaryPath, ['--version'], {
       timeout: 8_000,
-      maxBuffer: 128_000
+      maxBuffer: 128_000,
+      env: DRIVER_CLI_ENV
     })
     return parseVersion(`${stdout}\n${stderr}`)
   } catch {
@@ -1736,7 +1693,8 @@ function runCuaUpdater(
   return new Promise((resolve) => {
     const child = spawn(binaryPath, ['update', '--apply'], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
+      windowsHide: true,
+      env: DRIVER_CLI_ENV
     })
     const tail: string[] = []
     const partials = new Map<string, string>()

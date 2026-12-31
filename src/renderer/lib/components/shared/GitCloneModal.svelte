@@ -34,6 +34,9 @@
     repoName: string
   } | null>(null)
   let exitCode = $state<number | undefined>(undefined)
+  let cancelled = $state(false)
+  let stopping = $state(false)
+  let stopArmed = $state(false)
   let minimized = $state(false)
 
   /** The clone dock outlives its panel here, so it keeps its own placement. */
@@ -78,6 +81,9 @@
     terminalId = ''
     handoff = null
     exitCode = undefined
+    cancelled = false
+    stopping = false
+    stopArmed = false
     minimized = false
     userEditedDestination = false
   }
@@ -147,6 +153,9 @@
       showTerminal = true
       minimized = false
       exitCode = undefined
+      cancelled = false
+      stopping = false
+      stopArmed = false
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to start clone.'
     } finally {
@@ -155,8 +164,9 @@
   }
 
   async function handleExit(code: number): Promise<void> {
+    if (exitCode !== undefined) return
     exitCode = code
-    if (code === 0 && handoff) {
+    if (code === 0 && handoff && !cancelled) {
       try {
         // Verify clone succeeded and create project via regular local flow
         const folder = handoff.destination
@@ -173,6 +183,26 @@
       } catch (e) {
         error = e instanceof Error ? e.message : 'Clone succeeded but project could not be added.'
       }
+    }
+  }
+
+  async function stopClone(): Promise<void> {
+    if (exitCode !== undefined || stopping) return
+    if (!stopArmed) {
+      stopArmed = true
+      return
+    }
+    stopArmed = false
+    stopping = true
+    cancelled = true
+    try {
+      await invoke('pty:destroy', terminalId)
+      if (exitCode === undefined) exitCode = 130
+    } catch (e) {
+      cancelled = false
+      error = e instanceof Error ? e.message : 'Could not stop the clone.'
+    } finally {
+      stopping = false
     }
   }
 
@@ -194,9 +224,11 @@
     {open}
     title={exitCode === undefined
       ? `Cloning ${handoff.repoName}`
-      : exitCode === 0
-        ? `${handoff.repoName} cloned`
-        : `Clone failed`}
+      : cancelled
+        ? `${handoff.repoName} clone stopped`
+        : exitCode === 0
+          ? `${handoff.repoName} cloned`
+          : `Clone failed`}
     {minimized}
     closable={exitCode !== undefined}
     onMinimize={handleMinimize}
@@ -244,9 +276,23 @@
             </code>
           </div>
           {#if exitCode === undefined}
-            <span class="flex shrink-0 items-center gap-1 text-[0.625rem] font-medium text-info">
-              <CioSpinner size={11} class="animate-spin" /> Cloning
-            </span>
+            <div class="flex shrink-0 items-center gap-2">
+              <button
+                class="px-2 py-1 text-xs text-danger hover:bg-elevated"
+                title={stopArmed ? 'Click again to stop this clone' : 'Stop this clone'}
+                aria-label={stopArmed ? 'Confirm stop clone' : 'Stop clone'}
+                disabled={stopping}
+                onclick={() => void stopClone()}
+                onblur={() => {
+                  if (stopArmed) stopArmed = false
+                }}>{stopping ? 'Stopping…' : stopArmed ? 'Confirm stop' : 'Stop'}</button
+              >
+              <span class="flex shrink-0 items-center gap-1 text-[0.625rem] font-medium text-info">
+                <CioSpinner size={11} class="animate-spin" /> Cloning
+              </span>
+            </div>
+          {:else if cancelled}
+            <span class="shrink-0 text-[0.625rem] font-medium text-muted">Stopped</span>
           {:else if exitCode === 0}
             <span class="flex shrink-0 items-center gap-1 text-[0.625rem] font-medium text-success"
               >Done</span
@@ -262,6 +308,7 @@
             {terminalId}
             command={handoff.command}
             args={handoff.args}
+            {cancelled}
             startingLabel="Starting clone…"
             onExit={(code) => void handleExit(code)}
           />
@@ -273,9 +320,11 @@
       <p class="text-[0.6875rem] text-dimmed">
         {exitCode === undefined
           ? 'Clone is running   you can minimize and keep working. Errors appear in the terminal.'
-          : exitCode === 0
-            ? 'Project will be added automatically.'
-            : 'Clone failed   check the terminal output above, then close and retry.'}
+          : cancelled
+            ? 'Clone stopped before it finished. Check the destination before retrying.'
+            : exitCode === 0
+              ? 'Project will be added automatically.'
+              : 'Clone failed   check the terminal output above, then close and retry.'}
       </p>
     </div>
   </DockableModal>

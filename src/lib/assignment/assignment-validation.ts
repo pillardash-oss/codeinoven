@@ -299,6 +299,9 @@ export function validateAssignment(content: AssignmentPlanContent): AssignmentVa
     const left = content.tasks[leftIndex]
     for (let rightIndex = leftIndex + 1; rightIndex < content.tasks.length; rightIndex += 1) {
       const right = content.tasks[rightIndex]
+      // Completed work already ran, so a task that starts now is sequential to it:
+      // only tasks that can actually run in parallel must wait for each other.
+      if (left.status === 'completed' || right.status === 'completed') continue
       const ordered =
         dependsTransitively(left.id, right.id, tasks) ||
         dependsTransitively(right.id, left.id, tasks)

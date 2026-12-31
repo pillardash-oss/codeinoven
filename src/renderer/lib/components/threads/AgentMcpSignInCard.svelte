@@ -19,6 +19,7 @@
   import type { SpeechScope } from '../../../../lib/speech/types'
   import { openInBrowser } from '$lib/open-in-browser'
   import { faviconState } from '$lib/stores/favicons.svelte'
+  import { isMcpOAuthRegistrationRefusal, mcpOAuthRedirectUri } from '$shared/mcp-oauth'
   import { MCP_SIGN_IN_COMPLETED_ANSWER } from '$shared/mcp-sign-in'
   import type { PendingAgentQuestionRequest } from '$shared/types'
 
@@ -55,6 +56,9 @@
   let showingAlternative = $state(false)
   let alternative = $state('')
   let alternativeEditor = $state<RichMarkdownEditor>()
+  /** The server refused automatic client registration, so its client fields are shown. */
+  let registrationBlocked = $state(false)
+  const redirectUri = mcpOAuthRedirectUri()
 
   // The sign-in runs through the same controller the Utilities page uses, so
   // there is one authorization path in the app and one grant behind it.
@@ -72,8 +76,14 @@
   })
   // The controller holds the server it is authorizing, so it is told which one the
   // moment the card appears: signing in is a single click and must not depend on a
-  // later read having landed first.
-  if (target) void oauth.load(target.utilityId)
+  // later read having landed first. Once the grant is read and still missing, the
+  // flow is prepared silently so the Sign in button already carries a real link
+  // for the user to open in whichever browser they choose.
+  if (target) {
+    void oauth.load(target.utilityId).then(() => {
+      if (!settling && oauth.status?.state !== 'connected') void oauth.prepare()
+    })
+  }
   onDestroy(() => oauth.dispose())
 
   let iconUrl = $derived(iconHost ? faviconState.faviconFor(`https://${iconHost}`) : null)
@@ -85,8 +95,12 @@
   let failure = $derived(actionError || oauth.error || '')
   // A flow can be running without this card having started it, so the waiting
   // state is the controller's, not this component's own click. Declining or
-  // sending an alternative is settled work, never a browser flow.
-  let waiting = $derived(browserFlowStarting || oauth.status?.state === 'authorizing')
+  // sending an alternative is settled work, never a browser flow. A prepared
+  // flow is running in main but has not been opened yet, so the card keeps its
+  // choice state and the link menu available until the user clicks Sign in.
+  let waiting = $derived(
+    browserFlowStarting || (oauth.status?.state === 'authorizing' && !oauth.prepared)
+  )
   let canSubmitAlternative = $derived(alternative.trim().length > 0 && !working && !settling)
   const alternativeTargetId = $derived(`mcp-signin-alternative-${request.requestId}`)
 
@@ -97,27 +111,22 @@
     const timer = window.setInterval(update, 1_000)
     return () => window.clearInterval(timer)
   })
+  // Paused is read from the server's own deadline, exactly like the question
+  // card: the main process holds the countdown while the user is active and
+  // hands back a fresh window once they stop.
+  let timerPaused = $derived(request.expiresAt === undefined)
   let remainingMs = $derived.by(() => {
-    if (request.expiresAt === undefined) return null
+    if (timerPaused || request.expiresAt === undefined) return null
     subscribeToClock()
     return Math.max(0, request.expiresAt - Date.now())
   })
-  // The card holds no deadline once the browser flow starts or the user touched
-  // it: the flow takes as long as the authorization server takes, and nothing
-  // counts down under someone who is signing in.
-  let timerPaused = $derived(remainingMs === null && request.interactedQuestionIndexes.length > 0)
-  let remainingLabel = $derived.by(() => {
-    if (remainingMs !== null) return formatRemaining(remainingMs)
-    return timerPaused ? 'Paused' : 'No deadline'
-  })
+  let remainingLabel = $derived(remainingMs === null ? 'Paused' : formatRemaining(remainingMs))
   let timerTone = $derived<'default' | 'paused' | 'urgent'>(
-    remainingMs === null ? 'paused' : remainingMs <= 60_000 ? 'urgent' : 'default'
+    timerPaused ? 'paused' : remainingMs !== null && remainingMs <= 60_000 ? 'urgent' : 'default'
   )
   let timerTitle = $derived(
-    remainingMs === null
-      ? timerPaused
-        ? 'The countdown is paused while you sign in'
-        : 'This request has no deadline'
+    timerPaused
+      ? 'The countdown is paused while you sign in or write an alternative'
       : 'The card closes when the time runs out; the agent will continue without this server'
   )
 
@@ -160,6 +169,7 @@
     const instruction = alternative.trim()
     if (!instruction || working || settling) return
     pauseCountdown()
+    oauth.cancelPrepared()
     working = true
     actionError = ''
     try {
@@ -193,10 +203,14 @@
         browserFlowStarting = false
         return
       }
-      actionError =
+      const signInError =
         oauth.error ?? 'The sign-in did not finish. Try again, or continue without this server.'
+      if (isMcpOAuthRegistrationRefusal(signInError)) registrationBlocked = true
+      actionError = signInError
     } catch (error) {
-      actionError = error instanceof Error ? error.message : 'The sign-in could not be completed.'
+      const message = error instanceof Error ? error.message : 'The sign-in could not be completed.'
+      if (isMcpOAuthRegistrationRefusal(message)) registrationBlocked = true
+      actionError = message
     }
     browserFlowStarting = false
     working = false
@@ -268,6 +282,7 @@
 
   async function decline(): Promise<void> {
     if (working) return
+    oauth.cancelPrepared()
     working = true
     actionError = ''
     try {
@@ -343,11 +358,11 @@
           {/if}
         </div>
 
-        {#if progress}
+        {#if waiting && progress}
           <p class="text-xs text-muted" aria-live="polite">{progress}</p>
         {/if}
 
-        {#if oauth.authUrl}
+        {#if waiting && oauth.authUrl}
           <!-- The address only exists once the flow has registered this app, so
              it appears here rather than on the button. As a real link it carries
              the app's link menu: Right-click copies it or hands it to any browser,
@@ -406,6 +421,49 @@
             {failure}
           </p>
         {/if}
+
+        {#if registrationBlocked}
+          <div class="space-y-2 border bg-surface p-3">
+            <p class="text-xs font-semibold text-foreground">Use your own OAuth client</p>
+            <p class="text-xs text-muted">
+              This server declined automatic client registration. Add the redirect URI below to an
+              OAuth client you create with the server, enter its client ID, and sign in again.
+            </p>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="space-y-1 text-xs font-medium text-muted">
+                <span>Client ID</span>
+                <input
+                  class="h-8 w-full border bg-elevated px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
+                  autocomplete="off"
+                  spellcheck="false"
+                  disabled={working}
+                  bind:value={oauth.clientId}
+                />
+              </label>
+              <label class="space-y-1 text-xs font-medium text-muted">
+                <span>Client secret</span>
+                <input
+                  class="h-8 w-full border bg-elevated px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="Only if the server issued one"
+                  disabled={working}
+                  bind:value={oauth.clientSecret}
+                />
+              </label>
+            </div>
+            <label class="block space-y-1 text-xs font-medium text-muted">
+              <span>Redirect URI</span>
+              <input
+                class="h-8 w-full border bg-elevated px-2.5 font-mono text-xs text-foreground outline-none focus:border-primary"
+                readonly
+                value={redirectUri}
+                title="Register this redirect URI with your OAuth client"
+                onfocus={(event) => event.currentTarget.select()}
+              />
+            </label>
+          </div>
+        {/if}
       </div>
     </div>
   {/if}
@@ -431,15 +489,6 @@
           disabled={working || settling}
           onclick={() => void decline()}
         />
-        {#if !showingAlternative}
-          <CardButton
-            label="Provide alternative"
-            title="Provide an alternative instead"
-            variant="ghost"
-            disabled={working || settling}
-            onclick={showAlternative}
-          />
-        {/if}
       {/if}
     {/snippet}
     {#snippet right()}
@@ -460,11 +509,22 @@
           onclick={() => void submitAlternative()}
         />
       {:else}
+        {#if !waiting}
+          <CardButton
+            label="Provide alternative"
+            title="Provide an alternative instead"
+            variant="secondary"
+            disabled={working || settling}
+            onclick={showAlternative}
+          />
+        {/if}
         <CardButton
           label={waiting ? 'Waiting for browser…' : 'Sign in'}
           title={waiting
             ? 'Waiting for the browser. Right-click to copy the sign-in link, or open it in another browser'
-            : 'Open the authorization page and sign this server in'}
+            : oauth.authUrl
+              ? 'Open the authorization page and sign this server in. Right-click to copy the sign-in link, or open it in another browser'
+              : 'Open the authorization page and sign this server in'}
           icon={CioLogIn}
           variant="primary"
           loading={waiting}

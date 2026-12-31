@@ -247,6 +247,14 @@ export class ChatEngineTurnsDispatch {
     if (thread && this.host.state.ovenChat.remote(thread)) {
       await this.host.threadManager.markStoppedByUser(projectId, threadId)
       await this.host.state.ovenChat.stop(thread)
+      // An Oven run that had already lost its local binding leaves the row
+      // reading `executing` with nothing behind it. Settle it here so a Stop
+      // always leaves the thread visibly stopped and out of the active-work
+      // report an app update reads.
+      const current = await this.host.threadManager.getThread(projectId, threadId)
+      if (current && (current.status === 'planning' || current.status === 'executing')) {
+        await this.host.threadManager.setStatus(projectId, threadId, 'interrupted', { read: true })
+      }
       return
     }
 

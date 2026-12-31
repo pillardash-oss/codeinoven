@@ -45,7 +45,8 @@ const MAX_CATCH_UP_PER_PASS = 5
  */
 export type AssistantRunThreadFactory = (
   task: Thread,
-  assistant: Assistant | null
+  assistant: Assistant | null,
+  automatic: boolean
 ) => Promise<Thread>
 
 /** Dispatch one run onto the thread created for it. */
@@ -659,7 +660,11 @@ export class AssistantSchedulerService {
         : task.assistantId
           ? await this.deps.assistants.getAssistant(task.assistantId)
           : null
-    const run = await this.deps.createRunThread(task, assistant)
+    const run = await this.deps.createRunThread(
+      task,
+      assistant,
+      backgroundReason !== undefined && backgroundReason !== null
+    )
     if (backgroundReason && this.deps.backgroundLedger) {
       this.deps.backgroundLedger.recordStart({
         taskId: task.id,

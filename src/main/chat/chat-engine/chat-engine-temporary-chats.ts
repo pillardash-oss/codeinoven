@@ -1147,11 +1147,19 @@ export class ChatEngineTemporaryChats {
 
   getTemporaryChatStatus(temporaryChatId: string): {
     active: boolean
+    working?: boolean
     expiresAt?: number
   } {
     temporaryChatId = validateEntityId(temporaryChatId, 'Temporary chat ID', 256)
     const temporary = this.host.state.temporaryChats.get(temporaryChatId)
-    return temporary ? { active: true, expiresAt: temporary.expiresAt } : { active: false }
+    if (!temporary) return { active: false }
+    const status = this.host.sessionStatuses.get(temporary.sessionId)
+    return {
+      active: true,
+      working:
+        this.host.state.completionWaiters.has(temporary.sessionId) || status?.state === 'working',
+      expiresAt: temporary.expiresAt
+    }
   }
 
   touchTemporaryChat(temporaryChatId: string): {

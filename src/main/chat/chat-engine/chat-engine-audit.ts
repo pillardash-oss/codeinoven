@@ -1156,7 +1156,7 @@ export class ChatEngineAudit {
           marker,
           `Audit report v${report.version} and the user's rework request are ready for your decision. No new Assignment version has been created.`,
           'You are the Sr. Engineer. First digest the audit findings, open annotations, and user feedback below, then explain your proposed response in this coordinator conversation.',
-          'Apply the corrections without another user approval gate. Use reopen-task for completed tasks that require correction and add-followup-task only when an audit finding genuinely needs an additional task; assign every ready worker task immediately. Perform senior-owned corrections here. Call request-reaudit only after every correction and focused check is complete. Never call propose-rework-assignment for audit findings or corrective rework.',
+          'Apply the corrections without another user approval gate. Use reopen-task for completed tasks that require correction and add-followup-task for any additional task the findings or user require; new tasks need no sign-off. Set dependsOn from real dependencies and assign every ready worker task immediately. Perform senior-owned corrections here. Call request-reaudit only after every correction and focused check is complete. Never call propose-rework-assignment for audit findings or corrective rework.',
           this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
           `Assignment ${updated.id} v${updated.version}`,
           `Audit report: ${auditPath}`,
@@ -1389,7 +1389,7 @@ export class ChatEngineAudit {
       [
         marker,
         'The dedicated Assignment auditor reviewed the user’s audit feedback and returned the rework directive below.',
-        'Decide surgically whether each correction belongs to you, an existing worker, or a new worker. Use reopen-task for completed tasks that need more work, add-followup-task only for genuinely new scope, then assign every ready worker task. You may implement senior-owned tasks yourself. Keep the user informed through this coordinator conversation. When every rework task passes review, the Assignment will offer another audit automatically.',
+        'Decide surgically whether each correction belongs to you, an existing worker, or a new worker. Use reopen-task for completed tasks that need more work and add-followup-task for any additional task, which needs no sign-off; only real dependencies are serial, so assign every ready worker task immediately. You may implement senior-owned tasks yourself. Keep the user informed through this coordinator conversation. When every rework task passes review, the Assignment will offer another audit automatically.',
         this.host.units['assignment-run'].assignmentApiInstructions('coordinator'),
         JSON.stringify(
           {

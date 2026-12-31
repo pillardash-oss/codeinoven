@@ -9,8 +9,11 @@ import type { TurnCheckpoint } from '../checkpoint-manager'
  * iteration never block the Electron main process. A byte-truncated result is
  * returned as-is   re-running the query unbounded on the primary connection
  * would move exactly the oversized payload this boundary exists to avoid back
- * onto the main thread. The primary connection is only consulted when the
- * worker is unavailable (e.g. in-memory test databases).
+ * onto the main thread. The primary connection is only consulted when no
+ * worker exists (in-memory test databases and a stopped worker). A worker
+ * that ran the query and failed must not be retried on main: checkpoint rows
+ * carry multi-megabyte snapshot JSON, and `json_extract` over one of them
+ * allocates megabytes while parsing it for SQLite's JSONB format.
  */
 export async function queryCheckpointRows<Row = Record<string, unknown>>(
   db: Database,
@@ -19,14 +22,13 @@ export async function queryCheckpointRows<Row = Record<string, unknown>>(
   maxRows: number,
   options: { lane?: WorkerLane } = {}
 ): Promise<Row[]> {
-  // `allowPrimaryFallback: false` because `queryViaWorker` otherwise answers a
-  // failed worker read from the primary connection itself, and the retry below
-  // would then run the identical statement on the main thread a second time.
   const result = await db.queryViaWorker(sql, params, maxRows, {
     allowPrimaryFallback: false,
     ...(options.lane ? { lane: options.lane } : {})
   })
   if (!result.ok) {
+    const hasWorker = db.hasMaintenanceWorker() || db.hasReadLane()
+    if (hasWorker) throw new Error(result.error ?? 'checkpoint read failed')
     return runLocalAll(db, sql, params) as Row[]
   }
   return (result.rows ?? []) as Row[]

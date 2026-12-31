@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments'
   import CioAlertCircle from '@pdslng/cio-icon/CioAlertCircle.svelte'
   import CioMaximize from '@pdslng/cio-icon/CioMaximize.svelte'
   import CioPause from '@pdslng/cio-icon/CioPause.svelte'
@@ -44,11 +45,27 @@
      * element rather than drawing a player of its own beside this one.
      */
     onElement?: (element: HTMLAudioElement) => void
+    /** The playhead, reported whenever the element's current time changes. */
+    onTime?: (seconds: number) => void
+    /** The recording length, reported as soon as metadata gives one. */
+    onDuration?: (seconds: number) => void
+    /** How eagerly the element fetches its media. Annotation timelines need metadata. */
+    preload?: 'none' | 'metadata' | 'auto'
     /** Layout classes from the caller: a column width, or a centered card. */
     class?: string
   }
 
-  let { src, label, onExpand, onError, onElement, class: layout = '' }: Props = $props()
+  let {
+    src,
+    label,
+    onExpand,
+    onError,
+    onElement,
+    onTime,
+    onDuration,
+    preload = 'none',
+    class: layout = ''
+  }: Props = $props()
 
   let audio = $state<HTMLAudioElement | null>(null)
   let playing = $state(false)
@@ -125,6 +142,7 @@
     if (!element) return
     element.currentTime = value
     currentTime = value
+    onTime?.(value)
   }
 
   function resetPlayback(): void {
@@ -134,6 +152,8 @@
     failed = false
     scrubbing = false
     scrubValue = 0
+    onTime?.(0)
+    onDuration?.(0)
   }
 
   /**
@@ -147,6 +167,22 @@
     audio?.pause()
     onExpand?.()
   }
+
+  /**
+   * Hand the element to the caller once, when it mounts.
+   *
+   * The attachment has to keep one identity: an inline attachment is rebuilt on
+   * every render of this component, and re-running the hand-over on each update
+   * makes a caller that mirrors the element into its own state re-render us back
+   * into the same pass forever.
+   */
+  const attachAudio: Attachment<HTMLAudioElement> = (element) => {
+    audio = element
+    onElement?.(element)
+    return () => {
+      audio = null
+    }
+  }
 </script>
 
 <div
@@ -154,34 +190,32 @@
   use:preloadNearViewport={{ media: () => audio }}
 >
   <audio
-    {@attach (element) => {
-      // The element is handed over the moment it mounts, before any metadata
-      // arrives, so a caller that means to start this player reaches it at once.
-      audio = element
-      onElement?.(element)
-      return () => {
-        audio = null
-      }
-    }}
+    {@attach attachAudio}
     class="hidden"
     {src}
-    preload="none"
+    {preload}
     onloadedmetadata={(event) => {
       duration = event.currentTarget.duration
+      onDuration?.(duration)
     }}
     ondurationchange={(event) => {
       const value = event.currentTarget.duration
-      if (Number.isFinite(value)) duration = value
+      if (Number.isFinite(value)) {
+        duration = value
+        onDuration?.(value)
+      }
     }}
     ontimeupdate={(event) => {
       if (scrubbing) return
       currentTime = event.currentTarget.currentTime
+      onTime?.(currentTime)
     }}
     onplay={() => (playing = true)}
     onpause={() => (playing = false)}
     onended={() => {
       playing = false
       currentTime = duration
+      onTime?.(duration)
     }}
     onerror={(event) => {
       failed = true

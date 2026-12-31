@@ -17,7 +17,8 @@ import { PERMISSION_TIMEOUT_MS, browserPartitionFor } from './browser-validation
 import {
   browserIdentityPreload,
   coherentClientHintHeaders,
-  toStringHeaders
+  toStringHeaders,
+  type ClientHintIdentity
 } from './browser-client-hints'
 import type { BrowserService } from '../browser-service'
 import { liveWindowContents } from './browser-view-contents'
@@ -72,6 +73,23 @@ const BROWSER_IDENTITY_PRELOAD_ID = 'codeinoven-browser-identity'
  * second listener on a jar that already answers passkey requests.
  */
 const passkeyWiredPartitions = new Set<string>()
+
+/**
+ * The machine identity a Chrome on this runtime would advertise through client
+ * hints, so the headers name the same browser the branded user agent names.
+ */
+function clientHintIdentity(): ClientHintIdentity {
+  const arch = process.arch
+  return {
+    chromeVersion: process.versions.chrome,
+    platform: process.platform,
+    platformVersion: process.getSystemVersion(),
+    architecture: arch === 'x64' || arch === 'ia32' ? 'x86' : arch === 'arm64' ? 'arm' : arch,
+    bitness: arch === 'ia32' ? '32' : '64',
+    model: '',
+    wow64: false
+  }
+}
 
 export class BrowserServiceSessions {
   constructor(private readonly host: SessionsHost) {}
@@ -189,14 +207,17 @@ export class BrowserServiceSessions {
     // page's own object agree has to be registered before the jar's first page exists.
     // See `browser-client-hints.ts`.
     const identityPreload = this.installBrowserIdentityPreload(browserSession)
+    // A branded user agent leaves Chromium with no client-hint metadata, so
+    // without the app answering them every request goes out as a Chrome that
+    // omits the high-entropy hints real Chrome sends. Cloudflare's sign-in
+    // challenges ask for all of them through Critical-CH, and a browser that
+    // never produces them can be left on a challenge page that never settles.
+    // The full coherent identity is therefore supplied on every request.
+    const identity = clientHintIdentity()
     browserSession.webRequest.onBeforeSendHeaders(
       { urls: ['http://*/*', 'https://*/*'] },
       (details, done) => {
-        const rewritten = coherentClientHintHeaders(
-          details.requestHeaders,
-          process.versions.chrome,
-          process.platform
-        )
+        const rewritten = coherentClientHintHeaders(details.requestHeaders, identity)
         done({
           requestHeaders: rewritten === null ? details.requestHeaders : toStringHeaders(rewritten)
         })

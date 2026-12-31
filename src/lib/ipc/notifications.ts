@@ -168,9 +168,10 @@ export function inAppSoundGroup(kind: NotificationSoundKind): 'success' | 'issue
 }
 
 /** Where a notification originated: a project thread, the global chat (inbox),
- *  the assistant space, or a temporary (side) chat piped through a parent
- *  thread. The panel routes each source to its own top tab. */
-export type NotificationSource = 'project' | 'chat' | 'assistant' | 'temporary-chat'
+ *  the assistant space, a browser assistant conversation, or a temporary (side)
+ *  chat piped through a parent thread. The panel routes each source to its own
+ *  top tab. */
+export type NotificationSource = 'project' | 'chat' | 'assistant' | 'browser' | 'temporary-chat'
 
 export interface AgentNotificationPayload extends ThreadClickedPayload {
   id: string
@@ -213,7 +214,7 @@ export interface PersistedAgentNotification extends AgentNotificationPayload {
  * mutation now, and it must not have to re-derive the tab from a payload that
  * only carries a source and a project id.
  */
-export type NotificationFamily = 'project' | 'chat' | 'assistant'
+export type NotificationFamily = 'project' | 'chat' | 'assistant' | 'browser'
 
 /**
  * What the durable inbox holds at the moment a window asks for it.

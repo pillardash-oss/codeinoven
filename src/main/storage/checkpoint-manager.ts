@@ -300,7 +300,8 @@ export class CheckpointManager {
     label: string,
     includeGitMetadata: boolean,
     sourceMessageId?: string,
-    journalDriven = false
+    journalDriven = false,
+    continueCompleted = false
   ): Promise<TurnCheckpoint> {
     assertId(projectId)
     assertId(threadId)
@@ -313,8 +314,14 @@ export class CheckpointManager {
       // reported only what the retry itself touched. Reusing the row keeps the
       // turn's original `before` snapshot and the changes it already recorded,
       // and `completeTurn` folds them into the diff it computes at the end.
+      //
+      // An internal continuation (context checkpoint, incomplete-turn retry)
+      // runs behind the same user prompt after its first turn settled. Reusing
+      // that completed checkpoint keeps its file changes and turn journal on
+      // the one card the reader sees, instead of a second empty checkpoint for
+      // the same prompt hiding the first turn's work.
       const resumed = sourceMessageId
-        ? await this.resumableTurn(projectId, threadId, sourceMessageId)
+        ? await this.resumableTurn(projectId, threadId, sourceMessageId, continueCompleted)
         : null
       const checkpoint: TurnCheckpoint = resumed
         ? {
@@ -357,21 +364,27 @@ export class CheckpointManager {
    * The prompt's own attempt that stopped short, if one is recent enough to be
    * the attempt this dispatch retries.
    *
-   * Only a turn that failed or was interrupted is continued: a completed turn
-   * that the reader re-runs is new work on top of a finished card, and a turn
-   * still running owns its own row. The window keeps an old row from being
-   * revived long after the user moved on.
+   * A turn that failed or was interrupted is continued so its card keeps the
+   * work the failed attempt already wrote. A completed turn is continued only
+   * for an internal continuation running behind the same user prompt: that is
+   * the same logical turn, not a new attempt the reader started. A turn still
+   * running owns its own row. The window keeps an old row from being revived
+   * long after the user moved on.
    */
   private async resumableTurn(
     projectId: string,
     threadId: string,
-    sourceMessageId: string
+    sourceMessageId: string,
+    continueCompleted: boolean
   ): Promise<TurnCheckpoint | null> {
+    const statusClause = continueCompleted
+      ? "json_extract(data, '$.status') IN ('failed', 'interrupted', 'completed')"
+      : "json_extract(data, '$.status') IN ('failed', 'interrupted')"
     const rows = await this.queryRows(
-      `SELECT data FROM turn_checkpoints
+      `SELECT json(data) AS data FROM turn_checkpoints
         WHERE project_id = ? AND thread_id = ?
           AND json_extract(data, '$.sourceMessageId') = ?
-          AND json_extract(data, '$.status') IN ('failed', 'interrupted')
+          AND ${statusClause}
           AND json_extract(data, '$.completedAt') >= ?
         ORDER BY created_at DESC LIMIT 1`,
       [projectId, threadId, sourceMessageId, Date.now() - RETRY_CONTINUATION_WINDOW_MS],
@@ -554,6 +567,8 @@ export class CheckpointManager {
       })
       if (checkpoint.journalDriven) {
         const entries = await readTurnJournalEntries(projectId, threadId, turnId)
+        const foreign =
+          entries.length > 0 ? await this.foreignClaimedPaths(checkpoint, options) : undefined
         const updated = await applyJournalTurnCompletion({
           checkpoint,
           after,
@@ -561,7 +576,8 @@ export class CheckpointManager {
           status,
           failure,
           stopReason,
-          tracker
+          tracker,
+          foreign
         })
         await this.save(updated)
         await this.writeRow('DELETE FROM active_turns WHERE project_id = ? AND thread_id = ?', [
@@ -1350,7 +1366,7 @@ export class CheckpointManager {
     assertId(projectId)
     assertId(threadId)
     const rows = await this.queryRows(
-      'SELECT data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
+      'SELECT json(data) AS data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
       [projectId, threadId],
       10_000
     )
@@ -1435,7 +1451,7 @@ export class CheckpointManager {
     assertId(threadId)
     return this.withBlobLock(projectId, async () => {
       const rows = await this.queryRows(
-        `SELECT turn_id, data FROM turn_checkpoints
+        `SELECT turn_id, json(data) AS data FROM turn_checkpoints
          WHERE project_id = ? AND thread_id = ?
            AND json_extract(data, '$.status') IN ('completed', 'failed')
            AND json_extract(data, '$.completedAt') >= ?
@@ -1518,7 +1534,7 @@ export class CheckpointManager {
     // failed.
     const viaWorker = await this.db
       .queryCheckpointSummariesViaWorker(
-        'SELECT data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
+        'SELECT json(data) AS data FROM turn_checkpoints WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC',
         [projectId, threadId],
         rows
       )
@@ -1608,7 +1624,7 @@ export class CheckpointManager {
   async latestSummary(projectId: string, threadId: string): Promise<TurnCheckpointSummary | null> {
     assertId(projectId)
     assertId(threadId)
-    const latestSql = `SELECT data FROM turn_checkpoints
+    const latestSql = `SELECT json(data) AS data FROM turn_checkpoints
        WHERE project_id = ? AND thread_id = ?
          AND json_extract(data, '$.status') != 'active'
        ORDER BY created_at DESC LIMIT 1`
@@ -1648,7 +1664,7 @@ export class CheckpointManager {
     if (prompts.length === 0) return summaries
     const rows = await this.db
       .queryCheckpointSummariesViaWorker(
-        `SELECT data FROM turn_checkpoints
+        `SELECT json(data) AS data FROM turn_checkpoints
           WHERE project_id = ? AND thread_id = ?
             AND json_extract(data, '$.sourceMessageId') = ?
             AND json_extract(data, '$.status') IN ('failed', 'interrupted', 'completed')
@@ -1704,7 +1720,7 @@ export class CheckpointManager {
     assertId(threadId)
     assertId(turnId)
     const rows = await this.queryRows(
-      'SELECT data FROM turn_checkpoints WHERE turn_id = ?',
+      'SELECT json(data) AS data FROM turn_checkpoints WHERE turn_id = ?',
       [turnId],
       2
     )
@@ -1721,7 +1737,7 @@ export class CheckpointManager {
     assertId(projectId)
     assertId(threadId)
     const rows = await this.queryRows(
-      `SELECT data FROM turn_checkpoints
+      `SELECT json(data) AS data FROM turn_checkpoints
        WHERE project_id = ? AND thread_id = ? AND json_extract(data, '$.status') != 'active'
        ORDER BY json_extract(data, '$.createdAt') DESC`,
       [projectId, threadId],
@@ -1913,7 +1929,7 @@ export class CheckpointManager {
   /** Write one checkpoint row exactly as given. The caller owns compaction. */
   private async writeCheckpoint(stored: TurnCheckpoint): Promise<void> {
     await this.writeRow(
-      'INSERT OR REPLACE INTO turn_checkpoints(turn_id, project_id, thread_id, data, created_at) VALUES(?, ?, ?, ?, ?)',
+      'INSERT OR REPLACE INTO turn_checkpoints(turn_id, project_id, thread_id, data, created_at) VALUES(?, ?, ?, jsonb(?), ?)',
       [stored.id, stored.projectId, stored.threadId, JSON.stringify(stored), stored.createdAt]
     )
   }
