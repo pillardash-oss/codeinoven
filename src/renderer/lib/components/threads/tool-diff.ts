@@ -256,7 +256,10 @@ function actionDiffs(part: Extract<AgentPart, { type: 'tool' }>): ToolFileDiff[]
   return recordDiff(part.state.input, part.state.title ?? part.tool)
 }
 
-export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): string[] {
+export function toolChangePaths(
+  part: Extract<AgentPart, { type: 'tool' }>,
+  options: { includeScratch?: boolean } = {}
+): string[] {
   const changes = part.state.input['changes'] ?? part.state.input['edits']
   const paths = Array.isArray(changes)
     ? changes
@@ -268,7 +271,8 @@ export function toolChangePaths(part: Extract<AgentPart, { type: 'tool' }>): str
     : []
   const directPath = filePath(part.state.input, '')
   if (directPath) paths.push(directPath)
-  return [...new Set(paths)].filter(projectPath)
+  const unique = [...new Set(paths)]
+  return options.includeScratch ? unique : unique.filter(projectPath)
 }
 
 export function checkpointPathsForTool(
