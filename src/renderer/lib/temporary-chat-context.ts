@@ -30,7 +30,9 @@ export function temporaryChatContext(
   const changedPaths = [
     ...new Set(
       messages.flatMap((message) =>
-        message.parts.flatMap((part) => (part.type === 'tool' ? toolChangePaths(part) : []))
+        message.parts.flatMap((part) =>
+          part.type === 'tool' ? toolChangePaths(part, { includeScratch: true }) : []
+        )
       )
     )
   ]

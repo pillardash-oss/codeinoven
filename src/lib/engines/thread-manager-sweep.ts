@@ -23,6 +23,18 @@ export interface ThreadSweepSummary {
 }
 
 /**
+ * How long a thread's harness teardown may hold its row removal.
+ *
+ * Teardown is best-effort by contract (`deleteThreadSession`): aborting a turn,
+ * cleaning utilities and removing native sessions are all steps that can never
+ * settle when a driver or a turn is unresponsive. The user asked for the thread
+ * to be gone, so the deletion waits briefly for that cleanup to finish and then
+ * removes the rows anyway; a teardown that is still running keeps going in the
+ * background and reports its own failure.
+ */
+const TEARDOWN_WAIT_MS = 3000
+
+/**
  * Owns thread deletion as a sweep: the exact rows a deletion takes with it (a
  * task's runs and a coordinator's descendants), the one set-based transaction
  * that removes them, the disk artifacts they leave behind, and the project-wide
@@ -103,9 +115,7 @@ export class ThreadSweepService {
   ): Promise<void> {
     if (deletionOrder.length === 0) return
     const assignmentIds = await this.assignmentIdsFor(deletionOrder)
-    for (const candidate of deletionOrder) {
-      await this.onDelete(candidate)
-    }
+    await Promise.all(deletionOrder.map((candidate) => this.tearDownThread(projectId, candidate)))
     const outcome = await this.db.transactionViaWorker(
       buildThreadDeletionStatements(deletionOrder, assignmentIds)
     )
@@ -119,6 +129,35 @@ export class ThreadSweepService {
     // a deleted thread must leave the UI the moment its rows are removed.
     await this.onDeleted(deletionOrder)
     await this.removeThreadDiskArtifacts(deletionOrder, project)
+  }
+
+  /**
+   * Run a thread's harness teardown with a bounded wait.
+   *
+   * A teardown that rejects aborts the deletion exactly as before. One that
+   * hangs must not: the rows still go, and the still-running cleanup is left to
+   * settle (or fail) on its own in the background.
+   */
+  private async tearDownThread(projectId: string, thread: Thread): Promise<void> {
+    const teardown = Promise.resolve().then(() => this.onDelete(thread))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), TEARDOWN_WAIT_MS)
+    })
+    try {
+      const result = await Promise.race([teardown.then(() => 'done' as const), timeout])
+      if (result === 'timeout') {
+        Logger.dev('Thread teardown did not finish in time; deleting its rows anyway', {
+          projectId,
+          threadId: thread.id
+        })
+        void teardown.catch((error: unknown) => {
+          Logger.dev('Delayed thread teardown failed:', error)
+        })
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }
 
   /**

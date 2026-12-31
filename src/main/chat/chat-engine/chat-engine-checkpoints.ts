@@ -48,10 +48,19 @@ export class ChatEngineCheckpoints {
     const { projectId, threadId, sessionId, driver, projectPath, settings } = input
     // The same line the harnesses trigger on, so when a checkpoint happens does
     // not change — only what happens at it does.
+    const reportedWindow = await this.host.units['transcripts'].lastSessionContextWindow?.(
+      projectId,
+      threadId,
+      driver.id,
+      settings.providerId,
+      settings.modelId,
+      sessionId
+    )
     const usableInput = this.host.units['runtime-agents'].selectedModelInputBudget(
       settings.providerId,
       settings.modelId,
-      projectId
+      projectId,
+      reportedWindow
     )
     const line = compactionLineTokens(usableInput)
     if (line <= 0) return undefined
@@ -306,7 +315,8 @@ export class ChatEngineCheckpoints {
     const usableInput = this.host.units['runtime-agents'].selectedModelInputBudget(
       selection.providerId,
       selection.modelId,
-      info.projectId
+      info.projectId,
+      info.lastReportedContextWindow
     )
     const line = compactionLineTokens(usableInput)
     if (line <= 0 || contextUsed < line) return

@@ -1,4 +1,5 @@
-import { chmod, mkdir, rm, writeFile } from 'fs/promises'
+import { access, chmod, mkdir, rm, writeFile } from 'fs/promises'
+import type { AgentSecretSummary } from '../../lib/agent-secrets'
 import type { SecretsService } from '../secrets/secrets-service'
 import type { StorageEngine } from '../storage/storage-engine'
 import type { UtilityRegistryService } from './utility-registry-service'
@@ -116,6 +117,7 @@ interface AgentThreadSecret {
   environmentVariable: string
   secretRef: string
   label: string
+  updatedAt?: number
   utilityId?: string
 }
 
@@ -157,6 +159,114 @@ export class AgentSecretService {
    */
   setProjectEnvironmentSource(source: ProjectEnvironmentSource | null): void {
     this.projectEnvironmentSource = source
+  }
+
+  /** Every free-standing thread secret, newest write first, with no values. */
+  async listSecrets(): Promise<AgentSecretSummary[]> {
+    let entries: string[]
+    try {
+      entries = await this.storage.list(SECRET_REGISTRY_DIRECTORY)
+    } catch (error) {
+      Logger.dev('Agent secret registry could not be listed:', error)
+      return []
+    }
+    const threadIds = entries
+      .filter((entry) => entry.endsWith('.json'))
+      .map((entry) => entry.slice(0, -'.json'.length))
+      .filter((threadId) => /^[a-zA-Z0-9_-]{1,128}$/u.test(threadId))
+    const groups = await Promise.all(
+      threadIds.map(async (threadId) => {
+        const secrets = await this.loadThreadSecrets(threadId)
+        return Promise.all(
+          secrets.map(async (secret) => ({
+            threadId,
+            environmentVariable: secret.environmentVariable,
+            label: secret.label,
+            updatedAt: secret.updatedAt ?? 0,
+            ...((await this.vault.exists(secret.secretRef).catch(() => false))
+              ? {}
+              : { missing: true })
+          }))
+        )
+      })
+    )
+    return groups.flat().sort((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  /** Read one thread secret back for its owner, or null when it cannot resolve. */
+  async readSecret(threadId: string, environmentVariable: string): Promise<string | null> {
+    const secret = await this.findThreadSecretEntry(threadId, environmentVariable)
+    if (!secret) throw new Error('That secret is no longer stored')
+    try {
+      return await this.vault.resolve(secret.secretRef)
+    } catch (error) {
+      Logger.dev('Agent secret could not be resolved:', error)
+      return null
+    }
+  }
+
+  /** Rotate one thread secret in place, keeping the reference the thread holds. */
+  async setSecret(threadId: string, environmentVariable: string, value: string): Promise<void> {
+    if (!value) throw new TypeError('Secret value must not be empty')
+    const secrets = await this.loadThreadSecrets(threadId)
+    const existing = secrets.find((secret) => secret.environmentVariable === environmentVariable)
+    if (!existing) throw new Error('That secret is no longer stored')
+    const secretRef = await this.vault.save(value, existing.secretRef, {
+      scope: 'agent',
+      ownerId: threadId,
+      label: existing.label
+    })
+    const updated: AgentThreadSecret = {
+      environmentVariable: existing.environmentVariable,
+      secretRef,
+      label: existing.label,
+      updatedAt: Date.now(),
+      ...(existing.utilityId ? { utilityId: existing.utilityId } : {})
+    }
+    const next = secrets.map((secret) =>
+      secret.environmentVariable === environmentVariable ? updated : secret
+    )
+    const file: AgentSecretRegistryFile = { version: SECRET_REGISTRY_VERSION, secrets: next }
+    await this.storage.writeRaw(this.registryPath(threadId), JSON.stringify(file))
+    // A live turn holds its materialized copy until it finishes, so rewrite an
+    // existing file now instead of leaving the old value in that turn's shell.
+    const filePath = this.secretFilePath(threadId, environmentVariable)
+    if (
+      await access(filePath).then(
+        () => true,
+        () => false
+      )
+    ) {
+      await this.writeSecretFile(threadId, environmentVariable, updated)
+    }
+  }
+
+  /** Forget one thread secret, its vault value and any materialized copy. */
+  async removeSecret(threadId: string, environmentVariable: string): Promise<void> {
+    const secrets = await this.loadThreadSecrets(threadId)
+    const existing = secrets.find((secret) => secret.environmentVariable === environmentVariable)
+    if (!existing) throw new Error('That secret is no longer stored')
+    const next = secrets.filter((secret) => secret.environmentVariable !== environmentVariable)
+    if (next.length === 0) {
+      await this.storage.removeRaw(this.registryPath(threadId)).catch(() => undefined)
+    } else {
+      const file: AgentSecretRegistryFile = { version: SECRET_REGISTRY_VERSION, secrets: next }
+      await this.storage.writeRaw(this.registryPath(threadId), JSON.stringify(file))
+    }
+    await this.vault.remove(existing.secretRef).catch(() => undefined)
+    await rm(this.secretFilePath(threadId, environmentVariable), { force: true }).catch(
+      () => undefined
+    )
+  }
+
+  private async findThreadSecretEntry(
+    threadId: string,
+    environmentVariable: string
+  ): Promise<AgentThreadSecret | null> {
+    const secret = (await this.loadThreadSecrets(threadId)).find(
+      (entry) => entry.environmentVariable === environmentVariable
+    )
+    return secret ?? null
   }
 
   async store(request: AgentSecretStoreRequest): Promise<AgentStoredSecret> {
@@ -435,7 +545,8 @@ export class AgentSecretService {
     remaining.push({
       environmentVariable: request.environmentVariable,
       secretRef,
-      label: request.label
+      label: request.label,
+      updatedAt: Date.now()
     })
     const file: AgentSecretRegistryFile = { version: SECRET_REGISTRY_VERSION, secrets: remaining }
     await this.storage.writeRaw(this.registryPath(request.threadId), JSON.stringify(file))
@@ -483,11 +594,13 @@ export class AgentSecretService {
           return []
         }
         const utilityId = record['utilityId']
+        const updatedAt = record['updatedAt']
         return [
           {
             environmentVariable,
             secretRef,
             label,
+            ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? { updatedAt } : {}),
             ...(typeof utilityId === 'string' && utilityId ? { utilityId } : {})
           }
         ]

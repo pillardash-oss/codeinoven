@@ -40,7 +40,8 @@
     "katex": "0.19.0",
     "source-map-js": "1.2.2",
     "semver@>=7.0.0 <7.8.6": "7.8.6",
-    "minimatch@>=11.0.0 <11.0.25": "11.0.25"
+    "minimatch@>=11.0.0 <11.0.25": "11.0.25",
+    "glob@>=9.2.0 <15.0.14": "15.0.20"
   },
   "scripts": {
     "postinstall": "bun scripts/ensure-electron-binary.ts && bun scripts/ensure-ffmpeg-binary.ts && bun scripts/patch-binary-data.ts && bun scripts/patch-mammoth-xmldom.ts && bun scripts/patch-electron-builder-keychain.ts && bun scripts/patch-node-gyp-tar.ts && bun scripts/install-app-deps.ts && bun scripts/ensure-pty-helper.ts",

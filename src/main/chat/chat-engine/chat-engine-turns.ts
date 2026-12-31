@@ -763,6 +763,9 @@ export class ChatEngineTurns {
         )
         if (contextWindow !== undefined) event.contextWindow = contextWindow
       }
+      if (event.contextWindow !== undefined && event.contextWindow > 0) {
+        eventOwner.lastReportedContextWindow = event.contextWindow
+      }
       if (
         (event.type === 'message.completed' || event.type === 'usage.updated') &&
         (event.tokens?.total ?? 0) > 0
