@@ -90,12 +90,16 @@ export class ChatEngineRuntimeAgents {
    * completion against the same window   reserving the app's small default for
    * a model that can emit hundreds of thousands of tokens would let the request
    * grow past what the provider accepts. Falls back to the default window when
-   * the model is unknown or the catalog is unavailable.
+   * the model is unknown or the catalog is unavailable, unless the live session
+   * reported its own window (gateway models missing from the catalog carry no
+   * window, and trusting the 128k default fired checkpoints at ~10% of a 1M
+   * window, restarting the session in a loop before any work could land).
    */
   selectedModelInputBudget(
     providerId: string | undefined,
     modelId: string | undefined,
-    projectId: string
+    projectId: string,
+    reportedContextWindow?: number
   ): number {
     let contextWindow: number | undefined
     let maxOutputTokens: number | undefined
@@ -111,6 +115,7 @@ export class ChatEngineRuntimeAgents {
         // Catalog unavailable   fall back to the default window.
       }
     }
+    contextWindow ??= reportedContextWindow
     // Never let a corrupt catalog record reserve so much output that no input
     // fits: a reserve above half the window is implausible, so the default
     // applies instead.
